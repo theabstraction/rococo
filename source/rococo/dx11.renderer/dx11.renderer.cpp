@@ -92,6 +92,7 @@ private:
 
 	// The GPU particle system, see dx11.gpu.particles.cpp
 	AutoFree<IDX11GPUParticles> gpuParticles;
+	AutoFree<IDX11GPUClothSolver> gpuClothSolver;
 
 	// Copies render targets into images for debuggers, see dx11.snapshots.cpp
 	AutoFree<IDX11SnapshotsSupervisor> snapshots;
@@ -418,6 +419,7 @@ public:
 
 		pipeline = CreateDX11Pipeline(bundle);
 		gpuParticles = CreateGPUParticles(device, dc, installation);
+		gpuClothSolver = CreateGPUClothSolver(device, dc, installation);
 		snapshots = CreateSnapshots(device, dc, *textureManager);
 		lastTick = Time::TickCount();
 	}
@@ -722,6 +724,11 @@ public:
 	IGPUParticles& GPUParticles() override
 	{
 		return *gpuParticles;
+	}
+
+	IGPUClothSolver* GPUClothSolver() override
+	{
+		return gpuClothSolver;
 	}
 
 	void RenderGPUParticles(IGBuffers* G, const Matrix4x4& worldToScreen) override

@@ -334,7 +334,10 @@ namespace
 		}
 
 	public:
-		DressedClothShirt(Platform& _platform) : platform(_platform) {}
+		DressedClothShirt(Platform& _platform) : platform(_platform)
+		{
+			geometry->SetGPUSolver(platform.graphics.renderer.GPUClothSolver());
+		}
 
 		void SetDoll(const DollDresserBinding& binding, const Matrix4x4& model) override
 		{

@@ -12,6 +12,11 @@
 # define ROCOCO_TAILOR_API ROCOCO_API_IMPORT
 #endif
 
+namespace Rococo::Graphics
+{
+	struct IGPUClothSolver;
+}
+
 namespace Rococo::Tailor
 {
 	// What part of the body a capsule is
@@ -409,6 +414,11 @@ namespace Rococo::Tailor
 
 		// Transforms every particle's position and previous position by transform (e.g. Inverse(currModel) * prevModel to preserve world-space inertia in a moving local frame)
 		virtual void TransformState(const Matrix4x4& transform) = 0;
+
+		// Optional GPU compute solver (e.g. from IRenderer::GPUClothSolver()). Pass null to force CPU.
+		// When set and available, Advance and UpdateNormals run on the GPU; if unavailable or if a mesh collider lacks an SDF, the CPU solver runs automatically
+		virtual void SetGPUSolver(Graphics::IGPUClothSolver* solver) = 0;
+		[[nodiscard]] virtual bool IsUsingGPU() const = 0;
 	};
 
 	ROCOCO_INTERFACE IClothPhysicsSupervisor : IClothPhysics

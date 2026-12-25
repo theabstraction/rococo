@@ -36,6 +36,11 @@ namespace Rococo::Dolls
 	}
 }
 
+namespace Rococo::Graphics
+{
+	struct IGPUClothSolver;
+}
+
 namespace Rococo::Apparel
 {
 	using Rococo::Strings::HString;
@@ -556,6 +561,8 @@ namespace Rococo::Apparel
 		[[nodiscard]] virtual bool IsBuilt() const = 0;
 
 		// The live physics, in the world
+		// Optional GPU compute solver (e.g. from IRenderer::GPUClothSolver()). Pass null for CPU fallback
+		virtual void SetGPUSolver(Graphics::IGPUClothSolver* solver) = 0;
 		virtual void SetPhysicsSettings(const Tailor::ClothPhysicsSettings& settings) = 0;
 		virtual void SetWind(const Maths::Physics::GustingWind& wind, bool isOn) = 0;
 		// Runs the fixed steps that dt, seconds, brings due. Returns the substeps run

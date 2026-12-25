@@ -411,6 +411,7 @@ namespace
 			wind.yaw = (0_degrees).ToRadians();
 			wind.gustiness = 0.5f;
 			flag = CreateClothPhysics();
+			flag->SetGPUSolver(platform.graphics.renderer.GPUClothSolver());
 			flagDrawing.meshName = CLOTH_MESH;
 			flagDrawing.wireName = CLOTH_WIRE_MESH;
 			shirtDrawing.wireName = SHIRT_WIRE_MESH;

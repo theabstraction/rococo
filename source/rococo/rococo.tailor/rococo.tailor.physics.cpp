@@ -3,6 +3,7 @@
 // the triangles, passes of the stretch (and shear) links, a soft pass of the bend links, the capsules, the collider mesh, the floor, then damping and the speed guard.
 // The collider mesh is Maths::Physics::IParticleMeshCollider: the triangles near each particle are found once a step, and solved against each substep
 #include <rococo.tailor.h>
+#include <rococo.cloth.gpu.h>
 #include <rococo.maths.h>
 #include <rococo.api.h>
 #include <vector>
@@ -63,7 +64,7 @@ namespace
 	class ClothPhysics final : public IClothPhysicsSupervisor
 	{
 		ClothPhysicsSettings settings;
-		std::vector<PhysicsParticle> particles;
+		mutable std::vector<PhysicsParticle> particles;
 		std::vector<Vec3> loaded;      // Where Reset puts them
 		std::vector<float> areas;      // m^2 each carries
 		std::vector<bool> isPinned;
@@ -73,7 +74,7 @@ namespace
 		std::vector<ParticleLink> bend;
 		std::vector<ParticleTriangle> triangles;
 		std::vector<Vec3> winds;
-		std::vector<Vec3> normals;
+		mutable std::vector<Vec3> normals;
 		std::vector<int32> edges;      // The edges of the triangles, each once, as pairs of particle indices, for the chords
 		std::vector<ParticleCapsule> colliders;
 		AutoFree<IParticleMeshColliderSupervisor> mesh;
@@ -97,6 +98,280 @@ namespace
 		std::vector<Vec3> tetherTargets;
 		std::vector<float> tetherStiffness;
 		std::vector<float> tetherMaxDistance;
+
+		Graphics::IGPUClothSolver* gpuSolver = nullptr;
+		mutable AutoFree<Graphics::IGPUClothInstance> gpuInstance;
+		bool gpuTopologyDirty = true;
+		mutable bool gpuParticlesDirty = true;
+		bool gpuCapsulesDirty = true;
+		bool gpuSdfDirty = true;
+		bool gpuPinTargetsDirty = false;
+		bool gpuTethersDirty = true;
+		bool gpuPartitionDirty = true;
+		mutable bool cpuParticlesDirty = false;
+		mutable bool cpuNormalsDirty = false;
+		mutable bool gpuNormalsValid = false;
+
+		static void BuildLinkCsr(
+			const std::vector<ParticleLink>& links,
+			int32 particleCount,
+			std::vector<int32>& offsets,
+			std::vector<Graphics::GPUClothLinkEntry>& entries)
+		{
+			offsets.assign((size_t)particleCount + 1, 0);
+			for (const auto& lk : links)
+			{
+				if (lk.a < 0 || lk.b < 0 || lk.a >= particleCount || lk.b >= particleCount || lk.a == lk.b) continue;
+				offsets[(size_t)lk.a + 1]++;
+				offsets[(size_t)lk.b + 1]++;
+			}
+			for (int32 i = 0; i < particleCount; i++)
+			{
+				offsets[(size_t)i + 1] += offsets[(size_t)i];
+			}
+			entries.resize((size_t)offsets[(size_t)particleCount]);
+			std::vector<int32> cursor(offsets.begin(), offsets.begin() + particleCount);
+			for (const auto& lk : links)
+			{
+				if (lk.a < 0 || lk.b < 0 || lk.a >= particleCount || lk.b >= particleCount || lk.a == lk.b) continue;
+				entries[(size_t)cursor[(size_t)lk.a]++] = Graphics::GPUClothLinkEntry{ lk.b, lk.length };
+				entries[(size_t)cursor[(size_t)lk.b]++] = Graphics::GPUClothLinkEntry{ lk.a, lk.length };
+			}
+		}
+
+		static void BuildTriangleCsr(
+			const std::vector<ParticleTriangle>& tris,
+			int32 particleCount,
+			std::vector<int32>& offsets,
+			std::vector<int32>& indices)
+		{
+			offsets.assign((size_t)particleCount + 1, 0);
+			for (const auto& tri : tris)
+			{
+				if (tri.a < 0 || tri.b < 0 || tri.c < 0 || tri.a >= particleCount || tri.b >= particleCount || tri.c >= particleCount) continue;
+				offsets[(size_t)tri.a + 1]++;
+				offsets[(size_t)tri.b + 1]++;
+				offsets[(size_t)tri.c + 1]++;
+			}
+			for (int32 i = 0; i < particleCount; i++)
+			{
+				offsets[(size_t)i + 1] += offsets[(size_t)i];
+			}
+			indices.resize((size_t)offsets[(size_t)particleCount]);
+			std::vector<int32> cursor(offsets.begin(), offsets.begin() + particleCount);
+			for (int32 t = 0; t < (int32)tris.size(); t++)
+			{
+				const auto& tri = tris[(size_t)t];
+				if (tri.a < 0 || tri.b < 0 || tri.c < 0 || tri.a >= particleCount || tri.b >= particleCount || tri.c >= particleCount) continue;
+				indices[(size_t)cursor[(size_t)tri.a]++] = t;
+				indices[(size_t)cursor[(size_t)tri.b]++] = t;
+				indices[(size_t)cursor[(size_t)tri.c]++] = t;
+			}
+		}
+
+		static void BuildEdgeCsr(
+			const std::vector<int32>& edgeList,
+			int32 particleCount,
+			std::vector<int32>& offsets,
+			std::vector<int32>& indices)
+		{
+			int32 edgeCount = (int32)(edgeList.size() / 2);
+			offsets.assign((size_t)particleCount + 1, 0);
+			for (int32 e = 0; e < edgeCount; e++)
+			{
+				int32 a = edgeList[(size_t)(2 * e)];
+				int32 b = edgeList[(size_t)(2 * e + 1)];
+				if (a < 0 || b < 0 || a >= particleCount || b >= particleCount || a == b) continue;
+				offsets[(size_t)a + 1]++;
+				offsets[(size_t)b + 1]++;
+			}
+			for (int32 i = 0; i < particleCount; i++)
+			{
+				offsets[(size_t)i + 1] += offsets[(size_t)i];
+			}
+			indices.resize((size_t)offsets[(size_t)particleCount]);
+			std::vector<int32> cursor(offsets.begin(), offsets.begin() + particleCount);
+			for (int32 e = 0; e < edgeCount; e++)
+			{
+				int32 a = edgeList[(size_t)(2 * e)];
+				int32 b = edgeList[(size_t)(2 * e + 1)];
+				if (a < 0 || b < 0 || a >= particleCount || b >= particleCount || a == b) continue;
+				indices[(size_t)cursor[(size_t)a]++] = e;
+				indices[(size_t)cursor[(size_t)b]++] = e;
+			}
+		}
+
+		bool CanUseMeshSdfOnGpu() const
+		{
+			if (!hasMesh || !mesh) return true;
+			ParticleMeshSdfView sdf;
+			if (!mesh->GetSdfView(OUT sdf)) return false;
+			float reach = sdf.clearance > 0.0f ? sdf.clearance : settings.particleRadius;
+			return max(reach, sdf.insideDepth) <= sdf.maxQuery;
+		}
+
+		bool CanUseGpu() const
+		{
+			return gpuSolver != nullptr && gpuSolver->IsAvailable() && !particles.empty() && CanUseMeshSdfOnGpu();
+		}
+
+		void SyncParticlesToCpu() const
+		{
+			if (!cpuParticlesDirty) return;
+			if (gpuInstance && !particles.empty())
+			{
+				gpuInstance->ReadbackParticles(particles.data(), (int32)particles.size());
+				bool blowup = false;
+				for (const auto& q : particles)
+				{
+					if (!isfinite(q.position.x) || !isfinite(q.position.y) || !isfinite(q.position.z))
+					{
+						blowup = true;
+						break;
+					}
+				}
+				if (blowup)
+				{
+					for (size_t i = 0; i < particles.size() && i < loaded.size(); i++)
+					{
+						particles[i].position = particles[i].previous = loaded[i];
+						particles[i].floorPush = 0.0f;
+					}
+					gpuParticlesDirty = true;
+					gpuNormalsValid = false;
+					cpuNormalsDirty = true;
+				}
+			}
+			cpuParticlesDirty = false;
+		}
+
+		void SyncNormalsToCpu() const
+		{
+			if (!cpuNormalsDirty) return;
+			if (gpuNormalsValid && gpuInstance && !normals.empty())
+			{
+				if (gpuInstance->ReadbackNormals(normals.data(), (int32)normals.size()))
+				{
+					cpuNormalsDirty = false;
+					return;
+				}
+			}
+			SyncParticlesToCpu();
+			if (!particles.empty())
+			{
+				normals.resize(particles.size(), Vec3{ 0, 0, 1 });
+				GetParticleTriangleNormals(particles.data(), (int32)particles.size(), triangles.data(), (int32)triangles.size(), normals.data(), Vec3{ 1, 0, 0 });
+			}
+			cpuNormalsDirty = false;
+		}
+
+		bool EnsureGpuReady()
+		{
+			if (!CanUseGpu()) return false;
+			if (!gpuInstance)
+			{
+				gpuInstance = gpuSolver->CreateInstance();
+				if (!gpuInstance) return false;
+				gpuTopologyDirty = true;
+				gpuParticlesDirty = true;
+				gpuCapsulesDirty = true;
+				gpuSdfDirty = true;
+				gpuTethersDirty = true;
+				gpuPartitionDirty = true;
+				gpuPinTargetsDirty = hasPinTargets;
+			}
+
+			if (gpuTopologyDirty)
+			{
+				int32 n = (int32)particles.size();
+				std::vector<int32> sOff, shOff, bOff, tOff, tIdx, eOff, eIdx;
+				std::vector<Graphics::GPUClothLinkEntry> sEnt, shEnt, bEnt;
+				BuildLinkCsr(stretch, n, sOff, sEnt);
+				BuildLinkCsr(shear, n, shOff, shEnt);
+				BuildLinkCsr(bend, n, bOff, bEnt);
+				BuildTriangleCsr(triangles, n, tOff, tIdx);
+				BuildEdgeCsr(edges, n, eOff, eIdx);
+
+				Graphics::GPUClothTopologyDesc desc;
+				desc.particleCount = n;
+				desc.particles = particles.data();
+				desc.stretchOffsets = sOff.data();
+				desc.stretchEntries = sEnt.empty() ? nullptr : sEnt.data();
+				desc.stretchEntryCount = (int32)sEnt.size();
+				desc.shearOffsets = shEnt.empty() ? nullptr : shOff.data();
+				desc.shearEntries = shEnt.empty() ? nullptr : shEnt.data();
+				desc.shearEntryCount = (int32)shEnt.size();
+				desc.bendOffsets = bEnt.empty() ? nullptr : bOff.data();
+				desc.bendEntries = bEnt.empty() ? nullptr : bEnt.data();
+				desc.bendEntryCount = (int32)bEnt.size();
+				desc.triangles = triangles.empty() ? nullptr : triangles.data();
+				desc.triangleCount = (int32)triangles.size();
+				desc.particleTriOffsets = tOff.data();
+				desc.particleTris = tIdx.empty() ? nullptr : tIdx.data();
+				desc.particleTriCount = (int32)tIdx.size();
+				desc.edges = edges.empty() ? nullptr : edges.data();
+				desc.edgeCount = (int32)(edges.size() / 2);
+				desc.particleEdgeOffsets = eOff.data();
+				desc.particleEdges = eIdx.empty() ? nullptr : eIdx.data();
+				desc.particleEdgeCount = (int32)eIdx.size();
+
+				if (!gpuInstance->UploadTopology(desc)) return false;
+				gpuTopologyDirty = false;
+				gpuParticlesDirty = false;
+				gpuNormalsValid = false;
+			}
+
+			if (gpuParticlesDirty)
+			{
+				gpuInstance->UploadParticles(particles.data(), (int32)particles.size());
+				gpuParticlesDirty = false;
+				gpuNormalsValid = false;
+			}
+
+			if (gpuCapsulesDirty)
+			{
+				gpuInstance->UploadCapsules(colliders.empty() ? nullptr : colliders.data(), (int32)colliders.size());
+				gpuCapsulesDirty = false;
+			}
+
+			if (gpuSdfDirty)
+			{
+				ParticleMeshSdfView sdf;
+				if (hasMesh && mesh && mesh->GetSdfView(OUT sdf))
+				{
+					gpuInstance->UploadSdf(&sdf);
+				}
+				else
+				{
+					gpuInstance->UploadSdf(nullptr);
+				}
+				gpuSdfDirty = false;
+			}
+
+			if (gpuPinTargetsDirty && hasPinTargets)
+			{
+				gpuInstance->UploadPinTargets(pinStart.data(), pinTargets.data(), (int32)particles.size());
+				gpuPinTargetsDirty = false;
+			}
+
+			if (gpuTethersDirty)
+			{
+				gpuInstance->UploadTethers(
+					tetherTargets.empty() ? nullptr : tetherTargets.data(),
+					tetherStiffness.empty() ? nullptr : tetherStiffness.data(),
+					tetherMaxDistance.empty() ? nullptr : tetherMaxDistance.data(),
+					(int32)tetherTargets.size());
+				gpuTethersDirty = false;
+			}
+
+			if (gpuPartitionDirty)
+			{
+				gpuInstance->UploadPartitionSides(partitionSides.empty() ? nullptr : partitionSides.data(), (int32)partitionSides.size());
+				gpuPartitionDirty = false;
+			}
+
+			return true;
+		}
 
 		void ApplyMasses()
 		{
@@ -141,6 +416,14 @@ namespace
 			tetherTargets.clear();
 			tetherStiffness.clear();
 			tetherMaxDistance.clear();
+			gpuTopologyDirty = true;
+			gpuParticlesDirty = true;
+			gpuTethersDirty = true;
+			gpuPartitionDirty = true;
+			gpuPinTargetsDirty = false;
+			cpuParticlesDirty = false;
+			cpuNormalsDirty = false;
+			gpuNormalsValid = false;
 		}
 
 		// The edges of the triangles, each once, sorted
@@ -782,7 +1065,12 @@ namespace
 			settings.maxStepsPerAdvance = max(1, settings.maxStepsPerAdvance);
 			if (settings.stepSeconds <= 0) settings.stepSeconds = 1.0f / 60.0f;
 			settings.bendStiffness = clamp(settings.bendStiffness, 0.0f, 1.0f);
-			if (!particles.empty()) ApplyMasses();
+			if (!particles.empty())
+			{
+				SyncParticlesToCpu();
+				ApplyMasses();
+				gpuParticlesDirty = true;
+			}
 		}
 
 		const ClothPhysicsSettings& Settings() const override
@@ -800,11 +1088,14 @@ namespace
 		{
 			colliders.clear();
 			if (capsules && count > 0) colliders.assign(capsules, capsules + count);
+			gpuCapsulesDirty = true;
 		}
 
 		void SetColliderMesh(const Vec3* vertices, int32 vertexCount, const Maths::Triangulation::IndexTriangle* meshTriangles, int32 triangleCount, float clearance) override
 		{
+			SyncParticlesToCpu();
 			hasMesh = false;
+			gpuSdfDirty = true;
 			if (!mesh) mesh = CreateParticleMeshCollider();
 			if (!vertices || !meshTriangles || vertexCount <= 0 || triangleCount <= 0)
 			{
@@ -832,6 +1123,8 @@ namespace
 			if (hasMesh && !settings.skipPinnedSnap) SnapPinnedToMesh(vertices, vertexCount, meshTriangles, triangleCount, clearance);
 			if (hasMesh && !settings.skipPinnedSnap) ConformArmholesToMesh(vertices, vertexCount, meshTriangles, triangleCount, clearance);
 			ProjectOutOfMesh();
+			gpuParticlesDirty = true;
+			gpuNormalsValid = false;
 		}
 
 		void Reset() override
@@ -849,8 +1142,12 @@ namespace
 			normals.assign(n, Vec3{ 0, 0, 1 });
 			sinceReset = 0;
 			accumulator = 0;
+			cpuParticlesDirty = false;
+			cpuNormalsDirty = false;
+			gpuNormalsValid = false;
 			UpdateNormals();
 			ProjectOutOfMesh();
+			gpuParticlesDirty = true;
 		}
 
 		int32 Advance(float dt) override
@@ -862,6 +1159,50 @@ namespace
 			int32 stepsToRun = (step > 0.0f) ? (int32)floorf(accumulator / step) : 0;
 			int32 totalSubsteps = stepsToRun * settings.substeps;
 			float h = SubstepSeconds();
+
+			if (stepsToRun > 0 && EnsureGpuReady())
+			{
+				Graphics::GPUClothStepDesc stepDesc;
+				stepDesc.substepSeconds = h;
+				stepDesc.simTimeStart = simTime;
+				stepDesc.sinceResetStart = sinceReset;
+				stepDesc.stepsToRun = stepsToRun;
+				stepDesc.substepsPerStep = settings.substeps;
+				stepDesc.structuralPasses = settings.structuralPasses;
+				stepDesc.chordSubsteps = CHORD_SUBSTEPS;
+				stepDesc.chordPasses = CHORD_STEP_PASSES;
+				stepDesc.bendStiffness = settings.bendStiffness;
+				stepDesc.damping = settings.damping;
+				stepDesc.friction = settings.friction;
+				stepDesc.maxSpeed = settings.maxSpeed;
+				stepDesc.floorHeight = settings.floorHeight;
+				stepDesc.windRampSeconds = settings.windRampSeconds;
+				stepDesc.hasFloor = settings.hasFloor;
+				stepDesc.isWindOn = isWindOn;
+				stepDesc.wind = wind;
+				stepDesc.air = air;
+				stepDesc.hasPinTargets = hasPinTargets;
+				stepDesc.hasTethers = !tetherTargets.empty();
+				stepDesc.hasPartitionPlane = !partitionSides.empty();
+				stepDesc.partitionOrigin = partitionOrigin;
+				stepDesc.partitionNormal = partitionNormal;
+				stepDesc.partitionGap = partitionGap;
+
+				if (gpuInstance->Step(stepDesc))
+				{
+					accumulator -= (float)stepsToRun * step;
+					simTime += (float)totalSubsteps * h;
+					sinceReset += (float)totalSubsteps * h;
+					lastSubsteps = totalSubsteps;
+					hasPinTargets = false;
+					cpuParticlesDirty = true;
+					cpuNormalsDirty = true;
+					gpuNormalsValid = false;
+					return lastSubsteps;
+				}
+			}
+
+			SyncParticlesToCpu();
 			int32 substepIndex = 0;
 			for (int32 st = 0; st < stepsToRun; st++)
 			{
@@ -908,27 +1249,50 @@ namespace
 					break;
 				}
 			}
+			if (lastSubsteps > 0 || totalSubsteps == 0)
+			{
+				gpuParticlesDirty = true;
+				gpuNormalsValid = false;
+			}
 			return lastSubsteps;
 		}
 
 		int32 ParticleCount() const override { return (int32)particles.size(); }
-		const PhysicsParticle* Particles() const override { return particles.data(); }
+		const PhysicsParticle* Particles() const override
+		{
+			SyncParticlesToCpu();
+			return particles.data();
+		}
 		int32 TriangleCount() const override { return (int32)triangles.size(); }
 		const ParticleTriangle* Triangles() const override { return triangles.data(); }
 
 		void UpdateNormals() override
 		{
 			if (particles.empty()) return;
+			if (cpuParticlesDirty && gpuInstance && CanUseGpu() && !gpuTopologyDirty && !gpuParticlesDirty)
+			{
+				if (gpuInstance->ComputeNormals())
+				{
+					gpuNormalsValid = true;
+					cpuNormalsDirty = true;
+					return;
+				}
+			}
+			SyncParticlesToCpu();
 			GetParticleTriangleNormals(particles.data(), (int32)particles.size(), triangles.data(), (int32)triangles.size(), normals.data(), Vec3{ 1, 0, 0 });
+			cpuNormalsDirty = false;
+			gpuNormalsValid = false;
 		}
 
 		const Vec3* Normals() const override
 		{
+			SyncNormalsToCpu();
 			return normals.data();
 		}
 
 		void GetStats(ClothPhysicsStats& t) const override
 		{
+			SyncParticlesToCpu();
 			t = ClothPhysicsStats();
 			t.particles = (int32)particles.size();
 			t.links = (int32)(stretch.size() + shear.size() + bend.size());
@@ -1031,6 +1395,7 @@ namespace
 			{
 				partitionSides.assign(particleSides, particleSides + count);
 			}
+			gpuPartitionDirty = true;
 		}
 
 		void SetPinnedTargets(const Vec3* positions, int32 count) override
@@ -1038,8 +1403,10 @@ namespace
 			if (!positions || count <= 0 || particles.empty())
 			{
 				hasPinTargets = false;
+				gpuPinTargetsDirty = false;
 				return;
 			}
+			SyncParticlesToCpu();
 			size_t n = particles.size();
 			pinStart.resize(n);
 			pinTargets.resize(n);
@@ -1049,6 +1416,7 @@ namespace
 				pinTargets[i] = ((int32)i < count) ? positions[i] : particles[i].position;
 			}
 			hasPinTargets = true;
+			gpuPinTargetsDirty = true;
 		}
 
 		void SetParticleTethers(const Vec3* targets, const float* stiffness, const float* maxDistance, int32 count) override
@@ -1058,6 +1426,7 @@ namespace
 				tetherTargets.clear();
 				tetherStiffness.clear();
 				tetherMaxDistance.clear();
+				gpuTethersDirty = true;
 				return;
 			}
 			tetherTargets.assign(targets, targets + count);
@@ -1068,12 +1437,14 @@ namespace
 				tetherStiffness[(size_t)i] = stiffness ? clamp(stiffness[i], 0.0f, 1.0f) : 0.0f;
 				tetherMaxDistance[(size_t)i] = maxDistance ? max(0.0f, maxDistance[i]) : 0.0f;
 			}
+			gpuTethersDirty = true;
 		}
 
 		void SnapPositions(const Vec3* positions, int32 count) override
 		{
 			if (!positions || count <= 0) return;
 			int32 limit = min(count, (int32)particles.size());
+			if (limit < (int32)particles.size()) SyncParticlesToCpu();
 			for (int32 i = 0; i < limit; i++)
 			{
 				particles[(size_t)i].position = positions[i];
@@ -1082,15 +1453,44 @@ namespace
 			}
 			accumulator = 0.0f;
 			hasPinTargets = false;
+			gpuPinTargetsDirty = false;
+			cpuParticlesDirty = false;
+			gpuParticlesDirty = true;
+			gpuNormalsValid = false;
 		}
 
 		void TransformState(const Matrix4x4& transform) override
 		{
+			SyncParticlesToCpu();
 			for (auto& p : particles)
 			{
 				p.position = TransformPosition(transform, p.position);
 				p.previous = TransformPosition(transform, p.previous);
 			}
+			gpuParticlesDirty = true;
+			gpuNormalsValid = false;
+		}
+
+		void SetGPUSolver(Graphics::IGPUClothSolver* solver) override
+		{
+			if (solver == gpuSolver) return;
+			SyncParticlesToCpu();
+			SyncNormalsToCpu();
+			gpuInstance = nullptr;
+			gpuSolver = solver;
+			gpuTopologyDirty = true;
+			gpuParticlesDirty = true;
+			gpuCapsulesDirty = true;
+			gpuSdfDirty = true;
+			gpuTethersDirty = true;
+			gpuPartitionDirty = true;
+			gpuPinTargetsDirty = hasPinTargets;
+			gpuNormalsValid = false;
+		}
+
+		bool IsUsingGPU() const override
+		{
+			return gpuSolver != nullptr && gpuSolver->IsAvailable() && CanUseMeshSdfOnGpu();
 		}
 	};
 }

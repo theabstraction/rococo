@@ -57,3 +57,4 @@ sharpmake/generated/
 *.doll.bin
 *.anim.bin
 dolls.cache.test.content/
+content/shaders/compiled/

@@ -202,6 +202,7 @@ namespace
 		IShaders& Shaders() override { return *shaders; }
 		IParticles& Particles() override { return *this; }
 		IGPUParticles& GPUParticles() override { return *this; }
+		IGPUClothSolver* GPUClothSolver() override { return nullptr; }
 
 		size_t EnumerateScreenModes(Rococo::Function<void(const ScreenMode&)> onMode) override
 		{

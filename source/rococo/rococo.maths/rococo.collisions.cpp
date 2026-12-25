@@ -1546,6 +1546,24 @@ namespace
 			return triangles.empty();
 		}
 
+		bool GetSdfView(OUT ParticleMeshSdfView& view) const override
+		{
+			view = ParticleMeshSdfView();
+			if (!hasSdf || sdf.empty() || sdfNx < 2 || sdfNy < 2 || sdfNz < 2) return false;
+			view.voxels = sdf.data();
+			view.origin = sdfOrigin;
+			view.step = sdfStep;
+			view.invStep = sdfInvStep;
+			view.validLimit = sdfValidLimit;
+			view.maxQuery = sdfMaxQuery;
+			view.clearance = settings.clearance;
+			view.insideDepth = settings.insideDepth;
+			view.nx = sdfNx;
+			view.ny = sdfNy;
+			view.nz = sdfNz;
+			return true;
+		}
+
 		void SetMesh(const Vec3* vertices, int32 vertexCount, const IndexTriangle* source, int32 triangleCount, const ParticleMeshSettings& s) override
 		{
 			Clear();

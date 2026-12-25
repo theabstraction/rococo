@@ -209,6 +209,7 @@
     <ClInclude Include="..\..\source\rococo\include\rococo.binaries.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.cfgs.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.clock.h" />
+    <ClInclude Include="..\..\source\rococo\include\rococo.cloth.gpu.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.cloth.tesselator.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.compiler.options.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.csv.h" />

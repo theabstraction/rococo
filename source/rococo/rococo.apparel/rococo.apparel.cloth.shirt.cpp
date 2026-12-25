@@ -611,6 +611,7 @@ namespace Rococo::Apparel
 
 		bool IsBuilt() const override { return hasShirt; }
 
+		void SetGPUSolver(Graphics::IGPUClothSolver* solver) override { shirt->SetGPUSolver(solver); }
 		void SetPhysicsSettings(const Tailor::ClothPhysicsSettings& settings) override { shirt->SetSettings(settings); }
 		void SetWind(const Maths::Physics::GustingWind& wind, bool isOn) override { shirt->SetWind(wind, isOn); }
 		int32 Advance(float dt) override { return shirt->Advance(dt); }

@@ -296,6 +296,14 @@ namespace Rococo::DX11
 
 	IDX11GPUParticles* CreateGPUParticles(ID3D11Device& device, ID3D11DeviceContext& dc, IO::IInstallation& installation);
 
+	// The GPU compute cloth solver, see dx11.gpu.cloth.cpp
+	ROCOCO_INTERFACE IDX11GPUClothSolver : Rococo::Graphics::IGPUClothSolver
+	{
+		virtual void Free() = 0;
+	};
+
+	IDX11GPUClothSolver* CreateGPUClothSolver(ID3D11Device& device, ID3D11DeviceContext& dc, IO::IInstallation& installation);
+
 	IDX11Gui* CreateDX11Gui(RenderBundle& bundle);
 	IDX11Pipeline* CreateDX11Pipeline(RenderBundle& bundle);
 

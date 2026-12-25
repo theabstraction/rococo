@@ -9,6 +9,7 @@
 //#include <rococo.io.h>
 #include <rococo.meshes.h>
 #include <rococo.renderer.types.h>
+#include <rococo.cloth.gpu.h>
 
 #ifndef RENDERER_API
 # define RENDERER_API ROCOCO_API_IMPORT
@@ -501,6 +502,8 @@ namespace Rococo::Graphics
 		virtual IParticles& Particles() = 0;
 		// The GPU particle system. Scripts reach it through IParticleSystem, see mplat.entities.particles.cpp
 		virtual IGPUParticles& GPUParticles() = 0;
+		// Optional GPU compute cloth solver for Tailor::IClothPhysics; returns null when unavailable (e.g. NullRenderer)
+		virtual IGPUClothSolver* GPUClothSolver() { return nullptr; }
 		virtual size_t EnumerateScreenModes(Rococo::Function<void(const ScreenMode&)> onMode) = 0;
 		virtual void ExpandViewportToEntireSpan(Vec2i span) = 0;
 		virtual void CaptureMouse(bool enable) = 0;

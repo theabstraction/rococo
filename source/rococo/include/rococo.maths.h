@@ -1837,6 +1837,22 @@ namespace Rococo
 			int32 contacts = 0;       // Particles the last Solve or ProjectOut pushed
 		};
 
+		// Read-only view of the narrow-band 3D SDF built by IParticleMeshCollider (x fastest, then y, then z)
+		struct ParticleMeshSdfView
+		{
+			const float* voxels = nullptr;
+			Vec3 origin{ 0, 0, 0 };
+			float step = 0.0f;
+			float invStep = 0.0f;
+			float validLimit = 0.0f;
+			float maxQuery = 0.0f;
+			float clearance = 0.0f;
+			float insideDepth = 0.0f;
+			int32 nx = 0;
+			int32 ny = 0;
+			int32 nz = 0;
+		};
+
 		enum { PARTICLE_MESH_CANDIDATES = 4 };
 
 		ROCOCO_INTERFACE IParticleMeshCollider
@@ -1870,6 +1886,9 @@ namespace Rococo
 			// As ProjectOut, for the middles of the edges and the centroids of the clothTriangles: each within reach outside the mesh, or under it by no more than searchDepth, moves the free
 			// particles it is the middle of out until it is reach off the surface. The previous positions move with them, so no speed is added. Returns the middles moved
 			virtual int32 ProjectOutChords(PhysicsParticle* particles, int32 count, const int32* edges, int32 edgeCount, const ParticleTriangle* clothTriangles, int32 clothTriangleCount, float searchDepth) = 0;
+
+			// Returns true and fills view if the collider has a populated narrow-band 3D SDF
+			[[nodiscard]] virtual bool GetSdfView(OUT ParticleMeshSdfView& view) const = 0;
 		};
 
 		ROCOCO_INTERFACE IParticleMeshColliderSupervisor : IParticleMeshCollider
