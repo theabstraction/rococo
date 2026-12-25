@@ -259,6 +259,7 @@ namespace Rococo::Apparel
 		std::vector<uint8> triIsWaistband;                  // 1 if front triangle lies on the waistband (r >= rWaistband)
 		std::vector<uint8> triIsPocket;                     // 1 if front triangle lies inside a forward or rear pocket region
 		std::vector<Vec2> baseCornerUVs;                    // 3 original pattern UVs per front triangle (before boot-cut adjustment)
+		std::vector<float> bootVDelta;                     // Per draw corner, settled v minus rest v, added back when the boot cut rewrites v
 		std::vector<Vec2> cornerUVs;                        // 3 pattern UVs per front triangle
 		std::vector<float> cornerShades;                    // 3 subtle edge shade multipliers per front triangle
 		std::vector<uint8> particleOnSeam;                  // 1 if particle lies on a panel or waistband seam
@@ -1787,6 +1788,127 @@ namespace Rococo::Apparel
 					}
 				}
 
+				std::vector<Vec2> restRawUVs;
+				// Rebuild leg pattern UVs from the settled bind positions, so the weave follows the cloth as settled rather than the rest pattern
+				{
+					const size_t stride = (size_t)(nTotalRings + 1) * (size_t)(N_HALF + 1);
+					std::vector<float> settledU(4 * stride, 0.0f), settledV(4 * stride, 0.0f);
+					for (int32 panel = 0; panel < 4; panel++)
+					{
+						for (int32 r = 0; r <= nTotalRings; r++)
+						{
+							float accum = 0.0f;
+							size_t off = (size_t)panel * stride + (size_t)r * (size_t)(N_HALF + 1);
+							for (int32 u = 1; u <= N_HALF; u++)
+							{
+								int32 a = panelParticle(panel, r, u - 1), b = panelParticle(panel, r, u);
+								if (a >= 0 && b >= 0) accum += Length(bindPositions[(size_t)b] - bindPositions[(size_t)a]);
+								settledU[off + (size_t)u] = accum / TROUSER_UV_METRES;
+							}
+						}
+						for (int32 u = 0; u <= N_HALF; u++)
+						{
+							float accum = 0.0f;
+							for (int32 r = 1; r <= nTotalRings; r++)
+							{
+								int32 a = panelParticle(panel, r - 1, u), b = panelParticle(panel, r, u);
+								if (a >= 0 && b >= 0) accum += Length(bindPositions[(size_t)b] - bindPositions[(size_t)a]);
+								settledV[(size_t)panel * stride + (size_t)r * (size_t)(N_HALF + 1) + (size_t)u] = accum / TROUSER_UV_METRES;
+							}
+						}
+						for (int32 pass = 0; pass < 4; pass++)
+						{
+							std::vector<float> src(settledV.begin() + (size_t)panel * stride, settledV.begin() + (size_t)(panel + 1) * stride);
+							for (int32 r = 1; r <= nTotalRings; r++)
+							{
+								for (int32 u = 0; u <= N_HALF; u++)
+								{
+									float sum = 0.0f; int32 n = 0;
+									for (int32 k = -1; k <= 1; k++)
+									{
+										int32 uu = u + k;
+										if (uu < 0 || uu > N_HALF) continue;
+										sum += src[(size_t)r * (size_t)(N_HALF + 1) + (size_t)uu]; n++;
+									}
+									settledV[(size_t)panel * stride + (size_t)r * (size_t)(N_HALF + 1) + (size_t)u] = sum / (float)n;
+								}
+							}
+						}
+					}
+					auto uvOf = [&](int32 panel, int32 r, int32 pi) -> Vec2
+					{
+						for (int32 u = 0; u <= N_HALF; u++)
+						{
+							if (panelParticle(panel, r, u) == pi)
+							{
+								size_t k = (size_t)panel * stride + (size_t)r * (size_t)(N_HALF + 1) + (size_t)u;
+								return Vec2{ settledU[k], settledV[k] };
+							}
+						}
+						for (int32 rr = 0; rr <= nTotalRings; rr++)
+						{
+							for (int32 u = 0; u <= N_HALF; u++)
+							{
+								if (panelParticle(panel, rr, u) == pi)
+								{
+									size_t k = (size_t)panel * stride + (size_t)rr * (size_t)(N_HALF + 1) + (size_t)u;
+									return Vec2{ settledU[k], settledV[k] };
+								}
+							}
+						}
+						return Vec2{ 0, 0 };
+					};
+					// Join the settled leg UVs to the unchanged crotch ring, per column
+					const float crotchV = (ringH[(size_t)nLegRings] - hemH) / TROUSER_UV_METRES;
+					for (int32 panel = 0; panel < 4; panel++)
+					{
+						for (int32 u = 0; u <= N_HALF; u++)
+						{
+							const size_t kc = (size_t)panel * stride + (size_t)nLegRings * (size_t)(N_HALF + 1) + (size_t)u;
+							const float shift = crotchV - settledV[kc];
+							for (int32 r = 0; r <= nLegRings; r++)
+							{
+								settledV[(size_t)panel * stride + (size_t)r * (size_t)(N_HALF + 1) + (size_t)u] += shift;
+							}
+						}
+					}
+					restRawUVs = rawCornerUVs;
+					for (int32 t = 0; t < nTris; t++)
+					{
+						const auto& tri = orientedTris[(size_t)t];
+						int32 panel = triPanelIdx[(size_t)t];
+						int32 row = triRowIdx[(size_t)t];
+						const int32 triVerts[3] = { tri.a, tri.b, tri.c };
+						for (int32 k = 0; k < 3; k++)
+						{
+							bool onCrotchRing = false;
+							for (int32 u = 0; u <= N_HALF && !onCrotchRing; u++)
+							{
+								if (panelParticle(panel, nLegRings, u) == triVerts[k]) onCrotchRing = true;
+							}
+							rawCornerUVs[3 * (size_t)t + (size_t)k] = (row < nLegRings && onCrotchRing) ? restRawUVs[3 * (size_t)t + (size_t)k] : uvOf(panel, row, triVerts[k]);
+						}
+						if (row >= nLegRings)
+						{
+							rawCornerUVs[3 * (size_t)t] = restRawUVs[3 * (size_t)t];
+							rawCornerUVs[3 * (size_t)t + 1] = restRawUVs[3 * (size_t)t + 1];
+							rawCornerUVs[3 * (size_t)t + 2] = restRawUVs[3 * (size_t)t + 2];
+						}
+					}
+				}
+				bootVDelta.assign(rawCornerUVs.size(), 0.0f);
+				if (restRawUVs.size() == rawCornerUVs.size())
+				{
+					const int32 idxMap[3] = { 0, 2, 1 };
+					for (size_t t = 0; t < rawCornerUVs.size() / 3; t++)
+					{
+						for (int32 k = 0; k < 3; k++)
+						{
+							size_t src = 3 * t + (size_t)idxMap[k];
+							bootVDelta[3 * t + (size_t)k] = rawCornerUVs[src].y - restRawUVs[src].y;
+						}
+					}
+				}
 				// 7. Build front-face draw corners (CW seen from outside: { a, c, b }), then apply boning seams/pockets and waistband flare
 				corners.clear();
 				cornerUVs.clear();
@@ -2315,6 +2437,7 @@ namespace Rococo::Apparel
 					{
 						int32 leg = (int32)cutMoved[(size_t)pi] - 1;
 						cornerUVs[k].y = (cutMovedZ[leg] - savedHemHeight) / TROUSER_UV_METRES;
+						if (k < bootVDelta.size()) cornerUVs[k].y += bootVDelta[k];
 					}
 				}
 			}
