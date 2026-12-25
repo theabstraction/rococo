@@ -207,6 +207,17 @@ namespace
 				soles->SetAppearance(outfit.soles);
 			}
 
+			if (trousers->IsCreated())
+			{
+				BootOpening leftBoot;
+				BootOpening rightBoot;
+				if (outfit.isSolesShown && soles->IsCreated())
+				{
+					soles->GetBootOpenings(OUT leftBoot, OUT rightBoot);
+				}
+				trousers->SetBootOpenings(leftBoot, rightBoot);
+			}
+
 			// The shirt
 			if (kindChanged)
 			{

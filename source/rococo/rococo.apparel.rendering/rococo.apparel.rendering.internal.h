@@ -68,6 +68,7 @@ namespace Rococo::Apparel
 		virtual void SetPaintedTriangles(const TriangleColourOverride* overrides, int32 count) = 0;
 		virtual void SetWind(cr_vec3 wind, bool isWindOn, float gustiness) = 0;
 		virtual void ResetSimulation() = 0;
+		virtual void SetBootOpenings(const BootOpening& leftBoot, const BootOpening& rightBoot) = 0;
 		virtual void Update(Components::ROID bodyId, float dt = 0.0f) = 0;
 		virtual void Destroy() = 0;
 		[[nodiscard]] virtual const uint8* CoveredBodyTriangles(OUT int32& count) const = 0;
@@ -93,6 +94,7 @@ namespace Rococo::Apparel
 		virtual void Update(Components::ROID bodyId) = 0;
 		virtual void Destroy() = 0;
 		[[nodiscard]] virtual const uint8* CoveredFootTriangles(OUT int32& count) const = 0;
+		virtual void GetBootOpenings(OUT BootOpening& leftBoot, OUT BootOpening& rightBoot) const = 0;
 		virtual void Free() = 0;
 	};
 

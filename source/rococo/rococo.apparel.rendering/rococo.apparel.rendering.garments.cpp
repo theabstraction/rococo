@@ -587,6 +587,15 @@ namespace
 			if (geometry) geometry->ResetSimulation();
 		}
 
+		void SetBootOpenings(const BootOpening& leftBoot, const BootOpening& rightBoot) override
+		{
+			if (!IsCreated() || !geometry) return;
+			if (!geometry->SetBootOpenings(leftBoot, rightBoot)) return;
+			geometry->ResetDrawMeshToBindPose();
+			RebuildMesh();
+			if (auto trousersBody = Components::API::ForIBodyComponent::Get(entityId)) trousersBody->SetMeshByName(to_fstring(meshName.c_str()));
+		}
+
 		void Update(Components::ROID bodyId, float dt = 0.0f) override
 		{
 			if (!IsCreated()) return;
@@ -688,6 +697,17 @@ namespace
 				return nullptr;
 			}
 			return geometry->CoveredFootTriangles(count);
+		}
+
+		void GetBootOpenings(OUT BootOpening& leftBoot, OUT BootOpening& rightBoot) const override
+		{
+			if (!IsCreated() || !geometry)
+			{
+				leftBoot = BootOpening{};
+				rightBoot = BootOpening{};
+				return;
+			}
+			geometry->GetBootOpenings(OUT leftBoot, OUT rightBoot);
 		}
 
 		void Destroy() override

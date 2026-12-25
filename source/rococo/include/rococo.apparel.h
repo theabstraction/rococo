@@ -331,6 +331,18 @@ namespace Rococo::Apparel
 		float distance = 0.0f;           // From the ray origin along the unit ray direction
 	};
 
+	// Bind-pose top opening of a single boot shaft, used to tuck trousers cleanly inside the boot rim
+	struct BootOpening
+	{
+		static constexpr int32 SAMPLE_COUNT = 32;
+		bool active = false;                     // True when a boot shaft (Boot or Wellington) is built for this leg
+		Vec3 centre{ 0, 0, 0 };                  // Bind-pose centre of the boot top rim (XY centroid at rimZ)
+		float rimZ = 0.0f;                       // Bind-pose Z height of the boot shaft top ring (before the AO shoulder)
+		float shoulderTopZ = 0.0f;               // Bind-pose Z height of the top crest of the rounded AO rim
+		float innerLipZ = 0.0f;                  // Bind-pose Z height of the folded AO rim's inner lip
+		float outerRadius[SAMPLE_COUNT] = { 0 }; // Bind-pose outer shaft radius at rimZ at angle k * 2*pi / SAMPLE_COUNT around +X/+Y
+	};
+
 	// Shoe soles, shoes, sandals and boots fitted to the doll's own feet, built from the bind-pose foot geometry with the rim tesselator, and attached to the foot bones
 	ROCOCO_INTERFACE IShoeGeometry
 	{
@@ -379,6 +391,8 @@ namespace Rococo::Apparel
 		virtual void SetPaintedTriangles(const TriangleColourOverride* overrides, int32 count) = 0;
 		// Expands a picked shoe triangle into the set of triangle indices for the given paint fill mode (Triangle, Quad, Ring, or Column)
 		[[nodiscard]] virtual int32 CollectPaintFillTriangles(int32 seedTriangle, EShoePaintFillMode fillMode, OUT int32* outTriangles, int32 maxOut) const = 0;
+		// Bind-pose top openings of the left (0) and right (1) boot shafts. Inactive when no boot shaft is built (shoes, sandals, soles)
+		virtual void GetBootOpenings(OUT BootOpening& leftBoot, OUT BootOpening& rightBoot) const = 0;
 		virtual void Clear() = 0;
 		virtual void Free() = 0;
 	};
@@ -493,6 +507,9 @@ namespace Rococo::Apparel
 		virtual void SetWind(const Maths::Physics::GustingWind& wind, bool isOn) = 0;
 		// Resets live trouser cloth velocities and positions back to the current skinned pose on the next Advance
 		virtual void ResetSimulation() = 0;
+		// Presses the trouser cloth just above each active boot opening smoothly inward into the boot rim and stops rendering triangles below the rim.
+		// Returns true if the boot openings changed and the caller should rebuild its renderer mesh for the updated draw triangle count
+		virtual bool SetBootOpenings(const BootOpening& leftBoot, const BootOpening& rightBoot) = 0;
 	};
 
 	[[nodiscard]] ROCOCO_APPAREL_API ISkinnedTrousersGeometry* CreateSkinnedTrousersGeometry();

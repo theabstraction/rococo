@@ -1627,6 +1627,7 @@ namespace Rococo::Apparel
 		static constexpr float BOOT_JOIN_COLLAR_TUCK = 0.0020f;      // Overlap tuck into the shaft/join at bottom and top of the collar band, metres
 		std::vector<Vec3> collarEdge[2];        // Bind model space of the fitted ankle collar edge of each foot, as the raised quarters left it
 		float bootTopZ[2] = { 0, 0 };           // Bind z of the top ring of the boot shaft, per foot
+		BootOpening bootOpenings[2];            // Bind-pose top opening of each boot shaft, for tucking trousers inside the rim
 		float wellingtonAnkleZ[2] = { 0, 0 };   // Bind z of the Wellington ankle transition ring, per foot
 		size_t bootShaftStartCorner[2] = { 0, 0 }; // Corner range of the emitted boot shaft quads in bindCorners, per foot
 		size_t bootShaftEndCorner[2] = { 0, 0 };
@@ -2039,6 +2040,61 @@ namespace Rococo::Apparel
 		void BuildBootTopRim(const FootGeometry& foot, const Vec3* top, size_t n, const Vec2& centre, int32 side)
 		{
 			if (n < 3) { return; }
+			if (side == 0 || side == 1)
+			{
+				Vec2 polyCentre{ 0.0f, 0.0f };
+				float avgZ = 0.0f;
+				for (size_t p = 0; p < n; p++)
+				{
+					polyCentre.x += top[p].x;
+					polyCentre.y += top[p].y;
+					avgZ += top[p].z;
+				}
+				float invN = 1.0f / (float)n;
+				polyCentre.x *= invN;
+				polyCentre.y *= invN;
+				avgZ *= invN;
+
+				float meanR = 0.0f;
+				for (size_t p = 0; p < n; p++)
+				{
+					float dx = top[p].x - polyCentre.x;
+					float dy = top[p].y - polyCentre.y;
+					meanR += sqrtf(dx * dx + dy * dy);
+				}
+				meanR *= invN;
+
+				BootOpening opening;
+				opening.active = true;
+				opening.centre = Vec3{ polyCentre.x, polyCentre.y, avgZ };
+				opening.rimZ = avgZ;
+				opening.shoulderTopZ = avgZ + AO_SHOULDER;
+				opening.innerLipZ = avgZ + AO_SHOULDER - AO_DROP;
+				constexpr float TWO_PI = 6.28318530718f;
+				for (int32 k = 0; k < BootOpening::SAMPLE_COUNT; k++)
+				{
+					float theta = TWO_PI * ((float)k / (float)BootOpening::SAMPLE_COUNT);
+					Vec2 dir{ cosf(theta), sinf(theta) };
+					float bestT = FLT_MAX;
+					for (size_t p = 0; p < n; p++)
+					{
+						size_t q = (p + 1) % n;
+						Vec2 a{ top[p].x - polyCentre.x, top[p].y - polyCentre.y };
+						Vec2 b{ top[q].x - polyCentre.x, top[q].y - polyCentre.y };
+						Vec2 e{ b.x - a.x, b.y - a.y };
+						float denom = dir.x * e.y - dir.y * e.x;
+						if (fabsf(denom) <= 1.0e-8f) continue;
+						float tRay = (a.x * e.y - a.y * e.x) / denom;
+						float sSeg = (a.x * dir.y - a.y * dir.x) / denom;
+						if (tRay > 0.0f && sSeg >= -1.0e-4f && sSeg <= 1.0f + 1.0e-4f && tRay < bestT)
+						{
+							bestT = tRay;
+						}
+					}
+					opening.outerRadius[k] = bestT < FLT_MAX ? bestT : meanR;
+				}
+				bootOpenings[side] = opening;
+			}
 			constexpr int32 PROFILE = AO_ARC + 2 + AO_FOLD;
 			std::vector<Vec3> rings(n * PROFILE, Vec3{ 0, 0, 0 });
 			std::vector<Vec3> ringRef(n * PROFILE, Vec3{ 0, 0, 1 });
@@ -7059,6 +7115,18 @@ namespace Rococo::Apparel
 			}
 		}
 
+		void GetBootOpenings(OUT BootOpening& leftBoot, OUT BootOpening& rightBoot) const override
+		{
+			if (!isBuilt)
+			{
+				leftBoot = BootOpening{};
+				rightBoot = BootOpening{};
+				return;
+			}
+			leftBoot = bootOpenings[0];
+			rightBoot = bootOpenings[1];
+		}
+
 		void Clear() override
 		{
 			isBuilt = false;
@@ -7075,6 +7143,9 @@ namespace Rococo::Apparel
 			cornerAO.clear();
 			collarSegments.clear();
 			bootShaftStartCorner[0] = bootShaftStartCorner[1] = 0;
+			bootTopZ[0] = bootTopZ[1] = 0.0f;
+			bootOpenings[0] = BootOpening{};
+			bootOpenings[1] = BootOpening{};
 			wellingtonAnkleZ[0] = wellingtonAnkleZ[1] = 0.0f;
 			bootShaftEndCorner[0] = bootShaftEndCorner[1] = 0;
 			hiddenFootTriangles.clear();

@@ -2,7 +2,7 @@
 // The skinned trousers of rococo.apparel, behind ISkinnedTrousersGeometry (rococo.apparel.h):
 // builds mirror-symmetric structured rows-and-rings tailored trousers around the doll's bind body mesh (like Wellington boots),
 // with four panels (front/back x left/right) plus a waistband ring, non-smoothed split normals and subtle edge darkening
-// along the seams (as on boned shirts), per-panel outward winding, body-region skin weight transfer, and live posing.
+// along the seams (as on boned shirts), per-panel outward winding, body-region skin weight transfer, and posing by skinning the settled cloth.
 #include <rococo.apparel.h>
 #include "rococo.apparel.internal.h"
 #include <rococo.mplat.h>
@@ -192,6 +192,33 @@ namespace Rococo::Apparel
 		}
 	}
 
+	static bool SameBootOpening(const BootOpening& a, const BootOpening& b)
+	{
+		if (a.active != b.active) return false;
+		if (!a.active) return true;
+		if (fabsf(a.centre.x - b.centre.x) > 1.0e-5f || fabsf(a.centre.y - b.centre.y) > 1.0e-5f || fabsf(a.centre.z - b.centre.z) > 1.0e-5f) return false;
+		if (fabsf(a.rimZ - b.rimZ) > 1.0e-5f || fabsf(a.shoulderTopZ - b.shoulderTopZ) > 1.0e-5f || fabsf(a.innerLipZ - b.innerLipZ) > 1.0e-5f) return false;
+		for (int32 i = 0; i < BootOpening::SAMPLE_COUNT; i++)
+		{
+			if (fabsf(a.outerRadius[i] - b.outerRadius[i]) > 1.0e-5f) return false;
+		}
+		return true;
+	}
+
+	static float SampleBootOuterRadius(const BootOpening& boot, float theta)
+	{
+		constexpr int32 N = BootOpening::SAMPLE_COUNT;
+		float wrapped = theta;
+		while (wrapped < 0.0f) wrapped += TROUSER_TWO_PI;
+		while (wrapped >= TROUSER_TWO_PI) wrapped -= TROUSER_TWO_PI;
+		float f = (wrapped / TROUSER_TWO_PI) * (float)N;
+		int32 i0 = ((int32)floorf(f)) % N;
+		if (i0 < 0) i0 += N;
+		int32 i1 = (i0 + 1) % N;
+		float frac = f - floorf(f);
+		return boot.outerRadius[i0] * (1.0f - frac) + boot.outerRadius[i1] * frac;
+	}
+
 	class SkinnedTrousersGeometry final : public ISkinnedTrousersGeometry
 	{
 		static constexpr float TROUSER_UV_METRES = 0.5f;
@@ -222,41 +249,16 @@ namespace Rococo::Apparel
 		std::vector<int32> paletteBones;
 		std::vector<Matrix4x4> skinPalette;
 		std::vector<Vec3> skinnedPositions;
-		std::vector<Vec3> lbsPositions;
-
-		struct LiveBoneCapsule
-		{
-			int32 boneA = -1;
-			int32 boneB = -1;
-			Vec3 bindA{ 0, 0, 0 };
-			Vec3 bindB{ 0, 0, 0 };
-			float radius = 0.05f;
-		};
-
-		// Live cloth physics state (kept alive after bind settle so trouser legs react dynamically to movement while staying extruded off the legs)
-		AutoFree<Tailor::IClothPhysicsSupervisor> livePhysics;
-		std::vector<LiveBoneCapsule> liveCapsules;
-		std::vector<Maths::Physics::ParticleCapsule> livePosedCapsules;
-		std::vector<uint8> livePinnedFlags;
-		std::vector<int8> liveLegSides;
-		std::vector<float> liveTetherStiffness;
-		std::vector<float> liveTetherMaxDist;
-		int32 livePelvisBone = 0;
-		Vec3 bindPartitionOrigin{ 0, 0, 0 };
-		Vec3 bindPartitionNormal{ 0, 1, 0 };
-		bool hasLiveStepped = false;
-		bool hasPrevDollModel = false;
-		Matrix4x4 prevDollModel = Matrix4x4::Identity();
-		Maths::Physics::GustingWind liveWind;
-		bool liveWindOn = false;
 
 		// Structured mesh topology: oriented triangles (outward Cross(b-a, c-a)), front-face corners, smooth groups, UVs and seam shading
 		std::vector<Maths::Physics::ParticleTriangle> orientedTris;
 		std::vector<int32> corners;                         // 3 particle indices per front triangle, CW from outside
 		std::vector<uint8> triSmoothGroup;                  // 0..11 per front triangle (split normals across active boning seams/pockets)
 		std::vector<uint8> triPanelIdx;                     // 0..3 panel index per front triangle (FL, FR, BL, BR)
+		std::vector<int32> triRowIdx;                       // Ring row index r per front triangle
 		std::vector<uint8> triIsWaistband;                  // 1 if front triangle lies on the waistband (r >= rWaistband)
 		std::vector<uint8> triIsPocket;                     // 1 if front triangle lies inside a forward or rear pocket region
+		std::vector<Vec2> baseCornerUVs;                    // 3 original pattern UVs per front triangle (before boot-cut adjustment)
 		std::vector<Vec2> cornerUVs;                        // 3 pattern UVs per front triangle
 		std::vector<float> cornerShades;                    // 3 subtle edge shade multipliers per front triangle
 		std::vector<uint8> particleOnSeam;                  // 1 if particle lies on a panel or waistband seam
@@ -270,6 +272,7 @@ namespace Rococo::Apparel
 
 		std::vector<uint8> coveredBodyTriangles;
 
+
 		// The skin link debug draw
 		std::vector<Tailor::SkinTransferDebugLink> debugLinks;
 		std::vector<Vec3> bodyBindPositions;
@@ -279,12 +282,19 @@ namespace Rococo::Apparel
 		TrousersSettings settings;
 		float waistHeight = 0.0f;                           // Of the trouser waist, along the body up axis
 		float waistbandFlare = 0.0f;                        // Metres the top of the waistband is flared out, while a tucked shirt is shown
+		float savedHemHeight = 0.0f;                        // Bind-pose hem height along body up axis
+		float savedCrotchHeight = 0.0f;                     // Bind-pose crotch height along body up axis
+		int32 savedLegRings = 0;                            // Number of leg rings below crotch
+		std::vector<int32> savedLegGridIdx[2];              // (savedLegRings + 1) * N_LEG particle indices per leg (0 = left, 1 = right)
+		BootOpening bootOpenings[2];                        // Active bind-pose boot top openings per leg (0 = left, 1 = right)
+		std::vector<uint8> triHiddenByBoot;                 // 1 if front triangle lies strictly below its leg's boot rim cut
 
 		// Draw arrays (both sides of every triangle: front pass then back pass)
 		std::vector<Vec3> drawPositions;
 		std::vector<Vec3> drawNormals;
 		std::vector<Vec2> drawUVs;
 		std::vector<float> drawShades;
+		std::vector<int32> drawFrontTriSourceIdx;           // Original front triangle index for each emitted front draw triangle
 
 		bool IsBuilt() const override { return isBuilt; }
 
@@ -303,6 +313,7 @@ namespace Rococo::Apparel
 			const size_t nTris = orientedTris.size();
 			for (size_t t = 0; t < nTris; t++)
 			{
+				if (t < triHiddenByBoot.size() && triHiddenByBoot[t]) continue;
 				const auto& tri = orientedTris[t];
 				const Vec3& pa = pos[(size_t)tri.a];
 				const Vec3& pb = pos[(size_t)tri.b];
@@ -346,6 +357,7 @@ namespace Rococo::Apparel
 			drawNormals.clear();
 			drawUVs.clear();
 			drawShades.clear();
+			drawFrontTriSourceIdx.clear();
 			if (corners.empty() || bindPositions.empty()) return;
 
 			const Vec3* pos = skinnedPositions.empty() ? bindPositions.data() : skinnedPositions.data();
@@ -357,11 +369,14 @@ namespace Rococo::Apparel
 			drawNormals.reserve(2 * nTris * 3);
 			drawUVs.reserve(2 * nTris * 3);
 			drawShades.reserve(2 * nTris * 3);
+			drawFrontTriSourceIdx.reserve(nTris);
 
 			for (int32 pass = 0; pass < 2; pass++)
 			{
 				for (size_t t = 0; t < nTris; t++)
 				{
+					if (t < triHiddenByBoot.size() && triHiddenByBoot[t]) continue;
+					if (pass == 0) drawFrontTriSourceIdx.push_back((int32)t);
 					const size_t gOff = (size_t)triSmoothGroup[t] * nParticles;
 					const int32 order[3] = { 0, pass == 0 ? 1 : 2, pass == 0 ? 2 : 1 };
 					for (int32 j = 0; j < 3; j++)
@@ -444,6 +459,7 @@ namespace Rococo::Apparel
 			}
 		}
 
+
 		void Build(const DollApparelSource& doll, const TrousersSettings& trousersSettings) override
 		{
 			Clear();
@@ -463,8 +479,6 @@ namespace Rococo::Apparel
 			try
 			{
 				auto bones = subModel->GetBoneArray();
-				struct SourceCapsuleBones { int32 from = 0; int32 to = 0; };
-				std::vector<SourceCapsuleBones> sourceCapsuleBones;
 				BindDollTailoring bindBody;
 				for (int32 i = 0; doll.capsules && i < doll.capsuleCount && i < Dolls::Weapons::MAX_BODY_CAPSULES; i++)
 				{
@@ -481,7 +495,6 @@ namespace Rococo::Apparel
 					cap.radius = c.radius;
 					cap.part = ToTailorPart(c.part);
 					bindBody.capsules.push_back(cap);
-					sourceCapsuleBones.push_back(SourceCapsuleBones{ from, to });
 				}
 				bindBody.forward = NormalizeOr(doll.modelForward, Vec3{ 1, 0, 0 });
 				bindBody.up = Vec3{ 0, 0, 1 };
@@ -1382,6 +1395,8 @@ namespace Rococo::Apparel
 				orientedTris.reserve((size_t)totalFrontTris);
 				triPanelIdx.clear();
 				triPanelIdx.reserve((size_t)totalFrontTris);
+				triRowIdx.clear();
+				triRowIdx.reserve((size_t)totalFrontTris);
 				triIsWaistband.clear();
 				triIsWaistband.reserve((size_t)totalFrontTris);
 				triIsPocket.clear();
@@ -1445,6 +1460,7 @@ namespace Rococo::Apparel
 								tri.c = ic;
 								orientedTris.push_back(tri);
 								triPanelIdx.push_back((uint8)panel);
+								triRowIdx.push_back(r);
 								triIsWaistband.push_back(isWaist);
 								triIsPocket.push_back(isPocketQuad);
 								triSmoothGroup.push_back(smoothGrp);
@@ -1598,11 +1614,8 @@ namespace Rococo::Apparel
 					buildLinks(shearKeys, shearLinks);
 					buildLinks(bendKeys, bendLinks);
 
-					const float tightness = clamp(fit, 0.0f, 1.0f);
-					const float liveClearance = 0.010f + 0.006f * looseness - 0.002f * tightness;
-
-					livePhysics = Tailor::CreateClothPhysics();
-					livePhysics->LoadMesh(
+					AutoFree<Tailor::IClothPhysicsSupervisor> settlePhysics = Tailor::CreateClothPhysics();
+					settlePhysics->LoadMesh(
 						bindPositions.data(), pinnedFlags.data(), particleCount,
 						orientedTris.data(), nTris,
 						stretchLinks.data(), (int32)stretchLinks.size(),
@@ -1619,26 +1632,26 @@ namespace Rococo::Apparel
 					physSettings.hasFloor = true;
 					physSettings.floorHeight = 0.0f;
 					physSettings.skipPinnedSnap = true;
-					livePhysics->SetSettings(physSettings);
+					settlePhysics->SetSettings(physSettings);
 
 					Maths::Physics::GustingWind noWind;
 					noWind.speed = 0.0f;
-					livePhysics->SetWind(noWind, false);
+					settlePhysics->SetWind(noWind, false);
 
 					Maths::Physics::ParticleCapsule colliders[MAX_GARMENT_COLLIDERS];
 					int32 colliderCount = tailor->GetGarmentColliders(bindBody, measurements, colliders, MAX_GARMENT_COLLIDERS);
 					for (int32 ci = 0; ci < colliderCount; ci++) colliders[ci].radius *= MESH_CAPSULE_BACKSTOP;
-					livePhysics->SetColliders(colliders, colliderCount);
-					livePhysics->SetPartitionPlane(origin, left, legSides.data(), particleCount, 0.0015f);
-					livePhysics->SetColliderMesh(colliderVerts.data(), (int32)colliderVerts.size(), colliderTris.data(), (int32)colliderTris.size(), TROUSER_MESH_CLEARANCE);
+					settlePhysics->SetColliders(colliders, colliderCount);
+					settlePhysics->SetPartitionPlane(origin, left, legSides.data(), particleCount, 0.0015f);
+					settlePhysics->SetColliderMesh(colliderVerts.data(), (int32)colliderVerts.size(), colliderTris.data(), (int32)colliderTris.size(), TROUSER_MESH_CLEARANCE);
 
 					for (int32 frame = 0; frame < SETTLE_FRAMES; frame++)
 					{
-						livePhysics->Advance(physSettings.stepSeconds);
+						settlePhysics->Advance(physSettings.stepSeconds);
 					}
 
-					const int32 settledCount = livePhysics->ParticleCount();
-					const auto* settledParticles = livePhysics->Particles();
+					const int32 settledCount = settlePhysics->ParticleCount();
+					const auto* settledParticles = settlePhysics->Particles();
 					if (settledParticles && settledCount == particleCount)
 					{
 						for (int32 pi = 0; pi < particleCount; pi++)
@@ -1772,155 +1785,6 @@ namespace Rococo::Apparel
 							}
 						}
 					}
-
-					// Build bone-attached, body-mesh-fitted leg and pelvis sub-capsules for fast live collision during movement
-					liveCapsules.clear();
-					livePelvisBone = 0;
-					bindPartitionOrigin = origin;
-					bindPartitionNormal = left;
-					for (size_t ci = 0; ci < bindBody.capsules.size(); ci++)
-					{
-						const auto& cap = bindBody.capsules[ci];
-						const auto& cb = sourceCapsuleBones[ci];
-						if (cap.part == Tailor::ETailorBodyPart::Pelvis)
-						{
-							livePelvisBone = cb.from;
-							liveCapsules.push_back(LiveBoneCapsule{ cb.from, cb.to, cap.a, cap.b, cap.radius * MESH_CAPSULE_BACKSTOP });
-						}
-						else if (cap.part == Tailor::ETailorBodyPart::Thigh || cap.part == Tailor::ETailorBodyPart::Shin)
-						{
-							const Vec3 midCap = (cap.a + cap.b) * 0.5f;
-							const uint32 legRegBit = Dot(midCap - origin, left) >= 0.0f ? Tailor::BodyRegionMask::LeftLeg : Tailor::BodyRegionMask::RightLeg;
-							const Vec3 segDir = cap.b - cap.a;
-							const float segLenSq = LengthSq(segDir);
-							if (segLenSq < 1.0e-8f) continue;
-							const Vec3 segAxis = segDir * (1.0f / sqrtf(segLenSq));
-							constexpr int32 SUB_SEGS = 4;
-							for (int32 seg = 0; seg < SUB_SEGS; seg++)
-							{
-								const float t0 = (float)seg / (float)SUB_SEGS;
-								const float t1 = (float)(seg + 1) / (float)SUB_SEGS;
-								Vec3 subA = cap.a + segDir * t0;
-								Vec3 subB = cap.a + segDir * t1;
-
-								Vec3 minOff{ FLT_MAX, FLT_MAX, FLT_MAX };
-								Vec3 maxOff{ -FLT_MAX, -FLT_MAX, -FLT_MAX };
-								int32 hitCount = 0;
-								for (size_t vi = 0; vi < colliderVerts.size(); vi++)
-								{
-									if ((vertRegions[vi] & legRegBit) == 0) continue;
-									const float u = Dot(colliderVerts[vi] - cap.a, segDir) / segLenSq;
-									if (u < t0 - 0.05f || u > t1 + 0.05f) continue;
-									const Vec3 axisPt = cap.a + segDir * clamp(u, t0, t1);
-									const Vec3 perp = (colliderVerts[vi] - axisPt) - segAxis * Dot(colliderVerts[vi] - axisPt, segAxis);
-									if (LengthSq(perp) > (cap.radius * 2.2f) * (cap.radius * 2.2f)) continue;
-									minOff = Vec3{ min(minOff.x, perp.x), min(minOff.y, perp.y), min(minOff.z, perp.z) };
-									maxOff = Vec3{ max(maxOff.x, perp.x), max(maxOff.y, perp.y), max(maxOff.z, perp.z) };
-									hitCount++;
-								}
-
-								float fittedR = cap.radius;
-								if (hitCount >= 8)
-								{
-									Vec3 centreOff = (minOff + maxOff) * 0.5f;
-									centreOff = centreOff - segAxis * Dot(centreOff, segAxis);
-									const float maxShift = 0.45f * cap.radius;
-									const float shiftLen = Length(centreOff);
-									if (shiftLen > maxShift && shiftLen > 1.0e-6f) centreOff = centreOff * (maxShift / shiftLen);
-									subA = subA + centreOff;
-									subB = subB + centreOff;
-
-									float maxR = 0.0f;
-									for (size_t vi = 0; vi < colliderVerts.size(); vi++)
-									{
-										if ((vertRegions[vi] & legRegBit) == 0) continue;
-										const float u = Dot(colliderVerts[vi] - cap.a, segDir) / segLenSq;
-										if (u < t0 - 0.05f || u > t1 + 0.05f) continue;
-										const Vec3 axisPt = cap.a + segDir * clamp(u, t0, t1) + centreOff;
-										const Vec3 perp = (colliderVerts[vi] - axisPt) - segAxis * Dot(colliderVerts[vi] - axisPt, segAxis);
-										const float d = Length(perp);
-										if (d <= cap.radius * 2.2f) maxR = max(maxR, d);
-									}
-									if (maxR > 0.0f) fittedR = clamp(maxR, 0.65f * cap.radius, 1.55f * cap.radius);
-								}
-
-								// Never let left and right upper-thigh capsules overlap across the sagittal midline
-								const float midY = fabsf(Dot((subA + subB) * 0.5f - origin, left));
-								if (midY > 0.005f)
-								{
-									fittedR = min(fittedR, max(0.015f, midY - liveClearance - 0.0015f));
-								}
-								liveCapsules.push_back(LiveBoneCapsule{ cb.from, cb.from, subA, subB, fittedR });
-							}
-						}
-					}
-					livePosedCapsules.resize(liveCapsules.size());
-
-					// Per-particle live tether profile: waistband is pinned; pelvis/crotch stay seated;
-					// loose trouser legs are free dynamic cloth (0 soft pull, generous max-distance backstop),
-					// while close-fitting trousers follow the leg cleanly.
-					livePinnedFlags = pinnedFlags;
-					liveLegSides = legSides;
-					liveTetherStiffness.assign((size_t)particleCount, 0.0f);
-					liveTetherMaxDist.assign((size_t)particleCount, 0.0f);
-					for (int32 panel = 0; panel < 4; panel++)
-					{
-						for (int32 r = 0; r < rWaistband; r++)
-						{
-							for (int32 u = 0; u <= N_HALF; u++)
-							{
-								int32 pi = panelParticle(panel, r, u);
-								if (pi < 0 || pi >= particleCount || livePinnedFlags[(size_t)pi]) continue;
-								if (r > nLegRings)
-								{
-									const float tPelvis = (float)(r - nLegRings) / (float)max(1, rWaistband - nLegRings);
-									liveTetherStiffness[(size_t)pi] = 0.04f + 0.18f * tPelvis;
-									liveTetherMaxDist[(size_t)pi] = 0.035f - 0.023f * tPelvis;
-								}
-								else
-								{
-									const float tDown = (float)(nLegRings - r) / (float)max(1, nLegRings);
-									float stiff = 0.0f;
-									float maxD = 0.06f + 0.05f * tDown;
-									if (looseness > 0.0f)
-									{
-										stiff = 0.0f;
-										maxD = (0.06f + 0.06f * looseness) + (0.05f + 0.05f * looseness) * tDown;
-									}
-									else
-									{
-										stiff = 0.008f * (1.0f - 0.5f * tDown) + 0.14f * tightness;
-										maxD = max(0.018f, maxD * (1.0f - 0.65f * tightness));
-									}
-									if (r == nLegRings && (pi == idxCrotch || abs(u - N_HALF) <= 2))
-									{
-										stiff = max(stiff, 0.14f);
-										maxD = min(maxD, 0.022f);
-									}
-									liveTetherStiffness[(size_t)pi] = stiff;
-									liveTetherMaxDist[(size_t)pi] = maxD;
-								}
-							}
-						}
-					}
-
-					// Switch livePhysics from static bind-pose mesh settle to fast live per-frame simulation
-					livePhysics->SetColliderMesh(nullptr, 0, nullptr, 0, 0.0f);
-					Tailor::ClothPhysicsSettings liveSettings;
-					liveSettings.particleRadius = liveClearance;
-					liveSettings.bendStiffness = 0.14f + 0.21f * clamp(0.5f * (fit + 1.0f), 0.0f, 1.0f);
-					liveSettings.damping = 0.35f + 0.20f * tightness;
-					liveSettings.friction = 0.35f;
-					liveSettings.substeps = 6;
-					liveSettings.structuralPasses = 6;
-					liveSettings.hasFloor = true;
-					liveSettings.floorHeight = 0.0f;
-					liveSettings.skipPinnedSnap = true;
-					livePhysics->SetSettings(liveSettings);
-					livePhysics->SetWind(liveWind, liveWindOn);
-					livePhysics->SnapPositions(bindPositions.data(), particleCount);
-					hasLiveStepped = false;
-					hasPrevDollModel = false;
 				}
 
 				// 7. Build front-face draw corners (CW seen from outside: { a, c, b }), then apply boning seams/pockets and waistband flare
@@ -1939,6 +1803,14 @@ namespace Rococo::Apparel
 						cornerUVs.push_back(rawCornerUVs[3 * (size_t)t + (size_t)idxMap[k]]);
 					}
 				}
+
+				savedHemHeight = hemH;
+				savedCrotchHeight = crotchH;
+				savedLegRings = nLegRings;
+				savedLegGridIdx[0] = legGridIdx[0];
+				savedLegGridIdx[1] = legGridIdx[1];
+				baseCornerUVs = cornerUVs;
+				triHiddenByBoot.assign(orientedTris.size(), 0);
 
 				const size_t nParticles = bindPositions.size();
 				baseSettledPositions = bindPositions;
@@ -2007,11 +1879,14 @@ namespace Rococo::Apparel
 			}
 		}
 
-		void ComputeLBSPositions(Dolls::Skinning::ISkeletonPose& pose)
+		// Skins the settled cloth (bind-pose drape, fairing, boning ridges and waistband flare) by the body skin weights, as before the live cloth simulation
+		void Pose(Dolls::Skinning::ISkeletonPose& pose) override
 		{
+			if (!isBuilt || paletteBones.empty()) return;
 			pose.ComputePalette(ArrayInternal<int32>{ paletteBones.data(), paletteBones.size() }, skinPalette.data());
+
 			const size_t nParticles = bindPositions.size();
-			lbsPositions.resize(nParticles);
+			skinnedPositions.resize(nParticles);
 			for (size_t i = 0; i < nParticles; i++)
 			{
 				const auto& sw = skinWeights[i];
@@ -2024,164 +1899,29 @@ namespace Rococo::Apparel
 					const Matrix4x4& mtx = skinPalette[(size_t)sw.bone[k]];
 					p = p + TransformPosition(mtx, bp) * w;
 				}
-				lbsPositions[i] = p;
+				skinnedPositions[i] = p;
 			}
-		}
-
-		void CopyLiveParticlesToDraw()
-		{
-			const size_t nParticles = bindPositions.size();
-			const auto* physParticles = livePhysics->Particles();
-			if (!physParticles || livePhysics->ParticleCount() != (int32)nParticles) return;
-			skinnedPositions.resize(nParticles);
-			for (size_t i = 0; i < nParticles; i++)
-			{
-				skinnedPositions[i] = physParticles[i].position;
-			}
-			ComputeSmoothAndSplitNormals(skinnedPositions.data());
-			for (size_t i = 0; i < nParticles; i++)
-			{
-				if (livePinnedFlags[(size_t)i]) continue;
-				float ridge = 0.0f;
-				if (settings.boningSeams && i < particleOnSeam.size() && particleOnSeam[i])
-				{
-					ridge = max(ridge, SEAM_RIDGE_HEIGHT);
-				}
-				if (settings.boningPockets)
-				{
-					if (i < particleOnPocketEdge.size() && particleOnPocketEdge[i]) ridge = max(ridge, POCKET_RIDGE_HEIGHT);
-					else if (i < particleInPocket.size() && particleInPocket[i]) ridge = max(ridge, POCKET_FILL_HEIGHT);
-				}
-				if (ridge > 0.0f)
-				{
-					skinnedPositions[i] = skinnedPositions[i] + continuousNormals[i] * ridge;
-				}
-			}
-		}
-
-		void Pose(Dolls::Skinning::ISkeletonPose& pose) override
-		{
-			Advance(pose, 0.0f, nullptr);
-		}
-
-		void Advance(Dolls::Skinning::ISkeletonPose& pose, float dt, const Matrix4x4* dollModel) override
-		{
-			if (!isBuilt || paletteBones.empty()) return;
-			ComputeLBSPositions(pose);
-			const int32 nParticles = (int32)bindPositions.size();
-
-			if (!livePhysics || livePhysics->ParticleCount() != nParticles)
-			{
-				skinnedPositions = lbsPositions;
-				WriteDrawArrays();
-				return;
-			}
-
-			if (!(dt > 0.0f))
-			{
-				if (!hasLiveStepped)
-				{
-					livePhysics->SnapPositions(lbsPositions.data(), nParticles);
-					skinnedPositions = lbsPositions;
-					WriteDrawArrays();
-					return;
-				}
-				// While paused, keep the simulated cloth drape unless the skeleton pose itself snapped (e.g. Reset Pose)
-				float maxPinSq = 0.0f;
-				const auto* physParticles = livePhysics->Particles();
-				for (int32 i = 0; i < nParticles; i++)
-				{
-					if (!livePinnedFlags[(size_t)i]) continue;
-					maxPinSq = max(maxPinSq, LengthSq(physParticles[i].position - lbsPositions[(size_t)i]));
-				}
-				if (maxPinSq > 0.005f * 0.005f)
-				{
-					livePhysics->SnapPositions(lbsPositions.data(), nParticles);
-					hasLiveStepped = false;
-					skinnedPositions = lbsPositions;
-					WriteDrawArrays();
-				}
-				return;
-			}
-
-			bool snappedThisFrame = false;
-			if (!hasLiveStepped)
-			{
-				livePhysics->SnapPositions(lbsPositions.data(), nParticles);
-				hasLiveStepped = true;
-				snappedThisFrame = true;
-			}
-			else if (dollModel && hasPrevDollModel)
-			{
-				Matrix4x4 deltaM = InvertMatrix(*dollModel) * prevDollModel;
-				const float moveLen = Length(deltaM.GetPosition());
-				if (moveLen > 0.5f)
-				{
-					livePhysics->SnapPositions(lbsPositions.data(), nParticles);
-					snappedThisFrame = true;
-				}
-				else if (moveLen > 1.0e-5f || fabsf(deltaM.row0.x - 1.0f) > 1.0e-5f || fabsf(deltaM.row1.y - 1.0f) > 1.0e-5f || fabsf(deltaM.row2.z - 1.0f) > 1.0e-5f)
-				{
-					livePhysics->TransformState(deltaM);
-				}
-			}
-			if (dollModel)
-			{
-				prevDollModel = *dollModel;
-				hasPrevDollModel = true;
-			}
-
-			if (!snappedThisFrame)
-			{
-				float maxPinSq = 0.0f;
-				const auto* physParticles = livePhysics->Particles();
-				for (int32 i = 0; i < nParticles; i++)
-				{
-					if (!livePinnedFlags[(size_t)i]) continue;
-					maxPinSq = max(maxPinSq, LengthSq(physParticles[i].position - lbsPositions[(size_t)i]));
-				}
-				if (maxPinSq > 0.30f * 0.30f)
-				{
-					livePhysics->SnapPositions(lbsPositions.data(), nParticles);
-				}
-			}
-
-			// Update live bone-attached leg and pelvis colliders and pelvis sagittal partition plane
-			const int32 boneCount = pose.BoneCount();
-			livePosedCapsules.resize(liveCapsules.size());
-			for (size_t ci = 0; ci < liveCapsules.size(); ci++)
-			{
-				const auto& lc = liveCapsules[ci];
-				const Matrix4x4 mA = (lc.boneA >= 0 && lc.boneA < boneCount) ? pose.GetSkinMatrix(lc.boneA) : Matrix4x4::Identity();
-				const Matrix4x4 mB = (lc.boneB == lc.boneA) ? mA : ((lc.boneB >= 0 && lc.boneB < boneCount) ? pose.GetSkinMatrix(lc.boneB) : Matrix4x4::Identity());
-				livePosedCapsules[ci] = Maths::Physics::ParticleCapsule{ TransformPosition(mA, lc.bindA), TransformPosition(mB, lc.bindB), lc.radius };
-			}
-
-			const Matrix4x4 pelvisSkin = (livePelvisBone >= 0 && livePelvisBone < boneCount) ? pose.GetSkinMatrix(livePelvisBone) : Matrix4x4::Identity();
-			const Vec3 livePartOrigin = TransformPosition(pelvisSkin, bindPartitionOrigin);
-			const Vec3 livePartNormal = NormalizeOr(TransformDirection(pelvisSkin, bindPartitionNormal), bindPartitionNormal);
-
-			livePhysics->SetColliders(livePosedCapsules.empty() ? nullptr : livePosedCapsules.data(), (int32)livePosedCapsules.size());
-			livePhysics->SetPartitionPlane(livePartOrigin, livePartNormal, liveLegSides.data(), nParticles, 0.0015f);
-			livePhysics->SetPinnedTargets(lbsPositions.data(), nParticles);
-			livePhysics->SetParticleTethers(lbsPositions.data(), liveTetherStiffness.data(), liveTetherMaxDist.data(), nParticles);
-			livePhysics->Advance(clamp(dt, 0.0f, 0.05f));
-
-			CopyLiveParticlesToDraw();
 			WriteDrawArrays();
 		}
 
-		void SetWind(const Maths::Physics::GustingWind& wind, bool isOn) override
+		// The live trouser cloth simulation is dropped: the trousers follow the pose by skinning the settled cloth. dt and dollModel are not used
+		void Advance(Dolls::Skinning::ISkeletonPose& pose, float dt, const Matrix4x4* dollModel) override
 		{
-			liveWind = wind;
-			liveWindOn = isOn;
-			if (livePhysics) livePhysics->SetWind(liveWind, liveWindOn);
+			UNUSED(dt);
+			UNUSED(dollModel);
+			Pose(pose);
 		}
 
+		// Kept for the renderer interface. The settled trousers have no live simulation for wind to move
+		void SetWind(const Maths::Physics::GustingWind& wind, bool isOn) override
+		{
+			UNUSED(wind);
+			UNUSED(isOn);
+		}
+
+		// Kept for the renderer interface. There is no live simulation to reset
 		void ResetSimulation() override
 		{
-			hasLiveStepped = false;
-			hasPrevDollModel = false;
 		}
 
 		// Puts the draw mesh back in the bind pose, for a renderer mesh made again, as when the colour or weave changes. The next Pose poses it again
@@ -2297,7 +2037,8 @@ namespace Rococo::Apparel
 				GarmentMaterial mat = baseMat;
 				if (!paintedTriangles.empty() && nFrontTris > 0)
 				{
-					int32 triIdx = (i / 3) % nFrontTris;
+					int32 frontTri = (i / 3) % nFrontTris;
+					int32 triIdx = (size_t)frontTri < drawFrontTriSourceIdx.size() ? drawFrontTriSourceIdx[(size_t)frontTri] : frontTri;
 					auto it = paintedTriangles.find(triIdx);
 					if (it != paintedTriangles.end())
 					{
@@ -2361,23 +2102,24 @@ namespace Rococo::Apparel
 			paletteBones.clear();
 			skinPalette.clear();
 			skinnedPositions.clear();
-			lbsPositions.clear();
-			livePhysics = nullptr;
-			liveCapsules.clear();
-			livePosedCapsules.clear();
-			livePinnedFlags.clear();
-			liveLegSides.clear();
-			liveTetherStiffness.clear();
-			liveTetherMaxDist.clear();
-			hasLiveStepped = false;
-			hasPrevDollModel = false;
 			orientedTris.clear();
 			corners.clear();
 			triSmoothGroup.clear();
 			triPanelIdx.clear();
+			triRowIdx.clear();
 			triIsWaistband.clear();
 			triIsPocket.clear();
+			baseCornerUVs.clear();
 			cornerUVs.clear();
+			savedHemHeight = 0.0f;
+			savedCrotchHeight = 0.0f;
+			savedLegRings = 0;
+			savedLegGridIdx[0].clear();
+			savedLegGridIdx[1].clear();
+			bootOpenings[0] = BootOpening{};
+			bootOpenings[1] = BootOpening{};
+			triHiddenByBoot.clear();
+			drawFrontTriSourceIdx.clear();
 			cornerShades.clear();
 			particleOnSeam.clear();
 			particleOnHemOrWaist.clear();
@@ -2417,25 +2159,164 @@ namespace Rococo::Apparel
 			}
 		}
 
-		// Flares the top 3 cm of the waistband out radially, from nothing 3 cm below the waist to flareMetres at the waist, from the settled particles
+		// Flares the top 3 cm of the waistband out radially, then presses cloth above any active boot rim smoothly inward and cuts below the rim
 		void ApplyWaistbandFlare()
 		{
 			if (settledBindPositions.size() != bindPositions.size()) return;
 			bindPositions = settledBindPositions;
-			if (waistbandFlare <= 0.0f || bindPositions.empty()) return;
-			Vec3 axis{ 0, 0, 0 };
-			for (auto& q : settledBindPositions) axis = axis + q;
-			axis = axis * (1.0f / (float)settledBindPositions.size());
-			constexpr float BAND = 0.03f;
-			for (auto& q : bindPositions)
+			if (baseCornerUVs.size() == cornerUVs.size()) cornerUVs = baseCornerUVs;
+			triHiddenByBoot.assign(orientedTris.size(), 0);
+
+			if (waistbandFlare > 0.0f && !bindPositions.empty())
 			{
-				float t = clamp((q.z - (waistHeight - BAND)) / BAND, 0.0f, 1.0f);
-				if (t <= 0.0f) continue;
-				t = t * t * (3.0f - 2.0f * t);
-				Vec3 radial{ q.x - axis.x, q.y - axis.y, 0.0f };
-				float r = Length(radial);
-				if (r < 1.0e-4f) continue;
-				q = q + radial * (waistbandFlare * t / r);
+				Vec3 axis{ 0, 0, 0 };
+				for (auto& q : settledBindPositions) axis = axis + q;
+				axis = axis * (1.0f / (float)settledBindPositions.size());
+				constexpr float BAND = 0.03f;
+				for (auto& q : bindPositions)
+				{
+					float t = clamp((q.z - (waistHeight - BAND)) / BAND, 0.0f, 1.0f);
+					if (t <= 0.0f) continue;
+					t = t * t * (3.0f - 2.0f * t);
+					Vec3 radial{ q.x - axis.x, q.y - axis.y, 0.0f };
+					float r = Length(radial);
+					if (r < 1.0e-4f) continue;
+					q = q + radial * (waistbandFlare * t / r);
+				}
+			}
+
+			if (savedLegRings <= 1 || bindPositions.empty()) return;
+
+			constexpr float CUT_BELOW_RIM = 0.004f;      // Terminate tucked cloth 4 mm below the boot shaft top edge (inside the folded AO lip)
+			constexpr float RIM_INSET = 0.0055f;         // Press cloth 5.5 mm inside the boot outer shaft wall (3.0 mm inside the AO shoulder crest)
+			constexpr float CUT_EXTRA_INSET = 0.0008f;   // Slight extra inward bevel below the rim crest so the cut edge stays cleanly inside the shaft
+			constexpr float TUCK_BAND_MAX = 0.09f;       // Smooth inward press height above the boot opening (9 cm)
+			constexpr float MIN_RADIUS = 0.015f;
+
+			std::vector<float> ringMeanZ((size_t)(savedLegRings + 1), 0.0f);
+			std::vector<uint8> cutMoved(bindPositions.size(), 0);
+			float cutMovedZ[2] = { 0.0f, 0.0f };
+			bool hasCutMoved[2] = { false, false };
+
+			for (int32 leg = 0; leg < 2; leg++)
+			{
+				const BootOpening& boot = bootOpenings[leg];
+				if (!boot.active || savedLegGridIdx[leg].size() < (size_t)(savedLegRings + 1) * (size_t)N_LEG) continue;
+
+				for (int32 r = 0; r <= savedLegRings; r++)
+				{
+					float sumZ = 0.0f;
+					int32 cnt = 0;
+					for (int32 c = 0; c < N_LEG; c++)
+					{
+						int32 pi = savedLegGridIdx[leg][(size_t)r * (size_t)N_LEG + (size_t)c];
+						if (pi >= 0 && (size_t)pi < bindPositions.size())
+						{
+							sumZ += bindPositions[(size_t)pi].z;
+							cnt++;
+						}
+					}
+					ringMeanZ[(size_t)r] = cnt > 0 ? sumZ / (float)cnt : 0.0f;
+				}
+
+				const float zRim = boot.shoulderTopZ;
+				const float zCut = boot.rimZ - CUT_BELOW_RIM;
+				if (ringMeanZ[0] >= zRim) continue; // Trouser hem ends at or above the boot opening (e.g. shorts/knee/capri)
+
+				int32 rCut = 0;
+				if (ringMeanZ[0] < zCut)
+				{
+					for (int32 r = 0; r <= savedLegRings - 2; r++)
+					{
+						if (ringMeanZ[(size_t)r] <= zCut) rCut = r;
+					}
+					if (rCut + 1 <= savedLegRings - 2 && (ringMeanZ[(size_t)(rCut + 1)] - zCut) < 0.001f)
+					{
+						rCut++;
+					}
+				}
+
+				if (rCut > 0)
+				{
+					for (size_t t = 0; t < orientedTris.size() && t < triPanelIdx.size() && t < triRowIdx.size(); t++)
+					{
+						int32 triLeg = (triPanelIdx[t] == 0 || triPanelIdx[t] == 2) ? 0 : 1;
+						if (triLeg == leg && triRowIdx[t] < rCut)
+						{
+							triHiddenByBoot[t] = 1;
+						}
+					}
+				}
+
+				// Slide the cut ring cleanly up along each column edge to zCut so the hidden edge is horizontal inside the boot rim
+				if (rCut < savedLegRings)
+				{
+					for (int32 c = 0; c < N_LEG; c++)
+					{
+						int32 pLo = savedLegGridIdx[leg][(size_t)rCut * (size_t)N_LEG + (size_t)c];
+						int32 pHi = savedLegGridIdx[leg][(size_t)(rCut + 1) * (size_t)N_LEG + (size_t)c];
+						if (pLo < 0 || pHi < 0 || (size_t)pLo >= bindPositions.size() || (size_t)pHi >= bindPositions.size()) continue;
+						Vec3 vLo = bindPositions[(size_t)pLo];
+						Vec3 vHi = bindPositions[(size_t)pHi];
+						if (vLo.z < zCut && vHi.z > vLo.z + 1.0e-5f)
+						{
+							float frac = clamp((zCut - vLo.z) / (vHi.z - vLo.z), 0.0f, 0.95f);
+							bindPositions[(size_t)pLo] = vLo + (vHi - vLo) * frac;
+							cutMoved[(size_t)pLo] = (uint8)(leg + 1);
+							cutMovedZ[leg] = zCut;
+							hasCutMoved[leg] = true;
+						}
+					}
+				}
+
+				// Smoothly press the trouser cloth just above the boot opening inward so it tucks cleanly inside the boot rim
+				const float maxBand = max(savedCrotchHeight - zRim - 0.02f, 0.02f);
+				const float tuckBand = min(TUCK_BAND_MAX, maxBand);
+				for (int32 r = rCut; r < savedLegRings; r++)
+				{
+					for (int32 c = 0; c < N_LEG; c++)
+					{
+						int32 pi = savedLegGridIdx[leg][(size_t)r * (size_t)N_LEG + (size_t)c];
+						if (pi < 0 || (size_t)pi >= bindPositions.size()) continue;
+						Vec3& p = bindPositions[(size_t)pi];
+						float dz = p.z - zRim;
+						if (dz >= tuckBand) continue;
+
+						float dx = p.x - boot.centre.x;
+						float dy = p.y - boot.centre.y;
+						float curR = sqrtf(dx * dx + dy * dy);
+						if (curR < 1.0e-5f) continue;
+
+						float bootOuterR = SampleBootOuterRadius(boot, atan2f(dy, dx));
+						float extraInset = dz < 0.0f ? CUT_EXTRA_INSET * clamp(-dz / max(zRim - zCut, 0.001f), 0.0f, 1.0f) : 0.0f;
+						float targetR = max(bootOuterR - RIM_INSET - extraInset, MIN_RADIUS);
+
+						float u = clamp(dz / tuckBand, 0.0f, 1.0f);
+						float s = 1.0f - u;
+						float w = s * s * (3.0f - 2.0f * s);
+						float desiredR = curR + (targetR - curR) * w;
+						if (desiredR < curR)
+						{
+							float scale = desiredR / curR;
+							p.x = boot.centre.x + dx * scale;
+							p.y = boot.centre.y + dy * scale;
+						}
+					}
+				}
+			}
+
+			// Keep fabric weave V coordinates proportional on the slid cut ring so texture density does not compress
+			if (hasCutMoved[0] || hasCutMoved[1])
+			{
+				for (size_t k = 0; k < corners.size() && k < cornerUVs.size(); k++)
+				{
+					int32 pi = corners[k];
+					if (pi >= 0 && (size_t)pi < cutMoved.size() && cutMoved[(size_t)pi] != 0)
+					{
+						int32 leg = (int32)cutMoved[(size_t)pi] - 1;
+						cornerUVs[k].y = (cutMovedZ[leg] - savedHemHeight) / TROUSER_UV_METRES;
+					}
+				}
 			}
 		}
 
@@ -2447,6 +2328,21 @@ namespace Rococo::Apparel
 			if (!isBuilt) return;
 			ApplyWaistbandFlare();
 			skinnedPositions.clear();
+		}
+
+		bool SetBootOpenings(const BootOpening& leftBoot, const BootOpening& rightBoot) override
+		{
+			if (SameBootOpening(bootOpenings[0], leftBoot) && SameBootOpening(bootOpenings[1], rightBoot))
+			{
+				return false;
+			}
+			bootOpenings[0] = leftBoot;
+			bootOpenings[1] = rightBoot;
+			if (!isBuilt) return false;
+			ApplyWaistbandFlare();
+			skinnedPositions.clear();
+			WriteDrawArrays();
+			return true;
 		}
 
 		float WaistHeight() const override { return isBuilt ? waistHeight : 0.0f; }
