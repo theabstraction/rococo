@@ -2594,6 +2594,11 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				{
 					buttons[i]->SetPressedNoCallback(clothShown.isShirtOn);
 				}
+				else if (buttonActions[i] == EAnimatrixAction::ToggleStageShirt && (mode == EAnimatrixMode::ShirtDesign || mode == EAnimatrixMode::OutfitDesign))
+				{
+					int32 gk = mode == EAnimatrixMode::OutfitDesign ? (int32)Apparel::EGarmentStudioKind::Outfit : (int32)Apparel::EGarmentStudioKind::Shirt;
+					buttons[i]->SetPressedNoCallback(garmentDesignShown[gk].isShirtShown);
+				}
 				else if (IsToggleOrChoice(buttonActions[i]))
 				{
 					buttons[i]->SetPressedNoCallback(IsPressed(buttonActions[i], t));

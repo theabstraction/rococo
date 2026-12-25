@@ -1218,6 +1218,16 @@ namespace
 					clothStage->GetTelemetry(ct);
 					clothStage->SetShirtOn(!ct.isShirtOn);
 				}
+				else if (mode == EAnimatrixMode::ShirtDesign || mode == EAnimatrixMode::OutfitDesign)
+				{
+					// A design screen shows its own shirt. The track's stage must not rebuild its scene list here, as that would replace this screen's scene with the track
+					if (auto* gs = ActiveGarmentStage())
+					{
+						GarmentDesignTelemetry gt{};
+						gs->GetTelemetry(gt);
+						gs->SetShirtShown(!gt.isShirtShown);
+					}
+				}
 				else
 				{
 					StageTelemetry t;

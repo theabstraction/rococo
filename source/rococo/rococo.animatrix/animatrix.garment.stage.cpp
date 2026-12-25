@@ -58,6 +58,8 @@ namespace Rococo::Animatrix
 			bool isViewPlaced = false;
 
 			Apparel::GarmentTrianglePick picked;
+			bool isShirtShown = true;
+			Apparel::EShoeLayerRenderMode shirtModesBeforeHiding[4] = { Apparel::EShoeLayerRenderMode::Opaque, Apparel::EShoeLayerRenderMode::Opaque, Apparel::EShoeLayerRenderMode::Opaque, Apparel::EShoeLayerRenderMode::Opaque };
 
 			Vec3 ViewForward() const
 			{
@@ -330,6 +332,27 @@ namespace Rococo::Animatrix
 				SyncAndRebuild();
 			}
 
+			void SetShirtShown(bool isShown) override
+			{
+				if (isShirtShown == isShown) return;
+				isShirtShown = isShown;
+				for (int32 i = (int32)Apparel::EGarmentLayer::Bodice; i <= (int32)Apparel::EGarmentLayer::Collar; i++)
+				{
+					auto layer = (Apparel::EGarmentLayer)i;
+					if (!isShown)
+					{
+						shirtModesBeforeHiding[i] = studio->LayerMode(layer);
+						studio->SetLayerMode(layer, Apparel::EShoeLayerRenderMode::Hidden);
+					}
+					else
+					{
+						studio->SetLayerMode(layer, shirtModesBeforeHiding[i]);
+					}
+				}
+				ClearPick();
+				SyncAndRebuild();
+			}
+
 			void SetBodyMode(Apparel::ELegDisplayMode mode) override
 			{
 				studio->SetBodyMode(mode);
@@ -480,6 +503,7 @@ namespace Rococo::Animatrix
 			{
 				telemetry = GarmentDesignTelemetry();
 				telemetry.kind = kind;
+				telemetry.isShirtShown = isShirtShown;
 				telemetry.isActive = isActive;
 				telemetry.hasDoll = studio->HasDoll();
 				telemetry.bodyMode = studio->BodyMode();
