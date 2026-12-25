@@ -320,6 +320,7 @@ namespace Rococo::Tailor
 		int32 maxStepsPerAdvance = 4;   // A slow frame drops time rather than spiralling
 		float windRampSeconds = 1.5f;   // The wind rises from calm after a reset, so the cloth is not snapped
 		bool snapPinnedRingToSkin = false; // Pinned particles, such as a trouser waist, are snapped horizontally onto the collider mesh at their own height, all the way round, instead of as a shirt neckline
+		bool skipPinnedSnap = false;       // Leave pinned particles at their loaded positions when a collider mesh is set (e.g. a pre-fitted trouser waistband)
 	};
 
 	struct ClothPhysicsStats
@@ -375,6 +376,24 @@ namespace Rococo::Tailor
 		[[nodiscard]] virtual const Vec3* Normals() const = 0;
 
 		virtual void GetStats(OUT ClothPhysicsStats& stats) const = 0;
+
+		// Takes an arbitrary manifold cloth mesh: particle positions, optional pinned flags (non-zero = pinned), triangles, and stretch/shear/bend links. Resets it
+		virtual void LoadMesh(
+			const Vec3* positions,
+			const uint8* pinned,
+			int32 particleCount,
+			const Maths::Physics::ParticleTriangle* triangles,
+			int32 triangleCount,
+			const Maths::Physics::ParticleLink* stretchLinks,
+			int32 stretchLinkCount,
+			const Maths::Physics::ParticleLink* shearLinks,
+			int32 shearLinkCount,
+			const Maths::Physics::ParticleLink* bendLinks,
+			int32 bendLinkCount) = 0;
+
+		// Optional half-space partition plane (e.g. sagittal midline separating trouser legs): free particles with side > 0 stay at Dot(p - planeOrigin, planeNormal) >= minGap,
+		// those with side < 0 at <= -minGap, and those with side == 0 are unconstrained. Null or count <= 0 clears it
+		virtual void SetPartitionPlane(cr_vec3 planeOrigin, cr_vec3 planeNormal, const int8* particleSides, int32 count, float minGap) = 0;
 	};
 
 	ROCOCO_INTERFACE IClothPhysicsSupervisor : IClothPhysics

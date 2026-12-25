@@ -87,6 +87,10 @@ namespace
 		int32 lastSubsteps = 0;
 		std::vector<Vec3> linkCorrections;   // Scratch of the Jacobi link passes
 		std::vector<int32> linkCounts;
+		Vec3 partitionOrigin{ 0, 0, 0 };
+		Vec3 partitionNormal{ 0, 1, 0 };
+		float partitionGap = 0.0f;
+		std::vector<int8> partitionSides;
 
 		void ApplyMasses()
 		{
@@ -124,6 +128,7 @@ namespace
 			bend.clear();
 			triangles.clear();
 			edges.clear();
+			partitionSides.clear();
 		}
 
 		// The edges of the triangles, each once, sorted
@@ -150,6 +155,28 @@ namespace
 			{
 				edges.push_back((int32)(key >> 32));
 				edges.push_back((int32)(key & 0xFFFFFFFFull));
+			}
+		}
+
+		void SolvePartitionPlane(PhysicsParticle* p, int32 n) const
+		{
+			int32 limit = min(n, (int32)partitionSides.size());
+			for (int32 i = 0; i < limit; i++)
+			{
+				int8 side = partitionSides[(size_t)i];
+				if (side == 0 || p[i].inverseMass <= 0.0f) continue;
+				float s = (float)side;
+				float d = Dot(p[i].position - partitionOrigin, partitionNormal) * s;
+				if (d < partitionGap)
+				{
+					Vec3 push = partitionNormal * ((partitionGap - d) * s);
+					p[i].position = p[i].position + push;
+					float vIn = Dot(p[i].position - p[i].previous, partitionNormal) * s;
+					if (vIn < 0.0f)
+					{
+						p[i].previous = p[i].previous + partitionNormal * (vIn * s);
+					}
+				}
 			}
 		}
 
@@ -190,6 +217,7 @@ namespace
 			if (hasMesh) mesh->Solve(p, n, settings.friction);
 			if (settings.hasFloor) SolveParticleFloor(p, n, settings.floorHeight);
 			if (solveChords) SolveChords(CHORD_STEP_PASSES);
+			if (!partitionSides.empty()) SolvePartitionPlane(p, n);
 
 			DampParticleMotion(p, n, 0.0f, settings.damping, h);
 			ClampParticleSpeeds(p, n, settings.maxSpeed, h);
@@ -619,6 +647,7 @@ namespace
 			{
 				// The chords may have moved particles back within reach of the surface at their corners: the particles again, at rest
 				mesh->ProjectOut(particles.data(), (int32)particles.size(), MESH_PROJECT_DEPTH);
+				if (!partitionSides.empty()) SolvePartitionPlane(particles.data(), (int32)particles.size());
 				UpdateNormals();
 			}
 		}
@@ -760,8 +789,8 @@ namespace
 			mesh->SetMesh(vertices, vertexCount, meshTriangles, triangleCount, meshSettings);
 			mesh->SetContactMargin(MESH_CONTACT_MARGIN);
 			hasMesh = !mesh->IsEmpty();
-			if (hasMesh) SnapPinnedToMesh(vertices, vertexCount, meshTriangles, triangleCount, clearance);
-			if (hasMesh) ConformArmholesToMesh(vertices, vertexCount, meshTriangles, triangleCount, clearance);
+			if (hasMesh && !settings.skipPinnedSnap) SnapPinnedToMesh(vertices, vertexCount, meshTriangles, triangleCount, clearance);
+			if (hasMesh && !settings.skipPinnedSnap) ConformArmholesToMesh(vertices, vertexCount, meshTriangles, triangleCount, clearance);
 			ProjectOutOfMesh();
 		}
 
@@ -867,6 +896,72 @@ namespace
 			Vec3 middle = particles[particles.size() / 2].position;
 			float ramp = settings.windRampSeconds > 0 ? clamp(sinceReset / settings.windRampSeconds, 0.0f, 1.0f) : 1.0f;
 			t.gustNow = isWindOn ? Length(GetGustingWindVelocity(wind, middle, simTime)) * ramp : 0.0f;
+		}
+
+		void LoadMesh(
+			const Vec3* positions,
+			const uint8* pinned,
+			int32 particleCount,
+			const ParticleTriangle* meshTris,
+			int32 triangleCount,
+			const ParticleLink* stretchLinks,
+			int32 stretchLinkCount,
+			const ParticleLink* shearLinks,
+			int32 shearLinkCount,
+			const ParticleLink* bendLinks,
+			int32 bendLinkCount) override
+		{
+			Clear();
+			if (!positions || particleCount <= 0) return;
+			particles.resize((size_t)particleCount);
+			loaded.assign(positions, positions + particleCount);
+			isPinned.resize((size_t)particleCount);
+			isCuffPin.assign((size_t)particleCount, false);
+			for (int32 i = 0; i < particleCount; i++)
+			{
+				isPinned[(size_t)i] = pinned ? (pinned[i] != 0) : false;
+				particles[(size_t)i].position = particles[(size_t)i].previous = positions[i];
+			}
+			if (meshTris && triangleCount > 0)
+			{
+				triangles.reserve((size_t)triangleCount);
+				for (int32 i = 0; i < triangleCount; i++)
+				{
+					const auto& tri = meshTris[i];
+					if (tri.a < 0 || tri.b < 0 || tri.c < 0 || tri.a >= particleCount || tri.b >= particleCount || tri.c >= particleCount) continue;
+					if (tri.a == tri.b || tri.b == tri.c || tri.c == tri.a) continue;
+					triangles.push_back(tri);
+				}
+			}
+			auto copyValidLinks = [particleCount](const ParticleLink* srcLinks, int32 count, std::vector<ParticleLink>& dst)
+			{
+				if (!srcLinks || count <= 0) return;
+				dst.reserve((size_t)count);
+				for (int32 i = 0; i < count; i++)
+				{
+					const auto& lk = srcLinks[i];
+					if (lk.a < 0 || lk.b < 0 || lk.a >= particleCount || lk.b >= particleCount || lk.a == lk.b || !(lk.length > 0.0f)) continue;
+					dst.push_back(lk);
+				}
+			};
+			copyValidLinks(stretchLinks, stretchLinkCount, stretch);
+			copyValidLinks(shearLinks, shearLinkCount, shear);
+			copyValidLinks(bendLinks, bendLinkCount, bend);
+			AreasFromTriangles();
+			BuildEdges();
+			Reset();
+		}
+
+		void SetPartitionPlane(cr_vec3 planeOrigin, cr_vec3 planeNormal, const int8* particleSides, int32 count, float minGap) override
+		{
+			partitionOrigin = planeOrigin;
+			partitionNormal = NormalizeOr(planeNormal, Vec3{ 0, 1, 0 });
+			partitionGap = max(0.0f, minGap);
+			partitionSides.clear();
+			if (particleSides && count > 0)
+			{
+				partitionSides.assign(particleSides, particleSides + count);
+			}
 		}
 	};
 }

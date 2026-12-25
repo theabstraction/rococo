@@ -204,6 +204,11 @@ namespace Rococo::Apparel
 		static constexpr int32 N_HALF = 16;                 // Columns per half-leg panel (front or back)
 		static constexpr int32 N_LEG = 2 * N_HALF;          // 32 columns per leg ring; 64 columns around the pelvis ring
 		static constexpr int32 SMOOTH_GROUP_COUNT = 8;      // 4 body panels (FL, FR, BL, BR) + 4 waistband panels
+		static constexpr int32 MAX_GARMENT_COLLIDERS = 32;
+		static constexpr float TROUSER_PARTICLE_RADIUS = 0.006f;
+		static constexpr float TROUSER_MESH_CLEARANCE = 0.006f;
+		static constexpr float MESH_CAPSULE_BACKSTOP = 0.55f;
+		static constexpr int32 SETTLE_FRAMES = 45;
 
 		bool isBuilt = false;
 
@@ -804,6 +809,51 @@ namespace Rococo::Apparel
 				}
 				legClothR[1] = legClothR[0];
 
+				// Build tailored leg rest radii from the body-following radii (before straight-leg hang inflated the lower leg)
+				// so cloth physics settles toward cut-cloth circumferences rather than locking the inflated starting tube.
+				const float restEase = max(0.006f, 0.010f + (fit >= 0.0f ? -0.004f * fit : -0.018f * fit));
+				std::vector<float> legRestR[2];
+				legRestR[0].assign((size_t)(nLegRings + 1) * (size_t)N_LEG, 0.05f);
+				for (int32 r = 0; r <= nLegRings; r++)
+				{
+					const float* rowBody = &legBodyR[0][(size_t)r * (size_t)N_LEG];
+					const float* rowMinC = &legMinClear[(size_t)r * (size_t)N_LEG];
+					float* rowRest = &legRestR[0][(size_t)r * (size_t)N_LEG];
+					for (int32 c = 0; c < N_LEG; c++)
+					{
+						float colRestEase = rowMinC[c] < MIN_CLEARANCE ? min(restEase, rowMinC[c]) : restEase;
+						rowRest[c] = rowBody[c] + colRestEase;
+					}
+					SmoothRingCircular(rowRest, (size_t)N_LEG, 2);
+				}
+				SmoothGridVertical(legRestR[0], nLegRings + 1, N_LEG, 4);
+				{
+					// Gentle straight-cut floor below upper thigh so regular/loose trousers drape straight rather than pinching to leggings at the ankle,
+					// without ever ballooning wider than the tailored upper thigh.
+					const float restStraight = clamp(0.55f * (1.0f - max(fit, 0.0f)), 0.0f, 0.65f);
+					for (int32 c = 0; c < N_LEG; c++)
+					{
+						int32 distFromInseam = abs(c - N_HALF);
+						distFromInseam = min(distFromInseam, N_LEG - distFromInseam);
+						if (distFromInseam <= 6) continue;
+						float thighRestR = legRestR[0][(size_t)rUpperThigh * (size_t)N_LEG + (size_t)c];
+						for (int32 r = 0; r < rUpperThigh; r++)
+						{
+							float tDown = (float)(rUpperThigh - r) / (float)max(rUpperThigh, 1);
+							float targetR = thighRestR * (1.0f - 0.30f * tDown);
+							float& cr = legRestR[0][(size_t)r * (size_t)N_LEG + (size_t)c];
+							if (cr < targetR) cr = cr + (targetR - cr) * restStraight;
+						}
+					}
+					for (int32 r = 0; r <= nLegRings; r++) SmoothRingCircular(&legRestR[0][(size_t)r * (size_t)N_LEG], (size_t)N_LEG, 2);
+					SmoothGridVertical(legRestR[0], nLegRings + 1, N_LEG, 3);
+				}
+				for (size_t i = 0; i < legRestR[0].size(); i++)
+				{
+					legRestR[0][i] = max(legRestR[0][i], legBodyR[0][i] + min(legMinClear[i], TROUSER_MESH_CLEARANCE));
+				}
+				legRestR[1] = legRestR[0];
+
 				// 2. Sample pelvis rings (pr = 0 .. nPelvisRings) around the whole torso/hips, then enforce exact mirror symmetry
 				constexpr int32 N_PELVIS = 4 * N_HALF;
 				std::vector<Vec2> pelvisDirs((size_t)N_PELVIS, Vec2{ 1, 0 });
@@ -951,6 +1001,38 @@ namespace Rococo::Apparel
 					}
 				}
 
+				// Tailored pelvis rest radii: body-following with restEase and light smoothing (bridges gluteal cleft without
+				// inflating front/back toward hip width), smoothly matching the fitted waistband at the top.
+				std::vector<float> pelvisRestR((size_t)(nPelvisRings + 1) * (size_t)N_PELVIS, trouserMeasurements.hipRadius + restEase);
+				{
+					constexpr float WAIST_REST_CLEARANCE = 0.005f;
+					for (int32 pr = 0; pr <= nPelvisRings; pr++)
+					{
+						const float* rowBody = &pelvisBodyR[(size_t)pr * (size_t)N_PELVIS];
+						float* rowRest = &pelvisRestR[(size_t)pr * (size_t)N_PELVIS];
+						float tWaist = (float)pr / (float)max(nPelvisRings, 1);
+						float ringRestEase = restEase * (1.0f - 0.35f * tWaist * tWaist);
+						for (int32 k = 0; k < N_PELVIS; k++) rowRest[k] = rowBody[k] + ringRestEase;
+						SmoothRingCircular(rowRest, (size_t)N_PELVIS, 2);
+					}
+					SmoothGridVertical(pelvisRestR, nPelvisRings + 1, N_PELVIS, 3);
+					for (size_t i = 0; i < pelvisRestR.size(); i++)
+					{
+						pelvisRestR[i] = max(pelvisRestR[i], pelvisBodyR[i] + WAIST_REST_CLEARANCE);
+					}
+					const int32 prFitStart = max(1, nPelvisRings - nWaistbandRings - 2);
+					for (int32 pr = prFitStart + 1; pr <= nPelvisRings; pr++)
+					{
+						float t = (float)(pr - prFitStart) / (float)(nPelvisRings - prFitStart);
+						t = t * t * (3.0f - 2.0f * t);
+						for (int32 k = 0; k < N_PELVIS; k++)
+						{
+							const size_t i = (size_t)pr * (size_t)N_PELVIS + (size_t)k;
+							pelvisRestR[i] = pelvisRestR[i] + (pelvisClothR[i] - pelvisRestR[i]) * t;
+						}
+					}
+				}
+
 				// 3. Allocate unique manifold particle indices across legs, crotch saddle, and pelvis rings
 				const uint32 leftMask = Tailor::BodyRegionMask::Pelvis | Tailor::BodyRegionMask::LeftLeg;
 				const uint32 rightMask = Tailor::BodyRegionMask::Pelvis | Tailor::BodyRegionMask::RightLeg;
@@ -963,10 +1045,12 @@ namespace Rococo::Apparel
 				legGridIdx[1].assign((size_t)(nLegRings + 1) * (size_t)N_LEG, -1);
 				std::vector<int32> pelvisGridIdx((size_t)(nPelvisRings + 1) * (size_t)N_PELVIS, -1);
 
-				auto addParticle = [&](cr_vec3 worldPos, uint32 region, bool isSeam, bool isRim) -> int32
+				std::vector<Vec3> restPositions;
+				auto addParticle = [&](cr_vec3 worldPos, cr_vec3 restWorldPos, uint32 region, bool isSeam, bool isRim) -> int32
 				{
 					int32 idx = (int32)bindPositions.size();
 					bindPositions.push_back(worldPos);
+					restPositions.push_back(restWorldPos);
 					particleRegions.push_back(region);
 					particleOnSeam.push_back(isSeam ? 1 : 0);
 					particleOnHemOrWaist.push_back(isRim ? 1 : 0);
@@ -982,29 +1066,33 @@ namespace Rococo::Apparel
 						const uint32 reg = leg == 0 ? leftMask : rightMask;
 						const Vec2 centre = legCentres[leg][(size_t)r];
 						const float* rowR = &legClothR[leg][(size_t)r * (size_t)N_LEG];
+						const float* rowRestR = &legRestR[leg][(size_t)r * (size_t)N_LEG];
 						for (int32 c = 0; c < N_LEG; c++)
 						{
 							Vec2 p2 = centre + legDirs[leg][(size_t)c] * rowR[c];
+							Vec2 r2 = centre + legDirs[leg][(size_t)c] * rowRestR[c];
 							bool isSeam = (c == 0 || c == N_HALF);
 							bool isRim = (r == 0);
-							legGridIdx[leg][(size_t)r * (size_t)N_LEG + (size_t)c] = addParticle(fromLocal(p2.x, p2.y, h), reg, isSeam, isRim);
+							legGridIdx[leg][(size_t)r * (size_t)N_LEG + (size_t)c] = addParticle(fromLocal(p2.x, p2.y, h), fromLocal(r2.x, r2.y, h), reg, isSeam, isRim);
 						}
 					}
 				}
 
 				// Crotch ring (r = nLegRings): shared crotch saddle vertex at c = N_HALF for both legs and all 4 panels
 				Vec3 crotchWorld = fromLocal(pelvisCentres[0].x, 0.0f, crotchH - 0.004f);
-				int32 idxCrotch = addParticle(crotchWorld, midMask, true, false);
+				int32 idxCrotch = addParticle(crotchWorld, crotchWorld, midMask, true, false);
 				for (int32 leg = 0; leg < 2; leg++)
 				{
 					const uint32 reg = leg == 0 ? leftMask : rightMask;
 					const Vec2 centre = legCentres[leg][(size_t)nLegRings];
 					const float* rowR = &legClothR[leg][(size_t)nLegRings * (size_t)N_LEG];
+					const float* rowRestR = &legRestR[leg][(size_t)nLegRings * (size_t)N_LEG];
 					legGridIdx[leg][(size_t)nLegRings * (size_t)N_LEG + (size_t)N_HALF] = idxCrotch;
 					for (int32 c = 0; c < N_LEG; c++)
 					{
 						if (c == N_HALF) continue;
 						Vec2 p2 = centre + legDirs[leg][(size_t)c] * rowR[c];
+						Vec2 r2 = centre + legDirs[leg][(size_t)c] * rowRestR[c];
 						int32 distFromInseam = abs(c - N_HALF);
 						float hVert = crotchH;
 						if (distFromInseam <= 2)
@@ -1012,10 +1100,12 @@ namespace Rococo::Apparel
 							float blend = distFromInseam == 1 ? 0.35f : 0.12f;
 							p2.x = p2.x + (pelvisCentres[0].x - p2.x) * blend;
 							p2.y = p2.y * (1.0f - blend);
+							r2.x = r2.x + (pelvisCentres[0].x - r2.x) * blend;
+							r2.y = r2.y * (1.0f - blend);
 							hVert = crotchH - 0.004f * blend;
 						}
 						bool isSeam = (c == 0);
-						legGridIdx[leg][(size_t)nLegRings * (size_t)N_LEG + (size_t)c] = addParticle(fromLocal(p2.x, p2.y, hVert), reg, isSeam, false);
+						legGridIdx[leg][(size_t)nLegRings * (size_t)N_LEG + (size_t)c] = addParticle(fromLocal(p2.x, p2.y, hVert), fromLocal(r2.x, r2.y, hVert), reg, isSeam, false);
 					}
 				}
 
@@ -1026,13 +1116,16 @@ namespace Rococo::Apparel
 					float h = ringH[(size_t)r];
 					const Vec2 centre = pelvisCentres[(size_t)pr];
 					const float* rowR = &pelvisClothR[(size_t)pr * (size_t)N_PELVIS];
+					const float* rowRestR = &pelvisRestR[(size_t)pr * (size_t)N_PELVIS];
 					for (int32 k = 0; k < N_PELVIS; k++)
 					{
 						Vec2 p2 = centre + pelvisDirs[(size_t)k] * rowR[k];
+						Vec2 r2 = centre + pelvisDirs[(size_t)k] * rowRestR[k];
 						uint32 reg = midMask;
 						if (k == N_HALF || k == 3 * N_HALF)
 						{
 							p2.y = 0.0f;
+							r2.y = 0.0f;
 							reg = midMask;
 						}
 						else if (k < N_HALF || k > 3 * N_HALF)
@@ -1045,7 +1138,7 @@ namespace Rococo::Apparel
 						}
 						bool isSeam = (k == 0 || k == N_HALF || k == 2 * N_HALF || k == 3 * N_HALF || r == rWaistband);
 						bool isRim = (r == nTotalRings);
-						pelvisGridIdx[(size_t)pr * (size_t)N_PELVIS + (size_t)k] = addParticle(fromLocal(p2.x, p2.y, h), reg, isSeam, isRim);
+						pelvisGridIdx[(size_t)pr * (size_t)N_PELVIS + (size_t)k] = addParticle(fromLocal(p2.x, p2.y, h), fromLocal(r2.x, r2.y, h), reg, isSeam, isRim);
 					}
 				}
 
@@ -1073,12 +1166,13 @@ namespace Rococo::Apparel
 
 				// 4. Smooth the leg-to-pelvis transition across r = nLegRings (eliminates the horizontal crease under the hips/buttocks and crotch pinch)
 				// Smooths (f, l) vertically across [nLegRings - 6, nLegRings + 6] for every column, preserving midline symmetry and strict body clearance
+				auto smoothTransitionAndMidline = [&](std::vector<Vec3>& posVec, float pelvisClear, float legClearCap, int32 nPasses)
 				{
 					const int32 rBandLo = max(1, nLegRings - 6);
 					const int32 rBandHi = min(nTotalRings - 1, nLegRings + 6);
-					for (int32 pass = 0; pass < 10; pass++)
+					for (int32 pass = 0; pass < nPasses; pass++)
 					{
-						std::vector<Vec3> nextPos = bindPositions;
+						std::vector<Vec3> nextPos = posVec;
 						for (int32 panel = 0; panel < 4; panel++)
 						{
 							for (int32 u = 0; u <= N_HALF; u++)
@@ -1092,9 +1186,9 @@ namespace Rococo::Apparel
 									int32 iPrev = panelParticle(panel, r - 1, u);
 									int32 iCurr = panelParticle(panel, r, u);
 									int32 iNext = panelParticle(panel, r + 1, u);
-									Vec3 lpPrev = toLocal(bindPositions[(size_t)iPrev]);
-									Vec3 lpCurr = toLocal(bindPositions[(size_t)iCurr]);
-									Vec3 lpNext = toLocal(bindPositions[(size_t)iNext]);
+									Vec3 lpPrev = toLocal(posVec[(size_t)iPrev]);
+									Vec3 lpCurr = toLocal(posVec[(size_t)iCurr]);
+									Vec3 lpNext = toLocal(posVec[(size_t)iNext]);
 									float fNew = 0.25f * lpPrev.x + 0.50f * lpCurr.x + 0.25f * lpNext.x;
 									float lNew = 0.25f * lpPrev.y + 0.50f * lpCurr.y + 0.25f * lpNext.y;
 									float hNew = lpCurr.z;
@@ -1113,7 +1207,7 @@ namespace Rococo::Apparel
 										else                 k = 2 * N_HALF + u;
 										Vec2 rel{ fNew - pelvisCentres[(size_t)pr].x, lNew };
 										float curR = Length(rel);
-										float minR = pelvisBodyR[(size_t)pr * (size_t)N_PELVIS + (size_t)k] + MIN_CLEARANCE;
+										float minR = pelvisBodyR[(size_t)pr * (size_t)N_PELVIS + (size_t)k] + pelvisClear;
 										if (curR > 1.0e-5f && curR < minR)
 										{
 											float s = minR / curR;
@@ -1128,7 +1222,7 @@ namespace Rococo::Apparel
 										int32 c = (panel == 0 || panel == 1) ? u : (u == 0 ? 0 : N_LEG - u);
 										Vec2 rel{ fNew - legCentres[leg][(size_t)r].x, lNew - legCentres[leg][(size_t)r].y };
 										float curR = Length(rel);
-										float minR = legBodyR[leg][(size_t)r * (size_t)N_LEG + (size_t)c] + legMinClear[(size_t)r * (size_t)N_LEG + (size_t)c];
+										float minR = legBodyR[leg][(size_t)r * (size_t)N_LEG + (size_t)c] + min(legMinClear[(size_t)r * (size_t)N_LEG + (size_t)c], legClearCap);
 										if (curR > 1.0e-5f && curR < minR && !(r == nLegRings && abs(c - N_HALF) <= 2))
 										{
 											float s = minR / curR;
@@ -1140,7 +1234,7 @@ namespace Rococo::Apparel
 								}
 							}
 						}
-						bindPositions.swap(nextPos);
+						posVec.swap(nextPos);
 					}
 
 					// Re-enforce exact mirror symmetry in local (f, l, h) across Left (panels 0,2) and Right (panels 1,3)
@@ -1155,58 +1249,60 @@ namespace Rococo::Apparel
 								int32 iL = panelParticle(pL, r, u);
 								int32 iR = panelParticle(pR, r, u);
 								if (iL == iR) continue;
-								Vec3 vL = toLocal(bindPositions[(size_t)iL]);
-								Vec3 vR = toLocal(bindPositions[(size_t)iR]);
+								Vec3 vL = toLocal(posVec[(size_t)iL]);
+								Vec3 vR = toLocal(posVec[(size_t)iR]);
 								float avgF = 0.5f * (vL.x + vR.x);
 								float avgL = 0.5f * (fabsf(vL.y) + fabsf(vR.y));
 								float avgH = 0.5f * (vL.z + vR.z);
-								bindPositions[(size_t)iL] = fromLocal(avgF,  avgL, avgH);
-								bindPositions[(size_t)iR] = fromLocal(avgF, -avgL, avgH);
+								posVec[(size_t)iL] = fromLocal(avgF,  avgL, avgH);
+								posVec[(size_t)iR] = fromLocal(avgF, -avgL, avgH);
 							}
 						}
 					}
-				}
 
-				// Inner columns can cross the midline near the groin. Clamping each of them to the
-				// same 2 mm plane flattens the inner thigh into a vertical fold. If a ring's innermost
-				// cloth has crossed, shrink that ring's inward radii about the leg centre so the
-				// innermost point returns to a small gap and the other columns keep their curve.
-				for (int32 r = 0; r <= nLegRings; r++)
-				{
-					for (int32 leg = 0; leg < 2; leg++)
+					// Inner columns can cross the midline near the groin. Clamping each of them to the
+					// same 2 mm plane flattens the inner thigh into a vertical fold. If a ring's innermost
+					// cloth has crossed, shrink that ring's inward radii about the leg centre so the
+					// innermost point returns to a small gap and the other columns keep their curve.
+					for (int32 r = 0; r <= nLegRings; r++)
 					{
-						const float sideSign = leg == 0 ? 1.0f : -1.0f;
-						float minLateral = FLT_MAX;
-						for (int32 c = 0; c < N_LEG; c++)
+						for (int32 leg = 0; leg < 2; leg++)
 						{
-							if (legDirs[leg][(size_t)c].y * sideSign >= -0.20f) continue;
-							if (r == nLegRings && c == N_HALF) continue;
-							int32 pi = legGridIdx[leg][(size_t)r * (size_t)N_LEG + (size_t)c];
-							if (pi < 0) continue;
-							Vec3 lp = toLocal(bindPositions[(size_t)pi]);
-							minLateral = min(minLateral, sideSign * lp.y);
-						}
-						const float gap = 0.0015f;
-						if (minLateral >= gap || minLateral >= FLT_MAX) continue;
-						const float centreL = sideSign * legCentres[leg][(size_t)r].y;
-						const float denom = minLateral - centreL;
-						if (fabsf(denom) < 1.0e-5f) continue;
-						const float s = (gap - centreL) / denom;
-						if (s <= 0.35f || s >= 1.0f) continue;
-						const Vec2 centre = legCentres[leg][(size_t)r];
-						for (int32 c = 0; c < N_LEG; c++)
-						{
-							if (legDirs[leg][(size_t)c].y * sideSign >= -0.20f) continue;
-							if (r == nLegRings && c == N_HALF) continue;
-							int32 pi = legGridIdx[leg][(size_t)r * (size_t)N_LEG + (size_t)c];
-							if (pi < 0) continue;
-							Vec3 lp = toLocal(bindPositions[(size_t)pi]);
-							lp.x = centre.x + (lp.x - centre.x) * s;
-							lp.y = centre.y + (lp.y - centre.y) * s;
-							bindPositions[(size_t)pi] = fromLocal(lp.x, lp.y, lp.z);
+							const float sideSign = leg == 0 ? 1.0f : -1.0f;
+							float minLateral = FLT_MAX;
+							for (int32 c = 0; c < N_LEG; c++)
+							{
+								if (legDirs[leg][(size_t)c].y * sideSign >= -0.20f) continue;
+								if (r == nLegRings && c == N_HALF) continue;
+								int32 pi = legGridIdx[leg][(size_t)r * (size_t)N_LEG + (size_t)c];
+								if (pi < 0) continue;
+								Vec3 lp = toLocal(posVec[(size_t)pi]);
+								minLateral = min(minLateral, sideSign * lp.y);
+							}
+							const float gap = 0.0015f;
+							if (minLateral >= gap || minLateral >= FLT_MAX) continue;
+							const float centreL = sideSign * legCentres[leg][(size_t)r].y;
+							const float denom = minLateral - centreL;
+							if (fabsf(denom) < 1.0e-5f) continue;
+							const float s = (gap - centreL) / denom;
+							if (s <= 0.35f || s >= 1.0f) continue;
+							const Vec2 centre = legCentres[leg][(size_t)r];
+							for (int32 c = 0; c < N_LEG; c++)
+							{
+								if (legDirs[leg][(size_t)c].y * sideSign >= -0.20f) continue;
+								if (r == nLegRings && c == N_HALF) continue;
+								int32 pi = legGridIdx[leg][(size_t)r * (size_t)N_LEG + (size_t)c];
+								if (pi < 0) continue;
+								Vec3 lp = toLocal(posVec[(size_t)pi]);
+								lp.x = centre.x + (lp.x - centre.x) * s;
+								lp.y = centre.y + (lp.y - centre.y) * s;
+								posVec[(size_t)pi] = fromLocal(lp.x, lp.y, lp.z);
+							}
 						}
 					}
-				}
+				};
+				smoothTransitionAndMidline(bindPositions, MIN_CLEARANCE, MIN_CLEARANCE, 10);
+				smoothTransitionAndMidline(restPositions, 0.005f, TROUSER_MESH_CLEARANCE, 6);
 
 				// 5. Emit structured quads for all 4 panels (rows r = 0..nTotalRings-1, cols u = 0..N_HALF-1)
 				const int32 totalFrontTris = 4 * nTotalRings * N_HALF * 2;
@@ -1238,8 +1334,8 @@ namespace Rococo::Apparel
 						panelColU[rowOff] = 0.0f;
 						for (int32 u = 1; u <= N_HALF; u++)
 						{
-							Vec3 pPrev = bindPositions[(size_t)panelParticle(panel, r, u - 1)];
-							Vec3 pCurr = bindPositions[(size_t)panelParticle(panel, r, u)];
+							Vec3 pPrev = restPositions[(size_t)panelParticle(panel, r, u - 1)];
+							Vec3 pCurr = restPositions[(size_t)panelParticle(panel, r, u)];
 							accum += Length(pCurr - pPrev);
 							panelColU[rowOff + (size_t)u] = accum / TROUSER_UV_METRES;
 						}
@@ -1322,6 +1418,161 @@ namespace Rococo::Apparel
 						std::swap(orientedTris[(size_t)t].b, orientedTris[(size_t)t].c);
 						std::swap(rawCornerUVs[3 * (size_t)t + 1], rawCornerUVs[3 * (size_t)t + 2]);
 						std::swap(rawCornerShades[3 * (size_t)t + 1], rawCornerShades[3 * (size_t)t + 2]);
+					}
+				}
+
+				// 6b. Drape the rows-and-rings mesh below the waistband with Tailor::IClothPhysics:
+				// the fitted waistband rings (r >= rWaistband) stay pinned, while the pelvis and legs settle under gravity
+				// from the body-clear bindPositions toward the tailored cut-cloth rest lengths (restPositions),
+				// colliding against the body mesh and backstop capsules with a sagittal midline plane keeping the two legs apart.
+				{
+					const int32 particleCount = (int32)bindPositions.size();
+					std::vector<uint8> pinnedFlags((size_t)particleCount, 0);
+					for (int32 panel = 0; panel < 4; panel++)
+					{
+						for (int32 r = rWaistband; r <= nTotalRings; r++)
+						{
+							for (int32 u = 0; u <= N_HALF; u++)
+							{
+								int32 pi = panelParticle(panel, r, u);
+								if (pi >= 0 && pi < particleCount) pinnedFlags[(size_t)pi] = 1;
+							}
+						}
+					}
+
+					std::vector<int8> legSides((size_t)particleCount, 0);
+					for (int32 r = 0; r <= nLegRings; r++)
+					{
+						for (int32 leg = 0; leg < 2; leg++)
+						{
+							const int8 side = leg == 0 ? 1 : -1;
+							for (int32 c = 0; c < N_LEG; c++)
+							{
+								int32 pi = legGridIdx[leg][(size_t)r * (size_t)N_LEG + (size_t)c];
+								if (pi >= 0 && pi < particleCount && pi != idxCrotch) legSides[(size_t)pi] = side;
+							}
+						}
+					}
+
+					auto collectLinkKey = [particleCount](std::vector<uint64>& keys, int32 a, int32 b)
+					{
+						if (a == b || a < 0 || b < 0 || a >= particleCount || b >= particleCount) return;
+						uint32 lo = (uint32)min(a, b);
+						uint32 hi = (uint32)max(a, b);
+						keys.push_back(((uint64)lo << 32) | (uint64)hi);
+					};
+					auto buildLinks = [&](std::vector<uint64>& keys, std::vector<Maths::Physics::ParticleLink>& out)
+					{
+						std::sort(keys.begin(), keys.end());
+						keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
+						out.reserve(keys.size());
+						for (uint64 key : keys)
+						{
+							int32 a = (int32)(key >> 32);
+							int32 b = (int32)(key & 0xFFFFFFFFull);
+							float rest = Length(restPositions[(size_t)b] - restPositions[(size_t)a]);
+							if (rest > 1.0e-5f) out.push_back(Maths::Physics::ParticleLink{ a, b, rest });
+						}
+					};
+
+					std::vector<uint64> stretchKeys, shearKeys, bendKeys;
+					stretchKeys.reserve((size_t)particleCount * 4);
+					shearKeys.reserve((size_t)particleCount * 4);
+					bendKeys.reserve((size_t)particleCount * 4);
+
+					for (int32 panel = 0; panel < 4; panel++)
+					{
+						for (int32 r = 0; r <= nTotalRings; r++)
+						{
+							for (int32 u = 0; u <= N_HALF; u++)
+							{
+								int32 p00 = panelParticle(panel, r, u);
+								if (u < N_HALF) collectLinkKey(stretchKeys, p00, panelParticle(panel, r, u + 1));
+								if (r < nTotalRings) collectLinkKey(stretchKeys, p00, panelParticle(panel, r + 1, u));
+								if (r < nTotalRings && u < N_HALF)
+								{
+									int32 p10 = panelParticle(panel, r, u + 1);
+									int32 p11 = panelParticle(panel, r + 1, u + 1);
+									int32 p01 = panelParticle(panel, r + 1, u);
+									collectLinkKey(shearKeys, p00, p11);
+									collectLinkKey(shearKeys, p10, p01);
+								}
+								if (r + 2 <= nTotalRings) collectLinkKey(bendKeys, p00, panelParticle(panel, r + 2, u));
+								if (r + 4 <= nTotalRings) collectLinkKey(bendKeys, p00, panelParticle(panel, r + 4, u));
+							}
+						}
+					}
+					for (int32 r = 0; r <= nLegRings; r++)
+					{
+						for (int32 leg = 0; leg < 2; leg++)
+						{
+							for (int32 c = 0; c < N_LEG; c++)
+							{
+								int32 a = legGridIdx[leg][(size_t)r * (size_t)N_LEG + (size_t)c];
+								int32 b = legGridIdx[leg][(size_t)r * (size_t)N_LEG + (size_t)((c + 2) % N_LEG)];
+								collectLinkKey(bendKeys, a, b);
+							}
+						}
+					}
+					for (int32 pr = 1; pr <= nPelvisRings; pr++)
+					{
+						for (int32 k = 0; k < N_PELVIS; k++)
+						{
+							int32 a = pelvisGridIdx[(size_t)pr * (size_t)N_PELVIS + (size_t)k];
+							int32 b = pelvisGridIdx[(size_t)pr * (size_t)N_PELVIS + (size_t)((k + 2) % N_PELVIS)];
+							collectLinkKey(bendKeys, a, b);
+						}
+					}
+
+					std::vector<Maths::Physics::ParticleLink> stretchLinks, shearLinks, bendLinks;
+					buildLinks(stretchKeys, stretchLinks);
+					buildLinks(shearKeys, shearLinks);
+					buildLinks(bendKeys, bendLinks);
+
+					AutoFree<Tailor::IClothPhysicsSupervisor> physics(Tailor::CreateClothPhysics());
+					physics->LoadMesh(
+						bindPositions.data(), pinnedFlags.data(), particleCount,
+						orientedTris.data(), nTris,
+						stretchLinks.data(), (int32)stretchLinks.size(),
+						shearLinks.data(), (int32)shearLinks.size(),
+						bendLinks.data(), (int32)bendLinks.size());
+
+					Tailor::ClothPhysicsSettings physSettings;
+					physSettings.particleRadius = TROUSER_PARTICLE_RADIUS;
+					physSettings.bendStiffness = 0.35f;
+					physSettings.damping = 0.45f;
+					physSettings.friction = 0.5f;
+					physSettings.substeps = 16;
+					physSettings.structuralPasses = 20;
+					physSettings.hasFloor = true;
+					physSettings.floorHeight = 0.0f;
+					physSettings.skipPinnedSnap = true;
+					physics->SetSettings(physSettings);
+
+					Maths::Physics::GustingWind noWind;
+					noWind.speed = 0.0f;
+					physics->SetWind(noWind, false);
+
+					Maths::Physics::ParticleCapsule colliders[MAX_GARMENT_COLLIDERS];
+					int32 colliderCount = tailor->GetGarmentColliders(bindBody, measurements, colliders, MAX_GARMENT_COLLIDERS);
+					for (int32 ci = 0; ci < colliderCount; ci++) colliders[ci].radius *= MESH_CAPSULE_BACKSTOP;
+					physics->SetColliders(colliders, colliderCount);
+					physics->SetPartitionPlane(origin, left, legSides.data(), particleCount, 0.0015f);
+					physics->SetColliderMesh(colliderVerts.data(), (int32)colliderVerts.size(), colliderTris.data(), (int32)colliderTris.size(), TROUSER_MESH_CLEARANCE);
+
+					for (int32 frame = 0; frame < SETTLE_FRAMES; frame++)
+					{
+						physics->Advance(physSettings.stepSeconds);
+					}
+
+					const int32 settledCount = physics->ParticleCount();
+					const auto* settledParticles = physics->Particles();
+					if (settledParticles && settledCount == particleCount)
+					{
+						for (int32 pi = 0; pi < particleCount; pi++)
+						{
+							bindPositions[(size_t)pi] = settledParticles[pi].position;
+						}
 					}
 				}
 
