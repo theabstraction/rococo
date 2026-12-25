@@ -592,11 +592,11 @@ namespace
 		// Gives the doll dresser the clothing as it is now, and refreshes it: AdvanceAnimations, through the doll house, updates every doll dresser component,
 		// which makes the garments that changed, layers the shirt with the trousers, poses them, lifts the doll onto its soles and hides the body triangles the garments cover.
 		// The step is 0, so the doll house does not advance the dolls' animation or IK, which this stage poses itself. The debug draws are then drawn for the garments as posed and lifted
-		void UpdateDresser()
+		void UpdateDresser(float dt = 0.0f)
 		{
 			if (host || !isActive || !hasDoll || !dresserBodyGiven) return;
 			dresser->SetOutfit(CurrentOutfit());
-			platform.graphics.scene.AdvanceAnimations(Seconds{ 0.0f });
+			platform.graphics.scene.AdvanceAnimations(Seconds{ dt });
 			shirt->Update(platform, bodyId, shirtSettings);
 			trousers->Update(platform, bodyId);
 			FollowDollModel(bodyId, shirt->LinkDebugEntityId());
@@ -1336,7 +1336,7 @@ namespace
 			if (isDead)
 			{
 				StepDead(dt);
-				UpdateDresser();
+				UpdateDresser(dt);
 				return;
 			}
 			auto* target = Target();
@@ -1346,7 +1346,7 @@ namespace
 			{
 				AdvanceFighter(dt);
 				PoseAt(dt);
-				UpdateDresser();
+				UpdateDresser(dt);
 			}
 		}
 

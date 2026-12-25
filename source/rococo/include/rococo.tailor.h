@@ -394,6 +394,21 @@ namespace Rococo::Tailor
 		// Optional half-space partition plane (e.g. sagittal midline separating trouser legs): free particles with side > 0 stay at Dot(p - planeOrigin, planeNormal) >= minGap,
 		// those with side < 0 at <= -minGap, and those with side == 0 are unconstrained. Null or count <= 0 clears it
 		virtual void SetPartitionPlane(cr_vec3 planeOrigin, cr_vec3 planeNormal, const int8* particleSides, int32 count, float minGap) = 0;
+
+		// Sets target positions for pinned particles for the next Advance. Pinned particles glide linearly to these positions across the substeps, and snap to them if 0 substeps run.
+		// Non-pinned particles are unaffected. Null or count <= 0 clears any pending pinned targets
+		virtual void SetPinnedTargets(const Vec3* positions, int32 count) = 0;
+
+		// Optional per-particle soft tether and max-distance backstop toward target positions, applied each substep before collider pushout so collisions always win.
+		// stiffness[i] in [0, 1] pulls particle i toward targets[i]; maxDistance[i] > 0 clamps particle i within maxDistance[i] of targets[i] (0 or negative disables the clamp).
+		// Pass null targets or count <= 0 to clear tethers
+		virtual void SetParticleTethers(const Vec3* targets, const float* stiffness, const float* maxDistance, int32 count) = 0;
+
+		// Moves every particle to positions[i] at rest (position = previous = positions[i]) without clearing links, colliders or settings, and zeroes the step accumulator
+		virtual void SnapPositions(const Vec3* positions, int32 count) = 0;
+
+		// Transforms every particle's position and previous position by transform (e.g. Inverse(currModel) * prevModel to preserve world-space inertia in a moving local frame)
+		virtual void TransformState(const Matrix4x4& transform) = 0;
 	};
 
 	ROCOCO_INTERFACE IClothPhysicsSupervisor : IClothPhysics

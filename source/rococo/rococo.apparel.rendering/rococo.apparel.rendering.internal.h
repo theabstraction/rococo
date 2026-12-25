@@ -66,7 +66,9 @@ namespace Rococo::Apparel
 		// Takes the colour, gloss and weave of the settings on the existing trousers, without drafting them again
 		virtual void SetAppearance(const TrousersSettings& settings) = 0;
 		virtual void SetPaintedTriangles(const TriangleColourOverride* overrides, int32 count) = 0;
-		virtual void Update(Components::ROID bodyId) = 0;
+		virtual void SetWind(cr_vec3 wind, bool isWindOn, float gustiness) = 0;
+		virtual void ResetSimulation() = 0;
+		virtual void Update(Components::ROID bodyId, float dt = 0.0f) = 0;
 		virtual void Destroy() = 0;
 		[[nodiscard]] virtual const uint8* CoveredBodyTriangles(OUT int32& count) const = 0;
 		[[nodiscard]] virtual ISkinnedTrousersGeometry* Geometry() = 0;

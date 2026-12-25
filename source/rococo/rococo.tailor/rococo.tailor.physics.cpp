@@ -91,6 +91,12 @@ namespace
 		Vec3 partitionNormal{ 0, 1, 0 };
 		float partitionGap = 0.0f;
 		std::vector<int8> partitionSides;
+		std::vector<Vec3> pinStart;
+		std::vector<Vec3> pinTargets;
+		bool hasPinTargets = false;
+		std::vector<Vec3> tetherTargets;
+		std::vector<float> tetherStiffness;
+		std::vector<float> tetherMaxDistance;
 
 		void ApplyMasses()
 		{
@@ -129,6 +135,12 @@ namespace
 			triangles.clear();
 			edges.clear();
 			partitionSides.clear();
+			pinStart.clear();
+			pinTargets.clear();
+			hasPinTargets = false;
+			tetherTargets.clear();
+			tetherStiffness.clear();
+			tetherMaxDistance.clear();
 		}
 
 		// The edges of the triangles, each once, sorted
@@ -155,6 +167,33 @@ namespace
 			{
 				edges.push_back((int32)(key >> 32));
 				edges.push_back((int32)(key & 0xFFFFFFFFull));
+			}
+		}
+
+		void SolveTethers(PhysicsParticle* p, int32 n) const
+		{
+			int32 limit = min(n, (int32)tetherTargets.size());
+			for (int32 i = 0; i < limit; i++)
+			{
+				if (p[i].inverseMass <= 0.0f) continue;
+				const Vec3 target = tetherTargets[(size_t)i];
+				Vec3 delta = target - p[i].position;
+				float k = tetherStiffness[(size_t)i];
+				if (k > 0.0f)
+				{
+					p[i].position = p[i].position + delta * k;
+					delta = target - p[i].position;
+				}
+				float maxD = tetherMaxDistance[(size_t)i];
+				if (maxD > 0.0f)
+				{
+					float dSq = LengthSq(delta);
+					if (dSq > maxD * maxD)
+					{
+						float d = sqrtf(dSq);
+						p[i].position = target - delta * (maxD / d);
+					}
+				}
 			}
 		}
 
@@ -213,6 +252,7 @@ namespace
 				if (!shear.empty()) SolveParticleLinksJacobi(p, n, shear.data(), (int32)shear.size(), 1.0f, linkCorrections, linkCounts);
 			}
 			SolveParticleLinksJacobi(p, n, bend.data(), (int32)bend.size(), settings.bendStiffness, linkCorrections, linkCounts);
+			if (!tetherTargets.empty()) SolveTethers(p, n);
 			if (!colliders.empty()) SolveParticleCapsules(p, n, colliders.data(), (int32)colliders.size(), settings.friction);
 			if (hasMesh) mesh->Solve(p, n, settings.friction);
 			if (settings.hasFloor) SolveParticleFloor(p, n, settings.floorHeight);
@@ -819,16 +859,45 @@ namespace
 			if (particles.empty() || !(dt > 0)) return 0;
 			float step = settings.stepSeconds;
 			accumulator = min(accumulator + dt, settings.maxStepsPerAdvance * step);
+			int32 stepsToRun = (step > 0.0f) ? (int32)floorf(accumulator / step) : 0;
+			int32 totalSubsteps = stepsToRun * settings.substeps;
 			float h = SubstepSeconds();
-			while (accumulator >= step)
+			int32 substepIndex = 0;
+			for (int32 st = 0; st < stepsToRun; st++)
 			{
 				accumulator -= step;
 				if (hasMesh) mesh->FindContacts(particles.data(), (int32)particles.size());
 				for (int32 s = 0; s < settings.substeps; s++)
 				{
+					substepIndex++;
+					if (hasPinTargets && totalSubsteps > 0)
+					{
+						float frac = (float)substepIndex / (float)totalSubsteps;
+						size_t n = particles.size();
+						for (size_t i = 0; i < n; i++)
+						{
+							if (!isPinned[i]) continue;
+							particles[i].previous = particles[i].position;
+							particles[i].position = pinStart[i] + (pinTargets[i] - pinStart[i]) * frac;
+						}
+					}
 					Substep(h, s + CHORD_SUBSTEPS >= settings.substeps);
 					lastSubsteps++;
 				}
+			}
+			if (hasPinTargets)
+			{
+				if (totalSubsteps == 0)
+				{
+					size_t n = particles.size();
+					for (size_t i = 0; i < n; i++)
+					{
+						if (!isPinned[i]) continue;
+						particles[i].previous = particles[i].position;
+						particles[i].position = pinTargets[i];
+					}
+				}
+				hasPinTargets = false;
 			}
 
 			for (auto& q : particles)
@@ -961,6 +1030,66 @@ namespace
 			if (particleSides && count > 0)
 			{
 				partitionSides.assign(particleSides, particleSides + count);
+			}
+		}
+
+		void SetPinnedTargets(const Vec3* positions, int32 count) override
+		{
+			if (!positions || count <= 0 || particles.empty())
+			{
+				hasPinTargets = false;
+				return;
+			}
+			size_t n = particles.size();
+			pinStart.resize(n);
+			pinTargets.resize(n);
+			for (size_t i = 0; i < n; i++)
+			{
+				pinStart[i] = particles[i].position;
+				pinTargets[i] = ((int32)i < count) ? positions[i] : particles[i].position;
+			}
+			hasPinTargets = true;
+		}
+
+		void SetParticleTethers(const Vec3* targets, const float* stiffness, const float* maxDistance, int32 count) override
+		{
+			if (!targets || count <= 0)
+			{
+				tetherTargets.clear();
+				tetherStiffness.clear();
+				tetherMaxDistance.clear();
+				return;
+			}
+			tetherTargets.assign(targets, targets + count);
+			tetherStiffness.resize((size_t)count);
+			tetherMaxDistance.resize((size_t)count);
+			for (int32 i = 0; i < count; i++)
+			{
+				tetherStiffness[(size_t)i] = stiffness ? clamp(stiffness[i], 0.0f, 1.0f) : 0.0f;
+				tetherMaxDistance[(size_t)i] = maxDistance ? max(0.0f, maxDistance[i]) : 0.0f;
+			}
+		}
+
+		void SnapPositions(const Vec3* positions, int32 count) override
+		{
+			if (!positions || count <= 0) return;
+			int32 limit = min(count, (int32)particles.size());
+			for (int32 i = 0; i < limit; i++)
+			{
+				particles[(size_t)i].position = positions[i];
+				particles[(size_t)i].previous = positions[i];
+				particles[(size_t)i].floorPush = 0.0f;
+			}
+			accumulator = 0.0f;
+			hasPinTargets = false;
+		}
+
+		void TransformState(const Matrix4x4& transform) override
+		{
+			for (auto& p : particles)
+			{
+				p.position = TransformPosition(transform, p.position);
+				p.previous = TransformPosition(transform, p.previous);
 			}
 		}
 	};

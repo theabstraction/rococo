@@ -443,6 +443,10 @@ namespace Rococo::Animatrix
 		float wellingtonToeCapThickness = 0.002f;
 		bool hasShirtBoning = false;   // True if (Clothing ...) gave ShirtBoning
 		EShirtBoning shirtBoning = EShirtBoning::None;
+		bool hasTrouserBoningSeams = false;
+		bool trouserBoningSeams = true;
+		bool hasTrouserBoningPockets = false;
+		bool trouserBoningPockets = false;
 		bool hasTightsSheerness = false;
 		float tightsSheerness = 0.0f; // Dance tights are opaque
 		bool hasTightsGloss = false;
@@ -1343,6 +1347,8 @@ namespace Rococo::Animatrix
 		TrouserWeaveTwill,
 		TrouserWeaveHerringbone,
 		TrouserWeaveBasket,
+		TrouserBoningSeams,   // Toggle boning along trouser panel and waistband seams
+		TrouserBoningPockets, // Toggle boning simulating forward and rear trouser pockets (combinable with seams)
 		CycleTrouserSkinLinks, // The skin link debug draw of the trousers: Off, All links, Seams and suspect links, and round again
 		ShirtTuckUntucked,    // The shirt hangs over the trousers
 		ShirtTuckTucked,      // The shirt is tucked into the trousers, hidden below the trouser waist

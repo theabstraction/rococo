@@ -274,7 +274,7 @@ namespace
 		}
 
 		// The outfit of rococo.apparel layers the shirt with the trousers, applies the tuck and flares the waistband, from what is shown and the tucked setting
-		void ApplyShirtTrouserLayer()
+		void ApplyShirtTrouserLayer(float dt)
 		{
 			OutfitVisibility shown = Shown();
 			if (IsLiveShirt())
@@ -283,7 +283,7 @@ namespace
 				apparelOutfit->BeginClothShirtLayer(clothShirt->Geometry(), trousers->Geometry(), hasShirt, outfit.isShirtShown, shown);
 				if (shown.isTrousersShown)
 				{
-					trousers->Update(bodyId);
+					trousers->Update(bodyId, dt);
 				}
 				Matrix4x4 dollModel = Matrix4x4::Identity();
 				if (auto dollBodyComponent = Components::API::ForIBodyComponent::Get(bodyId)) dollModel = dollBodyComponent->Model();
@@ -299,7 +299,7 @@ namespace
 				apparelOutfit->ApplySkinnedTrousersFlare(trousers->Geometry(), shown);
 				if (shown.isTrousersShown)
 				{
-					trousers->Update(bodyId);
+					trousers->Update(bodyId, dt);
 				}
 				apparelOutfit->LayerWithTrousers(shirt->Geometry(), trousers->Geometry(), shown);
 				if (shirt->IsCreated()) shirt->Update(bodyId);
@@ -533,6 +533,7 @@ namespace
 			isWindOn = _isWindOn;
 			windGustiness = gustiness;
 			clothShirt->SetWind(wind, isWindOn, windGustiness);
+			trousers->SetWind(wind, isWindOn, windGustiness);
 		}
 
 		void SetPlacement(const Matrix4x4& dollModel) override
@@ -551,12 +552,8 @@ namespace
 				// The live-physics shirt is simulated in the world, then drawn
 				clothShirt->Advance(dt);
 			}
-			else
-			{
-				UNUSED(dt);
-			}
 
-			ApplyShirtTrouserLayer();
+			ApplyShirtTrouserLayer(dt);
 
 			// The layering poses the trousers when they are shown and the skinned shirt when it is made. Trousers that are not shown, and the skinned shirt of a live-physics outfit,
 			// are destroyed by MakeChangedGarments, so nothing is left to pose here
@@ -619,6 +616,7 @@ namespace
 		void ResetClothShirt() override
 		{
 			clothShirt->ResetSimulation();
+			trousers->ResetSimulation();
 		}
 
 		bool InspectSkinnedShirt(Rococo::Function<void(const ISkinnedShirtGeometry&)> lambda) const override

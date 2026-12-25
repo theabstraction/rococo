@@ -703,6 +703,16 @@ namespace
 				else ThrowSex(d.S(), "ShirtBoning must be None, Seams, Vertical, Horizontal, Chevron or Diamond");
 				clothing.hasShirtBoning = true;
 			}
+			else if (Eq(a.Name(), "TrouserBoningSeams"))
+			{
+				clothing.trouserBoningSeams = GetBool(a);
+				clothing.hasTrouserBoningSeams = true;
+			}
+			else if (Eq(a.Name(), "TrouserBoningPockets"))
+			{
+				clothing.trouserBoningPockets = GetBool(a);
+				clothing.hasTrouserBoningPockets = true;
+			}
 			else ThrowUnknown(d, a);
 		}
 	}
@@ -2101,6 +2111,8 @@ namespace Rococo::Animatrix
 		AppendNumber(b, "TightsBandHeightMm", config.clothing.tightsBandHeightMm);
 		AppendNumber(b, "TightsBandThicknessMm", config.clothing.tightsBandThicknessMm);
 		b.AddAtomicAttribute("ShirtBoning", Apparel::ShirtBoningName(config.clothing.shirtBoning));
+		b.AddAtomicAttribute("TrouserBoningSeams", config.clothing.trouserBoningSeams ? "true" : "false");
+		b.AddAtomicAttribute("TrouserBoningPockets", config.clothing.trouserBoningPockets ? "true" : "false");
 		b.CloseDirective();
 		b.ValidateClosed();
 	}

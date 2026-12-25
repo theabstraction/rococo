@@ -616,6 +616,8 @@ namespace
 			live.clothing.wellingtonToeCap = clothingTelemetry.soles.wellingtonToeCap;
 			live.clothing.wellingtonToeCapThickness = clothingTelemetry.soles.wellingtonToeCapThickness;
 			live.clothing.shirtBoning = clothingTelemetry.shirt.boning;
+			live.clothing.trouserBoningSeams = clothingTelemetry.trousers.boningSeams;
+			live.clothing.trouserBoningPockets = clothingTelemetry.trousers.boningPockets;
 			live.clothing.cloth = clothStage->ClothGloss();
 		}
 
@@ -634,6 +636,8 @@ namespace
 			for (int32 i = 0; i < (int32)Apparel::EGarmentStudioKind::Count; i++) garmentStages[i]->SetShirtSettings(shirt);
 			TrousersSettings trousers = t.trousers;
 			trousers.gloss = config.clothing.trousers;
+			if (config.clothing.hasTrouserBoningSeams) trousers.boningSeams = config.clothing.trouserBoningSeams;
+			if (config.clothing.hasTrouserBoningPockets) trousers.boningPockets = config.clothing.trouserBoningPockets;
 			stage->SetTrousersSettings(trousers, false);
 			weaponStage->SetTrousersSettings(trousers, false);
 			clothStage->SetTrousersSettings(trousers, false);
@@ -1125,7 +1129,7 @@ namespace
 			default:
 				if (action >= EAnimatrixAction::ShirtSleeveMatch && action <= EAnimatrixAction::ShirtMesh640k) return 1;
 				if (action >= EAnimatrixAction::ShirtBoningNone && action <= EAnimatrixAction::ShirtBoningDiamond) return 1;
-				if (action >= EAnimatrixAction::TrouserLengthShorts && action <= EAnimatrixAction::TrouserWeaveBasket) return 2;
+				if (action >= EAnimatrixAction::TrouserLengthShorts && action <= EAnimatrixAction::TrouserBoningPockets) return 2;
 				if (action >= EAnimatrixAction::TightsColourBlack && action <= EAnimatrixAction::TightsColourGold) return 3;
 				if (action >= EAnimatrixAction::ShoeUpperNone && action <= EAnimatrixAction::ShoeWellingtonToeCap) return 4;
 				return 0;
@@ -1421,6 +1425,24 @@ namespace
 			case EAnimatrixAction::TrouserWeaveTwill: ApplyTrouserChoice(3, 1); break;
 			case EAnimatrixAction::TrouserWeaveHerringbone: ApplyTrouserChoice(3, 2); break;
 			case EAnimatrixAction::TrouserWeaveBasket: ApplyTrouserChoice(3, 3); break;
+			case EAnimatrixAction::TrouserBoningSeams:
+			{
+				StageTelemetry t{};
+				stage->GetTelemetry(t);
+				TrousersSettings s = t.trousers;
+				s.boningSeams = !s.boningSeams;
+				ApplyTrousersSettings(s);
+			}
+			break;
+			case EAnimatrixAction::TrouserBoningPockets:
+			{
+				StageTelemetry t{};
+				stage->GetTelemetry(t);
+				TrousersSettings s = t.trousers;
+				s.boningPockets = !s.boningPockets;
+				ApplyTrousersSettings(s);
+			}
+			break;
 			case EAnimatrixAction::ShirtPresetTee:
 			case EAnimatrixAction::ShirtPresetCrop:
 			case EAnimatrixAction::ShirtPresetLongSleeve:

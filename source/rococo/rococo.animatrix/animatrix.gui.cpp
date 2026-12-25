@@ -304,6 +304,8 @@ namespace
 		case EAnimatrixAction::TrouserWeaveTwill: return t.trousers.weave == EShirtWeave::Twill;
 		case EAnimatrixAction::TrouserWeaveHerringbone: return t.trousers.weave == EShirtWeave::Herringbone;
 		case EAnimatrixAction::TrouserWeaveBasket: return t.trousers.weave == EShirtWeave::Basket;
+		case EAnimatrixAction::TrouserBoningSeams: return t.trousers.boningSeams;
+		case EAnimatrixAction::TrouserBoningPockets: return t.trousers.boningPockets;
 		default: return false;
 		}
 	}
@@ -420,6 +422,8 @@ namespace
 		case EAnimatrixAction::TrouserWeaveTwill:
 		case EAnimatrixAction::TrouserWeaveHerringbone:
 		case EAnimatrixAction::TrouserWeaveBasket:
+		case EAnimatrixAction::TrouserBoningSeams:
+		case EAnimatrixAction::TrouserBoningPockets:
 		case EAnimatrixAction::ShirtPresetTee:
 		case EAnimatrixAction::ShirtPresetCrop:
 		case EAnimatrixAction::ShirtPresetLongSleeve:
@@ -667,7 +671,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 
 		// The clothing panel, docked to the left under the toolbar, shared by every mode: the shirt and the trousers, moved here from the right hand panel
 		IGRWidgetDivision* clothingPanel = nullptr;
-		enum { MAX_TROUSER_ROWS = 8, MAX_CLOTH_ONLY_ROWS = 2, MAX_HEEL_SLOPE_ROWS = 4, MAX_WELLINGTON_ROWS = 8 };
+		enum { MAX_TROUSER_ROWS = 10, MAX_CLOTH_ONLY_ROWS = 2, MAX_HEEL_SLOPE_ROWS = 4, MAX_WELLINGTON_ROWS = 8 };
 		IGRWidgetDivision* trouserRows[MAX_TROUSER_ROWS] = { nullptr }; // The trousers, on show in every mode
 		int32 trouserRowCount = 0;
 		IGRWidgetDivision* clothOnlyRows[MAX_CLOTH_ONLY_ROWS] = { nullptr }; // Shown in the Cloth mode only: the shirt wind
@@ -1230,6 +1234,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddColourRow("Colour", 3, nullptr, EAnimatrixAction::None);
 			trouserRows[trouserRowCount++] = lastRow;
 			AddButtonRow("Tr. weave", ERowKind::Choice, { ButtonSpec{ "Plain", EAnimatrixAction::TrouserWeavePlain }, ButtonSpec{ "Twill", EAnimatrixAction::TrouserWeaveTwill }, ButtonSpec{ "Herring", EAnimatrixAction::TrouserWeaveHerringbone }, ButtonSpec{ "Basket", EAnimatrixAction::TrouserWeaveBasket } });
+			trouserRows[trouserRowCount++] = lastRow;
+			AddButtonRow("Boning", ERowKind::Toggle, { ButtonSpec{ "Seams", EAnimatrixAction::TrouserBoningSeams }, ButtonSpec{ "Pockets", EAnimatrixAction::TrouserBoningPockets } });
 			trouserRows[trouserRowCount++] = lastRow;
 			AddSlider("Trouser gloss", EAnimatrixSetting::TrouserGloss, 0.0, 1.0, 0.01, 1.0, "%.2f");
 			trouserRows[trouserRowCount++] = lastRow;

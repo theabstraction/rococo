@@ -434,6 +434,9 @@ namespace
 		HString meshName;
 		AutoFree<ISkinnedTrousersGeometry> geometry = CreateSkinnedTrousersGeometry();
 		TrousersSettings settings;
+		Vec3 wind{ 0, 0, 0 };
+		bool isWindOn = false;
+		float windGustiness = 0.0f;
 
 		void RebuildMesh()
 		{
@@ -539,12 +542,19 @@ namespace
 
 		void SetAppearance(const TrousersSettings& appearance) override
 		{
+			bool boningChanged = settings.boningSeams != appearance.boningSeams || settings.boningPockets != appearance.boningPockets;
 			settings.colour = appearance.colour;
 			settings.useCustomColour = appearance.useCustomColour;
 			settings.customColour = appearance.customColour;
 			settings.weave = appearance.weave;
 			settings.gloss = appearance.gloss;
+			settings.boningSeams = appearance.boningSeams;
+			settings.boningPockets = appearance.boningPockets;
 			if (!IsCreated()) return;
+			if (boningChanged)
+			{
+				geometry->SetBoningOptions(settings.boningSeams, settings.boningPockets);
+			}
 			// The renderer mesh is made again from the bind-pose draw mesh, and the next Update poses it
 			geometry->ResetDrawMeshToBindPose();
 			RebuildMesh();
@@ -559,13 +569,50 @@ namespace
 			if (auto trousersBody = Components::API::ForIBodyComponent::Get(entityId)) trousersBody->SetMeshByName(to_fstring(meshName.c_str()));
 		}
 
-		void Update(Components::ROID bodyId) override
+		void SetWind(cr_vec3 _wind, bool _isWindOn, float _gustiness) override
+		{
+			wind = _wind;
+			isWindOn = _isWindOn;
+			windGustiness = clamp(_gustiness, 0.0f, 1.0f);
+			if (!isWindOn && geometry)
+			{
+				Maths::Physics::GustingWind calm;
+				calm.speed = 0.0f;
+				geometry->SetWind(calm, false);
+			}
+		}
+
+		void ResetSimulation() override
+		{
+			if (geometry) geometry->ResetSimulation();
+		}
+
+		void Update(Components::ROID bodyId, float dt = 0.0f) override
 		{
 			if (!IsCreated()) return;
 			FollowDollModel(bodyId, entityId);
 			auto* pose = RequirePose("trousers", meshName.c_str(), bodyId);
 
-			geometry->Pose(*pose);
+			Matrix4x4 dollModel = Matrix4x4::Identity();
+			const Matrix4x4* pDollModel = nullptr;
+			if (auto dollBody = Components::API::ForIBodyComponent::Get(bodyId))
+			{
+				dollModel = dollBody->Model();
+				pDollModel = &dollModel;
+			}
+
+			if (isWindOn)
+			{
+				Vec3 localWind = pDollModel ? TransformDirection(InvertMatrix(dollModel), wind) : wind;
+				Maths::Physics::GustingWind g;
+				float horizontal = sqrtf(localWind.x * localWind.x + localWind.y * localWind.y);
+				g.speed = horizontal;
+				g.yaw = Radians{ horizontal > 0.0f ? atan2f(localWind.y, localWind.x) : 0.0f };
+				g.gustiness = windGustiness;
+				geometry->SetWind(g, true);
+			}
+
+			geometry->Advance(*pose, dt, pDollModel);
 
 			const Vec3* pos = nullptr;
 			const Vec3* nrm = nullptr;

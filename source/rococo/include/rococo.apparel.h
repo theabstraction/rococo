@@ -189,6 +189,8 @@ namespace Rococo::Apparel
 		bool useCustomColour = false;                    // True if the colour was chosen with the colour picker, in customColour
 		RGBAb customColour{ 34, 52, 108, 255 };
 		float gloss = 0.05f;            // The gloss of the trouser material, 0 matte to 1 mirror
+		bool boningSeams = true;        // Split normals, subtle ridge and edge shade along panel and waistband seams
+		bool boningPockets = false;     // Split normals, subtle ridge and edge shade simulating forward and rear pockets (combinable with boningSeams)
 	};
 
 	// Style of the form-fitting tights/body system. Leotard extends the same reused-body mesh and sheer shader up the torso
@@ -480,8 +482,17 @@ namespace Rococo::Apparel
 		[[nodiscard]] virtual const Vec3* BindPositions(OUT int32& count) const = 0;
 		// Per-triangle colour overrides (front-face draw triangle indices). Null or count <= 0 clears overrides
 		virtual void SetPaintedTriangles(const TriangleColourOverride* overrides, int32 count) = 0;
+		// Updates the trouser seam and pocket boning options live without rebuilding the cloth settle
+		virtual void SetBoningOptions(bool seams, bool pockets) = 0;
 		virtual void Clear() = 0;
 		virtual void Free() = 0;
+		// Steps live trouser cloth physics for dt seconds against the doll's posed leg and pelvis colliders (or poses statically when dt <= 0).
+		// Optional dollModel preserves world-space cloth inertia when the doll moves or turns in the world
+		virtual void Advance(Dolls::Skinning::ISkeletonPose& pose, float dt, const Matrix4x4* dollModel = nullptr) = 0;
+		// Sets wind for the live trouser cloth physics (in doll model space)
+		virtual void SetWind(const Maths::Physics::GustingWind& wind, bool isOn) = 0;
+		// Resets live trouser cloth velocities and positions back to the current skinned pose on the next Advance
+		virtual void ResetSimulation() = 0;
 	};
 
 	[[nodiscard]] ROCOCO_APPAREL_API ISkinnedTrousersGeometry* CreateSkinnedTrousersGeometry();
