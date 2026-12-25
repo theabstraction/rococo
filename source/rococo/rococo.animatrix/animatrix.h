@@ -15,6 +15,8 @@
 #include <rococo.apparel.h>
 #include <rococo.apparel.rendering.h>
 
+namespace Rococo::Graphics { ROCOCO_INTERFACE IGuiRenderContext; } // For DrawLockedClothing of the Animatrix GUI
+
 namespace Rococo
 {
 	struct Platform;
@@ -1514,6 +1516,15 @@ namespace Rococo::Animatrix
 
 		// Every mouse event, before GR has it, so the panel knows which tuning slider the cursor is over, and which one the left button is dragging, which stays active while it is held, wherever the cursor goes
 		virtual void OnMouse(const MouseEvent& me) = 0;
+
+		// True if the mouse event lands on, or continues a left press on, a row of the clothing panel that the design screen on show locks, so GR must not be given it
+		virtual bool BlocksClothingMouse(const MouseEvent& me) = 0;
+
+		// If a channel box of a colour picker that the design screen on show locks has the keyboard focus, takes the focus away and returns true
+		virtual bool DropLockedColourFocus() = 0;
+
+		// Dims the rows of the clothing panel that the design screen on show locks. Call after GR has rendered
+		virtual void DrawLockedClothing(Graphics::IGuiRenderContext& g) = 0;
 
 		// The tuning whose slider is being dragged, else the one whose row the cursor is over, on the tab on show, or None. None while the panel is hidden. Of the sliders of the top bar, which have no tuning, None
 		[[nodiscard]] virtual EWalkTuning ActiveTuning() const = 0;

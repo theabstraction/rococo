@@ -300,6 +300,7 @@ namespace
 				gui->Layout(metrics.screenSpan);
 
 				platform.graphics.GR_Custodian.Render(g, platform.graphics.GR);
+				gui->DrawLockedClothing(g); // Over GR: the clothing rows the design screen on show locks are dimmed
 			}
 
 			RenderPerformance(g);
@@ -1092,8 +1093,68 @@ namespace
 			}
 		}
 
+		// Which garment an apparel action of the clothing panel belongs to: 0 none, 1 shirt, 2 trousers, 3 tights, 4 shoes, 5 the mesh painter of the Shoe and Tights Design screens
+		static int32 ApparelGroupOf(EAnimatrixAction action)
+		{
+			switch (action)
+			{
+			case EAnimatrixAction::ToggleStageShirt:
+			case EAnimatrixAction::CycleStageSkinLinks:
+			case EAnimatrixAction::ResetStageShirt:
+			case EAnimatrixAction::ToggleShirtDiag:
+			case EAnimatrixAction::DumpShirtSnapshot:
+			case EAnimatrixAction::ToggleClothShirtWind:
+			case EAnimatrixAction::ShirtTuckUntucked:
+			case EAnimatrixAction::ShirtTuckTucked:
+				return 1;
+			case EAnimatrixAction::ToggleStageTrousers:
+			case EAnimatrixAction::CycleTrouserSkinLinks:
+				return 2;
+			case EAnimatrixAction::ToggleStageTights:
+				return 3;
+			case EAnimatrixAction::ToggleStageSoles:
+				return 4;
+			case EAnimatrixAction::PainterModeSelect:
+			case EAnimatrixAction::PainterModePaint:
+			case EAnimatrixAction::PainterClearAll:
+			case EAnimatrixAction::PainterFillTriangle:
+			case EAnimatrixAction::PainterFillQuad:
+			case EAnimatrixAction::PainterFillRing:
+			case EAnimatrixAction::PainterFillColumn:
+				return 5;
+			default:
+				if (action >= EAnimatrixAction::ShirtSleeveMatch && action <= EAnimatrixAction::ShirtMesh640k) return 1;
+				if (action >= EAnimatrixAction::ShirtBoningNone && action <= EAnimatrixAction::ShirtBoningDiamond) return 1;
+				if (action >= EAnimatrixAction::TrouserLengthShorts && action <= EAnimatrixAction::TrouserWeaveBasket) return 2;
+				if (action >= EAnimatrixAction::TightsColourBlack && action <= EAnimatrixAction::TightsColourGold) return 3;
+				if (action >= EAnimatrixAction::ShoeUpperNone && action <= EAnimatrixAction::ShoeWellingtonToeCap) return 4;
+				return 0;
+			}
+		}
+
+		// On a design screen only the apparel actions of the garment, or garments, that screen designs are allowed
+		bool IsApparelActionLocked(EAnimatrixAction action) const
+		{
+			int32 group = ApparelGroupOf(action);
+			if (group == 0) return false;
+			switch (mode)
+			{
+			case EAnimatrixMode::ShirtDesign: return group != 1;
+			case EAnimatrixMode::TrousersDesign: return group != 2;
+			case EAnimatrixMode::OutfitDesign: return group != 1 && group != 2;
+			case EAnimatrixMode::TightsDesign: return group != 3 && group != 5;
+			case EAnimatrixMode::ShoeDesign: return group != 4 && group != 5;
+			default: return false;
+			}
+		}
+
 		void Execute(EAnimatrixAction action) override
 		{
+			if (IsApparelActionLocked(action))
+			{
+				return;
+			}
+
 			switch (action)
 			{
 			case EAnimatrixAction::PresetNext: CyclePreset(1); break;
@@ -2682,9 +2743,14 @@ namespace
 				return;
 			}
 
-			// While a colour picker of the clothing panel is being typed into, the keys go to it, not to the shortcuts
+			// While a colour picker of the clothing panel is being typed into, the keys go to it, not to the shortcuts,
+			// unless the design screen on show locks that picker, in which case it loses the focus and the key is dropped
 			if (gui->IsEditingColour())
 			{
+				if (gui->DropLockedColourFocus())
+				{
+					return;
+				}
 				if (platform.graphics.GR.IsVisible())
 				{
 					auto routing = platform.graphics.GR_Custodian.RouteKeyboardEvent(key, platform.graphics.GR);
@@ -2819,7 +2885,10 @@ namespace
 			// The panel learns which tuning slider is hovered or dragged before GR moves the slider, so the bones it moves light as the drag starts
 			gui->OnMouse(me);
 
-			if (platform.graphics.GR.IsVisible())
+			// On a design screen the clothing rows of the other garments are locked, and take no mouse input
+			bool isClothingLocked = gui->BlocksClothingMouse(me);
+
+			if (platform.graphics.GR.IsVisible() && !isClothingLocked)
 			{
 				RouteMouseEventToGR(me);
 			}

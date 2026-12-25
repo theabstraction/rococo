@@ -678,6 +678,20 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		int32 wellingtonRowCount = 0;
 		bool isBuildingClothing = false;
 
+		// Which garment each row of the clothing panel belongs to, so a design screen can lock the rows of the other garments
+		enum class EClothingGroup { None, Shirt, Trousers, Tights, Shoes };
+		struct ClothingRow
+		{
+			IGRWidgetDivision* row = nullptr;
+			EClothingGroup group = EClothingGroup::None;
+		};
+		enum { MAX_CLOTHING_ROWS = 96 };
+		ClothingRow clothingRows[MAX_CLOTHING_ROWS];
+		int32 clothingRowCount = 0;
+		EClothingGroup buildingClothingGroup = EClothingGroup::None; // The garment of the rows being built now
+		bool clothingPressBlocked = false; // The left button went down on a locked row, so the rest of that press is swallowed too
+		bool clothingPressFree = false;    // The left button went down elsewhere, so its drag, such as a slider drag, is not swallowed when it passes over a locked row
+
 		enum { CLOTHING_COLOUR_COUNT = 12 }; // 0..8 as before, 9 clothing tights, 10 tights design colour, 11 tights paint
 		IGRWidgetText* tightsPaintText = nullptr;
 		HString tightsPaintLine;
@@ -743,6 +757,12 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		{
 			auto& row = CreateDivision(rowParent ? *rowParent : isBuildingClothing ? clothingPanel->Widget() : panel->Widget());
 			lastRow = &row;
+			if (isBuildingClothing && clothingRowCount < MAX_CLOTHING_ROWS)
+			{
+				clothingRows[clothingRowCount].row = &row;
+				clothingRows[clothingRowCount].group = buildingClothingGroup;
+				clothingRowCount++;
+			}
 			row.Panel().SetExpandToParentHorizontally().SetConstantHeight(height).SetLayoutDirection(ELayoutDirection::LeftToRight);
 			MakeBackgroundTransparent(row.Panel());
 			if (buildingPage != ALWAYS_ON_PAGE)
@@ -847,6 +867,12 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			UNUSED(change);
 			int32 part = ColourPartOf(picker);
 			if (part < 0) return;
+			if (!IsGroupAllowed(mode, GroupOfColourPart(part)))
+			{
+				// A locked picker of another garment on a design screen: put its colour back
+				if (hasShownColour[part]) picker.SetColour(shownColours[part], false);
+				return;
+			}
 			shownColours[part] = colour;
 			hasShownColour[part] = true;
 			int32 mappedPart = (part == 8 || part == 11) ? 6 : (part == 9 || part == 10) ? 7 : part == 6 ? 4 : part == 7 ? 5 : part;
@@ -1163,6 +1189,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				auto& t = AddText(titleRow.Widget(), "Clothing", boldFontId, TEXT_INDENT);
 				SetColour(t.Panel(), EGRSchemeColourSurface::NAME_TEXT, HEADER_TEXT_COLOUR);
 			}
+			buildingClothingGroup = EClothingGroup::Shirt;
 			AddHeader("Shirt: live tailored fit");
 			AddButtonRow("Shirt", ERowKind::Toggle, { ButtonSpec{ "Shirt", EAnimatrixAction::ToggleStageShirt }, ButtonSpec{ "Skin links L", EAnimatrixAction::CycleStageSkinLinks }, ButtonSpec{ "Reset", EAnimatrixAction::ResetStageShirt } });
 			AddButtonRow("Diag", ERowKind::Toggle, { ButtonSpec{ "Diag G", EAnimatrixAction::ToggleShirtDiag }, ButtonSpec{ "Dump shirt F9", EAnimatrixAction::DumpShirtSnapshot } });
@@ -1191,6 +1218,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddSlider("Cuff height", EAnimatrixSetting::ShirtCuffHeight, 0.0, 0.12, 0.005, 1.0, "%.3f m");
 			AddSlider("Shirt gloss", EAnimatrixSetting::ShirtGloss, 0.0, 1.0, 0.01, 1.0, "%.2f");
 
+			buildingClothingGroup = EClothingGroup::Trousers;
 			AddHeader("Trousers");
 			trouserRows[trouserRowCount++] = lastRow;
 			AddButtonRow("Trousers", ERowKind::Toggle, { ButtonSpec{ "Trousers", EAnimatrixAction::ToggleStageTrousers }, ButtonSpec{ "Tr. links", EAnimatrixAction::CycleTrouserSkinLinks } });
@@ -1206,15 +1234,18 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddSlider("Trouser gloss", EAnimatrixSetting::TrouserGloss, 0.0, 1.0, 0.01, 1.0, "%.2f");
 			trouserRows[trouserRowCount++] = lastRow;
 
+			buildingClothingGroup = EClothingGroup::Tights;
 			AddHeader("Tights");
 			AddButtonRow("Tights", ERowKind::Toggle, { ButtonSpec{ "Tights", EAnimatrixAction::ToggleStageTights } });
 			AddTightsGenerationControls(9);
 
+			buildingClothingGroup = EClothingGroup::Shoes;
 			AddHeader("Soles");
 			AddButtonRow("Soles", ERowKind::Toggle, { ButtonSpec{ "Soles", EAnimatrixAction::ToggleStageSoles } });
 			AddShoeGenerationControls(4, 5);
 			AddSlider("Cloth gloss", EAnimatrixSetting::ClothGloss, 0.0, 1.0, 0.01, 1.0, "%.2f");
 			if (clothOnlyRowCount < MAX_CLOTH_ONLY_ROWS) clothOnlyRows[clothOnlyRowCount++] = lastRow;
+			buildingClothingGroup = EClothingGroup::None;
 			isBuildingClothing = false;
 		}
 
@@ -1875,9 +1906,57 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			fileMenu->Panel().SetCollapsed(true);
 		}
 
+		// True if the garment's controls of the clothing panel may be touched in the mode: on a design screen only the garment, or garments, that screen designs
+		static bool IsGroupAllowed(EAnimatrixMode m, EClothingGroup g)
+		{
+			if (g == EClothingGroup::None) return true;
+			switch (m)
+			{
+			case EAnimatrixMode::ShirtDesign: return g == EClothingGroup::Shirt;
+			case EAnimatrixMode::TrousersDesign: return g == EClothingGroup::Trousers;
+			case EAnimatrixMode::OutfitDesign: return g == EClothingGroup::Shirt || g == EClothingGroup::Trousers;
+			case EAnimatrixMode::TightsDesign: return g == EClothingGroup::Tights;
+			case EAnimatrixMode::ShoeDesign: return g == EClothingGroup::Shoes;
+			default: return true;
+			}
+		}
+
+		bool IsRowLocked(const ClothingRow& cr) const
+		{
+			if (!cr.row || IsGroupAllowed(mode, cr.group)) return false;
+			if (!clothingPanel || clothingPanel->Panel().IsCollapsed()) return false;
+			return !cr.row->Panel().IsCollapsedOrAncestorCollasped();
+		}
+
+		bool IsOverLockedClothing(Vec2i p) const
+		{
+			for (int32 i = 0; i < clothingRowCount; i++)
+			{
+				if (IsRowLocked(clothingRows[i]) && IsInside(clothingRows[i].row->Panel().AbsRect(), p))
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+
+		// The garment a colour picker of the clothing and design panels edits
+		static EClothingGroup GroupOfColourPart(int32 part)
+		{
+			switch (part)
+			{
+			case 0: case 1: case 2: return EClothingGroup::Shirt;
+			case 3: return EClothingGroup::Trousers;
+			case 4: case 5: case 6: case 7: case 8: return EClothingGroup::Shoes;
+			case 9: case 10: case 11: return EClothingGroup::Tights;
+			default: return EClothingGroup::None;
+			}
+		}
+
 		void SetMode(EAnimatrixMode newMode) override
 		{
 			mode = newMode;
+			DropLockedColourFocus();
 			// The panel shows the controls of the active mode only
 			for (int32 i = 0; i < locomotionRowCount; i++)
 			{
@@ -2246,6 +2325,12 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 					// Defer cloth re-drape until mouse release so dragging stays smooth while showing the live readout
 					continue;
 				}
+				if (!isFirst && position != row.lastPosition && !isTuning && IsSliderRowLocked(row))
+				{
+					// A locked slider of another garment on a design screen: back to where it was, and the setting unchanged
+					row.slider->SetPosition(row.lastPosition);
+					continue;
+				}
 				if (!isFirst && position != row.lastPosition)
 				{
 					row.lastPosition = position;
@@ -2588,6 +2673,84 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			}
 
 			return false;
+		}
+
+		bool IsSliderRowLocked(const SliderRow& sr) const
+		{
+			for (int32 i = 0; i < clothingRowCount; i++)
+			{
+				if (clothingRows[i].row == sr.row) return IsRowLocked(clothingRows[i]);
+			}
+			return false;
+		}
+
+		// True if the mouse event is for a locked clothing row, so GR must not have it. A left press on a locked row is swallowed until it is released,
+		// and so are moves over a locked row, so it does not light up under the cursor, unless the left button went down elsewhere, as on a slider being dragged
+		bool BlocksClothingMouse(const MouseEvent& me) override
+		{
+			bool over = IsOverLockedClothing(me.cursorPos);
+			if (me.HasFlag(MouseEvent::LDown))
+			{
+				clothingPressBlocked = over;
+				clothingPressFree = !over;
+			}
+			bool blocked = clothingPressBlocked || (over && !clothingPressFree);
+			if (me.HasFlag(MouseEvent::LUp))
+			{
+				clothingPressBlocked = false;
+				clothingPressFree = false;
+			}
+			return blocked;
+		}
+
+		// If a channel box of a colour picker that the design screen locks has the keyboard focus, takes the focus away. True if it did, so the key that found it is not typed into it
+		bool DropLockedColourFocus() override
+		{
+			int64 focus = platform.graphics.GR.GetFocusId();
+			if (focus < 0) return false;
+			for (int32 i = 0; i < CLOTHING_COLOUR_COUNT; i++)
+			{
+				if (!colourPickers[i] || IsGroupAllowed(mode, GroupOfColourPart(i))) continue;
+				for (int32 c = 0; c < 4; c++)
+				{
+					auto* editor = colourPickers[i]->ChannelEditor(c);
+					if (editor && editor->Panel().Id() == focus)
+					{
+						platform.graphics.GR.SetFocus(-1);
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+
+		// Dims the locked rows of the clothing panel, drawn over GR so they read as disabled
+		void DrawLockedClothing(Graphics::IGuiRenderContext& g) override
+		{
+			bool any = false;
+			for (int32 i = 0; i < clothingRowCount && !any; i++) any = IsRowLocked(clothingRows[i]);
+			if (!any) return;
+
+			g.SetNormalBitmapRendering();
+			RGBAb dim(16, 16, 20, 150);
+			Graphics::SpriteVertexData sprite{ 1.0f, 0, 0, 0 }; // The vertex colour, not a bitmap
+			for (int32 i = 0; i < clothingRowCount; i++)
+			{
+				if (!IsRowLocked(clothingRows[i])) continue;
+				GuiRect r = clothingRows[i].row->Panel().AbsRect();
+				float x0 = (float)r.left, y0 = (float)r.top, x1 = (float)r.right, y1 = (float)r.bottom;
+				Graphics::GuiVertex quad[6] =
+				{
+					Graphics::GuiVertex{ { x0, y0 }, { { 0, 0 }, 0.0f }, sprite, dim },
+					Graphics::GuiVertex{ { x1, y0 }, { { 0, 0 }, 0.0f }, sprite, dim },
+					Graphics::GuiVertex{ { x1, y1 }, { { 0, 0 }, 0.0f }, sprite, dim },
+					Graphics::GuiVertex{ { x1, y1 }, { { 0, 0 }, 0.0f }, sprite, dim },
+					Graphics::GuiVertex{ { x0, y1 }, { { 0, 0 }, 0.0f }, sprite, dim },
+					Graphics::GuiVertex{ { x0, y0 }, { { 0, 0 }, 0.0f }, sprite, dim }
+				};
+				g.AddTriangle(quad);
+				g.AddTriangle(quad + 3);
+			}
 		}
 
 		bool IsOverPanel(Vec2i p) const override
