@@ -1,7 +1,8 @@
 // Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
 // The skinned trousers of rococo.apparel, behind ISkinnedTrousersGeometry (rococo.apparel.h):
-// drafts and settles tailored trousers in the doll's bind model space, transfers skinning weights from the body, keeping each leg's panels to the pelvis and that leg,
-// and deforms the trousers mesh each frame from the doll's live pose.
+// builds mirror-symmetric structured rows-and-rings tailored trousers around the doll's bind body mesh (like Wellington boots),
+// with four panels (front/back x left/right) plus a waistband ring, non-smoothed split normals and subtle edge darkening
+// along the seams (as on boned shirts), per-panel outward winding, body-region skin weight transfer, and live posing.
 #include <rococo.apparel.h>
 #include "rococo.apparel.internal.h"
 #include <rococo.mplat.h>
@@ -11,34 +12,220 @@
 #include <rococo.dolls.ik.h>
 #include <rococo.dolls.weapons.h>
 
-
-
 #include <vector>
 #include <algorithm>
 #include <unordered_map>
+#include <cmath>
+#include <cfloat>
 
 namespace Rococo::Apparel
 {
+	namespace
+	{
+		static constexpr float TROUSER_TWO_PI = 6.28318530718f;
+
+		struct TrouserSliceSegment
+		{
+			Vec2 a{ 0, 0 }; // (front, left)
+			Vec2 b{ 0, 0 };
+		};
+
+		static RGBAb ScaleRGBAb(RGBAb c, float factor)
+		{
+			auto ch = [factor](uint8 v) -> uint8
+			{
+				int32 scaled = (int32)floorf((float)v * factor + 0.5f);
+				return (uint8)clamp(scaled, 0, 255);
+			};
+			return RGBAb(ch(c.red), ch(c.green), ch(c.blue), c.alpha);
+		}
+
+		// Horizontal slice of local-frame (f, l, h) body triangles at height h using half-open edge straddling
+		// so triangles with a vertex exactly on z == h always produce one clean segment instead of a duplicate vertex
+		static void SliceBodyAtHeight(
+			const std::vector<Vec3>& localVerts,
+			const std::vector<Maths::Triangulation::IndexTriangle>& tris,
+			const std::vector<uint32>& triRegions,
+			uint32 regionMask,
+			float sideSign,
+			float h,
+			std::vector<TrouserSliceSegment>& outSegs)
+		{
+			const size_t nTris = tris.size();
+			for (size_t t = 0; t < nTris; t++)
+			{
+				if (regionMask != Tailor::BodyRegionMask::Any && t < triRegions.size() && (triRegions[t] & regionMask) == 0) continue;
+				const auto& tri = tris[t];
+				const Vec3& v0 = localVerts[(size_t)tri.a];
+				const Vec3& v1 = localVerts[(size_t)tri.b];
+				const Vec3& v2 = localVerts[(size_t)tri.c];
+				float minH = min(v0.z, min(v1.z, v2.z));
+				float maxH = max(v0.z, max(v1.z, v2.z));
+				if (h < minH || h >= maxH) continue;
+
+				const Vec3* v[3] = { &v0, &v1, &v2 };
+				Vec2 hit[2] = { Vec2{ 0, 0 }, Vec2{ 0, 0 } };
+				int32 hitCount = 0;
+				for (int32 e = 0; e < 3 && hitCount < 2; e++)
+				{
+					const Vec3& p0 = *v[e];
+					const Vec3& p1 = *v[(e + 1) % 3];
+					bool straddles = (p0.z <= h && p1.z > h) || (p1.z <= h && p0.z > h);
+					if (!straddles) continue;
+					float frac = (h - p0.z) / (p1.z - p0.z);
+					hit[hitCount++] = Vec2{ p0.x + (p1.x - p0.x) * frac, p0.y + (p1.y - p0.y) * frac };
+				}
+				if (hitCount == 2)
+				{
+					if (sideSign != 0.0f)
+					{
+						float midL = 0.5f * (hit[0].y + hit[1].y);
+						if (midL * sideSign < 0.0f) continue;
+					}
+					outSegs.push_back(TrouserSliceSegment{ hit[0], hit[1] });
+				}
+			}
+		}
+
+		// Farthest ray hit along each direction on a horizontal body slice (outer skin envelope), updating bestR with the maximum across nearby slices
+		static void AccumulateBodyRayRadii(
+			const TrouserSliceSegment* segs,
+			size_t segCount,
+			const Vec2& centre,
+			const Vec2* dirs,
+			size_t dirCount,
+			float maxRadius,
+			float* bestR,
+			std::vector<float>& maxT)
+		{
+			if (segCount == 0 || dirCount == 0) return;
+			maxT.assign(dirCount, -1.0f);
+			for (size_t i = 0; i < segCount; i++)
+			{
+				double ax = (double)segs[i].a.x;
+				double ay = (double)segs[i].a.y;
+				double bx = (double)segs[i].b.x;
+				double by = (double)segs[i].b.y;
+				double ex = bx - ax;
+				double ey = by - ay;
+				double qx = ax - (double)centre.x;
+				double qy = ay - (double)centre.y;
+				double qCrossE = qx * ey - qy * ex;
+				for (size_t k = 0; k < dirCount; k++)
+				{
+					double dx = (double)dirs[k].x;
+					double dy = (double)dirs[k].y;
+					double den = dx * ey - dy * ex;
+					if (fabs(den) <= 1.0e-12) continue;
+					double t = qCrossE / den;
+					if (t <= 1.0e-5 || t >= (double)maxRadius) continue;
+					double sParam = (dx * qy - dy * qx) / den;
+					if (sParam < -1.0e-6 || sParam > 1.0 + 1.0e-6) continue;
+					if ((float)t > maxT[k]) maxT[k] = (float)t;
+				}
+			}
+			for (size_t k = 0; k < dirCount; k++)
+			{
+				if (maxT[k] > 0.0f && maxT[k] > bestR[k]) bestR[k] = maxT[k];
+			}
+		}
+
+		static void FillMissedCircularRadii(float* radii, size_t n, float fallback)
+		{
+			size_t validCount = 0;
+			for (size_t k = 0; k < n; k++) if (radii[k] > 0.0f) validCount++;
+			if (validCount == 0)
+			{
+				for (size_t k = 0; k < n; k++) radii[k] = fallback;
+				return;
+			}
+			if (validCount == n) return;
+			for (size_t k = 0; k < n; k++)
+			{
+				if (radii[k] > 0.0f) continue;
+				size_t leftStep = 1;
+				size_t rightStep = 1;
+				while (leftStep < n && radii[(k + n - leftStep) % n] <= 0.0f) leftStep++;
+				while (rightStep < n && radii[(k + rightStep) % n] <= 0.0f) rightStep++;
+				float rL = radii[(k + n - leftStep) % n];
+				float rR = radii[(k + rightStep) % n];
+				float denom = (float)(leftStep + rightStep);
+				radii[k] = denom > 0.0f ? (rL * (float)rightStep + rR * (float)leftStep) / denom : fallback;
+			}
+		}
+
+		static void SmoothRingCircular(float* ring, size_t n, int32 passes)
+		{
+			if (n < 3 || passes <= 0) return;
+			std::vector<float> tmp(n, 0.0f);
+			for (int32 p = 0; p < passes; p++)
+			{
+				for (size_t k = 0; k < n; k++)
+				{
+					size_t kL = (k + n - 1) % n;
+					size_t kR = (k + 1) % n;
+					tmp[k] = 0.50f * ring[k] + 0.25f * (ring[kL] + ring[kR]);
+				}
+				for (size_t k = 0; k < n; k++) ring[k] = tmp[k];
+			}
+		}
+
+		static void SmoothGridVertical(std::vector<float>& grid, int32 nRows, int32 nCols, int32 passes)
+		{
+			if (nRows < 3 || passes <= 0) return;
+			std::vector<float> tmp(grid.size(), 0.0f);
+			for (int32 p = 0; p < passes; p++)
+			{
+				tmp = grid;
+				for (int32 r = 1; r < nRows - 1; r++)
+				{
+					for (int32 c = 0; c < nCols; c++)
+					{
+						float prev = grid[(size_t)(r - 1) * (size_t)nCols + (size_t)c];
+						float curr = grid[(size_t)r * (size_t)nCols + (size_t)c];
+						float next = grid[(size_t)(r + 1) * (size_t)nCols + (size_t)c];
+						tmp[(size_t)r * (size_t)nCols + (size_t)c] = 0.25f * prev + 0.50f * curr + 0.25f * next;
+					}
+				}
+				grid.swap(tmp);
+			}
+		}
+	}
+
 	class SkinnedTrousersGeometry final : public ISkinnedTrousersGeometry
 	{
 		static constexpr float TROUSER_UV_METRES = 0.5f;
-		static constexpr int32 MAX_GARMENT_COLLIDERS = 32;
-		static constexpr float MESH_CLEARANCE = 0.006f;
-		static constexpr float MESH_CAPSULE_BACKSTOP = 0.55f;
-		static constexpr int32 SETTLE_FRAMES = 45;
-
+		static constexpr float RING_SPACING = 0.015f;       // Vertical spacing of rings, metres (matches BOOT_RING_SPACING)
+		static constexpr float MIN_CLEARANCE = 0.012f;      // Minimum clearance from body skin (absorbs chord sag and bind-to-pose skinning)
+		static constexpr float SEAM_RIDGE_HEIGHT = 0.0009f; // Subtle 0.9 mm outward ridge along panel seams so split normals catch light
+		static constexpr float BACK_FACE_OFFSET = 0.0005f;  // 0.5 mm inward offset on back faces to avoid grazing z-fighting
+		static constexpr float SEAM_EDGE_SHADE = 0.88f;     // Subtle darkening along stitched seam edges
+		static constexpr float HEM_EDGE_SHADE = 0.93f;      // Subtle darkening along hem and waist top edge
+		static constexpr int32 N_HALF = 16;                 // Columns per half-leg panel (front or back)
+		static constexpr int32 N_LEG = 2 * N_HALF;          // 32 columns per leg ring; 64 columns around the pelvis ring
+		static constexpr int32 SMOOTH_GROUP_COUNT = 8;      // 4 body panels (FL, FR, BL, BR) + 4 waistband panels
 
 		bool isBuilt = false;
 
 		std::vector<Vec3> bindPositions;
-		std::vector<Vec3> bindNormals;
+		std::vector<Vec3> settledBindPositions;             // Bind particles before waistband flare
 		std::vector<Tailor::GarmentSkinWeights> skinWeights;
 		std::vector<int32> paletteBones;
 		std::vector<Matrix4x4> skinPalette;
 		std::vector<Vec3> skinnedPositions;
-		std::vector<Vec3> skinnedNormals;
-		std::vector<int32> corners;   // 3 particle indices per triangle, front facing
-		std::vector<Vec2> cornerUVs;  // 3 pattern UVs per triangle
+
+		// Structured mesh topology: oriented triangles (outward Cross(b-a, c-a)), front-face corners, smooth groups, UVs and seam shading
+		std::vector<Maths::Physics::ParticleTriangle> orientedTris;
+		std::vector<int32> corners;                         // 3 particle indices per front triangle, CW from outside
+		std::vector<uint8> triSmoothGroup;                  // 0..7 per front triangle (split normals across panel/waistband seams)
+		std::vector<Vec2> cornerUVs;                        // 3 pattern UVs per front triangle
+		std::vector<float> cornerShades;                    // 3 subtle edge shade multipliers per front triangle
+		std::vector<uint8> particleOnSeam;                  // 1 if particle lies on a panel or waistband seam
+
+		// Per-frame normal scratch buffers (continuous for back-face offset, split per smooth group for boned-style seam shading)
+		std::vector<Vec3> continuousNormals;
+		std::vector<Vec3> groupNormals;                     // SMOOTH_GROUP_COUNT * nParticles
+
 		std::vector<uint8> coveredBodyTriangles;
 
 		// The skin link debug draw
@@ -48,9 +235,14 @@ namespace Rococo::Apparel
 		std::vector<Maths::Triangulation::IndexTriangle> bodyTriangles;
 		std::vector<Vec3> skinnedBodyPositions;
 		TrousersSettings settings;
-		float waistHeight = 0; // Of the trouser waist, along the body up axis
-		std::vector<Vec3> settledBindPositions; // The settled bind particles before any waistband flare
-		float waistbandFlare = 0;              // Metres the top of the waistband is flared out, while a tucked shirt is shown
+		float waistHeight = 0.0f;                           // Of the trouser waist, along the body up axis
+		float waistbandFlare = 0.0f;                        // Metres the top of the waistband is flared out, while a tucked shirt is shown
+
+		// Draw arrays (both sides of every triangle: front pass then back pass)
+		std::vector<Vec3> drawPositions;
+		std::vector<Vec3> drawNormals;
+		std::vector<Vec2> drawUVs;
+		std::vector<float> drawShades;
 
 		bool IsBuilt() const override { return isBuilt; }
 
@@ -60,40 +252,94 @@ namespace Rococo::Apparel
 			return count > 0 ? coveredBodyTriangles.data() : nullptr;
 		}
 
-		// UVs of each draw corner, in draw order: both sides of every triangle, front then back, as the mesh build adds them
-		std::vector<Vec2> drawUVs;
+		void ComputeSmoothAndSplitNormals(const Vec3* pos)
+		{
+			const size_t nParticles = bindPositions.size();
+			continuousNormals.assign(nParticles, Vec3{ 0, 0, 0 });
+			groupNormals.assign((size_t)SMOOTH_GROUP_COUNT * nParticles, Vec3{ 0, 0, 0 });
+
+			const size_t nTris = orientedTris.size();
+			for (size_t t = 0; t < nTris; t++)
+			{
+				const auto& tri = orientedTris[t];
+				const Vec3& pa = pos[(size_t)tri.a];
+				const Vec3& pb = pos[(size_t)tri.b];
+				const Vec3& pc = pos[(size_t)tri.c];
+				Vec3 fn = Cross(pb - pa, pc - pa); // Area-weighted outward normal
+				continuousNormals[(size_t)tri.a] = continuousNormals[(size_t)tri.a] + fn;
+				continuousNormals[(size_t)tri.b] = continuousNormals[(size_t)tri.b] + fn;
+				continuousNormals[(size_t)tri.c] = continuousNormals[(size_t)tri.c] + fn;
+
+				size_t gOff = (size_t)triSmoothGroup[t] * nParticles;
+				groupNormals[gOff + (size_t)tri.a] = groupNormals[gOff + (size_t)tri.a] + fn;
+				groupNormals[gOff + (size_t)tri.b] = groupNormals[gOff + (size_t)tri.b] + fn;
+				groupNormals[gOff + (size_t)tri.c] = groupNormals[gOff + (size_t)tri.c] + fn;
+			}
+
+			for (size_t i = 0; i < nParticles; i++)
+			{
+				continuousNormals[i] = NormalizeOr(continuousNormals[i], Vec3{ 0, 0, 1 }, 0.0f);
+			}
+			for (int32 g = 0; g < SMOOTH_GROUP_COUNT; g++)
+			{
+				size_t gOff = (size_t)g * nParticles;
+				for (size_t i = 0; i < nParticles; i++)
+				{
+					const Vec3& gn = groupNormals[gOff + i];
+					if (LengthSq(gn) > 0.0f)
+					{
+						groupNormals[gOff + i] = NormalizeOr(gn, continuousNormals[i], 0.0f);
+					}
+					else
+					{
+						groupNormals[gOff + i] = continuousNormals[i];
+					}
+				}
+			}
+		}
 
 		void WriteDrawArrays()
 		{
 			drawPositions.clear();
 			drawNormals.clear();
 			drawUVs.clear();
-			if (corners.empty()) return;
+			drawShades.clear();
+			if (corners.empty() || bindPositions.empty()) return;
+
 			const Vec3* pos = skinnedPositions.empty() ? bindPositions.data() : skinnedPositions.data();
-			const Vec3* nrm = skinnedNormals.empty() ? bindNormals.data() : skinnedNormals.data();
-			size_t nTris = corners.size() / 3;
-			drawPositions.reserve(6 * nTris * 3);
-			drawNormals.reserve(6 * nTris * 3);
-			drawUVs.reserve(6 * nTris * 3);
+			ComputeSmoothAndSplitNormals(pos);
+
+			const size_t nParticles = bindPositions.size();
+			const size_t nTris = corners.size() / 3;
+			drawPositions.reserve(2 * nTris * 3);
+			drawNormals.reserve(2 * nTris * 3);
+			drawUVs.reserve(2 * nTris * 3);
+			drawShades.reserve(2 * nTris * 3);
+
 			for (int32 pass = 0; pass < 2; pass++)
 			{
 				for (size_t t = 0; t < nTris; t++)
 				{
+					const size_t gOff = (size_t)triSmoothGroup[t] * nParticles;
 					const int32 order[3] = { 0, pass == 0 ? 1 : 2, pass == 0 ? 2 : 1 };
 					for (int32 j = 0; j < 3; j++)
 					{
 						int32 k = order[j];
 						int32 q = corners[3 * t + (size_t)k];
-						drawPositions.push_back(pos[q]);
-						drawNormals.push_back(pass == 0 ? nrm[q] : -nrm[q]);
+						Vec3 p = pos[(size_t)q];
+						if (pass == 1)
+						{
+							p = p - continuousNormals[(size_t)q] * BACK_FACE_OFFSET;
+						}
+						const Vec3& sn = groupNormals[gOff + (size_t)q];
+						drawPositions.push_back(p);
+						drawNormals.push_back(pass == 0 ? sn : -sn);
 						drawUVs.push_back(cornerUVs[3 * t + (size_t)k]);
+						drawShades.push_back(cornerShades[3 * t + (size_t)k]);
 					}
 				}
 			}
 		}
-
-		std::vector<Vec3> drawPositions;
-		std::vector<Vec3> drawNormals;
 
 		void ComputeBodyCoverage(const Dolls::Geometry::ISubModel& subModel, const Tailor::ITailoringBody& bindBody, const Tailor::TailorMeasurements& measurements, const Tailor::TrousersMeasurements& tm, const std::vector<Maths::Physics::ParticleTriangle>& clothTriangles)
 		{
@@ -123,9 +369,9 @@ namespace Rococo::Apparel
 			coveredBodyTriangles.assign(bodyTris.size(), 0);
 			const uint32 trouserRegions = Tailor::BodyRegionMask::Pelvis | Tailor::BodyRegionMask::LeftLeg | Tailor::BodyRegionMask::RightLeg;
 			Tailor::ComputeCoveredBodyTriangles(bindPositions.data(), (int32)bindPositions.size(), clothTriangles.data(), (int32)clothTriangles.size(),
-				bodyVerts.data(), (int32)bodyVerts.size(), bodyTris.data(), (int32)bodyTris.size(), regions.data(), 0.020f, coveredBodyTriangles.data(), trouserRegions);
+				bodyVerts.data(), (int32)bodyVerts.size(), bodyTris.data(), (int32)bodyTris.size(), regions.data(), 0.025f, coveredBodyTriangles.data(), trouserRegions);
 
-			// Besides what the settled cloth covers, the trousers always hide the groin, and long trousers the thighs, so a deep stride never shows skin through them
+			// Hide covered pelvis, groin, and leg triangles between hem + margin and waist - margin so skin never peeks through under stride
 			const auto& m = tm.body;
 			auto heightOf = [&m](cr_vec3 q) { return Dot(q, m.up); };
 			float kneeH = min(heightOf(tm.legs[0].knee), heightOf(tm.legs[1].knee));
@@ -140,22 +386,19 @@ namespace Rococo::Apparel
 			}
 			hemH = min(hemH, tm.crotchHeight - 0.05f);
 
-			constexpr float WAIST_MARGIN = 0.025f; // Skin above the waistband, less this, stays visible
-			constexpr float HEM_MARGIN = 0.03f;    // Skin below the hem, less this, stays visible
+			constexpr float WAIST_MARGIN = 0.025f;
+			constexpr float HEM_MARGIN = 0.03f;
 			float top = tm.waistHeight - WAIST_MARGIN;
-			float groinBottom = tm.crotchHeight - 0.06f;
-			float bottom = settings.length == ETrousersLength::Shorts ? groinBottom : max(groinBottom, hemH + HEM_MARGIN);
-			const uint32 legRegions = Tailor::BodyRegionMask::LeftLeg | Tailor::BodyRegionMask::RightLeg;
+			float bottom = hemH + HEM_MARGIN;
 			for (size_t t = 0; t < bodyTris.size() && t < coveredBodyTriangles.size(); t++)
 			{
 				if (coveredBodyTriangles[t]) continue;
 				const auto& tri = bodyTris[t];
 				if (tri.a < 0 || tri.b < 0 || tri.c < 0 || tri.a >= (int32)bodyVerts.size() || tri.b >= (int32)bodyVerts.size() || tri.c >= (int32)bodyVerts.size()) continue;
+				if ((regions[t] & trouserRegions) == 0) continue;
 				float h = heightOf((bodyVerts[(size_t)tri.a] + bodyVerts[(size_t)tri.b] + bodyVerts[(size_t)tri.c]) * (1.0f / 3.0f));
 				if (h > top || h < bottom) continue;
-				bool isGroin = h >= groinBottom && (regions[t] & trouserRegions) != 0;
-				bool isThigh = settings.length != ETrousersLength::Shorts && (regions[t] & legRegions) != 0;
-				if (isGroin || isThigh) coveredBodyTriangles[t] = 1;
+				coveredBodyTriangles[t] = 1;
 			}
 		}
 
@@ -216,7 +459,6 @@ namespace Rococo::Apparel
 				std::vector<Maths::Triangulation::IndexTriangle> colliderTris;
 				AppendSkinnedCollider(*subModel, nullptr, 0, colliderVerts, colliderWeights, colliderTris);
 				int32 bodyTriangleCount = (int32)colliderTris.size();
-				// The caller leaves out appendages that are not skin, such as hair
 				for (int32 i = 0; doll.appendages && i < doll.appendageCount; i++)
 				{
 					auto* appendageModel = doll.appendages[i];
@@ -233,158 +475,855 @@ namespace Rococo::Apparel
 				}
 				if (colliderTris.empty())
 				{
-					Throw(0, "The trousers of the body %s: the body has no triangles to settle the trousers against. Give the body's finest LOD a mesh with triangles", subModel->Name());
+					Throw(0, "The trousers of the body %s: the body has no triangles to fit the trousers against. Give the body's finest LOD a mesh with triangles", subModel->Name());
 				}
 
-				AutoFree<Graphics::IClothTesselatorSupervisor> tessSupervisor = Graphics::CreateClothTesselator();
-				auto& tess = *tessSupervisor;
-				Tailor::TrousersStyle spec;
-				spec.length = (Tailor::ETrousersLength)clamp((int32)settings.length, 0, 3);
-				spec.fit = clamp(settings.fit, -1.0f, 1.0f);
-				Tailor::TrousersDraft draft;
-				Tailor::DraftTrousers(trouserMeasurements, spec, tess, draft);
-
-				int32 tessTriCount = tess.TriangleCount();
-				auto* vt = tess.VertexTriangles();
-				auto* tessVerts = tess.Vertices();
-				std::vector<Vec2> tessCornerUVs(3 * (size_t)tessTriCount);
-				for (int32 t = 0; t < tessTriCount; t++)
-				{
-					const int32 c[3] = { vt[t].a, vt[t].b, vt[t].c };
-					for (int32 k = 0; k < 3; k++) tessCornerUVs[3 * (size_t)t + k] = tessVerts[c[k]].pattern * (1.0f / TROUSER_UV_METRES);
-				}
-
-				AutoFree<Tailor::IClothPhysicsSupervisor> physics(Tailor::CreateClothPhysics());
-				physics->LoadFromTesselator(tess);
-				Tailor::ClothPhysicsSettings physSettings;
-				physSettings.particleRadius = 0.008f;
-				physSettings.bendStiffness = 0.35f;
-				physSettings.damping = 0.45f;
-				physSettings.snapPinnedRingToSkin = true; // The pinned waist goes to the skin at its own height, all the way round
-				physSettings.hasFloor = true;
-				physSettings.floorHeight = 0.0f;
-				physics->SetSettings(physSettings);
-				Maths::Physics::GustingWind noWind;
-				noWind.speed = 0.0f;
-				physics->SetWind(noWind, false);
-
-				Maths::Physics::ParticleCapsule colliders[MAX_GARMENT_COLLIDERS];
-				int32 colliderCount = tailor->GetGarmentColliders(bindBody, measurements, colliders, MAX_GARMENT_COLLIDERS);
-				for (int32 i = 0; i < colliderCount; i++) colliders[i].radius *= MESH_CAPSULE_BACKSTOP;
-				physics->SetColliders(colliders, colliderCount);
-				physics->SetColliderMesh(colliderVerts.data(), (int32)colliderVerts.size(), colliderTris.data(), (int32)colliderTris.size(), MESH_CLEARANCE);
-				for (int32 frame = 0; frame < SETTLE_FRAMES; frame++) physics->Advance(physSettings.stepSeconds);
-				physics->UpdateNormals();
-
-				int32 nParticles = physics->ParticleCount();
-				int32 nTris = physics->TriangleCount();
-				auto* particles = physics->Particles();
-				auto* norms = physics->Normals();
-				auto* physTris = physics->Triangles();
-				bindPositions.resize((size_t)nParticles);
-				bindNormals.resize((size_t)nParticles);
-				for (int32 i = 0; i < nParticles; i++)
-				{
-					bindPositions[(size_t)i] = particles[i].position;
-					bindNormals[(size_t)i] = norms[i];
-				}
-				settledBindPositions = bindPositions;
-
-				std::vector<int32> kept;
-				auto* pt = tess.ParticleTriangles();
-				kept.reserve((size_t)tessTriCount);
-				for (int32 t = 0; t < tessTriCount; t++)
-				{
-					if (pt[t].a == pt[t].b || pt[t].b == pt[t].c || pt[t].c == pt[t].a) continue;
-					kept.push_back(t);
-				}
-
-				// The panels are all triangulated anticlockwise in the pattern, so every triangle in a panel shares one consistent winding,
-				// but the wrap turns the front left and the back right panels inside out as whole sheets.
-				// Orient each panel as a whole by summing its triangles' outward projection against the torso/leg axis, rather than flipping individual
-				// triangles (a per-triangle horizontal axis test flips steep buttock creases, waist gathers and under-crotch triangles inside out)
-				int32 panelCount = tess.PanelCount();
-				std::vector<double> panelOutwardVote((size_t)max(panelCount, 1), 0.0);
-				std::vector<int32> triPanel((size_t)nTris, -1);
-				std::vector<Maths::Physics::ParticleTriangle> oriented(physTris, physTris + nTris);
-				for (int32 t = 0; t < nTris; t++)
-				{
-					auto& tri = oriented[(size_t)t];
-					Vec3 a = bindPositions[(size_t)tri.a];
-					Vec3 n = Cross(bindPositions[(size_t)tri.b] - a, bindPositions[(size_t)tri.c] - a);
-					Vec3 c = (a + bindPositions[(size_t)tri.b] + bindPositions[(size_t)tri.c]) * (1.0f / 3.0f);
-					float h = Dot(c, measurements.up);
-					Vec3 axisPoint = measurements.torsoAxis + measurements.up * (h - Dot(measurements.torsoAxis, measurements.up));
-					if (h < trouserMeasurements.crotchHeight)
-					{
-						int32 leg = Dot(c - measurements.torsoAxis, measurements.left) >= 0.0f ? 0 : 1;
-						const auto& L = trouserMeasurements.legs[leg];
-						float hipH = Dot(L.hip, measurements.up);
-						float kneeH = Dot(L.knee, measurements.up);
-						if (h >= kneeH) axisPoint = L.hip + (L.knee - L.hip) * clamp((hipH - h) / max(hipH - kneeH, 0.01f), 0.0f, 1.0f);
-						else axisPoint = L.knee + (L.ankle - L.knee) * clamp((kneeH - h) / max(kneeH - Dot(L.ankle, measurements.up), 0.01f), 0.0f, 1.0f);
-					}
-					Vec3 outward = c - axisPoint;
-					outward = outward - measurements.up * Dot(outward, measurements.up);
-					int32 panelIdx = -1;
-					if (t < (int32)kept.size())
-					{
-						int32 srcTri = kept[(size_t)t];
-						if (srcTri >= 0 && srcTri < tessTriCount) panelIdx = tessVerts[vt[srcTri].a].panel.value;
-					}
-					triPanel[(size_t)t] = panelIdx;
-					if (panelIdx >= 0 && panelIdx < panelCount)
-					{
-						panelOutwardVote[(size_t)panelIdx] += (double)Dot(n, outward);
-					}
-					else if (Dot(n, outward) < 0.0f)
-					{
-						std::swap(tri.b, tri.c);
-					}
-				}
-				for (int32 t = 0; t < nTris; t++)
-				{
-					int32 panelIdx = triPanel[(size_t)t];
-					if (panelIdx >= 0 && panelIdx < panelCount && panelOutwardVote[(size_t)panelIdx] < 0.0)
-					{
-						std::swap(oriented[(size_t)t].b, oriented[(size_t)t].c);
-					}
-				}
-				std::vector<Vec3> orientedNormals((size_t)nParticles, Vec3{ 0, 0, 0 });
-				for (auto& tri : oriented)
-				{
-					Vec3 a = bindPositions[(size_t)tri.a];
-					Vec3 n = Cross(bindPositions[(size_t)tri.b] - a, bindPositions[(size_t)tri.c] - a);
-					orientedNormals[(size_t)tri.a] = orientedNormals[(size_t)tri.a] + n;
-					orientedNormals[(size_t)tri.b] = orientedNormals[(size_t)tri.b] + n;
-					orientedNormals[(size_t)tri.c] = orientedNormals[(size_t)tri.c] + n;
-				}
-				for (int32 i = 0; i < nParticles; i++) bindNormals[(size_t)i] = NormalizeOr(orientedNormals[(size_t)i], bindNormals[(size_t)i]);
-
-				// Left leg panels take weights from the pelvis and the left leg only, right leg panels from the pelvis and the right leg only,
-				// so no panel across the inner thigh takes weights from the other leg
-				const uint32 leftRegions = Tailor::BodyRegionMask::Pelvis | Tailor::BodyRegionMask::LeftLeg;
-				const uint32 rightRegions = Tailor::BodyRegionMask::Pelvis | Tailor::BodyRegionMask::RightLeg;
-				std::vector<uint32> panelRegions((size_t)max(panelCount, 1), leftRegions | rightRegions);
-				for (int32 p = 0; p < panelCount; p++)
-				{
-					Graphics::ID_CLOTH_PANEL id(p);
-					bool isLeft = id == draft.panels[(int32)Tailor::ETrousersPanel::FrontLeft] || id == draft.panels[(int32)Tailor::ETrousersPanel::BackLeft];
-					panelRegions[(size_t)p] = isLeft ? leftRegions : rightRegions;
-				}
-				std::vector<uint32> particleRegions((size_t)tess.ParticleCount(), Tailor::BodyRegionMask::Any);
-				Tailor::ClassifyClothParticlesByPanelRegions(tess, panelRegions.data(), panelCount, particleRegions.data());
 				std::vector<uint32> bodyRegions(colliderTris.size(), Tailor::BodyRegionMask::Any);
 				Tailor::ClassifyBodyTrianglesByRegion(bindBody, measurements, colliderVerts.data(), (int32)colliderVerts.size(), colliderTris.data(), (int32)colliderTris.size(), bodyRegions.data());
 
-				std::vector<Tailor::GarmentSkinWeights> rawWeights((size_t)nParticles);
-				debugLinks.assign((size_t)nParticles, Tailor::SkinTransferDebugLink());
+				// Orthonormal body frame: (front, left, up) with origin on torsoAxis at h = 0
+				const Vec3 up = NormalizeOr(measurements.up, Vec3{ 0, 0, 1 });
+				const Vec3 front = NormalizeOr(measurements.forward - up * Dot(measurements.forward, up), Vec3{ 1, 0, 0 });
+				const Vec3 left = NormalizeOr(measurements.left - up * Dot(measurements.left, up) - front * Dot(measurements.left, front), Cross(up, front));
+				const Vec3 origin = measurements.torsoAxis - up * Dot(measurements.torsoAxis, up);
+
+				auto toLocal = [&](cr_vec3 p) -> Vec3
+				{
+					Vec3 d = p - origin;
+					return Vec3{ Dot(d, front), Dot(d, left), Dot(p, up) };
+				};
+				auto fromLocal = [&](float f, float l, float h) -> Vec3
+				{
+					return origin + front * f + left * l + up * h;
+				};
+
+				std::vector<Vec3> localVerts(colliderVerts.size(), Vec3{ 0, 0, 0 });
+				for (size_t i = 0; i < colliderVerts.size(); i++) localVerts[i] = toLocal(colliderVerts[i]);
+
+				// Track which body vertices belong to Pelvis/Legs (for direct vertex-clearance guarantees)
+				const uint32 trouserBodyMask = Tailor::BodyRegionMask::Pelvis | Tailor::BodyRegionMask::LeftLeg | Tailor::BodyRegionMask::RightLeg;
+				std::vector<uint32> vertRegions(colliderVerts.size(), 0);
+				for (size_t t = 0; t < colliderTris.size(); t++)
+				{
+					uint32 rMask = bodyRegions[t];
+					const auto& tri = colliderTris[t];
+					vertRegions[(size_t)tri.a] |= rMask;
+					vertRegions[(size_t)tri.b] |= rMask;
+					vertRegions[(size_t)tri.c] |= rMask;
+				}
+
+				// Heights for hem, crotch bifurcation, waistband seam and waist top
+				const float waistH = trouserMeasurements.waistHeight;
+				const float kneeH = min(Dot(trouserMeasurements.legs[0].knee, up), Dot(trouserMeasurements.legs[1].knee, up));
+				const float ankleH = min(Dot(trouserMeasurements.legs[0].ankle, up), Dot(trouserMeasurements.legs[1].ankle, up));
+				float hemH = ankleH + 0.03f;
+				switch (settings.length)
+				{
+				case ETrousersLength::Shorts: hemH = trouserMeasurements.crotchHeight - 0.45f * (trouserMeasurements.crotchHeight - kneeH); break;
+				case ETrousersLength::Knee:   hemH = kneeH - 0.05f; break;
+				case ETrousersLength::Capri:  hemH = 0.5f * (kneeH + ankleH); break;
+				default: break;
+				}
+				hemH = min(hemH, trouserMeasurements.crotchHeight - 0.05f);
+
+				// Anatomical crotch: the lowest place the body surface crosses the sagittal midline,
+				// between the knees and the waist. Taking the lowest vertex merely near the midline
+				// also caught the inner thighs well below the groin and dropped the saddle, so the
+				// trouser legs stayed joined below the groin.
+				float crotchH = trouserMeasurements.crotchHeight;
+				float lowestMidlineCross = FLT_MAX;
+				for (size_t t = 0; t < colliderTris.size(); t++)
+				{
+					if (t < bodyRegions.size() && (bodyRegions[t] & trouserBodyMask) == 0) continue;
+					const auto& tri = colliderTris[t];
+					const int32 idx[3] = { tri.a, tri.b, tri.c };
+					for (int32 e = 0; e < 3; e++)
+					{
+						const Vec3& p0 = localVerts[(size_t)idx[e]];
+						const Vec3& p1 = localVerts[(size_t)idx[(e + 1) % 3]];
+						float zCross = FLT_MAX;
+						if (fabsf(p0.y) <= 0.0005f) zCross = p0.z;
+						else if (fabsf(p1.y) <= 0.0005f) zCross = p1.z;
+						else if (p0.y * p1.y < 0.0f)
+						{
+							float frac = p0.y / (p0.y - p1.y);
+							zCross = p0.z + (p1.z - p0.z) * frac;
+						}
+						if (zCross < FLT_MAX && zCross > kneeH && zCross < waistH && zCross < lowestMidlineCross)
+						{
+							lowestMidlineCross = zCross;
+						}
+					}
+				}
+				if (lowestMidlineCross < FLT_MAX)
+				{
+					crotchH = clamp(lowestMidlineCross - 0.006f, hemH + 0.04f, waistH - 0.06f);
+				}
+
+				// Below the anatomical groin, keep pelvis-classified inner-thigh triangles on their own leg's side
+				// so neither leg ray-slicing nor skin-weight transfer can reach across the midline onto the opposite thigh.
+				for (size_t t = 0; t < colliderTris.size() && t < bodyRegions.size(); t++)
+				{
+					if (bodyRegions[t] != Tailor::BodyRegionMask::Pelvis) continue;
+					const auto& tri = colliderTris[t];
+					Vec3 cent = (localVerts[(size_t)tri.a] + localVerts[(size_t)tri.b] + localVerts[(size_t)tri.c]) * (1.0f / 3.0f);
+					if (cent.z < crotchH + 0.01f && fabsf(cent.y) > 0.002f)
+					{
+						bodyRegions[t] = cent.y >= 0.0f ? Tailor::BodyRegionMask::LeftLeg : Tailor::BodyRegionMask::RightLeg;
+					}
+				}
+
+				const float fit = clamp(settings.fit, -1.0f, 1.0f);
+				const float ease = max(0.012f, 0.022f + (fit >= 0.0f ? -0.010f * fit : -0.030f * fit));
+
+				const int32 nLegRings = clamp((int32)ceilf((crotchH - hemH) / RING_SPACING), 6, 80);
+				const int32 nPelvisRings = clamp((int32)ceilf((waistH - crotchH) / RING_SPACING), 8, 32);
+				const int32 nTotalRings = nLegRings + nPelvisRings;
+				const float waistbandDepth = min(0.038f, 0.25f * (waistH - crotchH));
+				const int32 nWaistbandRings = clamp((int32)floorf(waistbandDepth / RING_SPACING + 0.5f), 2, max(2, nPelvisRings - 2));
+				const int32 rWaistband = nTotalRings - nWaistbandRings;
+
+				std::vector<float> ringH((size_t)(nTotalRings + 1), 0.0f);
+				for (int32 r = 0; r <= nLegRings; r++)
+				{
+					ringH[(size_t)r] = hemH + (crotchH - hemH) * ((float)r / (float)nLegRings);
+				}
+				for (int32 r = 1; r <= nPelvisRings; r++)
+				{
+					ringH[(size_t)(nLegRings + r)] = crotchH + (waistH - crotchH) * ((float)r / (float)nPelvisRings);
+				}
+
+				// Leg capsule axis and fallback radius at height h
+				auto legAxisAndFallback = [&](int32 leg, float h, OUT Vec2& outCentre, OUT float& outRadius)
+				{
+					const auto& L = trouserMeasurements.legs[leg];
+					Vec3 lHip = toLocal(L.hip);
+					Vec3 lKnee = toLocal(L.knee);
+					Vec3 lAnkle = toLocal(L.ankle);
+					if (h >= lKnee.z)
+					{
+						float u = clamp((lHip.z - h) / max(lHip.z - lKnee.z, 0.01f), 0.0f, 1.0f);
+						outCentre = Vec2{ lHip.x + (lKnee.x - lHip.x) * u, lHip.y + (lKnee.y - lHip.y) * u };
+						outRadius = L.thighRadius + (L.kneeRadius - L.thighRadius) * u;
+					}
+					else
+					{
+						float u = clamp((lKnee.z - h) / max(lKnee.z - lAnkle.z, 0.01f), 0.0f, 1.0f);
+						outCentre = Vec2{ lKnee.x + (lAnkle.x - lKnee.x) * u, lKnee.y + (lAnkle.y - lKnee.y) * u };
+						outRadius = L.kneeRadius + (L.ankleRadius - L.kneeRadius) * u;
+					}
+				};
+
+				// 1. Sample leg rings (r = 0 .. nLegRings) for Left (0) and Right (1), then enforce exact mirror symmetry
+				std::vector<Vec2> legDirs[2];
+				for (int32 leg = 0; leg < 2; leg++)
+				{
+					float sideSign = leg == 0 ? 1.0f : -1.0f;
+					legDirs[leg].resize((size_t)N_LEG);
+					for (int32 c = 0; c < N_LEG; c++)
+					{
+						float phi = TROUSER_TWO_PI * ((float)c / (float)N_LEG);
+						legDirs[leg][(size_t)c] = Vec2{ sinf(phi), sideSign * cosf(phi) };
+					}
+				}
+
+				std::vector<Vec2> legCentres[2];
+				std::vector<float> legBodyR[2];
+				std::vector<float> legClothR[2];
+				std::vector<TrouserSliceSegment> sliceSegs;
+				std::vector<float> maxT;
+				sliceSegs.reserve(256);
+
+				for (int32 leg = 0; leg < 2; leg++)
+				{
+					const float sideSign = leg == 0 ? 1.0f : -1.0f;
+					const uint32 legMask = (leg == 0 ? Tailor::BodyRegionMask::LeftLeg : Tailor::BodyRegionMask::RightLeg) | Tailor::BodyRegionMask::Pelvis;
+					legCentres[leg].assign((size_t)(nLegRings + 1), Vec2{ 0, 0 });
+					legBodyR[leg].assign((size_t)(nLegRings + 1) * (size_t)N_LEG, 0.05f);
+					legClothR[leg].assign((size_t)(nLegRings + 1) * (size_t)N_LEG, 0.05f);
+
+					for (int32 r = 0; r <= nLegRings; r++)
+					{
+						float h = ringH[(size_t)r];
+						Vec2 axisC{ 0, 0 };
+						float fallbackR = 0.06f;
+						legAxisAndFallback(leg, h, axisC, fallbackR);
+
+						sliceSegs.clear();
+						SliceBodyAtHeight(localVerts, colliderTris, bodyRegions, legMask, sideSign, h, sliceSegs);
+						Vec2 centre = axisC;
+						if (!sliceSegs.empty())
+						{
+							Vec2 sumC{ 0, 0 };
+							for (const auto& s : sliceSegs) sumC = sumC + (s.a + s.b) * 0.5f;
+							Vec2 sliceC = sumC * (1.0f / (float)sliceSegs.size());
+							centre = axisC * 0.45f + sliceC * 0.55f;
+						}
+						legCentres[leg][(size_t)r] = centre;
+
+						float* rowBody = &legBodyR[leg][(size_t)r * (size_t)N_LEG];
+						for (int32 c = 0; c < N_LEG; c++) rowBody[c] = -1.0f;
+
+						// Sample 5 slices across [h - 8mm, h + 8mm] so no bulge between rings is missed
+						for (int32 d = -2; d <= 2; d++)
+						{
+							sliceSegs.clear();
+							SliceBodyAtHeight(localVerts, colliderTris, bodyRegions, legMask, sideSign, h + (float)d * 0.004f, sliceSegs);
+							AccumulateBodyRayRadii(sliceSegs.data(), sliceSegs.size(), centre, legDirs[leg].data(), (size_t)N_LEG, 0.25f, rowBody, maxT);
+						}
+						FillMissedCircularRadii(rowBody, (size_t)N_LEG, fallbackR);
+					}
+				}
+
+				// Direct body-vertex clearance pass for leg rings (guarantees no leg skin vertex lies outside legBodyR)
+				for (size_t i = 0; i < localVerts.size(); i++)
+				{
+					if ((vertRegions[i] & trouserBodyMask) == 0) continue;
+					const Vec3& lv = localVerts[i];
+					if (lv.z < hemH - 0.01f || lv.z > crotchH + 0.01f) continue;
+					int32 leg = lv.y >= 0.0f ? 0 : 1;
+					float sideSign = leg == 0 ? 1.0f : -1.0f;
+					int32 r = clamp((int32)floorf((lv.z - hemH) / max(crotchH - hemH, 0.01f) * (float)nLegRings + 0.5f), 0, nLegRings);
+					Vec2 d{ lv.x - legCentres[leg][(size_t)r].x, (lv.y - legCentres[leg][(size_t)r].y) * sideSign };
+					float rVert = Length(d);
+					if (rVert < 1.0e-4f || rVert > 0.25f) continue;
+					float phi = atan2f(d.x, d.y);
+					if (phi < 0.0f) phi += TROUSER_TWO_PI;
+					int32 c = ((int32)floorf(phi / TROUSER_TWO_PI * (float)N_LEG + 0.5f)) % N_LEG;
+					float& slot = legBodyR[leg][(size_t)r * (size_t)N_LEG + (size_t)c];
+					if (rVert > slot) slot = rVert;
+				}
+
+				// Enforce exact left/right mirror symmetry on leg centres and leg body radii
+				for (int32 r = 0; r <= nLegRings; r++)
+				{
+					float symF = 0.5f * (legCentres[0][(size_t)r].x + legCentres[1][(size_t)r].x);
+					float symL = 0.5f * (fabsf(legCentres[0][(size_t)r].y) + fabsf(legCentres[1][(size_t)r].y));
+					legCentres[0][(size_t)r] = Vec2{ symF,  symL };
+					legCentres[1][(size_t)r] = Vec2{ symF, -symL };
+					for (int32 c = 0; c < N_LEG; c++)
+					{
+						size_t idx = (size_t)r * (size_t)N_LEG + (size_t)c;
+						float symR = max(legBodyR[0][idx], legBodyR[1][idx]);
+						legBodyR[0][idx] = symR;
+						legBodyR[1][idx] = symR;
+					}
+				}
+
+				// Smooth symmetric leg centres vertically
+				for (int32 pass = 0; pass < 6; pass++)
+				{
+					std::vector<Vec2> tmpC = legCentres[0];
+					for (int32 r = 1; r < nLegRings; r++)
+					{
+						tmpC[(size_t)r] = legCentres[0][(size_t)(r - 1)] * 0.25f + legCentres[0][(size_t)r] * 0.50f + legCentres[0][(size_t)(r + 1)] * 0.25f;
+					}
+					legCentres[0].swap(tmpC);
+				}
+				for (int32 r = 0; r <= nLegRings; r++)
+				{
+					legCentres[1][(size_t)r] = Vec2{ legCentres[0][(size_t)r].x, -legCentres[0][(size_t)r].y };
+				}
+
+				// Build smooth, non-tapering trouser leg envelope:
+				// Below the upper thigh, tailored trousers hang straight rather than tapering inward toward the knee/calf.
+				// Only close-fitting (fit > 0) gradually hugs closer to the leg.
+				// On inward-facing columns near the midline, taper ease and minimum clearance smoothly to the available
+				// room between the sliced body surface and the sagittal midline so the inner thigh stays curved and outside
+				// the skin without crossing into the opposite leg.
+				std::vector<float> legMinClear((size_t)(nLegRings + 1) * (size_t)N_LEG, MIN_CLEARANCE);
+				for (int32 r = 0; r <= nLegRings; r++)
+				{
+					const float centreL = legCentres[0][(size_t)r].y;
+					const float* rowBody = &legBodyR[0][(size_t)r * (size_t)N_LEG];
+					float* rowCloth = &legClothR[0][(size_t)r * (size_t)N_LEG];
+					float* rowMinC = &legMinClear[(size_t)r * (size_t)N_LEG];
+					for (int32 c = 0; c < N_LEG; c++)
+					{
+						const float dy = legDirs[0][(size_t)c].y;
+						float colEase = ease;
+						float colMinC = MIN_CLEARANCE;
+						if (dy < -0.05f)
+						{
+							const float bodyY = centreL + dy * rowBody[c];
+							const float minY = max(0.0015f, min(bodyY - 0.0015f, 0.55f * bodyY));
+							const float maxClearR = (bodyY - minY) / (-dy);
+							colMinC = clamp(maxClearR, 0.0015f, MIN_CLEARANCE);
+							colEase = clamp(maxClearR, colMinC, ease);
+						}
+						rowMinC[c] = colMinC;
+						rowCloth[c] = rowBody[c] + colEase;
+					}
+					SmoothRingCircular(rowCloth, (size_t)N_LEG, 6);
+				}
+				SmoothGridVertical(legClothR[0], nLegRings + 1, N_LEG, 8);
+
+				// Straight-leg hang from the upper thigh down to the hem (no inward taper underneath the thigh)
+				const float straightness = clamp(1.0f - max(fit, 0.0f) * 0.85f, 0.15f, 1.0f);
+				// Reference the upper thigh, about 19 cm below the crotch, rather than the crotch ring itself.
+				// At the groin the leg section flares into the hips, and copying that radius down widened the leg.
+				int32 rUpperThigh = max(0, nLegRings - 2);
+				{
+					const float hangRefH = crotchH - 0.19f;
+					float best = FLT_MAX;
+					for (int32 r = 0; r <= nLegRings; r++)
+					{
+						float d = fabsf(ringH[(size_t)r] - hangRefH);
+						if (d < best)
+						{
+							best = d;
+							rUpperThigh = r;
+						}
+					}
+					rUpperThigh = min(rUpperThigh, max(0, nLegRings - 2));
+				}
+				for (int32 c = 0; c < N_LEG; c++)
+				{
+					int32 distFromInseam = abs(c - N_HALF);
+					distFromInseam = min(distFromInseam, N_LEG - distFromInseam);
+					if (distFromInseam <= 6) continue; // Inner columns follow the inner thigh, they are not hung straight from the upper thigh
+					float thighR = legClothR[0][(size_t)rUpperThigh * (size_t)N_LEG + (size_t)c];
+					for (int32 r = 0; r < rUpperThigh; r++)
+					{
+						float tDown = (float)(rUpperThigh - r) / (float)max(rUpperThigh, 1); // 0 at upper thigh, 1 at hem
+						// Maintain full thigh width down through the knee, with at most a very gentle 8% drape at the ankle hem
+						float straightTarget = thighR * (1.0f - 0.08f * tDown * tDown);
+						float& cr = legClothR[0][(size_t)r * (size_t)N_LEG + (size_t)c];
+						if (cr < straightTarget)
+						{
+							cr = cr + (straightTarget - cr) * straightness;
+						}
+					}
+				}
+				// Re-smooth and strictly enforce body clearance on every leg vertex
+				for (int32 r = 0; r <= nLegRings; r++) SmoothRingCircular(&legClothR[0][(size_t)r * (size_t)N_LEG], (size_t)N_LEG, 4);
+				SmoothGridVertical(legClothR[0], nLegRings + 1, N_LEG, 6);
+				for (size_t i = 0; i < legClothR[0].size(); i++)
+				{
+					legClothR[0][i] = max(legClothR[0][i], legBodyR[0][i] + legMinClear[i]);
+				}
+				legClothR[1] = legClothR[0];
+
+				// 2. Sample pelvis rings (pr = 0 .. nPelvisRings) around the whole torso/hips, then enforce exact mirror symmetry
+				constexpr int32 N_PELVIS = 4 * N_HALF;
+				std::vector<Vec2> pelvisDirs((size_t)N_PELVIS, Vec2{ 1, 0 });
+				for (int32 k = 0; k < N_PELVIS; k++)
+				{
+					float phi = TROUSER_TWO_PI * ((float)k / (float)N_PELVIS);
+					pelvisDirs[(size_t)k] = Vec2{ sinf(phi), cosf(phi) };
+				}
+
+				std::vector<Vec2> pelvisCentres((size_t)(nPelvisRings + 1), Vec2{ 0, 0 });
+				std::vector<float> pelvisBodyR((size_t)(nPelvisRings + 1) * (size_t)N_PELVIS, trouserMeasurements.hipRadius);
+				std::vector<float> pelvisClothR((size_t)(nPelvisRings + 1) * (size_t)N_PELVIS, trouserMeasurements.hipRadius + ease);
+				const uint32 pelvisMask = Tailor::BodyRegionMask::Pelvis | Tailor::BodyRegionMask::LeftLeg | Tailor::BodyRegionMask::RightLeg | Tailor::BodyRegionMask::Torso;
+
+				for (int32 pr = 0; pr <= nPelvisRings; pr++)
+				{
+					float h = ringH[(size_t)(nLegRings + pr)];
+					sliceSegs.clear();
+					SliceBodyAtHeight(localVerts, colliderTris, bodyRegions, pelvisMask, 0.0f, h, sliceSegs);
+					float centreF = 0.0f;
+					if (!sliceSegs.empty())
+					{
+						float minF = FLT_MAX;
+						float maxF = -FLT_MAX;
+						for (const auto& s : sliceSegs)
+						{
+							minF = min(minF, min(s.a.x, s.b.x));
+							maxF = max(maxF, max(s.a.x, s.b.x));
+						}
+						centreF = 0.5f * (minF + maxF);
+					}
+					Vec2 centre{ centreF, 0.0f };
+					pelvisCentres[(size_t)pr] = centre;
+
+					float* rowBody = &pelvisBodyR[(size_t)pr * (size_t)N_PELVIS];
+					for (int32 k = 0; k < N_PELVIS; k++) rowBody[k] = -1.0f;
+
+					for (int32 d = -2; d <= 2; d++)
+					{
+						sliceSegs.clear();
+						SliceBodyAtHeight(localVerts, colliderTris, bodyRegions, pelvisMask, 0.0f, h + (float)d * 0.004f, sliceSegs);
+						AccumulateBodyRayRadii(sliceSegs.data(), sliceSegs.size(), centre, pelvisDirs.data(), (size_t)N_PELVIS, 0.45f, rowBody, maxT);
+					}
+					FillMissedCircularRadii(rowBody, (size_t)N_PELVIS, trouserMeasurements.hipRadius);
+				}
+
+				for (int32 pass = 0; pass < 6; pass++)
+				{
+					std::vector<Vec2> tmpC = pelvisCentres;
+					for (int32 pr = 1; pr < nPelvisRings; pr++)
+					{
+						tmpC[(size_t)pr].x = 0.25f * pelvisCentres[(size_t)(pr - 1)].x + 0.50f * pelvisCentres[(size_t)pr].x + 0.25f * pelvisCentres[(size_t)(pr + 1)].x;
+					}
+					pelvisCentres.swap(tmpC);
+				}
+
+				// Direct body-vertex clearance pass for pelvis rings (eliminates any skin poke-through holes on hips/buttocks/front)
+				for (size_t i = 0; i < localVerts.size(); i++)
+				{
+					if ((vertRegions[i] & pelvisMask) == 0) continue;
+					const Vec3& lv = localVerts[i];
+					if (lv.z < crotchH - 0.01f || lv.z > waistH + 0.01f) continue;
+					int32 pr = clamp((int32)floorf((lv.z - crotchH) / max(waistH - crotchH, 0.01f) * (float)nPelvisRings + 0.5f), 0, nPelvisRings);
+					Vec2 d{ lv.x - pelvisCentres[(size_t)pr].x, lv.y };
+					float rVert = Length(d);
+					if (rVert < 1.0e-4f || rVert > 0.45f) continue;
+					float phi = atan2f(d.x, d.y);
+					if (phi < 0.0f) phi += TROUSER_TWO_PI;
+					int32 k = ((int32)floorf(phi / TROUSER_TWO_PI * (float)N_PELVIS + 0.5f)) % N_PELVIS;
+					// Spread vertex clearance to immediate neighbouring ring/column so chord sag never clips the bulge
+					for (int32 dr = -1; dr <= 1; dr++)
+					{
+						int32 rr = pr + dr;
+						if (rr < 0 || rr > nPelvisRings) continue;
+						float factor = (dr == 0) ? 1.0f : 0.985f;
+						for (int32 dk = -1; dk <= 1; dk++)
+						{
+							int32 kk = (k + dk + N_PELVIS) % N_PELVIS;
+							float& slot = pelvisBodyR[(size_t)rr * (size_t)N_PELVIS + (size_t)kk];
+							float needed = rVert * (dk == 0 ? factor : factor * 0.99f);
+							if (needed > slot) slot = needed;
+						}
+					}
+				}
+
+				// Enforce exact left/right mirror symmetry on pelvisBodyR (mirror of k is (N_PELVIS/2 - k + N_PELVIS) % N_PELVIS)
+				for (int32 pr = 0; pr <= nPelvisRings; pr++)
+				{
+					float* row = &pelvisBodyR[(size_t)pr * (size_t)N_PELVIS];
+					for (int32 k = 0; k < N_PELVIS; k++)
+					{
+						int32 km = (N_PELVIS / 2 - k + N_PELVIS) % N_PELVIS;
+						float symR = max(row[k], row[km]);
+						row[k] = symR;
+						row[km] = symR;
+					}
+				}
+
+				// Smooth pelvis cloth rings circularly (bridges gluteal cleft) and vertically (eliminates scalloped outer hips), then enforce clearance
+				for (int32 pr = 0; pr <= nPelvisRings; pr++)
+				{
+					const float* rowBody = &pelvisBodyR[(size_t)pr * (size_t)N_PELVIS];
+					float* rowCloth = &pelvisClothR[(size_t)pr * (size_t)N_PELVIS];
+					float tWaist = (float)pr / (float)max(nPelvisRings, 1);
+					float ringEase = ease * (1.0f - 0.25f * tWaist * tWaist);
+					for (int32 k = 0; k < N_PELVIS; k++) rowCloth[k] = rowBody[k] + ringEase;
+					SmoothRingCircular(rowCloth, (size_t)N_PELVIS, 8);
+				}
+				SmoothGridVertical(pelvisClothR, nPelvisRings + 1, N_PELVIS, 8);
+				for (size_t i = 0; i < pelvisClothR.size(); i++)
+				{
+					pelvisClothR[i] = max(pelvisClothR[i], pelvisBodyR[i] + MIN_CLEARANCE);
+				}
+				// Final smoothing pass while preserving strict clearance (removes any residual scallops)
+				for (int32 pass = 0; pass < 3; pass++)
+				{
+					for (int32 pr = 0; pr <= nPelvisRings; pr++) SmoothRingCircular(&pelvisClothR[(size_t)pr * (size_t)N_PELVIS], (size_t)N_PELVIS, 2);
+					SmoothGridVertical(pelvisClothR, nPelvisRings + 1, N_PELVIS, 2);
+					for (size_t i = 0; i < pelvisClothR.size(); i++)
+					{
+						pelvisClothR[i] = max(pelvisClothR[i], pelvisBodyR[i] + MIN_CLEARANCE);
+					}
+				}
+
+				// 3. Allocate unique manifold particle indices across legs, crotch saddle, and pelvis rings
+				const uint32 leftMask = Tailor::BodyRegionMask::Pelvis | Tailor::BodyRegionMask::LeftLeg;
+				const uint32 rightMask = Tailor::BodyRegionMask::Pelvis | Tailor::BodyRegionMask::RightLeg;
+				const uint32 midMask = Tailor::BodyRegionMask::Pelvis | Tailor::BodyRegionMask::LeftLeg | Tailor::BodyRegionMask::RightLeg;
+
+				std::vector<uint32> particleRegions;
+				std::vector<uint8> particleOnHemOrWaist;
+				std::vector<int32> legGridIdx[2];
+				legGridIdx[0].assign((size_t)(nLegRings + 1) * (size_t)N_LEG, -1);
+				legGridIdx[1].assign((size_t)(nLegRings + 1) * (size_t)N_LEG, -1);
+				std::vector<int32> pelvisGridIdx((size_t)(nPelvisRings + 1) * (size_t)N_PELVIS, -1);
+
+				auto addParticle = [&](cr_vec3 worldPos, uint32 region, bool isSeam, bool isRim) -> int32
+				{
+					int32 idx = (int32)bindPositions.size();
+					bindPositions.push_back(worldPos);
+					particleRegions.push_back(region);
+					particleOnSeam.push_back(isSeam ? 1 : 0);
+					particleOnHemOrWaist.push_back(isRim ? 1 : 0);
+					return idx;
+				};
+
+				// Leg rings strictly below crotch (r = 0 .. nLegRings - 1)
+				for (int32 r = 0; r < nLegRings; r++)
+				{
+					float h = ringH[(size_t)r];
+					for (int32 leg = 0; leg < 2; leg++)
+					{
+						const uint32 reg = leg == 0 ? leftMask : rightMask;
+						const Vec2 centre = legCentres[leg][(size_t)r];
+						const float* rowR = &legClothR[leg][(size_t)r * (size_t)N_LEG];
+						for (int32 c = 0; c < N_LEG; c++)
+						{
+							Vec2 p2 = centre + legDirs[leg][(size_t)c] * rowR[c];
+							bool isSeam = (c == 0 || c == N_HALF);
+							bool isRim = (r == 0);
+							legGridIdx[leg][(size_t)r * (size_t)N_LEG + (size_t)c] = addParticle(fromLocal(p2.x, p2.y, h), reg, isSeam, isRim);
+						}
+					}
+				}
+
+				// Crotch ring (r = nLegRings): shared crotch saddle vertex at c = N_HALF for both legs and all 4 panels
+				Vec3 crotchWorld = fromLocal(pelvisCentres[0].x, 0.0f, crotchH - 0.004f);
+				int32 idxCrotch = addParticle(crotchWorld, midMask, true, false);
+				for (int32 leg = 0; leg < 2; leg++)
+				{
+					const uint32 reg = leg == 0 ? leftMask : rightMask;
+					const Vec2 centre = legCentres[leg][(size_t)nLegRings];
+					const float* rowR = &legClothR[leg][(size_t)nLegRings * (size_t)N_LEG];
+					legGridIdx[leg][(size_t)nLegRings * (size_t)N_LEG + (size_t)N_HALF] = idxCrotch;
+					for (int32 c = 0; c < N_LEG; c++)
+					{
+						if (c == N_HALF) continue;
+						Vec2 p2 = centre + legDirs[leg][(size_t)c] * rowR[c];
+						int32 distFromInseam = abs(c - N_HALF);
+						float hVert = crotchH;
+						if (distFromInseam <= 2)
+						{
+							float blend = distFromInseam == 1 ? 0.35f : 0.12f;
+							p2.x = p2.x + (pelvisCentres[0].x - p2.x) * blend;
+							p2.y = p2.y * (1.0f - blend);
+							hVert = crotchH - 0.004f * blend;
+						}
+						bool isSeam = (c == 0);
+						legGridIdx[leg][(size_t)nLegRings * (size_t)N_LEG + (size_t)c] = addParticle(fromLocal(p2.x, p2.y, hVert), reg, isSeam, false);
+					}
+				}
+
+				// Pelvis rings strictly above crotch (pr = 1 .. nPelvisRings -> r = nLegRings + pr)
+				for (int32 pr = 1; pr <= nPelvisRings; pr++)
+				{
+					int32 r = nLegRings + pr;
+					float h = ringH[(size_t)r];
+					const Vec2 centre = pelvisCentres[(size_t)pr];
+					const float* rowR = &pelvisClothR[(size_t)pr * (size_t)N_PELVIS];
+					for (int32 k = 0; k < N_PELVIS; k++)
+					{
+						Vec2 p2 = centre + pelvisDirs[(size_t)k] * rowR[k];
+						uint32 reg = midMask;
+						if (k == N_HALF || k == 3 * N_HALF)
+						{
+							p2.y = 0.0f;
+							reg = midMask;
+						}
+						else if (k < N_HALF || k > 3 * N_HALF)
+						{
+							reg = leftMask;
+						}
+						else
+						{
+							reg = rightMask;
+						}
+						bool isSeam = (k == 0 || k == N_HALF || k == 2 * N_HALF || k == 3 * N_HALF || r == rWaistband);
+						bool isRim = (r == nTotalRings);
+						pelvisGridIdx[(size_t)pr * (size_t)N_PELVIS + (size_t)k] = addParticle(fromLocal(p2.x, p2.y, h), reg, isSeam, isRim);
+					}
+				}
+
+				// Panel grid lookup: (panel 0..3, r 0..nTotalRings, u 0..N_HALF) -> unique particle index
+				// Future pockets map directly to (panel, r, u) rectangles:
+				//   Front side/slash pockets: panel 0/1, r in [nLegRings + 2, rWaistband], u in [0, 7]
+				//   Back welt/patch pockets:  panel 2/3, r in [nLegRings + 3, rWaistband - 1], u in [4, 12]
+				auto panelParticle = [&](int32 panel, int32 r, int32 u) -> int32
+				{
+					const int32 leg = (panel == 0 || panel == 2) ? 0 : 1;
+					const bool isFront = (panel == 0 || panel == 1);
+					if (r <= nLegRings)
+					{
+						int32 c = isFront ? u : (u == 0 ? 0 : N_LEG - u);
+						return legGridIdx[leg][(size_t)r * (size_t)N_LEG + (size_t)c];
+					}
+					int32 pr = r - nLegRings;
+					int32 k = 0;
+					if (panel == 0)      k = u;
+					else if (panel == 1) k = 2 * N_HALF - u;
+					else if (panel == 2) k = (u == 0) ? 0 : N_PELVIS - u;
+					else                 k = 2 * N_HALF + u;
+					return pelvisGridIdx[(size_t)pr * (size_t)N_PELVIS + (size_t)k];
+				};
+
+				// 4. Smooth the leg-to-pelvis transition across r = nLegRings (eliminates the horizontal crease under the hips/buttocks and crotch pinch)
+				// Smooths (f, l) vertically across [nLegRings - 6, nLegRings + 6] for every column, preserving midline symmetry and strict body clearance
+				{
+					const int32 rBandLo = max(1, nLegRings - 6);
+					const int32 rBandHi = min(nTotalRings - 1, nLegRings + 6);
+					for (int32 pass = 0; pass < 10; pass++)
+					{
+						std::vector<Vec3> nextPos = bindPositions;
+						for (int32 panel = 0; panel < 4; panel++)
+						{
+							for (int32 u = 0; u <= N_HALF; u++)
+							{
+								// Avoid double-updating shared seam columns (u == 0 shared by 0/2 and 1/3; u == N_HALF shared by 0/1 and 2/3 above crotch)
+								if (u == 0 && (panel == 2 || panel == 3)) continue;
+								if (u == N_HALF && (panel == 1 || panel == 3)) continue;
+								for (int32 r = rBandLo; r <= rBandHi; r++)
+								{
+									if (r == nLegRings && u == N_HALF) continue; // Keep crotch saddle anchored
+									int32 iPrev = panelParticle(panel, r - 1, u);
+									int32 iCurr = panelParticle(panel, r, u);
+									int32 iNext = panelParticle(panel, r + 1, u);
+									Vec3 lpPrev = toLocal(bindPositions[(size_t)iPrev]);
+									Vec3 lpCurr = toLocal(bindPositions[(size_t)iCurr]);
+									Vec3 lpNext = toLocal(bindPositions[(size_t)iNext]);
+									float fNew = 0.25f * lpPrev.x + 0.50f * lpCurr.x + 0.25f * lpNext.x;
+									float lNew = 0.25f * lpPrev.y + 0.50f * lpCurr.y + 0.25f * lpNext.y;
+									float hNew = lpCurr.z;
+									if (u == N_HALF && r > nLegRings)
+									{
+										lNew = 0.0f; // Midline stays strictly on l = 0
+									}
+									// Never let smoothing pull a pelvis or leg vertex inside its body clearance envelope
+									if (r > nLegRings)
+									{
+										int32 pr = r - nLegRings;
+										int32 k = 0;
+										if (panel == 0)      k = u;
+										else if (panel == 1) k = 2 * N_HALF - u;
+										else if (panel == 2) k = (u == 0) ? 0 : N_PELVIS - u;
+										else                 k = 2 * N_HALF + u;
+										Vec2 rel{ fNew - pelvisCentres[(size_t)pr].x, lNew };
+										float curR = Length(rel);
+										float minR = pelvisBodyR[(size_t)pr * (size_t)N_PELVIS + (size_t)k] + MIN_CLEARANCE;
+										if (curR > 1.0e-5f && curR < minR)
+										{
+											float s = minR / curR;
+											fNew = pelvisCentres[(size_t)pr].x + rel.x * s;
+											lNew = rel.y * s;
+											if (u == N_HALF) lNew = 0.0f;
+										}
+									}
+									else
+									{
+										int32 leg = (panel == 0 || panel == 2) ? 0 : 1;
+										int32 c = (panel == 0 || panel == 1) ? u : (u == 0 ? 0 : N_LEG - u);
+										Vec2 rel{ fNew - legCentres[leg][(size_t)r].x, lNew - legCentres[leg][(size_t)r].y };
+										float curR = Length(rel);
+										float minR = legBodyR[leg][(size_t)r * (size_t)N_LEG + (size_t)c] + legMinClear[(size_t)r * (size_t)N_LEG + (size_t)c];
+										if (curR > 1.0e-5f && curR < minR && !(r == nLegRings && abs(c - N_HALF) <= 2))
+										{
+											float s = minR / curR;
+											fNew = legCentres[leg][(size_t)r].x + rel.x * s;
+											lNew = legCentres[leg][(size_t)r].y + rel.y * s;
+										}
+									}
+									nextPos[(size_t)iCurr] = fromLocal(fNew, lNew, hNew);
+								}
+							}
+						}
+						bindPositions.swap(nextPos);
+					}
+
+					// Re-enforce exact mirror symmetry in local (f, l, h) across Left (panels 0,2) and Right (panels 1,3)
+					for (int32 r = 0; r <= nTotalRings; r++)
+					{
+						for (int32 u = 0; u <= N_HALF; u++)
+						{
+							for (int32 sidePair = 0; sidePair < 2; sidePair++)
+							{
+								int32 pL = sidePair == 0 ? 0 : 2;
+								int32 pR = sidePair == 0 ? 1 : 3;
+								int32 iL = panelParticle(pL, r, u);
+								int32 iR = panelParticle(pR, r, u);
+								if (iL == iR) continue;
+								Vec3 vL = toLocal(bindPositions[(size_t)iL]);
+								Vec3 vR = toLocal(bindPositions[(size_t)iR]);
+								float avgF = 0.5f * (vL.x + vR.x);
+								float avgL = 0.5f * (fabsf(vL.y) + fabsf(vR.y));
+								float avgH = 0.5f * (vL.z + vR.z);
+								bindPositions[(size_t)iL] = fromLocal(avgF,  avgL, avgH);
+								bindPositions[(size_t)iR] = fromLocal(avgF, -avgL, avgH);
+							}
+						}
+					}
+				}
+
+				// Inner columns can cross the midline near the groin. Clamping each of them to the
+				// same 2 mm plane flattens the inner thigh into a vertical fold. If a ring's innermost
+				// cloth has crossed, shrink that ring's inward radii about the leg centre so the
+				// innermost point returns to a small gap and the other columns keep their curve.
+				for (int32 r = 0; r <= nLegRings; r++)
+				{
+					for (int32 leg = 0; leg < 2; leg++)
+					{
+						const float sideSign = leg == 0 ? 1.0f : -1.0f;
+						float minLateral = FLT_MAX;
+						for (int32 c = 0; c < N_LEG; c++)
+						{
+							if (legDirs[leg][(size_t)c].y * sideSign >= -0.20f) continue;
+							if (r == nLegRings && c == N_HALF) continue;
+							int32 pi = legGridIdx[leg][(size_t)r * (size_t)N_LEG + (size_t)c];
+							if (pi < 0) continue;
+							Vec3 lp = toLocal(bindPositions[(size_t)pi]);
+							minLateral = min(minLateral, sideSign * lp.y);
+						}
+						const float gap = 0.0015f;
+						if (minLateral >= gap || minLateral >= FLT_MAX) continue;
+						const float centreL = sideSign * legCentres[leg][(size_t)r].y;
+						const float denom = minLateral - centreL;
+						if (fabsf(denom) < 1.0e-5f) continue;
+						const float s = (gap - centreL) / denom;
+						if (s <= 0.35f || s >= 1.0f) continue;
+						const Vec2 centre = legCentres[leg][(size_t)r];
+						for (int32 c = 0; c < N_LEG; c++)
+						{
+							if (legDirs[leg][(size_t)c].y * sideSign >= -0.20f) continue;
+							if (r == nLegRings && c == N_HALF) continue;
+							int32 pi = legGridIdx[leg][(size_t)r * (size_t)N_LEG + (size_t)c];
+							if (pi < 0) continue;
+							Vec3 lp = toLocal(bindPositions[(size_t)pi]);
+							lp.x = centre.x + (lp.x - centre.x) * s;
+							lp.y = centre.y + (lp.y - centre.y) * s;
+							bindPositions[(size_t)pi] = fromLocal(lp.x, lp.y, lp.z);
+						}
+					}
+				}
+
+				// 5. Emit structured quads for all 4 panels (rows r = 0..nTotalRings-1, cols u = 0..N_HALF-1)
+				const int32 totalFrontTris = 4 * nTotalRings * N_HALF * 2;
+				orientedTris.clear();
+				orientedTris.reserve((size_t)totalFrontTris);
+				std::vector<int32> triPanel;
+				triPanel.reserve((size_t)totalFrontTris);
+				triSmoothGroup.clear();
+				triSmoothGroup.reserve((size_t)totalFrontTris);
+				std::vector<Vec2> rawCornerUVs;
+				rawCornerUVs.reserve((size_t)totalFrontTris * 3);
+				std::vector<float> rawCornerShades;
+				rawCornerShades.reserve((size_t)totalFrontTris * 3);
+
+				auto shadeFor = [&](int32 pIdx) -> float
+				{
+					if (particleOnSeam[(size_t)pIdx]) return SEAM_EDGE_SHADE;
+					if (particleOnHemOrWaist[(size_t)pIdx]) return HEM_EDGE_SHADE;
+					return 1.0f;
+				};
+
+				std::vector<float> panelColU((size_t)(4 * (nTotalRings + 1) * (N_HALF + 1)), 0.0f);
+				for (int32 panel = 0; panel < 4; panel++)
+				{
+					for (int32 r = 0; r <= nTotalRings; r++)
+					{
+						float accum = 0.0f;
+						size_t rowOff = ((size_t)panel * (size_t)(nTotalRings + 1) + (size_t)r) * (size_t)(N_HALF + 1);
+						panelColU[rowOff] = 0.0f;
+						for (int32 u = 1; u <= N_HALF; u++)
+						{
+							Vec3 pPrev = bindPositions[(size_t)panelParticle(panel, r, u - 1)];
+							Vec3 pCurr = bindPositions[(size_t)panelParticle(panel, r, u)];
+							accum += Length(pCurr - pPrev);
+							panelColU[rowOff + (size_t)u] = accum / TROUSER_UV_METRES;
+						}
+					}
+				}
+
+				for (int32 panel = 0; panel < 4; panel++)
+				{
+					for (int32 r = 0; r < nTotalRings; r++)
+					{
+						uint8 smoothGrp = (uint8)(panel + (r >= rWaistband ? 4 : 0));
+						float v0 = (ringH[(size_t)r] - hemH) / TROUSER_UV_METRES;
+						float v1 = (ringH[(size_t)(r + 1)] - hemH) / TROUSER_UV_METRES;
+						size_t rowOff0 = ((size_t)panel * (size_t)(nTotalRings + 1) + (size_t)r) * (size_t)(N_HALF + 1);
+						size_t rowOff1 = ((size_t)panel * (size_t)(nTotalRings + 1) + (size_t)(r + 1)) * (size_t)(N_HALF + 1);
+
+						for (int32 u = 0; u < N_HALF; u++)
+						{
+							int32 p00 = panelParticle(panel, r, u);
+							int32 p10 = panelParticle(panel, r, u + 1);
+							int32 p11 = panelParticle(panel, r + 1, u + 1);
+							int32 p01 = panelParticle(panel, r + 1, u);
+
+							Vec2 uv00{ panelColU[rowOff0 + (size_t)u],       v0 };
+							Vec2 uv10{ panelColU[rowOff0 + (size_t)(u + 1)], v0 };
+							Vec2 uv11{ panelColU[rowOff1 + (size_t)(u + 1)], v1 };
+							Vec2 uv01{ panelColU[rowOff1 + (size_t)u],       v1 };
+
+							auto emitTri = [&](int32 ia, int32 ib, int32 ic, const Vec2& uva, const Vec2& uvb, const Vec2& uvc)
+							{
+								if (ia == ib || ib == ic || ic == ia) return;
+								Maths::Physics::ParticleTriangle tri;
+								tri.a = ia;
+								tri.b = ib;
+								tri.c = ic;
+								orientedTris.push_back(tri);
+								triPanel.push_back(panel);
+								triSmoothGroup.push_back(smoothGrp);
+								rawCornerUVs.push_back(uva);
+								rawCornerUVs.push_back(uvb);
+								rawCornerUVs.push_back(uvc);
+								rawCornerShades.push_back(shadeFor(ia));
+								rawCornerShades.push_back(shadeFor(ib));
+								rawCornerShades.push_back(shadeFor(ic));
+							};
+
+							emitTri(p00, p10, p11, uv00, uv10, uv11);
+							emitTri(p00, p11, p01, uv00, uv11, uv01);
+						}
+					}
+				}
+
+				// 6. Orient each panel as a whole by summed outward projection (preserves per-panel outward winding from 7d91f167b)
+				double panelOutwardVote[4] = { 0.0, 0.0, 0.0, 0.0 };
+				const int32 nTris = (int32)orientedTris.size();
+				for (int32 t = 0; t < nTris; t++)
+				{
+					const auto& tri = orientedTris[(size_t)t];
+					Vec3 a = bindPositions[(size_t)tri.a];
+					Vec3 n = Cross(bindPositions[(size_t)tri.b] - a, bindPositions[(size_t)tri.c] - a);
+					Vec3 c = (a + bindPositions[(size_t)tri.b] + bindPositions[(size_t)tri.c]) * (1.0f / 3.0f);
+					float h = Dot(c, up);
+					Vec3 axisPoint = measurements.torsoAxis + up * (h - Dot(measurements.torsoAxis, up));
+					if (h < crotchH)
+					{
+						int32 leg = (triPanel[(size_t)t] == 0 || triPanel[(size_t)t] == 2) ? 0 : 1;
+						Vec2 lc{ 0, 0 };
+						float lr = 0.0f;
+						legAxisAndFallback(leg, h, lc, lr);
+						axisPoint = fromLocal(lc.x, lc.y, h);
+					}
+					Vec3 outward = c - axisPoint;
+					outward = outward - up * Dot(outward, up);
+					panelOutwardVote[triPanel[(size_t)t]] += (double)Dot(n, outward);
+				}
+				for (int32 t = 0; t < nTris; t++)
+				{
+					if (panelOutwardVote[triPanel[(size_t)t]] < 0.0)
+					{
+						std::swap(orientedTris[(size_t)t].b, orientedTris[(size_t)t].c);
+						std::swap(rawCornerUVs[3 * (size_t)t + 1], rawCornerUVs[3 * (size_t)t + 2]);
+						std::swap(rawCornerShades[3 * (size_t)t + 1], rawCornerShades[3 * (size_t)t + 2]);
+					}
+				}
+
+				// 7. Apply a subtle watertight raised ridge along panel & waistband seams so split normals catch light cleanly
+				ComputeSmoothAndSplitNormals(bindPositions.data());
+				const size_t nParticles = bindPositions.size();
+				for (size_t i = 0; i < nParticles; i++)
+				{
+					if (particleOnSeam[i])
+					{
+						bindPositions[i] = bindPositions[i] + continuousNormals[i] * SEAM_RIDGE_HEIGHT;
+					}
+				}
+				settledBindPositions = bindPositions;
+
+				// 8. Transfer skin weights from the body collider, keeping each leg's panels to the pelvis and that leg
+				std::vector<Tailor::GarmentSkinWeights> rawWeights(nParticles);
+				debugLinks.assign(nParticles, Tailor::SkinTransferDebugLink());
 				Tailor::SkinWeightTransferParams transferSettings;
-				transferSettings.smoothingPasses = 2;
+				transferSettings.smoothingPasses = 3;
 				transferSettings.smoothingFactor = 0.5f;
-				Tailor::TransferSkinWeights(bindPositions.data(), nParticles, oriented.data(), nTris, colliderVerts.data(), colliderWeights.data(), (int32)colliderVerts.size(),
+				Tailor::TransferSkinWeights(bindPositions.data(), (int32)nParticles, orientedTris.data(), nTris,
+					colliderVerts.data(), colliderWeights.data(), (int32)colliderVerts.size(),
 					colliderTris.data(), (int32)colliderTris.size(), transferSettings, rawWeights.data(),
-					(int32)particleRegions.size() == nParticles ? particleRegions.data() : nullptr, bodyRegions.data(), debugLinks.data());
+					particleRegions.data(), bodyRegions.data(), debugLinks.data());
 				bodyBindPositions = colliderVerts;
 				bodyBindWeights = colliderWeights;
 				bodyTriangles = colliderTris;
@@ -393,10 +1332,10 @@ namespace Rococo::Apparel
 				std::unordered_map<int32, int32> boneToPalette;
 				paletteBones.clear();
 				int32 bodyBoneCount = pose->BoneCount();
-				skinWeights.resize((size_t)nParticles);
-				for (int32 i = 0; i < nParticles; i++)
+				skinWeights.resize(nParticles);
+				for (size_t i = 0; i < nParticles; i++)
 				{
-					Tailor::GarmentSkinWeights mapped = rawWeights[(size_t)i];
+					Tailor::GarmentSkinWeights mapped = rawWeights[i];
 					for (int32 k = 0; k < 4; k++)
 					{
 						int32 b = mapped.bone[k];
@@ -414,48 +1353,44 @@ namespace Rococo::Apparel
 							mapped.bone[k] = it->second;
 						}
 					}
-					skinWeights[(size_t)i] = mapped;
+					skinWeights[i] = mapped;
 				}
 				skinPalette.resize(paletteBones.size(), Matrix4x4::Identity());
 
+				// Build front-face draw corners (CW seen from outside: { a, c, b })
 				corners.clear();
 				cornerUVs.clear();
-				for (int32 t = 0; t < nTris && t < (int32)kept.size(); t++)
+				cornerShades.clear();
+				corners.reserve((size_t)nTris * 3);
+				cornerUVs.reserve((size_t)nTris * 3);
+				cornerShades.reserve((size_t)nTris * 3);
+				for (int32 t = 0; t < nTris; t++)
 				{
-					// Draw the triangles as they were turned outward above, so the front left and back right panels, turned inside out by the wrap,
-					// are wound clockwise seen from outside like the other panels. Drawn from physTris, their front faces pointed into the body and were culled from outside,
-					// so their outsides showed the back faces, lit by the negated normals
-					auto& tri = oriented[(size_t)t];
-					auto& src = physTris[t];
-					int32 srcTri = kept[(size_t)t];
-					const int32 front[3] = { tri.a, tri.c, tri.b };
+					const auto& tri = orientedTris[(size_t)t];
+					const int32 idxMap[3] = { 0, 2, 1 };
+					const int32 frontVerts[3] = { tri.a, tri.c, tri.b };
 					for (int32 k = 0; k < 3; k++)
 					{
-						int32 q = front[k];
-						// The pattern UV of this particle, by its corner in the physics triangle, whichever way round the triangle was turned
-						int32 srcCorner = q == src.a ? 0 : q == src.b ? 1 : 2;
-						corners.push_back(q);
-						cornerUVs.push_back(tessCornerUVs[3 * (size_t)srcTri + srcCorner]);
+						corners.push_back(frontVerts[k]);
+						cornerUVs.push_back(rawCornerUVs[3 * (size_t)t + (size_t)idxMap[k]]);
+						cornerShades.push_back(rawCornerShades[3 * (size_t)t + (size_t)idxMap[k]]);
 					}
 				}
 
 				ApplyWaistbandFlare();
 				skinnedPositions.clear();
-				skinnedNormals.clear();
 				if (corners.empty())
 				{
-					Throw(0, "The trousers of the body %s: the drafted trousers have no triangles", subModel->Name());
+					Throw(0, "The trousers of the body %s: the built trousers have no triangles", subModel->Name());
 				}
 
-				ComputeBodyCoverage(*subModel, bindBody, measurements, trouserMeasurements, oriented);
+				ComputeBodyCoverage(*subModel, bindBody, measurements, trouserMeasurements, orientedTris);
 
 				isBuilt = true;
-				// The draw mesh stays in the bind pose: the caller builds its renderer mesh from it and poses the trousers afterwards
 				WriteDrawArrays();
 			}
 			catch (IException&)
 			{
-				// Leave nothing half built, and let the caller see why the trousers could not be made
 				Clear();
 				throw;
 			}
@@ -466,26 +1401,21 @@ namespace Rococo::Apparel
 			if (!isBuilt || paletteBones.empty()) return;
 			pose.ComputePalette(ArrayInternal<int32>{ paletteBones.data(), paletteBones.size() }, skinPalette.data());
 
-			size_t nParticles = bindPositions.size();
+			const size_t nParticles = bindPositions.size();
 			skinnedPositions.resize(nParticles);
-			skinnedNormals.resize(nParticles);
 			for (size_t i = 0; i < nParticles; i++)
 			{
 				const auto& sw = skinWeights[i];
 				Vec3 bp = bindPositions[i];
-				Vec3 bn = bindNormals[i];
 				Vec3 p{ 0, 0, 0 };
-				Vec3 n{ 0, 0, 0 };
 				for (int32 k = 0; k < 4; k++)
 				{
 					float w = sw.weight[k];
 					if (w <= 0.0f) continue;
 					const Matrix4x4& mtx = skinPalette[(size_t)sw.bone[k]];
 					p = p + TransformPosition(mtx, bp) * w;
-					n = n + TransformDirection(mtx, bn) * w;
 				}
 				skinnedPositions[i] = p;
-				skinnedNormals[i] = NormalizeOr(n, bn);
 			}
 			WriteDrawArrays();
 		}
@@ -495,7 +1425,6 @@ namespace Rococo::Apparel
 		{
 			if (!isBuilt) return;
 			skinnedPositions.clear();
-			skinnedNormals.clear();
 			WriteDrawArrays();
 		}
 
@@ -506,7 +1435,6 @@ namespace Rococo::Apparel
 			count = (int32)drawPositions.size();
 		}
 
-		// The finished draw corners, triangle by triangle, each with the trousers' material
 		std::unordered_map<int32, RGBAb> paintedTriangles;
 
 		void SetPaintedTriangles(const TriangleColourOverride* overrides, int32 count) override
@@ -525,14 +1453,15 @@ namespace Rococo::Apparel
 			}
 		}
 
-		void WriteDrawCorners(const TrousersSettings& settings, IApparelDrawSink& sink) const override
+		void WriteDrawCorners(const TrousersSettings& trousersSettings, IApparelDrawSink& sink) const override
 		{
 			int32 count = (int32)drawPositions.size();
 			if (count <= 0 || drawUVs.size() != (size_t)count) return;
-			GarmentMaterial baseMat = TrousersMaterial(settings);
+			GarmentMaterial baseMat = TrousersMaterial(trousersSettings);
 			int32 nFrontTris = (count / 2) / 3;
 			for (int32 i = 0; i + 2 < count; i += 3)
 			{
+				bool isPainted = false;
 				GarmentMaterial mat = baseMat;
 				if (!paintedTriangles.empty() && nFrontTris > 0)
 				{
@@ -542,6 +1471,7 @@ namespace Rococo::Apparel
 					{
 						mat.colour = it->second;
 						mat.keepsTextures = false;
+						isPainted = true;
 					}
 				}
 				GarmentDrawCorner c[3];
@@ -552,6 +1482,10 @@ namespace Rococo::Apparel
 					c[j].normal = k < (int32)drawNormals.size() ? drawNormals[(size_t)k] : Vec3{ 0, 0, 1 };
 					c[j].uv = drawUVs[(size_t)k];
 					c[j].material = mat;
+					if (!isPainted && (size_t)k < drawShades.size() && drawShades[(size_t)k] < 0.999f)
+					{
+						c[j].material.colour = ScaleRGBAb(mat.colour, drawShades[(size_t)k]);
+					}
 				}
 				sink.AddTriangle(c[0], c[1], c[2]);
 			}
@@ -588,23 +1522,29 @@ namespace Rococo::Apparel
 		{
 			isBuilt = false;
 			bindPositions.clear();
-			bindNormals.clear();
+			settledBindPositions.clear();
 			skinWeights.clear();
 			paletteBones.clear();
+			skinPalette.clear();
 			skinnedPositions.clear();
-			skinnedNormals.clear();
+			orientedTris.clear();
 			corners.clear();
+			triSmoothGroup.clear();
 			cornerUVs.clear();
+			cornerShades.clear();
+			particleOnSeam.clear();
+			continuousNormals.clear();
+			groupNormals.clear();
 			coveredBodyTriangles.clear();
 			drawPositions.clear();
 			drawNormals.clear();
 			drawUVs.clear();
+			drawShades.clear();
 			debugLinks.clear();
 			bodyBindPositions.clear();
 			bodyBindWeights.clear();
 			bodyTriangles.clear();
 			skinnedBodyPositions.clear();
-			settledBindPositions.clear();
 		}
 
 		void SkinBodyVertices(Dolls::Skinning::ISkeletonPose& pose)
@@ -615,7 +1555,7 @@ namespace Rococo::Apparel
 			{
 				const auto& bw = bodyBindWeights[i];
 				Vec3 p{ 0, 0, 0 };
-				float sum = 0;
+				float sum = 0.0f;
 				for (int32 k = 0; k < 4; k++)
 				{
 					float w = bw.weight[k];
@@ -642,7 +1582,7 @@ namespace Rococo::Apparel
 				float t = clamp((q.z - (waistHeight - BAND)) / BAND, 0.0f, 1.0f);
 				if (t <= 0.0f) continue;
 				t = t * t * (3.0f - 2.0f * t);
-				Vec3 radial{ q.x - axis.x, q.y - axis.y, 0 };
+				Vec3 radial{ q.x - axis.x, q.y - axis.y, 0.0f };
 				float r = Length(radial);
 				if (r < 1.0e-4f) continue;
 				q = q + radial * (waistbandFlare * t / r);
@@ -657,7 +1597,6 @@ namespace Rococo::Apparel
 			if (!isBuilt) return;
 			ApplyWaistbandFlare();
 			skinnedPositions.clear();
-			skinnedNormals.clear();
 		}
 
 		float WaistHeight() const override { return isBuilt ? waistHeight : 0.0f; }
