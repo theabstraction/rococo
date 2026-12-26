@@ -752,6 +752,28 @@ namespace
 			char ping[U8FilePath::CAPACITY];
 			ToPresetPing(options.config, ping, sizeof ping);
 
+			// Save writes <preset>.saved.sexml and leaves the commented preset alone, so a restart loads that saved file when it is there
+			if (!EndsWith(ping, ".saved.sexml"))
+			{
+				char savedPing[U8FilePath::CAPACITY];
+				size_t len = strlen(ping);
+				if (EndsWith(ping, ".sexml"))
+				{
+					SafeFormat(savedPing, "%.*s.saved.sexml", (int)(len - 6), ping);
+				}
+				else
+				{
+					SafeFormat(savedPing, "%s.saved.sexml", ping);
+				}
+
+				WideFilePath savedSys;
+				platform.os.installation.ConvertPingPathToSysPath(savedPing, savedSys);
+				if (IO::IsFileExistant(savedSys))
+				{
+					SafeFormat(ping, "%s", savedPing);
+				}
+			}
+
 			// On an error the stage still shows, with the built in defaults and no doll, so the error can be read, and the file fixed and saved, which hot reloads it
 			AnimatrixConfig loaded;
 			bool isLoaded = TryLoad(ping, loaded);
