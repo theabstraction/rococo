@@ -171,6 +171,11 @@ namespace
 		int32 untexturedSections = 0;
 		int32 foldedSkinBones = 0;
 		float pelvisHeight = 0;
+		// Cached bind-pose measurements of the unmodified body skin mesh, computed only when the doll changes
+		bool hasModelMetrics = false;
+		float modelHeightMetres = 0.0f;
+		float modelWeightKg = 0.0f;
+		int32 modelOpenBoundaryEdges = 0;
 
 		Vec3 cameraTarget{ 0, 0, 1 };
 		Vec3 cameraEye{ 0, 4, 1 };
@@ -1273,6 +1278,10 @@ namespace
 			boneTriangles.clear();
 			boneSegments = 0;
 			areBonesDrawn = false;
+			hasModelMetrics = false;
+			modelHeightMetres = 0.0f;
+			modelWeightKg = 0.0f;
+			modelOpenBoundaryEdges = 0;
 		}
 
 		// Folds the skin weights of the helper bones of the sub models, before the bodies are bound to the skins
@@ -1423,6 +1432,7 @@ namespace
 				ConfigureWalk();
 				hasDoll = true;
 				dollGeneration++;
+				ComputeModelMetrics();
 				StartWalkFromRest();
 			}
 			catch (IException& ex)
@@ -1431,6 +1441,115 @@ namespace
 				SafeFormat(msg, "Doll %s: %s", doll.path.c_str(), ex.Message());
 				dollError = msg;
 				DestroyDoll();
+			}
+		}
+
+		// Excludes hidden overlays, alpha-clipped cards (such as eyelashes or hair), two-sided sheets and hair-shaded sections
+		bool IsSkinSectionEligible(cstr subModelName, int32 sectionIndex) const
+		{
+			for (int32 i = 0; i < config.doll.sectionCount; i++)
+			{
+				const auto& sec = config.doll.sections[i];
+				if (EqI(sec.subModel.c_str(), subModelName) && sec.index == sectionIndex)
+				{
+					if (sec.hidden || sec.alphaClip || sec.twoSided || sec.hairTangent.length() > 0)
+					{
+						return false;
+					}
+				}
+			}
+			return true;
+		}
+
+		void AppendSubModelSkin(const Dolls::Geometry::ISubModel* subModel, cstr subModelName, std::vector<Vec3>& vertices, std::vector<Maths::Triangulation::IndexTriangle>& triangles) const
+		{
+			if (!subModel || subModel->GetLODCount() <= 0)
+			{
+				return;
+			}
+
+			const auto& lod = subModel->Lod(0);
+			const int32 secCount = lod.GetSectionCount();
+			bool anyEligible = false;
+			for (int32 si = 0; si < secCount; si++)
+			{
+				if (IsSkinSectionEligible(subModelName, si))
+				{
+					anyEligible = true;
+					break;
+				}
+			}
+			if (!anyEligible)
+			{
+				return;
+			}
+
+			const auto srcVerts = lod.GetVertexArray();
+			if (srcVerts.nElements == 0)
+			{
+				return;
+			}
+
+			const int32 baseVertex = (int32)vertices.size();
+			vertices.reserve(vertices.size() + srcVerts.nElements);
+			for (size_t vi = 0; vi < srcVerts.nElements; vi++)
+			{
+				vertices.push_back(srcVerts.data[vi].position);
+			}
+
+			for (int32 si = 0; si < secCount; si++)
+			{
+				if (!IsSkinSectionEligible(subModelName, si))
+				{
+					continue;
+				}
+				const auto srcTris = lod.GetSection(si).GetTriangleArray();
+				triangles.reserve(triangles.size() + srcTris.nElements);
+				for (size_t ti = 0; ti < srcTris.nElements; ti++)
+				{
+					const auto& tri = srcTris.data[ti];
+					triangles.push_back(Maths::Triangulation::IndexTriangle{ baseVertex + tri.A, baseVertex + tri.B, baseVertex + tri.C });
+				}
+			}
+		}
+
+		// Measures the unmodified bind-pose body skin mesh (body + eligible skin appendages, excluding hair/overlays/apparel) once per doll load
+		void ComputeModelMetrics()
+		{
+			hasModelMetrics = false;
+			modelHeightMetres = 0.0f;
+			modelWeightKg = 0.0f;
+			modelOpenBoundaryEdges = 0;
+
+			if (!hasDoll)
+			{
+				return;
+			}
+
+			std::vector<Vec3> vertices;
+			std::vector<Maths::Triangulation::IndexTriangle> triangles;
+
+			if (auto bodySkel = API::ForISkeletonComponent::Get(bodyId))
+			{
+				AppendSubModelSkin(bodySkel->DollSubModel(), bodySubModel.c_str(), vertices, triangles);
+			}
+
+			for (int32 i = 0; i < appendageEntityCount; i++)
+			{
+				if (auto appSkel = API::ForISkeletonComponent::Get(appendageIds[i]))
+				{
+					AppendSubModelSkin(appSkel->DollSubModel(), appendageSubModels[i].c_str(), vertices, triangles);
+				}
+			}
+
+			constexpr double WATER_DENSITY_KG_PER_M3 = 1000.0;
+			Maths::TriangleMeshMetrics metrics;
+			if (Maths::MeasureTriangleMesh(vertices.data(), (int32)vertices.size(), triangles.data(), (int32)triangles.size(), OUT metrics))
+			{
+				hasModelMetrics = true;
+				modelHeightMetres = metrics.maxBounds.z - metrics.minBounds.z;
+				modelWeightKg = (float)(metrics.volume * WATER_DENSITY_KG_PER_M3);
+				modelOpenBoundaryEdges = metrics.openBoundaryEdges;
 			}
 		}
 
@@ -2308,6 +2427,10 @@ namespace
 			t.tuning = tuning;
 			t.highlightedSegments = areBonesDrawn ? highlightedSegments : 0;
 			t.guideTriangles = isGuideDrawn ? guideTriangles : 0;
+			t.hasModelMetrics = hasModelMetrics;
+			t.modelHeightMetres = modelHeightMetres;
+			t.modelWeightKg = modelWeightKg;
+			t.modelOpenBoundaryEdges = modelOpenBoundaryEdges;
 			if (auto* pose = BodyPose())
 			{
 				t.skeletonBones = pose->BoneCount();

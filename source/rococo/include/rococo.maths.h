@@ -1916,10 +1916,35 @@ namespace Rococo
 		[[nodiscard]] float EaseTowards(float value, float goal, float rate, float dt);
 	}
 
+	namespace Maths
+	{
+		// Axis-aligned bounds and enclosed volume of a triangle mesh, measured in the mesh's own units (metres for dolls).
+		// Volume is computed by the divergence theorem (signed tetrahedron volumes relative to the mesh's bounding-box centre),
+		// taking the absolute value so either triangle winding gives a positive volume.
+		// If the welded mesh has open boundary loops, each closed boundary loop is capped by a fan from its centroid so openings
+		// do not heavily bias the volume; capVolume records the signed contribution of those caps before abs.
+		struct TriangleMeshMetrics
+		{
+			Vec3 minBounds{ 0, 0, 0 };
+			Vec3 maxBounds{ 0, 0, 0 };
+			double volume = 0.0;          // Enclosed volume in cubic units (m^3 for metre meshes), non-negative
+			double capVolume = 0.0;       // Signed contribution of boundary-loop caps before abs
+			int32 triangleCount = 0;      // Valid in-range triangles measured
+			int32 openBoundaryEdges = 0;  // Unmatched directed edges after welding vertices within weldDistance
+			int32 cappedLoops = 0;        // Closed boundary loops capped by a centroid fan
+		};
+
+		// Measures the bounds and enclosed volume of a triangle mesh.
+		// vertices[0..vertexCount-1] are positions; triangles[0..triangleCount-1] index into vertices.
+		// weldDistance > 0 welds coincident vertices across UV or submodel seams before detecting open boundary edges.
+		// Returns false if there are no valid triangles.
+		[[nodiscard]] bool MeasureTriangleMesh(const Vec3* vertices, int32 vertexCount, const Triangulation::IndexTriangle* triangles, int32 triangleCount, OUT TriangleMeshMetrics& metrics, float weldDistance = 0.0002f);
+	}
+
 	void ExpandZoneToContain(GuiRect& rect, const Vec2i& p);
 	void ExpandZoneToContain(GuiRectf& rect, const Vec2& p);
 }
 
 #include <rococo.maths.i32.h>
 
-#endif // ROCOCO_MATHS_H
+#endif // ROCOCO_MATHS_H

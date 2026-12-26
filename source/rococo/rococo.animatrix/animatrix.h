@@ -661,6 +661,10 @@ namespace Rococo::Animatrix
 		EWalkTuning tuning;     // The tuning whose slider is active, whose bones are highlighted and whose guide is drawn, or None
 		int32 highlightedSegments; // Bones drawn highlighted, of the boneSegments
 		int32 guideTriangles;   // Triangles of the guide of the tuning. The guide is drawn while its slider is active, whether or not the bones are
+		bool hasModelMetrics = false;   // Unmodified bind-pose body skin mesh was measured when the doll loaded
+		float modelHeightMetres = 0.0f; // Lowest to highest point of the unmodified body skin mesh in bind pose, metres
+		float modelWeightKg = 0.0f;     // Estimated mass of the unmodified body skin mesh at water density (1000 kg/m^3), kilograms
+		int32 modelOpenBoundaryEdges = 0; // Unmatched directed boundary edges of the measured skin mesh after seam welding
 	};
 
 	// What the Character Customization page shows

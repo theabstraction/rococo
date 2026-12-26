@@ -5139,3 +5139,283 @@ namespace Rococo::Maths::Kinematics
 	}
 }
 
+namespace Rococo::Maths
+{
+	namespace
+	{
+		struct MeshWeldKey
+		{
+			int64 x = 0;
+			int64 y = 0;
+			int64 z = 0;
+
+			bool operator==(const MeshWeldKey& other) const
+			{
+				return x == other.x && y == other.y && z == other.z;
+			}
+		};
+
+		struct MeshWeldKeyHash
+		{
+			size_t operator()(const MeshWeldKey& k) const
+			{
+				uint64 h = (uint64)k.x * 73856093ULL ^ (uint64)k.y * 19349663ULL ^ (uint64)k.z * 83492791ULL;
+				h ^= h >> 33;
+				h *= 0xff51afd7ed558ccdULL;
+				h ^= h >> 33;
+				return (size_t)h;
+			}
+		};
+
+		double SignedTetrahedronVolume6(double ax, double ay, double az, double bx, double by, double bz, double cx, double cy, double cz)
+		{
+			return ax * (by * cz - bz * cy)
+			     + ay * (bz * cx - bx * cz)
+			     + az * (bx * cy - by * cx);
+		}
+	}
+
+	bool MeasureTriangleMesh(const Vec3* vertices, int32 vertexCount, const Triangulation::IndexTriangle* triangles, int32 triangleCount, OUT TriangleMeshMetrics& metrics, float weldDistance)
+	{
+		metrics = TriangleMeshMetrics{};
+
+		if (!vertices || vertexCount <= 0 || !triangles || triangleCount <= 0)
+		{
+			return false;
+		}
+
+		bool hasAny = false;
+		Vec3 minB{ 0, 0, 0 };
+		Vec3 maxB{ 0, 0, 0 };
+		int32 validCount = 0;
+
+		for (int32 ti = 0; ti < triangleCount; ti++)
+		{
+			const auto& tri = triangles[ti];
+			if (tri.a < 0 || tri.a >= vertexCount || tri.b < 0 || tri.b >= vertexCount || tri.c < 0 || tri.c >= vertexCount)
+			{
+				continue;
+			}
+
+			const Vec3 pts[3] = { vertices[tri.a], vertices[tri.b], vertices[tri.c] };
+			for (int32 k = 0; k < 3; k++)
+			{
+				if (!hasAny)
+				{
+					minB = pts[k];
+					maxB = pts[k];
+					hasAny = true;
+				}
+				else
+				{
+					if (pts[k].x < minB.x) minB.x = pts[k].x;
+					if (pts[k].y < minB.y) minB.y = pts[k].y;
+					if (pts[k].z < minB.z) minB.z = pts[k].z;
+					if (pts[k].x > maxB.x) maxB.x = pts[k].x;
+					if (pts[k].y > maxB.y) maxB.y = pts[k].y;
+					if (pts[k].z > maxB.z) maxB.z = pts[k].z;
+				}
+			}
+			validCount++;
+		}
+
+		if (!hasAny || validCount == 0)
+		{
+			return false;
+		}
+
+		const double ox = 0.5 * ((double)minB.x + (double)maxB.x);
+		const double oy = 0.5 * ((double)minB.y + (double)maxB.y);
+		const double oz = 0.5 * ((double)minB.z + (double)maxB.z);
+
+		double signedVol6 = 0.0;
+		const bool doWeld = weldDistance > 0.0f;
+		const double invWeld = doWeld ? (1.0 / (double)weldDistance) : 0.0;
+
+		std::vector<int32> weldedIds;
+		std::vector<Vec3> weldedPos;
+		std::unordered_map<uint64, int32> directedEdges;
+
+		if (doWeld)
+		{
+			weldedIds.assign((size_t)vertexCount, -1);
+			std::unordered_map<MeshWeldKey, int32, MeshWeldKeyHash> keyToId;
+			keyToId.reserve((size_t)vertexCount);
+			weldedPos.reserve((size_t)vertexCount);
+			directedEdges.reserve((size_t)validCount * 3);
+
+			auto getWeldedId = [&](int32 vi) -> int32
+			{
+				int32 id = weldedIds[(size_t)vi];
+				if (id >= 0) return id;
+				const Vec3& p = vertices[vi];
+				MeshWeldKey key{ (int64)llround((double)p.x * invWeld), (int64)llround((double)p.y * invWeld), (int64)llround((double)p.z * invWeld) };
+				auto it = keyToId.find(key);
+				if (it != keyToId.end())
+				{
+					id = it->second;
+				}
+				else
+				{
+					id = (int32)weldedPos.size();
+					weldedPos.push_back(p);
+					keyToId.emplace(key, id);
+				}
+				weldedIds[(size_t)vi] = id;
+				return id;
+			};
+
+			for (int32 ti = 0; ti < triangleCount; ti++)
+			{
+				const auto& tri = triangles[ti];
+				if (tri.a < 0 || tri.a >= vertexCount || tri.b < 0 || tri.b >= vertexCount || tri.c < 0 || tri.c >= vertexCount)
+				{
+					continue;
+				}
+
+				const Vec3& pa = vertices[tri.a];
+				const Vec3& pb = vertices[tri.b];
+				const Vec3& pc = vertices[tri.c];
+				signedVol6 += SignedTetrahedronVolume6(
+					(double)pa.x - ox, (double)pa.y - oy, (double)pa.z - oz,
+					(double)pb.x - ox, (double)pb.y - oy, (double)pb.z - oz,
+					(double)pc.x - ox, (double)pc.y - oy, (double)pc.z - oz);
+
+				int32 wa = getWeldedId(tri.a);
+				int32 wb = getWeldedId(tri.b);
+				int32 wc = getWeldedId(tri.c);
+				if (wa != wb && wb != wc && wc != wa)
+				{
+					directedEdges[((uint64)(uint32)wa << 32) | (uint32)wb]++;
+					directedEdges[((uint64)(uint32)wb << 32) | (uint32)wc]++;
+					directedEdges[((uint64)(uint32)wc << 32) | (uint32)wa]++;
+				}
+			}
+		}
+		else
+		{
+			for (int32 ti = 0; ti < triangleCount; ti++)
+			{
+				const auto& tri = triangles[ti];
+				if (tri.a < 0 || tri.a >= vertexCount || tri.b < 0 || tri.b >= vertexCount || tri.c < 0 || tri.c >= vertexCount)
+				{
+					continue;
+				}
+
+				const Vec3& pa = vertices[tri.a];
+				const Vec3& pb = vertices[tri.b];
+				const Vec3& pc = vertices[tri.c];
+				signedVol6 += SignedTetrahedronVolume6(
+					(double)pa.x - ox, (double)pa.y - oy, (double)pa.z - oz,
+					(double)pb.x - ox, (double)pb.y - oy, (double)pb.z - oz,
+					(double)pc.x - ox, (double)pc.y - oy, (double)pc.z - oz);
+			}
+		}
+
+		double capVol6 = 0.0;
+		int32 openEdges = 0;
+		int32 cappedLoops = 0;
+
+		if (doWeld && !directedEdges.empty())
+		{
+			struct BoundaryEdge { int32 to = -1; bool used = false; };
+			std::unordered_map<int32, std::vector<BoundaryEdge>> adj;
+
+			for (const auto& kv : directedEdges)
+			{
+				int32 u = (int32)(kv.first >> 32);
+				int32 v = (int32)(kv.first & 0xFFFFFFFFULL);
+				uint64 revKey = ((uint64)(uint32)v << 32) | (uint32)u;
+				auto revIt = directedEdges.find(revKey);
+				int32 revCount = (revIt != directedEdges.end()) ? revIt->second : 0;
+				if (kv.second > revCount)
+				{
+					int32 excess = kv.second - revCount;
+					openEdges += excess;
+					auto& list = adj[u];
+					for (int32 k = 0; k < excess; k++)
+					{
+						list.push_back(BoundaryEdge{ v, false });
+					}
+				}
+			}
+
+			if (openEdges > 0)
+			{
+				std::vector<int32> loop;
+				for (auto& kv : adj)
+				{
+					int32 startV = kv.first;
+					for (auto& edge : kv.second)
+					{
+						if (edge.used) continue;
+						edge.used = true;
+						loop.clear();
+						loop.push_back(startV);
+						int32 cur = edge.to;
+
+						while (cur != startV && (int32)loop.size() < openEdges + 1)
+						{
+							loop.push_back(cur);
+							auto nextIt = adj.find(cur);
+							if (nextIt == adj.end()) break;
+							int32 nextV = -1;
+							for (auto& cand : nextIt->second)
+							{
+								if (!cand.used)
+								{
+									cand.used = true;
+									nextV = cand.to;
+									break;
+								}
+							}
+							if (nextV < 0) break;
+							cur = nextV;
+						}
+
+						if (cur == startV && loop.size() >= 3)
+						{
+							double lcx = 0.0;
+							double lcy = 0.0;
+							double lcz = 0.0;
+							for (int32 vid : loop)
+							{
+								const Vec3& p = weldedPos[(size_t)vid];
+								lcx += (double)p.x;
+								lcy += (double)p.y;
+								lcz += (double)p.z;
+							}
+							const double invN = 1.0 / (double)loop.size();
+							lcx = lcx * invN - ox;
+							lcy = lcy * invN - oy;
+							lcz = lcz * invN - oz;
+
+							const size_t loopLen = loop.size();
+							for (size_t li = 0; li < loopLen; li++)
+							{
+								const Vec3& p0 = weldedPos[(size_t)loop[li]];
+								const Vec3& p1 = weldedPos[(size_t)loop[(li + 1) % loopLen]];
+								// Boundary edge is p0 -> p1 on the existing surface; cap triangle (p1, p0, centroid) closes it with matching winding
+								capVol6 += SignedTetrahedronVolume6(
+									(double)p1.x - ox, (double)p1.y - oy, (double)p1.z - oz,
+									(double)p0.x - ox, (double)p0.y - oy, (double)p0.z - oz,
+									lcx, lcy, lcz);
+							}
+							cappedLoops++;
+						}
+					}
+				}
+			}
+		}
+
+		metrics.minBounds = minB;
+		metrics.maxBounds = maxB;
+		metrics.capVolume = capVol6 / 6.0;
+		metrics.volume = fabs((signedVol6 + capVol6) / 6.0);
+		metrics.triangleCount = validCount;
+		metrics.openBoundaryEdges = openEdges;
+		metrics.cappedLoops = cappedLoops;
+		return true;
+	}
+}
+

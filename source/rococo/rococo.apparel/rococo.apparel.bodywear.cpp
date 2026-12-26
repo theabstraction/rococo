@@ -794,42 +794,67 @@ namespace Rococo::Apparel
 					}
 				};
 
-				// Pass 1: locate upright neck cylinder axis and radius from nearly-vertical vertices around mid/upper neck
-				float sumX = 0.0f;
-				float sumY = 0.0f;
-				int32 cylCount = 0;
-				float cylBandMinH = defaultNeckCutH - 0.015f;
+				// Pass 1: center the upright neck axis on the full neck cross-section (front, sides, and back)
+				// and measure the outer neck radius rather than a front-biased normal-filtered average.
+				float neckCylLat = neckCylR;
+				float cylBandMinH = defaultNeckCutH;
 				float cylBandMaxH = min(scanMaxH, defaultNeckCutH + 0.035f);
 				float cylLatMax = max(measurements.neckRadius * 1.4f, chestHalfWidth * 0.55f);
-				visitNeckVerts([&](float vh, float vx, float vy, cr_vec3 vn)
+				float cylMinX = FLT_MAX;
+				float cylMaxX = -FLT_MAX;
+				float cylMinY = FLT_MAX;
+				float cylMaxY = -FLT_MAX;
+				int32 cylCount = 0;
+				auto gatherCylBounds = [&](float bandMinH, float bandMaxH)
 				{
-					if (vh < cylBandMinH || vh > cylBandMaxH) return;
-					if (fabsf(vy - chestMidY) > cylLatMax) return;
-					if (fabsf(Dot(vn, upAxis)) > 0.25f) return;
-					sumX += vx;
-					sumY += vy;
-					cylCount++;
-				});
+					cylMinX = FLT_MAX;
+					cylMaxX = -FLT_MAX;
+					cylMinY = FLT_MAX;
+					cylMaxY = -FLT_MAX;
+					cylCount = 0;
+					visitNeckVerts([&](float vh, float vx, float vy, cr_vec3 vn)
+					{
+						if (vh < bandMinH || vh > bandMaxH) return;
+						if (fabsf(vy - chestMidY) > cylLatMax) return;
+						if (fabsf(Dot(vn, upAxis)) > 0.75f) return;
+						cylMinX = min(cylMinX, vx);
+						cylMaxX = max(cylMaxX, vx);
+						cylMinY = min(cylMinY, vy);
+						cylMaxY = max(cylMaxY, vy);
+						cylCount++;
+					});
+				};
+				gatherCylBounds(cylBandMinH, cylBandMaxH);
+				if (cylCount == 0)
+				{
+					cylBandMinH = defaultNeckCutH - 0.015f;
+					gatherCylBounds(cylBandMinH, cylBandMaxH);
+				}
 				if (cylCount > 0)
 				{
-					neckAxisX = sumX / (float)cylCount;
-					neckAxisY = sumY / (float)cylCount;
-					float sumR = 0.0f;
-					int32 rCount = 0;
+					neckAxisX = 0.5f * (cylMinX + cylMaxX);
+					neckAxisY = 0.5f * (cylMinY + cylMaxY);
+					float outerR = 0.0f;
+					float outerLat = 0.0f;
 					visitNeckVerts([&](float vh, float vx, float vy, cr_vec3 vn)
 					{
 						if (vh < cylBandMinH || vh > cylBandMaxH) return;
 						if (fabsf(vy - chestMidY) > cylLatMax) return;
-						if (fabsf(Dot(vn, upAxis)) > 0.25f) return;
+						if (fabsf(Dot(vn, upAxis)) > 0.75f) return;
 						float dx = vx - neckAxisX;
 						float dy = vy - neckAxisY;
-						sumR += sqrtf(dx * dx + dy * dy);
-						rCount++;
+						float r = sqrtf(dx * dx + dy * dy);
+						if (r > outerR) outerR = r;
+						float absLat = fabsf(dy);
+						if (absLat > outerLat) outerLat = absLat;
 					});
-					if (rCount > 0)
+					if (outerR > 0.0f)
 					{
-						float avgR = sumR / (float)rCount;
-						neckCylR = clamp(avgR * 1.05f, 0.035f, max(measurements.neckRadius * 1.15f, 0.075f));
+						neckCylR = clamp(outerR, 0.035f, max(measurements.neckRadius * 1.45f, 0.085f));
+					}
+					if (outerLat > 0.0f)
+					{
+						neckCylLat = clamp(outerLat, 0.030f, neckCylR);
 					}
 				}
 
@@ -870,7 +895,7 @@ namespace Rococo::Apparel
 				int32 maxSearchBin = clamp((int32)((min(scanMaxH, defaultNeckCutH + 0.03f) - scanMinH) / binStep), startBin, NECK_BINS - 1);
 				for (int32 b = maxSearchBin; b >= startBin; b--)
 				{
-					if (binCount[b] > 0 && binMaxUpN[b] <= 0.25f && binMaxR[b] <= neckCylR * 1.12f)
+					if (binCount[b] > 0 && binMaxUpN[b] <= 0.65f && binMaxR[b] <= neckCylR * 1.08f)
 					{
 						startBin = b;
 						break;
@@ -882,7 +907,7 @@ namespace Rococo::Apparel
 				for (int32 b = startBin; b >= 0; b--)
 				{
 					if (binCount[b] == 0) continue;
-					if (binMaxR[b] > neckCylR * 1.10f || binMaxLatY[b] > neckCylR * 1.12f || binMaxUpN[b] > 0.25f)
+					if (binMaxR[b] > neckCylR * 1.08f || binMaxLatY[b] > neckCylLat * 1.12f || binMaxUpN[b] > 0.70f)
 					{
 						flareTopH = scanMinH + (float)(b + 1) * binStep;
 						foundFlare = true;
@@ -1350,7 +1375,7 @@ namespace Rococo::Apparel
 				float dx = Dot(rel, forwardAxis) - neckAxisX;
 				float dy = Dot(rel, leftAxis) - neckAxisY;
 				float r = sqrtf(dx * dx + dy * dy);
-				return min(ch, neckCylR * 1.30f - r);
+				return min(ch, neckCylR * 1.15f - r);
 			};
 
 			auto emitMeshSplitCollar = [&](const std::vector<SplitCorner>& poly, EBodywearFabricZone belowCollarZone)

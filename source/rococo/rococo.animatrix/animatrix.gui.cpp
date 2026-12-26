@@ -71,7 +71,7 @@ namespace
 	constexpr int32 SLIDER_SLOT_PADDING = 4;
 	constexpr int32 STATUS_LINES = 3;
 	constexpr int32 STATUS_LINE_CHARS = 52;
-	constexpr int32 TELEMETRY_LINES = 8;
+	constexpr int32 TELEMETRY_LINES = 10;
 	constexpr int32 MAX_BUTTONS = 480;
 	constexpr int32 MAX_SLIDERS = 128;
 	constexpr int32 TAB_COUNT = 14;         // EPanelTab: Stage..ShoeDesign + ShirtDesign, TrousersDesign, OutfitDesign, TightsDesign, BodywearDesign
@@ -102,6 +102,28 @@ namespace
 	constexpr int32 HINT_GAP = 8;               // Between the box and the row it describes, and between the box and the edges of the screen
 
 	constexpr double MPH_PER_METRE_PER_SECOND = 3600.0 / 1609.344; // A mile is 1609.344 m, an hour 3600 s
+
+	constexpr double METRES_PER_INCH = 0.0254;
+	constexpr double POUNDS_PER_KG = 2.20462262185;
+
+	template<size_t CAPACITY> void FormatHeightBothUnits(char(&buffer)[CAPACITY], float metres)
+	{
+		double totalInches = (double)metres / METRES_PER_INCH;
+		double roundedTenths = floor(totalInches * 10.0 + 0.5) * 0.1;
+		int32 feet = (int32)floor(roundedTenths / 12.0);
+		double inches = roundedTenths - (double)feet * 12.0;
+		if (inches >= 12.0)
+		{
+			feet++;
+			inches = 0.0;
+		}
+		SafeFormat(buffer, "%.2f m (%d' %.1f\")", (double)metres, feet, inches);
+	}
+
+	template<size_t CAPACITY> void FormatWeightBothUnits(char(&buffer)[CAPACITY], float kilograms)
+	{
+		SafeFormat(buffer, "%.1f kg (%.1f lb)", (double)kilograms, (double)kilograms * POUNDS_PER_KG);
+	}
 
 	// A speed in both units, as the Speed slider shows it: "1.4 m/s (3.1 mph)"
 	template<size_t CAPACITY> void FormatSpeedBothUnits(char(&buffer)[CAPACITY], double metresPerSecond)
@@ -1307,7 +1329,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddButtonRow("Walk", ERowKind::Choice, { ButtonSpec{ "Restart", EAnimatrixAction::RestartWalk }, ButtonSpec{ "Turn", EAnimatrixAction::TurnAround }, ButtonSpec{ "Steps", EAnimatrixAction::ToggleSteps } });
 
 			AddHeader("Telemetry");
-			cstr telemetryNames[TELEMETRY_LINES] = { "Speed", "Time", "Steps", "Left foot", "Right foot", "Pelvis", "View", "Skeleton" };
+			cstr telemetryNames[TELEMETRY_LINES] = { "Speed", "Time", "Steps", "Left foot", "Right foot", "Pelvis", "View", "Skeleton", "Height", "Weight" };
 			for (int32 i = 0; i < TELEMETRY_LINES; i++)
 			{
 				telemetryTexts[i] = &AddReadOnly(telemetryNames[i]);
@@ -2734,6 +2756,16 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			SafeFormat(line[5], "%.3f m  drop %.3f  %s", t.hipHeight, t.pelvisDrop, WalkStateName(t.walkState));
 			SafeFormat(line[6], "%.0f deg  tilt %+.0f  zoom x%.2f", t.viewYaw.degrees, t.viewPitch.degrees, t.viewZoom);
 			SafeFormat(line[7], "%d bones, %d drawn, %d lit%s", t.skeletonBones, t.boneSegments, t.highlightedSegments, t.areBonesDrawn || !t.showBones || t.bodyTransparency > 0 ? "" : " (opaque)");
+			if (t.hasModelMetrics)
+			{
+				FormatHeightBothUnits(line[8], t.modelHeightMetres);
+				FormatWeightBothUnits(line[9], t.modelWeightKg);
+			}
+			else
+			{
+				SafeFormat(line[8], "-");
+				SafeFormat(line[9], "-");
+			}
 
 			for (int32 i = 0; i < TELEMETRY_LINES; i++)
 			{
