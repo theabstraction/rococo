@@ -202,7 +202,7 @@ namespace Rococo::Apparel
 			posedUVs.clear();
 		}
 
-		void Build(const DollApparelSource& doll, cstr foldHelpers, uint32 bonePaletteCapacity, const TightsSettings& settings) override
+		void Build(const DollApparelSource& doll, cstr foldHelpers, uint32 bonePaletteCapacity, const TightsSettings& settings, const uint8* excludedBodyTriangles, int32 excludedCount) override
 		{
 			Clear();
 			if (!doll.body)
@@ -373,6 +373,11 @@ namespace Rococo::Apparel
 				return Vec2{ 1.0f, 0.0f };
 			};
 
+			// When briefs/bodywear are worn over tights (excludedBodyTriangles is supplied), suppress the extruded
+			// waistband, top band and risers and clip the tights cleanly to upperCutoffH at TIGHTS_SKIN_CLEARANCE
+			// so the briefs overwrite the top cleanly without any protruding elastic band or sawtooth edge.
+			const bool suppressWaistband = (excludedBodyTriangles != nullptr && excludedCount > 0);
+
 			// 4. Extract covered tights triangles and record waistband directed edges for boned riser closure
 			std::unordered_set<uint64> bandDirectedEdges;
 			std::vector<std::pair<int32, int32>> bandEdgeList;
@@ -385,14 +390,121 @@ namespace Rococo::Apparel
 				if ((reg & allowedMask) == 0 || (reg & excludedMask) != 0) continue;
 
 				const auto& tri = bodyTris[t];
+				const int32 idx[3] = { tri.a, tri.b, tri.c };
+
+				if (suppressWaistband)
+				{
+					float h0 = Dot(bodyPos[(size_t)idx[0]], upAxis);
+					float h1 = Dot(bodyPos[(size_t)idx[1]], upAxis);
+					float h2 = Dot(bodyPos[(size_t)idx[2]], upAxis);
+					float minH = min(h0, min(h1, h2));
+					float maxH = max(h0, max(h1, h2));
+					if (minH >= upperCutoffH) continue;
+
+					// Only collapse body triangles completely below the level cut; straddling triangles keep the
+					// body mesh visible above upperCutoffH while the clipped tights sit at TIGHTS_SKIN_CLEARANCE below it.
+					if (maxH <= upperCutoffH)
+					{
+						coveredBodyTriangles[t] = 1;
+						keptTri[t] = 1;
+					}
+					if ((int32)t < excludedCount && excludedBodyTriangles[t] != 0) continue;
+
+					struct FlatCorner
+					{
+						Vec3 p{ 0, 0, 0 };
+						Vec3 n{ 0, 0, 1 };
+						Vec2 uv{ 0, 0 };
+						CoveredBodyBoneWeights w;
+						int32 bodyVert = -1;
+						float h = 0.0f;
+					};
+					FlatCorner in[3];
+					for (int k = 0; k < 3; k++)
+					{
+						size_t vi = (size_t)idx[k];
+						in[k].p = bodyPos[vi];
+						in[k].n = smoothNormals[vi];
+						in[k].uv = vertices.data[vi].uv;
+						in[k].w = toWeights(weights.data[vi]);
+						in[k].bodyVert = idx[k];
+						in[k].h = Dot(bodyPos[vi], upAxis);
+					}
+
+					std::vector<FlatCorner> poly;
+					if (maxH <= upperCutoffH)
+					{
+						poly.push_back(in[0]);
+						poly.push_back(in[1]);
+						poly.push_back(in[2]);
+					}
+					else
+					{
+						for (int k = 0; k < 3; k++)
+						{
+							const FlatCorner& c0 = in[k];
+							const FlatCorner& c1 = in[(k + 1) % 3];
+							bool in0 = c0.h <= upperCutoffH;
+							bool in1 = c1.h <= upperCutoffH;
+							if (in0) poly.push_back(c0);
+							if (in0 != in1)
+							{
+								float denom = c1.h - c0.h;
+								float s = (fabsf(denom) > 1.0e-8f) ? clamp((upperCutoffH - c0.h) / denom, 0.0f, 1.0f) : 0.5f;
+								FlatCorner cut;
+								cut.p = c0.p + (c1.p - c0.p) * s;
+								cut.p = cut.p + upAxis * (upperCutoffH - Dot(cut.p, upAxis));
+								cut.n = NormalizeOr(c0.n + (c1.n - c0.n) * s, c0.n);
+								cut.uv = c0.uv + (c1.uv - c0.uv) * s;
+								cut.w = BlendSkinWeights(c0.w, c1.w, s);
+								cut.bodyVert = -1;
+								cut.h = upperCutoffH;
+								poly.push_back(cut);
+							}
+						}
+					}
+
+					if (poly.size() >= 3)
+					{
+						bool whole = poly.size() == 3 && poly[0].bodyVert >= 0 && poly[1].bodyVert >= 0 && poly[2].bodyVert >= 0;
+						for (size_t k = 1; k + 1 < poly.size(); k++)
+						{
+							const FlatCorner* pc[3] = { &poly[0], &poly[k], &poly[k + 1] };
+							if (Length(Cross(pc[1]->p - pc[0]->p, pc[2]->p - pc[0]->p)) < 1.0e-10f) continue;
+							Vec3 p[3];
+							for (int j = 0; j < 3; j++)
+							{
+								StoredCorner sc;
+								sc.position = pc[j]->p + pc[j]->n * TIGHTS_SKIN_CLEARANCE;
+								sc.normal = pc[j]->n;
+								sc.uv = pc[j]->uv;
+								sc.boneWeights = pc[j]->w;
+								bindCorners.push_back(sc);
+								p[j] = sc.position;
+							}
+							TriMeta meta;
+							meta.layer = ETightsLayer::Legs;
+							if (whole)
+							{
+								for (int j = 0; j < 3; j++) meta.bodyVert[j] = poly[(size_t)j].bodyVert;
+							}
+							meta.bindCentroid = (p[0] + p[1] + p[2]) * (1.0f / 3.0f);
+							meta.bindNormal = NormalizeOr(-Cross(p[1] - p[0], p[2] - p[0]), pc[0]->n);
+							meta.bindHeight = Dot(meta.bindCentroid, upAxis);
+							meta.radialDir = computeRadialAndSide(meta.bindCentroid, meta.bindHeight, ETightsLayer::Legs, OUT meta.side);
+							triMeta.push_back(meta);
+							triLayers.push_back((uint8)ETightsLayer::Legs);
+						}
+					}
+					continue;
+				}
+
 				Vec3 c = (bodyPos[(size_t)tri.a] + bodyPos[(size_t)tri.b] + bodyPos[(size_t)tri.c]) * (1.0f / 3.0f);
 				float h = Dot(c, upAxis);
 				if (h > upperCutoffH) continue;
 
 				coveredBodyTriangles[t] = 1;
 				keptTri[t] = 1;
-
-				const int32 idx[3] = { tri.a, tri.b, tri.c };
 
 				// The bottom of the waistband is a level plane at bandBottomH. A kept triangle that crosses it is split there: the part above is
 				// waistband, extruded by the band thickness, and the part below is legs, at the skin clearance. Whole triangles kept by centroid
@@ -530,6 +642,7 @@ namespace Rococo::Apparel
 			// The band is extruded like the waistband and uses the same palette skin weights, so it follows the corrected palette-to-bone posing
 			std::vector<TopRimEdge> topRimEdges;
 			std::unordered_set<uint64> bandTriEdges; // directed body-vertex edges of the top band triangles
+			if (!suppressWaistband)
 			{
 				std::unordered_map<uint64, int32> keptEdgeOwner; // directed edge of a kept triangle -> that triangle
 				for (size_t t = 0; t < nBodyTris; t++)

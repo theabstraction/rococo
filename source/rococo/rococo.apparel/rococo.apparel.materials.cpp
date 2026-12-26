@@ -176,4 +176,39 @@ namespace Rococo::Apparel
 		}
 		return FlatMaterial(tint, clamp(settings.gloss, 0.0f, 1.0f));
 	}
+
+	cstr BodywearStyleName(EBodywearStyle style)
+	{
+		switch (style)
+		{
+		case EBodywearStyle::VCutBriefs:   return "V cut briefs";
+		case EBodywearStyle::VCutSwimsuit: return "V cut swimsuit";
+		default:                           return "V cut briefs";
+		}
+	}
+
+	cstr BodywearLayerName(EBodywearLayer layer)
+	{
+		switch (layer)
+		{
+		case EBodywearLayer::Fabric: return "Bodywear";
+		default:                     return "Unknown";
+		}
+	}
+
+	GarmentMaterial BodywearMaterial(const BodywearSettings& settings)
+	{
+		RGBAb fallback(26, 26, 30, 255);
+		RGBAb tint = fallback;
+		if (settings.useCustomColour)
+		{
+			tint = RGBAb(settings.customColour.red, settings.customColour.green, settings.customColour.blue, 255);
+		}
+		else
+		{
+			RGBAb preset;
+			if (PresetTint(settings.colour, preset)) tint = RGBAb(preset.red, preset.green, preset.blue, 255);
+		}
+		return FlatMaterial(tint, clamp(settings.gloss, 0.0f, 1.0f));
+	}
 }

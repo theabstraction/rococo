@@ -353,6 +353,8 @@ namespace
 		TrousersSettings trousersSettings;
 		bool showTights = false;
 		TightsSettings tightsSettings;
+		bool showBodywear = false;
+		BodywearSettings bodywearSettings;
 		int32 trouserSkinLinkDebug = 0; // ESkinLinkDebug of the trousers' skin link debug draw
 		HString materialText;
 
@@ -830,7 +832,7 @@ namespace
 
 		Apparel::Outfit CurrentOutfit() const
 		{
-			return MakeDressedOutfit(shirtSettings, trousersSettings, solesSettings, tightsSettings, isShirtOn, showTrousers, showSoles, showTights, Apparel::EShirtKind::Cloth);
+			return MakeDressedOutfit(shirtSettings, trousersSettings, solesSettings, tightsSettings, bodywearSettings, isShirtOn, showTrousers, showSoles, showTights, showBodywear, Apparel::EShirtKind::Cloth);
 		}
 
 		// Creates the doll if there is none, and gives it to the doll dresser if it has not been given yet
@@ -1137,15 +1139,17 @@ namespace
 					// While the wireframe shows, the shirt is left out: the stage draws its wireframe mesh of the shirt instead
 					Components::ROID shirtId = dresser->ShirtEntityId();
 					Components::ROID tightsId = dresser->TightsEntityId();
+					Components::ROID bodywearId = dresser->BodywearEntityId();
+					const Apparel::IDollDresser* bodywearDresser = dresser;
 					bool skipShirt = isWireframe;
-					dresser->ForEachGarment([&sb, shirtId, tightsId, skipShirt](Components::ROID garmentId)
+					dresser->ForEachGarment([&sb, shirtId, tightsId, bodywearId, bodywearDresser, skipShirt](Components::ROID garmentId)
 					{
 						if (!garmentId) return;
 						if (shirtId && garmentId == shirtId)
 						{
 							if (!skipShirt) sb.AddDynamicObject(garmentId);
 						}
-						else if (tightsId && garmentId == tightsId)
+						else if ((tightsId && garmentId == tightsId) || (bodywearId && bodywearDresser->IsBodywearEntity(garmentId)))
 						{
 							sb.AddDynamicObject(garmentId);
 						}
@@ -1373,7 +1377,7 @@ namespace
 			flagDrawing.solidId = CreateBody(CLOTH_MESH);
 			flagDrawing.wireBodyId = CreateBody(CLOTH_WIRE_MESH);
 
-			if (showTrousers || showSoles || showTights) isDollShown = true;
+			if (showTrousers || showSoles || showTights || showBodywear) isDollShown = true;
 			if (isDollShown)
 			{
 				CreateDoll();
@@ -1555,6 +1559,29 @@ namespace
 				return;
 			}
 			if (!isActive) return; // As SetShowTights: do not rebuild the scene list of another stage
+			UpdateDresser();
+			RebuildSceneList();
+		}
+
+		void SetShowBodywear(bool isShown) override
+		{
+			if (showBodywear == isShown) return;
+			showBodywear = isShown;
+			if (showBodywear) isDollShown = true;
+			if (!isActive) return;
+			UpdateDresser();
+			RebuildSceneList();
+		}
+
+		void SetBodywearSettings(const BodywearSettings& settings, bool showIfOff) override
+		{
+			bodywearSettings = settings;
+			if (!showBodywear)
+			{
+				if (showIfOff) SetShowBodywear(true);
+				return;
+			}
+			if (!isActive) return;
 			UpdateDresser();
 			RebuildSceneList();
 		}

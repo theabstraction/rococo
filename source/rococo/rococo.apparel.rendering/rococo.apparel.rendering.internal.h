@@ -34,6 +34,7 @@ namespace Rococo::Apparel
 		const Components::ROID* appendageIds = nullptr;
 		int32 appendageCount = 0;
 		cstr owner = "";   // The doll dresser, for mesh names: apparel.rendering.<n>
+		cstr coveredSubModel = nullptr; // When set, the covered-body renderer hides triangles of this appendage (given as bodyId)
 	};
 
 	// Finds the doll in the ECS and fills input for rococo.apparel, as the animatrix's GatherDollApparelInput does: the body's sub model and pose,
@@ -157,7 +158,7 @@ namespace Rococo::Apparel
 		[[nodiscard]] virtual ITightsGeometry* Geometry() = 0;
 		virtual void InspectGeometry(Rococo::Function<void(const ITightsGeometry&)> lambda) const = 0;
 		[[nodiscard]] virtual const uint8* CoveredBodyTriangles(OUT int32& count) const = 0;
-		virtual void Create(const DollDresserBinding& binding, const TightsSettings& settings) = 0;
+		virtual void Create(const DollDresserBinding& binding, const TightsSettings& settings, const uint8* excludedBodyTriangles = nullptr, int32 excludedCount = 0, bool nudeBodysuit = false) = 0;
 		virtual void SetAppearance(const TightsSettings& settings) = 0;
 		virtual void SetPaintedTriangles(const TriangleColourOverride* overrides, int32 count) = 0;
 		virtual void Update(Components::ROID bodyId) = 0;
@@ -170,8 +171,34 @@ namespace Rococo::Apparel
 	// Checks whether !shaders/compiled/g.tights.ps can be created and whether the doll's Body section has colour/normal DDS textures
 	[[nodiscard]] bool QueryTightsShaderSupport(Platform& platform, const DollDescription& doll, OUT bool& outHasColourTex, OUT bool& outHasNormalTex);
 
+	// Tight-fitting bodywear entity reusing and overlaying the doll body's LOD 0 skinned mesh (rococo.apparel.rendering.garments.cpp)
+	ROCOCO_INTERFACE IDressedBodywear
+	{
+		[[nodiscard]] virtual bool IsCreated() const = 0;
+		[[nodiscard]] virtual Components::ROID EntityId() const = 0;
+		[[nodiscard]] virtual IBodywearGeometry* Geometry() = 0;
+		virtual void InspectGeometry(Rococo::Function<void(const IBodywearGeometry&)> lambda) const = 0;
+		[[nodiscard]] virtual const uint8* CoveredBodyTriangles(OUT int32& count) const = 0;
+		[[nodiscard]] virtual const uint8* FullyCoveredBodyTriangles(OUT int32& count) const = 0;
+		virtual void Create(const DollDresserBinding& binding, const BodywearSettings& settings, bool overTights) = 0;
+		virtual void SetAppearance(const BodywearSettings& settings, bool overTights) = 0;
+		virtual void SetPaintedTriangles(const TriangleColourOverride* overrides, int32 count) = 0;
+		virtual void Update(Components::ROID bodyId) = 0;
+		virtual void Destroy() = 0;
+		[[nodiscard]] virtual Components::ROID AppendageBodysuitEntityId(int32 appendageIndex) const = 0;
+		virtual void Free() = 0;
+	};
+
+	[[nodiscard]] IDressedBodywear* CreateDressedBodywear(Platform& platform);
+
 	// Binds the doll's Body colour/normal maps and !shaders/compiled/g.tights.ps onto a single RALMeshSection covering [0, cornerCount) of meshName
-	void ApplyTightsShaderSection(Platform& platform, const DollDescription& doll, cstr meshName, int32 cornerCount);
+	void ApplyTightsShaderSection(Platform& platform, const DollDescription& doll, cstr meshName, int32 cornerCount, bool nudeBodysuit = false);
+
+	// Binds the doll's Body skin shader & textures onto [0, cornerCount) of meshName (for straddling skin-trim triangles)
+	void ApplyBodySkinShaderSection(Platform& platform, const DollDescription& doll, cstr meshName, int32 cornerCount, bool nudeBodysuit = false);
+
+	// Binds two RALMeshSections on a bodywear mesh: [0, fabricCornerCount) with g.tights.ps (when sheerShader is true), and [fabricCornerCount, skinTrimCornerCount) with the body's skin shader
+	void ApplyBodywearShaderSections(Platform& platform, const DollDescription& doll, cstr meshName, bool sheerShader, int32 fabricCornerCount, int32 skinTrimCornerCount, bool nudeBodysuit = false, int32 neckTrimCornerCount = 0, cstr skinSubModel = nullptr);
 
 	// The fabric of a shirt, as the locomotion shirt loads it: the weave shader's flat colour when a weave shader is there, else the wool texture, else a flat colour
 	Graphics::MaterialVertexData LoadShirtFabricMaterial(Platform& platform, EShirtWeave weave);

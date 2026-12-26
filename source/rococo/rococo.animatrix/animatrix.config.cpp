@@ -691,6 +691,44 @@ namespace
 				clothing.tightsBandThicknessMm = clamp(GetFloat(a), 0.5f, 5.0f);
 				clothing.hasTightsBandThicknessMm = true;
 			}
+			else if (Eq(a.Name(), "BodywearSheerness"))
+			{
+				clothing.bodywearSheerness = clamp(GetFloat(a), 0.0f, 1.0f);
+				clothing.hasBodywearSheerness = true;
+			}
+			else if (Eq(a.Name(), "BodywearGloss"))
+			{
+				clothing.bodywearGloss = clamp(GetFloat(a), 0.0f, 1.0f);
+				clothing.hasBodywearGloss = true;
+			}
+			else if (Eq(a.Name(), "BodywearVCutAngleDegrees"))
+			{
+				clothing.bodywearVCutAngleDegrees = clamp(GetFloat(a), 30.0f, 60.0f);
+				clothing.hasBodywearVCutAngle = true;
+			}
+			else if (Eq(a.Name(), "BodywearStyle"))
+			{
+				cstr style = GetString(a);
+				if (Eq(style, "VCutBriefs") || Eq(style, "V cut briefs")) clothing.bodywearStyle = Animatrix::EBodywearStyle::VCutBriefs;
+				else if (Eq(style, "VCutSwimsuit") || Eq(style, "V cut swimsuit")) clothing.bodywearStyle = Animatrix::EBodywearStyle::VCutSwimsuit;
+				else ThrowSex(d.S(), "BodywearStyle must be VCutBriefs or VCutSwimsuit");
+				clothing.hasBodywearStyle = true;
+			}
+			else if (Eq(a.Name(), "BodywearBriefHeight"))
+			{
+				clothing.bodywearBriefHeight = clamp(GetFloat(a), 0.45f, 1.15f);
+				clothing.hasBodywearBriefHeight = true;
+			}
+			else if (Eq(a.Name(), "BodywearBackCurve"))
+			{
+				clothing.bodywearBackCurve = clamp(GetFloat(a), 0.0f, 1.0f);
+				clothing.hasBodywearBackCurve = true;
+			}
+			else if (Eq(a.Name(), "BodywearCupRadius"))
+			{
+				clothing.bodywearCupRadius = clamp(GetFloat(a), 0.1f, 0.35f);
+				clothing.hasBodywearCupRadius = true;
+			}
 			else if (Eq(a.Name(), "ShirtBoning"))
 			{
 				cstr boningName = GetString(a);
@@ -1655,7 +1693,13 @@ namespace Rococo::Animatrix
 	{ "Sheerness", "How much skin colour shows through the tights facing the camera (0% opaque to 100% sheer). At grazing angles the tights colour dominates." },
 	{ "Tights gloss", "Nylon/microfiber surface gloss of the tights, 0 matte to 1 mirror." },
 	{ "Band height", "Height of the opaque elastic waistband at the top of the tights, in millimetres (10 to 60 mm)." },
-	{ "Band depth", "Outward extrusion thickness of the elastic waistband, in millimetres (0.5 to 5.0 mm), bordered by boned seams." }
+	{ "Band depth", "Outward extrusion thickness of the elastic waistband, in millimetres (0.5 to 5.0 mm), bordered by boned seams." },
+	{ "Sheerness", "How much skin colour shows through the bodywear facing the camera (0% opaque to 100% sheer). At grazing angles the bodywear colour dominates." },
+	{ "Bodywear gloss", "Surface gloss of the bodywear fabric, 0 matte to 1 mirror." },
+	{ "V cut angle", "Upward angle of the front V-cut leg opening from the groin toward the hip (30 to 60 degrees)." },
+	{ "Brief height", "Top edge height of the briefs as a percentage of the crotch-to-waist span (45% low hip, 62% under hip, 100% waist, 115% just above waist)." },
+	{ "Back curve", "Downward U-curve depth at the back of the V cut swimsuit (0% level across back, 25% gentle dip, 100% deep low-back scoop)." },
+	{ "Cup radius", "Arc radius of each upper cup edge on the V cut swimsuit in metres (0.10 m tight sweetheart curve to 0.35 m gentler curve)." }
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");
@@ -2110,6 +2154,13 @@ namespace Rococo::Animatrix
 		AppendNumber(b, "TightsGloss", config.clothing.tightsGloss);
 		AppendNumber(b, "TightsBandHeightMm", config.clothing.tightsBandHeightMm);
 		AppendNumber(b, "TightsBandThicknessMm", config.clothing.tightsBandThicknessMm);
+		AppendNumber(b, "BodywearSheerness", config.clothing.bodywearSheerness);
+		AppendNumber(b, "BodywearGloss", config.clothing.bodywearGloss);
+		b.AddAtomicAttribute("BodywearStyle", config.clothing.bodywearStyle == EBodywearStyle::VCutSwimsuit ? "VCutSwimsuit" : "VCutBriefs");
+		AppendNumber(b, "BodywearVCutAngleDegrees", config.clothing.bodywearVCutAngleDegrees);
+		AppendNumber(b, "BodywearBriefHeight", config.clothing.bodywearBriefHeight);
+		AppendNumber(b, "BodywearBackCurve", config.clothing.bodywearBackCurve);
+		AppendNumber(b, "BodywearCupRadius", clamp(config.clothing.bodywearCupRadius, 0.1f, 0.35f));
 		b.AddAtomicAttribute("ShirtBoning", Apparel::ShirtBoningName(config.clothing.shirtBoning));
 		b.AddAtomicAttribute("TrouserBoningSeams", config.clothing.trouserBoningSeams ? "true" : "false");
 		b.AddAtomicAttribute("TrouserBoningPockets", config.clothing.trouserBoningPockets ? "true" : "false");

@@ -833,6 +833,7 @@ namespace
 		DollDescription cachedDoll;
 		AutoFree<ITightsGeometry> geometry = CreateTightsGeometry();
 		TightsSettings settings;
+		bool overNudeBodysuit = false;
 
 		void RebuildMesh()
 		{
@@ -853,8 +854,8 @@ namespace
 			std::vector<CoveredBodyCorner> corners((size_t)cornerCount);
 			geometry->WriteSkinnedCorners(settings, sheerShader, corners.data(), cornerCount);
 
-			Graphics::TextureSliceId txColourId = Graphics::TextureSliceId(hasColourTex ? 0 : -1);
-			Graphics::TextureSliceId txNormalId = Graphics::TextureSliceId(hasNormalTex ? 0 : -1);
+			Graphics::TextureSliceId txColourId = Graphics::TextureSliceId(hasColourTex && !overNudeBodysuit ? 0 : -1);
+			Graphics::TextureSliceId txNormalId = Graphics::TextureSliceId(hasNormalTex && !overNudeBodysuit ? 0 : -1);
 
 			auto toVertex = [txColourId, txNormalId](const CoveredBodyCorner& c)
 			{
@@ -895,7 +896,7 @@ namespace
 
 			if (sheerShader)
 			{
-				ApplyTightsShaderSection(platform, cachedDoll, meshName.c_str(), cornerCount);
+				ApplyTightsShaderSection(platform, cachedDoll, meshName.c_str(), cornerCount, overNudeBodysuit);
 			}
 
 			AABB bounds;
@@ -937,7 +938,7 @@ namespace
 			if (geometry) geometry->Clear();
 		}
 
-		void Create(const DollDresserBinding& binding, const TightsSettings& tightsSettings) override
+		void Create(const DollDresserBinding& binding, const TightsSettings& tightsSettings, const uint8* excludedBodyTriangles, int32 excludedCount, bool nudeBodysuit) override
 		{
 			Destroy();
 			if (!binding.bodyId || !binding.doll)
@@ -949,6 +950,7 @@ namespace
 			meshName = name;
 			cachedDoll = *binding.doll;
 			settings = tightsSettings;
+			overNudeBodysuit = nudeBodysuit;
 
 			DollApparelSource input;
 			std::vector<const Dolls::Geometry::ISubModel*> appendageModels;
@@ -966,7 +968,7 @@ namespace
 
 			try
 			{
-				geometry->Build(input, helpers, Graphics::BoneMatrices::BONE_MATRIX_CAPACITY, tightsSettings);
+				geometry->Build(input, helpers, Graphics::BoneMatrices::BONE_MATRIX_CAPACITY, tightsSettings, excludedBodyTriangles, excludedCount);
 				RebuildMesh();
 				entityId = CreateGarmentEntity(platform, "tights", meshName.c_str(), binding);
 				if (auto tightsSkeleton = Components::API::ForISkeletonComponent::Add(entityId))
@@ -1003,6 +1005,384 @@ namespace
 			if (!IsCreated()) return;
 			// Skinning runs on the GPU using the body's shared bone palette, so only the entity's model matrix tracks the doll each frame
 			FollowDollModel(bodyId, entityId);
+		}
+
+		void Free() override
+		{
+			Destroy();
+			delete this;
+		}
+	};
+
+	void GetBodywearAppendageOptions(const DollDescription& doll, OUT cstr* foldHelpers, OUT uint64* skippedSections)
+	{
+		for (int32 ai = 0; ai < MAX_DOLL_APPENDAGES; ai++)
+		{
+			foldHelpers[ai] = "";
+			skippedSections[ai] = 0;
+			if (ai >= doll.appendageCount) continue;
+			for (int32 i = 0; i < doll.skinFoldCount; i++)
+			{
+				if (Strings::EqI(doll.skinFolds[i].subModel.c_str(), doll.appendages[ai].c_str()))
+				{
+					foldHelpers[ai] = doll.skinFolds[i].helperBones.c_str();
+					break;
+				}
+			}
+			for (int32 i = 0; i < doll.sectionCount; i++)
+			{
+				const auto& sec = doll.sections[i];
+				if (Strings::Eq(sec.subModel, doll.appendages[ai]) && sec.index >= 0 && sec.index < 64 && (sec.hidden || sec.alphaClip))
+				{
+					skippedSections[ai] |= uint64(1) << sec.index;
+				}
+			}
+		}
+	}
+
+	class DressedBodywear final : public IDressedBodywear
+	{
+		Platform& platform;
+		Components::ROID entityId;
+		ID_SYS_MESH meshId;
+		bool hasMesh = false;
+		HString meshName;
+		DollDescription cachedDoll;
+		AutoFree<IBodywearGeometry> geometry = CreateBodywearGeometry();
+		BodywearSettings settings;
+		bool layeredOverTights = false;
+
+		struct AppendageOverlay
+		{
+			Components::ROID entityId;
+			Components::ROID appendageId;
+			HString meshName;
+			AutoFree<IDressedCoveredBody> covered;
+		};
+		AppendageOverlay appendageOverlays[MAX_DOLL_APPENDAGES];
+
+		void RebuildMesh()
+		{
+			if (!geometry || !geometry->IsBuilt())
+			{
+				Throw(0, "The bodywear mesh %s cannot be rebuilt: the bodywear has not been built", meshName.c_str());
+			}
+			int32 fabricCornerCount = geometry->CornerCount();
+			// Keep skin trim at 0.0 mm even over tights: below the waist tights (0.4 mm) cleanly occlude it,
+			// and above the waist (when briefHeight > 100%) it seamlessly fills bare skin outside the top cut.
+			int32 skinTrimCornerCount = geometry->SkinTrimCornerCount();
+			if (fabricCornerCount <= 0 && skinTrimCornerCount <= 0)
+			{
+				Throw(0, "The bodywear mesh %s cannot be rebuilt: the built bodywear has no corners", meshName.c_str());
+			}
+
+			bool hasColourTex = false;
+			bool hasNormalTex = false;
+			bool sheerShader = QueryTightsShaderSupport(platform, cachedDoll, OUT hasColourTex, OUT hasNormalTex);
+
+			std::vector<CoveredBodyCorner> fabricCorners((size_t)fabricCornerCount);
+			if (fabricCornerCount > 0)
+			{
+				geometry->WriteSkinnedCorners(settings, sheerShader, layeredOverTights, fabricCorners.data(), fabricCornerCount);
+			}
+
+			std::vector<CoveredBodyCorner> skinCorners((size_t)skinTrimCornerCount);
+			if (skinTrimCornerCount > 0)
+			{
+				geometry->WriteSkinTrimSkinnedCorners(skinCorners.data(), skinTrimCornerCount);
+			}
+
+			Graphics::TextureSliceId txColourId = Graphics::TextureSliceId(hasColourTex ? 0 : -1);
+			Graphics::TextureSliceId txNormalId = Graphics::TextureSliceId(hasNormalTex ? 0 : -1);
+
+			const bool nude = geometry->HasNudeBodysuit();
+			if (nude)
+			{
+				// The swimsuit lies over the nude bodysuit: do not sample the body's painted colour or normal maps
+				txColourId = Graphics::TextureSliceId(-1);
+				txNormalId = Graphics::TextureSliceId(-1);
+			}
+			int32 neckTrimCornerCount = nude ? geometry->NeckTrimCornerCount() : 0;
+			std::vector<CoveredBodyCorner> neckCorners((size_t)neckTrimCornerCount);
+			if (neckTrimCornerCount > 0)
+			{
+				geometry->WriteNeckTrimSkinnedCorners(neckCorners.data(), neckTrimCornerCount);
+			}
+
+			auto toFabricVertex = [txColourId, txNormalId](const CoveredBodyCorner& c)
+			{
+				Graphics::ObjectVertex v;
+				v.position = c.position;
+				v.normal = c.normal;
+				v.uv = c.uv;
+				v.material = Graphics::MaterialVertexData::Untextured(c.colour, c.gloss);
+				v.material.txColourId = txColourId;
+				v.material.txNormalId = txNormalId;
+				return v;
+			};
+
+			auto toSkinVertex = [](const CoveredBodyCorner& c)
+			{
+				Graphics::ObjectVertex v;
+				v.position = c.position;
+				v.normal = c.normal;
+				v.uv = c.uv;
+				v.material = Graphics::MaterialVertexData::Untextured(c.colour, c.gloss);
+				return v;
+			};
+
+			auto toBoneWeights = [](const CoveredBodyBoneWeights& w)
+			{
+				Graphics::BoneWeights result;
+				for (int k = 0; k < CoveredBodyBoneWeights::MAX_BONES_PER_VERTEX; k++)
+				{
+					result.index[k] = w.index[k];
+					result.weight[k] = w.weight[k];
+				}
+				return result;
+			};
+
+			auto& mb = platform.graphics.meshes;
+			mb.Begin(to_fstring(meshName.c_str()));
+			for (int32 i = 0; i + 2 < fabricCornerCount; i += 3)
+			{
+				mb.AddTriangle(toFabricVertex(fabricCorners[(size_t)i]), toFabricVertex(fabricCorners[(size_t)i + 1]), toFabricVertex(fabricCorners[(size_t)i + 2]));
+				mb.AddBoneWeights(toBoneWeights(fabricCorners[(size_t)i].boneWeights), toBoneWeights(fabricCorners[(size_t)i + 1].boneWeights), toBoneWeights(fabricCorners[(size_t)i + 2].boneWeights));
+			}
+			for (int32 i = 0; i + 2 < skinTrimCornerCount; i += 3)
+			{
+				mb.AddTriangle(toSkinVertex(skinCorners[(size_t)i]), toSkinVertex(skinCorners[(size_t)i + 1]), toSkinVertex(skinCorners[(size_t)i + 2]));
+				mb.AddBoneWeights(toBoneWeights(skinCorners[(size_t)i].boneWeights), toBoneWeights(skinCorners[(size_t)i + 1].boneWeights), toBoneWeights(skinCorners[(size_t)i + 2].boneWeights));
+			}
+			for (int32 i = 0; i + 2 < neckTrimCornerCount; i += 3)
+			{
+				mb.AddTriangle(toSkinVertex(neckCorners[(size_t)i]), toSkinVertex(neckCorners[(size_t)i + 1]), toSkinVertex(neckCorners[(size_t)i + 2]));
+				mb.AddBoneWeights(toBoneWeights(neckCorners[(size_t)i].boneWeights), toBoneWeights(neckCorners[(size_t)i + 1].boneWeights), toBoneWeights(neckCorners[(size_t)i + 2].boneWeights));
+			}
+			mb.End(false, false);
+			mb.SetShadowCasting(to_fstring(meshName.c_str()), true);
+
+			mb.SetSpecialAmbientShader(to_fstring(meshName.c_str()), "!shaders/compiled/skinned_2bone.ambient.vs"_fstring, "!shaders/compiled/g.object.ps"_fstring, false);
+			mb.SetSpecialSpotlightShader(to_fstring(meshName.c_str()), "!shaders/compiled/skinned_2bone.vs"_fstring, "!shaders/compiled/object.ps"_fstring, false);
+
+			ApplyBodywearShaderSections(platform, cachedDoll, meshName.c_str(), sheerShader, fabricCornerCount, skinTrimCornerCount, nude, neckTrimCornerCount);
+
+			AABB bounds;
+			hasMesh = mb.TryGetByName(meshName.c_str(), meshId, bounds);
+			if (!hasMesh)
+			{
+				Throw(0, "The bodywear mesh %s cannot be rebuilt: the mesh builder did not keep a mesh of that name", meshName.c_str());
+			}
+		}
+
+		void CreateAppendageOverlays(const DollDresserBinding& binding, const DollApparelSource& input)
+		{
+			if (!geometry->HasNudeBodysuit()) return;
+			for (int32 ai = 0; binding.appendageIds && ai < binding.appendageCount && ai < MAX_DOLL_APPENDAGES; ai++)
+			{
+				if (!input.appendages || ai >= input.appendageCount || !input.appendages[ai]) continue;
+				int32 nudeCount = geometry->AppendageBodysuitCornerCount(ai);
+				int32 neckCount = geometry->AppendageNeckTrimCornerCount(ai);
+				if (nudeCount <= 0 && neckCount <= 0) continue;
+
+				auto& overlay = appendageOverlays[ai];
+				overlay.appendageId = binding.appendageIds[ai];
+				Strings::Format(overlay.meshName, "%s.appendage.%d", meshName.c_str(), ai);
+
+				std::vector<CoveredBodyCorner> corners((size_t)(nudeCount + neckCount));
+				if (nudeCount > 0) geometry->WriteAppendageBodysuitSkinnedCorners(ai, corners.data(), nudeCount);
+				if (neckCount > 0) geometry->WriteAppendageNeckTrimSkinnedCorners(ai, corners.data() + nudeCount, neckCount);
+
+				auto& mb = platform.graphics.meshes;
+				mb.Begin(to_fstring(overlay.meshName.c_str()));
+				for (size_t i = 0; i + 2 < corners.size(); i += 3)
+				{
+					Graphics::ObjectVertex v[3];
+					Graphics::BoneWeights w[3];
+					for (int k = 0; k < 3; k++)
+					{
+						const auto& c = corners[i + (size_t)k];
+						v[k].position = c.position;
+						v[k].normal = c.normal;
+						v[k].uv = c.uv;
+						v[k].material = Graphics::MaterialVertexData::Untextured(c.colour, c.gloss);
+						for (int b = 0; b < CoveredBodyBoneWeights::MAX_BONES_PER_VERTEX; b++)
+						{
+							w[k].index[b] = c.boneWeights.index[b];
+							w[k].weight[b] = c.boneWeights.weight[b];
+						}
+					}
+					mb.AddTriangle(v[0], v[1], v[2]);
+					mb.AddBoneWeights(w[0], w[1], w[2]);
+				}
+				mb.End(false, false);
+				mb.SetShadowCasting(to_fstring(overlay.meshName.c_str()), true);
+				mb.SetSpecialAmbientShader(to_fstring(overlay.meshName.c_str()), "!shaders/compiled/skinned_2bone.ambient.vs"_fstring, "!shaders/compiled/g.object.ps"_fstring, false);
+				mb.SetSpecialSpotlightShader(to_fstring(overlay.meshName.c_str()), "!shaders/compiled/skinned_2bone.vs"_fstring, "!shaders/compiled/object.ps"_fstring, false);
+
+				cstr appendageName = cachedDoll.appendages[ai].c_str();
+				ApplyBodywearShaderSections(platform, cachedDoll, overlay.meshName.c_str(), false, 0, nudeCount, true, neckCount, appendageName);
+
+				overlay.entityId = CreateGarmentEntity(platform, "bodywear", overlay.meshName.c_str(), binding);
+				if (auto skeleton = Components::API::ForISkeletonComponent::Add(overlay.entityId))
+				{
+					skeleton->SharePaletteFrom(overlay.appendageId);
+				}
+				FollowDollModel(overlay.appendageId, overlay.entityId);
+
+				HString coveredName;
+				Strings::Format(coveredName, "%s.covered", overlay.meshName.c_str());
+				overlay.covered = CreateDressedCoveredBody(platform, coveredName.c_str());
+				DollDresserBinding appendageBinding = binding;
+				appendageBinding.bodyId = overlay.appendageId;
+				appendageBinding.coveredSubModel = appendageName;
+				int32 coveredCount = 0;
+				const uint8* covered = geometry->CoveredAppendageTriangles(ai, OUT coveredCount);
+				overlay.covered->Sync(appendageBinding, covered, coveredCount);
+			}
+		}
+
+	public:
+		explicit DressedBodywear(Platform& _platform) : platform(_platform) {}
+
+		bool IsCreated() const override { return entityId && hasMesh && geometry && geometry->IsBuilt(); }
+		Components::ROID EntityId() const override { return IsCreated() ? entityId : Components::ROID(); }
+		IBodywearGeometry* Geometry() override { return geometry; }
+
+		void InspectGeometry(Rococo::Function<void(const IBodywearGeometry&)> lambda) const override
+		{
+			if (geometry) lambda(*geometry);
+		}
+
+		const uint8* CoveredBodyTriangles(OUT int32& count) const override
+		{
+			if (!IsCreated())
+			{
+				count = 0;
+				return nullptr;
+			}
+			return geometry->CoveredBodyTriangles(count);
+		}
+
+		const uint8* FullyCoveredBodyTriangles(OUT int32& count) const override
+		{
+			if (!IsCreated())
+			{
+				count = 0;
+				return nullptr;
+			}
+			return geometry->FullyCoveredBodyTriangles(count);
+		}
+
+		Components::ROID AppendageBodysuitEntityId(int32 appendageIndex) const override
+		{
+			if (!IsCreated() || appendageIndex < 0 || appendageIndex >= MAX_DOLL_APPENDAGES) return Components::ROID();
+			return appendageOverlays[appendageIndex].entityId;
+		}
+
+		void Destroy() override
+		{
+			for (int32 ai = 0; ai < MAX_DOLL_APPENDAGES; ai++)
+			{
+				auto& overlay = appendageOverlays[ai];
+				DeprecateEntity(platform, overlay.entityId);
+				if (overlay.covered)
+				{
+					overlay.covered->Restore(overlay.appendageId);
+					overlay.covered = nullptr;
+				}
+				overlay.appendageId = Components::ROID();
+				overlay.meshName = HString();
+			}
+			DeprecateEntity(platform, entityId);
+			meshId = ID_SYS_MESH();
+			hasMesh = false;
+			meshName = HString();
+			if (geometry) geometry->Clear();
+		}
+
+		void Create(const DollDresserBinding& binding, const BodywearSettings& bodywearSettings, bool overTights) override
+		{
+			Destroy();
+			if (!binding.bodyId || !binding.doll)
+			{
+				Throw(0, "The bodywear of %s cannot be made: no body entity or doll description was given", binding.owner);
+			}
+			HString name;
+			Strings::Format(name, "%s.bodywear", binding.owner);
+			meshName = name;
+			cachedDoll = *binding.doll;
+			settings = bodywearSettings;
+			layeredOverTights = overTights;
+
+			DollApparelSource input;
+			std::vector<const Dolls::Geometry::ISubModel*> appendageModels;
+			GatherDollApparelInput(binding, appendageModels, input);
+
+			cstr helpers = "";
+			for (int32 i = 0; i < cachedDoll.skinFoldCount; i++)
+			{
+				if (Strings::EqI(cachedDoll.skinFolds[i].subModel.c_str(), cachedDoll.body.c_str()))
+				{
+					helpers = cachedDoll.skinFolds[i].helperBones.c_str();
+					break;
+				}
+			}
+
+			cstr appendageHelpers[MAX_DOLL_APPENDAGES] = {};
+			uint64 skippedSections[MAX_DOLL_APPENDAGES] = {};
+			GetBodywearAppendageOptions(cachedDoll, appendageHelpers, skippedSections);
+			input.appendageFoldHelpers = appendageHelpers;
+			input.appendageSkippedSections = skippedSections;
+
+			try
+			{
+				geometry->Build(input, helpers, Graphics::BoneMatrices::BONE_MATRIX_CAPACITY, bodywearSettings);
+				RebuildMesh();
+				CreateAppendageOverlays(binding, input);
+				entityId = CreateGarmentEntity(platform, "bodywear", meshName.c_str(), binding);
+				if (auto bwSkeleton = Components::API::ForISkeletonComponent::Add(entityId))
+				{
+					bwSkeleton->SharePaletteFrom(binding.bodyId);
+				}
+				Update(binding.bodyId);
+			}
+			catch (IException&)
+			{
+				Destroy();
+				throw;
+			}
+		}
+
+		void SetAppearance(const BodywearSettings& bodywearSettings, bool overTights) override
+		{
+			settings = bodywearSettings;
+			layeredOverTights = overTights;
+			if (!IsCreated()) return;
+			RebuildMesh();
+			if (auto bwBody = Components::API::ForIBodyComponent::Get(entityId)) bwBody->SetMeshByName(to_fstring(meshName.c_str()));
+		}
+
+		void SetPaintedTriangles(const TriangleColourOverride* overrides, int32 count) override
+		{
+			if (geometry) geometry->SetPaintedTriangles(overrides, count);
+			if (!IsCreated()) return;
+			RebuildMesh();
+			if (auto bwBody = Components::API::ForIBodyComponent::Get(entityId)) bwBody->SetMeshByName(to_fstring(meshName.c_str()));
+		}
+
+		void Update(Components::ROID bodyId) override
+		{
+			if (!IsCreated()) return;
+			FollowDollModel(bodyId, entityId);
+			for (int32 ai = 0; ai < MAX_DOLL_APPENDAGES; ai++)
+			{
+				auto& overlay = appendageOverlays[ai];
+				if (overlay.entityId && platform.world.ECS.IsActive(overlay.appendageId))
+				{
+					FollowDollModel(overlay.appendageId, overlay.entityId);
+				}
+			}
 		}
 
 		void Free() override
@@ -1063,6 +1443,11 @@ namespace Rococo::Apparel
 		return new DressedTights(platform);
 	}
 
+	IDressedBodywear* CreateDressedBodywear(Platform& platform)
+	{
+		return new DressedBodywear(platform);
+	}
+
 	bool QueryTightsShaderSupport(Platform& platform, const DollDescription& doll, OUT bool& outHasColourTex, OUT bool& outHasNormalTex)
 	{
 		outHasColourTex = false;
@@ -1094,7 +1479,7 @@ namespace Rococo::Apparel
 		ApplyWeaveShader(platform, meshName, weave);
 	}
 
-	void ApplyTightsShaderSection(Platform& platform, const DollDescription& doll, cstr meshName, int32 cornerCount)
+	void ApplyTightsShaderSection(Platform& platform, const DollDescription& doll, cstr meshName, int32 cornerCount, bool nudeBodysuit)
 	{
 		if (cornerCount <= 0) return;
 		ID_SYS_MESH id;
@@ -1102,13 +1487,16 @@ namespace Rococo::Apparel
 		if (!platform.graphics.meshes.TryGetByName(meshName, OUT id, OUT bounds)) return;
 
 		auto& renderer = platform.graphics.renderer;
-		RAL::RALMeshSection section;
+		RAL::RALMeshSection section{};
 		section.firstVertex = 0;
 		section.vertexCount = (uint32)cornerCount;
+		section.isHidden = false;
+		section.isTwoSided = false;
+		section.isAlphaClipped = false;
 		try
 		{
 			section.psAmbientShader = renderer.Shaders().CreatePixelShader(TIGHTS_PIXEL_SHADER);
-			if (const DollSectionDescription* sec = FindBodyPrimarySection(doll))
+			if (const DollSectionDescription* sec = nudeBodysuit ? nullptr : FindBodyPrimarySection(doll))
 			{
 				if (sec->colour.length() > 0 && TightsAssetExists(platform, sec->colour.c_str()))
 				{
@@ -1124,6 +1512,133 @@ namespace Rococo::Apparel
 		catch (IException&)
 		{
 			// If shader or textures fail to bind, mesh falls back to default g.object.ps
+		}
+	}
+
+	static void FillBodySkinSection(Platform& platform, const DollDescription& doll, OUT RAL::RALMeshSection& section, cstr skinSubModel = nullptr)
+	{
+		auto& renderer = platform.graphics.renderer;
+		const DollSectionDescription* primary = FindBodyPrimarySection(doll);
+		if (skinSubModel)
+		{
+			primary = nullptr;
+			for (int32 i = 0; i < doll.sectionCount; i++)
+			{
+				if (Strings::EqI(doll.sections[i].subModel.c_str(), skinSubModel) && doll.sections[i].index == 0)
+				{
+					primary = &doll.sections[i];
+					break;
+				}
+			}
+		}
+		if (const DollSectionDescription* sec = primary)
+		{
+			Dolls::Texturing::SectionMaps maps;
+			if (sec->colour.length() > 0 && TightsAssetExists(platform, sec->colour.c_str()))
+			{
+				maps.hasColour = true;
+				maps.alphaClip = sec->alphaClip;
+				section.colour = renderer.Textures().LoadDDSTexture(sec->colour.c_str());
+				if (sec->normal.length() > 0 && TightsAssetExists(platform, sec->normal.c_str()))
+				{
+					maps.hasNormal = true;
+					section.normal = renderer.Textures().LoadDDSTexture(sec->normal.c_str());
+				}
+				if (sec->srmf.length() > 0 && TightsAssetExists(platform, sec->srmf.c_str()))
+				{
+					maps.hasSRMF = true;
+					section.srmf = renderer.Textures().LoadDDSTexture(sec->srmf.c_str());
+				}
+				if (sec->hairTangent.length() > 0 && TightsAssetExists(platform, sec->hairTangent.c_str()))
+				{
+					maps.hasHairTangent = true;
+					section.hairTangent = renderer.Textures().LoadDDSTexture(sec->hairTangent.c_str());
+				}
+				cstr pixelShader = Dolls::Texturing::GetSectionPixelShader(maps);
+				if (pixelShader) section.psAmbientShader = renderer.Shaders().CreatePixelShader(pixelShader);
+				section.isAlphaClipped = maps.alphaClip;
+			}
+			section.isTwoSided = sec->twoSided;
+			section.isHidden = sec->hidden;
+		}
+	}
+
+	void ApplyBodySkinShaderSection(Platform& platform, const DollDescription& doll, cstr meshName, int32 cornerCount, bool nudeBodysuit)
+	{
+		if (cornerCount <= 0) return;
+		ID_SYS_MESH id;
+		AABB bounds;
+		if (!platform.graphics.meshes.TryGetByName(meshName, OUT id, OUT bounds)) return;
+		RAL::RALMeshSection section{};
+		section.firstVertex = 0;
+		section.vertexCount = (uint32)cornerCount;
+		try
+		{
+			if (!nudeBodysuit) FillBodySkinSection(platform, doll, OUT section);
+			platform.graphics.renderer.Meshes().SetMeshSections(id, &section, 1);
+		}
+		catch (IException&)
+		{
+		}
+	}
+
+	void ApplyBodywearShaderSections(Platform& platform, const DollDescription& doll, cstr meshName, bool sheerShader, int32 fabricCornerCount, int32 skinTrimCornerCount, bool nudeBodysuit, int32 neckTrimCornerCount, cstr skinSubModel)
+	{
+		if (fabricCornerCount <= 0 && skinTrimCornerCount <= 0 && neckTrimCornerCount <= 0) return;
+		ID_SYS_MESH id;
+		AABB bounds;
+		if (!platform.graphics.meshes.TryGetByName(meshName, OUT id, OUT bounds)) return;
+
+		auto& renderer = platform.graphics.renderer;
+		RAL::RALMeshSection sections[3]{};
+		uint32 sectionCount = 0;
+		try
+		{
+			if (fabricCornerCount > 0)
+			{
+				RAL::RALMeshSection& s = sections[sectionCount++];
+				s.firstVertex = 0;
+				s.vertexCount = (uint32)fabricCornerCount;
+				s.isHidden = false;
+				s.isTwoSided = false;
+				s.isAlphaClipped = false;
+				if (sheerShader)
+				{
+					s.psAmbientShader = renderer.Shaders().CreatePixelShader(TIGHTS_PIXEL_SHADER);
+					if (const DollSectionDescription* sec = nudeBodysuit ? nullptr : FindBodyPrimarySection(doll))
+					{
+						if (sec->colour.length() > 0 && TightsAssetExists(platform, sec->colour.c_str()))
+						{
+							s.colour = renderer.Textures().LoadDDSTexture(sec->colour.c_str());
+						}
+						if (sec->normal.length() > 0 && TightsAssetExists(platform, sec->normal.c_str()))
+						{
+							s.normal = renderer.Textures().LoadDDSTexture(sec->normal.c_str());
+						}
+					}
+				}
+			}
+			if (skinTrimCornerCount > 0)
+			{
+				RAL::RALMeshSection& s = sections[sectionCount++];
+				s.firstVertex = (uint32)fabricCornerCount;
+				s.vertexCount = (uint32)skinTrimCornerCount;
+				if (!nudeBodysuit) FillBodySkinSection(platform, doll, OUT s);
+			}
+			if (neckTrimCornerCount > 0)
+			{
+				RAL::RALMeshSection& s = sections[sectionCount++];
+				s.firstVertex = (uint32)(fabricCornerCount + skinTrimCornerCount);
+				s.vertexCount = (uint32)neckTrimCornerCount;
+				FillBodySkinSection(platform, doll, OUT s, skinSubModel);
+			}
+			if (sectionCount > 0)
+			{
+				renderer.Meshes().SetMeshSections(id, sections, sectionCount);
+			}
+		}
+		catch (IException&)
+		{
 		}
 	}
 }

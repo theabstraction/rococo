@@ -319,6 +319,8 @@ namespace
 		TrousersSettings trousersSettings;
 		bool showTights = false;
 		TightsSettings tightsSettings;
+		bool showBodywear = false;
+		BodywearSettings bodywearSettings;
 		int32 trouserSkinLinkDebug = 0; // ESkinLinkDebug of the trousers' skin link debug draw
 
 		// The AI mode: the boxer's footwork and the fighter that picks her moves
@@ -583,7 +585,7 @@ namespace
 
 		Apparel::Outfit CurrentOutfit() const
 		{
-			return MakeDressedOutfit(shirtSettings, trousersSettings, solesSettings, tightsSettings, showShirt, showTrousers, showSoles, showTights, Apparel::EShirtKind::Skinned);
+			return MakeDressedOutfit(shirtSettings, trousersSettings, solesSettings, tightsSettings, bodywearSettings, showShirt, showTrousers, showSoles, showTights, showBodywear, Apparel::EShirtKind::Skinned);
 		}
 
 		bool IsShirtCreated() const { return dresserBodyGiven && (bool)dresser->ShirtEntityId(); }
@@ -1313,10 +1315,12 @@ namespace
 					// As the stage added them before: the shirt and GPU-skinned tights as dynamic objects, the trousers and the soles as statics
 					Components::ROID shirtId = dresser->ShirtEntityId();
 					Components::ROID tightsId = dresser->TightsEntityId();
-					dresser->ForEachGarment([&sb, shirtId, tightsId](Components::ROID garmentId)
+					Components::ROID bodywearId = dresser->BodywearEntityId();
+					const Apparel::IDollDresser* bodywearDresser = dresser;
+					dresser->ForEachGarment([&sb, shirtId, tightsId, bodywearId, bodywearDresser](Components::ROID garmentId)
 					{
 						if (!garmentId) return;
-						if ((shirtId && garmentId == shirtId) || (tightsId && garmentId == tightsId)) sb.AddDynamicObject(garmentId);
+						if ((shirtId && garmentId == shirtId) || (tightsId && garmentId == tightsId) || (bodywearId && bodywearDresser->IsBodywearEntity(garmentId))) sb.AddDynamicObject(garmentId);
 						else sb.AddStatics(garmentId);
 					});
 				}
@@ -4289,6 +4293,31 @@ namespace
 			if (!showTights)
 			{
 				if (showIfOff) SetShowTights(true);
+				return;
+			}
+			if (!isActive || !hasDoll) return;
+			UpdateDresser();
+			RebuildSceneList();
+		}
+
+		void SetShowBodywear(bool isShown) override
+		{
+			if (host || showBodywear == isShown) return;
+			showBodywear = isShown;
+			if (isActive && hasDoll)
+			{
+				UpdateDresser();
+				RebuildSceneList();
+			}
+		}
+
+		void SetBodywearSettings(const BodywearSettings& settings, bool showIfOff) override
+		{
+			bodywearSettings = settings;
+			if (host) return;
+			if (!showBodywear)
+			{
+				if (showIfOff) SetShowBodywear(true);
 				return;
 			}
 			if (!isActive || !hasDoll) return;

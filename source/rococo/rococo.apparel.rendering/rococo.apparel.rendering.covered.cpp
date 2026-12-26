@@ -125,7 +125,7 @@ namespace
 		{
 			Components::ROID bodyId = binding.bodyId;
 			const DollDescription& doll = *binding.doll;
-			cstr bodyName = doll.body.c_str();
+			cstr bodyName = binding.coveredSubModel ? binding.coveredSubModel : doll.body.c_str();
 
 			auto skeleton = API::ForISkeletonComponent::Get(bodyId);
 			auto* subModel = skeleton ? skeleton->DollSubModel() : nullptr;
@@ -247,7 +247,7 @@ namespace
 			if (!covered || coveredCount <= 0 || !isHidden) return;
 			Components::ROID bodyId = binding.bodyId;
 			const DollDescription& doll = *binding.doll;
-			cstr bodyName = doll.body.c_str();
+			cstr bodyName = binding.coveredSubModel ? binding.coveredSubModel : doll.body.c_str();
 
 			auto skeleton = API::ForISkeletonComponent::Get(bodyId);
 			auto* subModel = skeleton ? skeleton->DollSubModel() : nullptr;

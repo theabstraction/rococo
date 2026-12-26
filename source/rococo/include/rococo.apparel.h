@@ -103,7 +103,8 @@ namespace Rococo::Apparel
 		Trousers = 1,
 		Shoes = 2,
 		Tights = 3,
-		Count = 4
+		Bodywear = 4,
+		Count = 5
 	};
 
 	// Fill mode for the Shoe Design mesh painter
@@ -228,6 +229,39 @@ namespace Rococo::Apparel
 		float waistBandThicknessMm = 2.0f;     // Outward extrusion of the waistband, 0.5 to 5.0 mm
 	};
 
+	// Style of tight-fitting bodywear that reuses and overlays the body mesh
+	enum class EBodywearStyle : int32
+	{
+		VCutBriefs = 0,   // Classic leotard bottom: high-cut leg openings rising from groin to just under the hip
+		VCutSwimsuit = 1, // Overbust V-cut one-piece swimsuit: same V-cut leg openings, top follows upper bustline and curves down at the back
+		Count = 2
+	};
+
+	[[nodiscard]] ROCOCO_APPAREL_API cstr BodywearStyleName(EBodywearStyle style);
+
+	// Structural surface groups of generated bodywear
+	enum class EBodywearLayer : int32
+	{
+		Fabric = 0, // Bodywear fabric overlay reusing the character's skinned body mesh
+		Count = 1
+	};
+
+	[[nodiscard]] ROCOCO_APPAREL_API cstr BodywearLayerName(EBodywearLayer layer);
+
+	struct BodywearSettings
+	{
+		EBodywearStyle style = EBodywearStyle::VCutBriefs;
+		EGarmentColour colour = EGarmentColour::Black;
+		RGBAb customColour{ 26, 26, 30, 255 };
+		bool useCustomColour = false;          // True if the colour was chosen with the colour picker, in customColour
+		float sheerness = 0.0f;                // 0 opaque to 1 sheerest facing camera (bodywear colour still dominates at grazing angles)
+		float gloss = 0.16f;                   // Fabric gloss, 0 matte to 1 mirror
+		float vCutAngleDegrees = 30.0f;        // Upward angle of the front V-cut leg opening, 30 to 60 degrees
+		float briefHeight = 0.62f;             // Top edge height from crotch (0) to waist (1) and just above waist (up to 1.15)
+		float backCurve = 0.25f;               // V-cut swimsuit back U-curve depth: 0 level across back to 1 deep low-back scoop toward waist
+		float cupRadius = 0.35f;               // V-cut swimsuit upper cup arc radius in metres (0.1 tight curve to 0.35 gentler curve)
+	};
+
 
 	// The doll the apparel is fitted to, in the bind model space of its body
 	struct DollApparelSource
@@ -241,6 +275,8 @@ namespace Rococo::Apparel
 		Vec3 modelForward{ 1, 0, 0 };      // The direction the doll faces in its bind model space
 		const Dolls::Weapons::BodyCapsuleSettings* capsules = nullptr; // (BodyCapsule ...) of the doll file: the capsules the shirts and trousers are drafted and settled on
 		int32 capsuleCount = 0;
+		const cstr* appendageFoldHelpers = nullptr;       // Optional fold helpers of each appendage, parallel to appendages
+		const uint64* appendageSkippedSections = nullptr; // Optional bits of hidden or alpha-clipped appendage sections, parallel to appendages
 	};
 
 	// What the skin link debug draw of a skinned garment shows
@@ -654,6 +690,7 @@ namespace Rococo::Apparel
 
 	// The base tights material (colour and gloss, alpha 0) from preset or custom colour
 	[[nodiscard]] ROCOCO_APPAREL_API GarmentMaterial TightsMaterial(const TightsSettings& settings);
+	[[nodiscard]] ROCOCO_APPAREL_API GarmentMaterial BodywearMaterial(const BodywearSettings& settings);
 
 	// The colour of a shoe draw corner: the sole colour or the upper colour, darkened by ao where ao is below 0.999 (the folded collar rim). Alpha 0, as a flat material
 	[[nodiscard]] ROCOCO_APPAREL_API RGBAb ShoeCornerColour(const ShoeSettings& settings, bool isUpper, float ao);
@@ -856,7 +893,7 @@ namespace Rococo::Apparel
 	ROCOCO_INTERFACE ITightsGeometry
 	{
 		[[nodiscard]] virtual bool IsBuilt() const = 0;
-		virtual void Build(const DollApparelSource& doll, cstr foldHelpers, uint32 bonePaletteCapacity, const TightsSettings& settings) = 0;
+		virtual void Build(const DollApparelSource& doll, cstr foldHelpers, uint32 bonePaletteCapacity, const TightsSettings& settings, const uint8* excludedBodyTriangles = nullptr, int32 excludedCount = 0) = 0;
 		[[nodiscard]] virtual const uint8* CoveredBodyTriangles(OUT int32& count) const = 0;
 		virtual void Pose(Dolls::Skinning::ISkeletonPose& pose) = 0;
 		[[nodiscard]] virtual int32 TriangleCount() const = 0;
@@ -874,4 +911,49 @@ namespace Rococo::Apparel
 	};
 
 	[[nodiscard]] ROCOCO_APPAREL_API ITightsGeometry* CreateTightsGeometry();
+
+	// Tight-fitting bodywear reusing and overlaying the body's LOD 0 skinned mesh (rococo.apparel.bodywear.cpp).
+	// Any overlaid body triangle (fully inside or straddling the cut boundary) is reported in CoveredBodyTriangles so the body mesh does not render it.
+	// Straddling triangles are cleanly split along the cut curve into Fabric (inside) and SkinTrim (outside) corners so there is no sawtooth or gap.
+	ROCOCO_INTERFACE IBodywearGeometry
+	{
+		[[nodiscard]] virtual bool IsBuilt() const = 0;
+		virtual void Build(const DollApparelSource& doll, cstr foldHelpers, uint32 bonePaletteCapacity, const BodywearSettings& settings) = 0;
+		// Every body triangle overlaid by the bodywear (fully inside or straddling the cut boundary): collapsed on the body mesh
+		[[nodiscard]] virtual const uint8* CoveredBodyTriangles(OUT int32& count) const = 0;
+		// Only body triangles completely inside the bodywear (not straddling): excluded from tights when both are worn
+		[[nodiscard]] virtual const uint8* FullyCoveredBodyTriangles(OUT int32& count) const = 0;
+		virtual void Pose(Dolls::Skinning::ISkeletonPose& pose) = 0;
+		[[nodiscard]] virtual int32 TriangleCount() const = 0;
+		[[nodiscard]] virtual int32 CornerCount() const = 0;
+		[[nodiscard]] virtual int32 SkinTrimCornerCount() const = 0;
+		// Writes bind-pose GPU-skinned fabric corners (3 per triangle). When overTights is true, lifts slightly proud of tights clearance so the cut edge does not z-fight
+		virtual void WriteSkinnedCorners(const BodywearSettings& settings, bool sheerShader, bool overTights, OUT CoveredBodyCorner* corners, int32 capacity) const = 0;
+		// Writes bind-pose GPU-skinned skin-trim corners (outside portion of straddling body triangles), flush with the body surface
+		virtual void WriteSkinTrimSkinnedCorners(OUT CoveredBodyCorner* corners, int32 capacity) const = 0;
+		// Writes CPU-posed fabric draw corners for Garment Studio inspection/overlays
+		virtual void WritePosedDrawCorners(const BodywearSettings& settings, bool sheerShader, IApparelDrawSink& sink) const = 0;
+		virtual void GetPosedDrawMesh(OUT const Vec3*& positions, OUT const Vec3*& normals, OUT const Vec2*& uvs, OUT const uint8*& triLayers, OUT int32& cornerCount) const = 0;
+		// Writes CPU-posed skin-trim draw corners for Garment Studio when body is Opaque
+		virtual void WritePosedSkinTrimCorners(IApparelDrawSink& sink) const = 0;
+		// Non-brief bodywear: SkinTrim holds the nude bodysuit up to the neck. Neck trim restores the original skin above the neck cut.
+		[[nodiscard]] virtual bool HasNudeBodysuit() const = 0;
+		[[nodiscard]] virtual int32 NeckTrimCornerCount() const = 0;
+		virtual void WriteNeckTrimSkinnedCorners(OUT CoveredBodyCorner* corners, int32 capacity) const = 0;
+		virtual void WritePosedNeckTrimCorners(IApparelDrawSink& sink) const = 0;
+		// Skin appendages, such as a face that extends down over the neck and shoulders, below the same neck cut.
+		// Corners use the appendage's own bone palette.
+		[[nodiscard]] virtual int32 AppendageBodysuitCornerCount(int32 appendageIndex) const = 0;
+		virtual void WriteAppendageBodysuitSkinnedCorners(int32 appendageIndex, OUT CoveredBodyCorner* corners, int32 capacity) const = 0;
+		[[nodiscard]] virtual const uint8* CoveredAppendageTriangles(int32 appendageIndex, OUT int32& count) const = 0;
+		[[nodiscard]] virtual int32 AppendageNeckTrimCornerCount(int32 appendageIndex) const = 0;
+		virtual void WriteAppendageNeckTrimSkinnedCorners(int32 appendageIndex, OUT CoveredBodyCorner* corners, int32 capacity) const = 0;
+		[[nodiscard]] virtual float TopHeight() const = 0;
+		virtual void SetPaintedTriangles(const TriangleColourOverride* overrides, int32 count) = 0;
+		[[nodiscard]] virtual int32 CollectPaintFillTriangles(int32 seedTriangle, EShoePaintFillMode fillMode, OUT int32* outTriangles, int32 maxOut) const = 0;
+		virtual void Clear() = 0;
+		virtual void Free() = 0;
+	};
+
+	[[nodiscard]] ROCOCO_APPAREL_API IBodywearGeometry* CreateBodywearGeometry();
 }

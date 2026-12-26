@@ -11,6 +11,7 @@
     <ClCompile Include="..\..\source\rococo\rococo.apparel\rococo.apparel.shoes.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.apparel\rococo.apparel.trousers.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.apparel\rococo.apparel.tights.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.apparel\rococo.apparel.bodywear.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.graphics.tess.cloth.cpp">
       <Filter>rococo.mplat</Filter>
     </ClCompile>

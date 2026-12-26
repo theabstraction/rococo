@@ -221,6 +221,8 @@ namespace
 		TrousersSettings trousersSettings;
 		bool showTights = false;
 		TightsSettings tightsSettings;
+		bool showBodywear = false;
+		BodywearSettings bodywearSettings;
 		bool isLinkDebugInScene = false;
 		bool areBonesDrawn = false;
 		bool isBoneMeshStale = true;
@@ -1203,7 +1205,7 @@ namespace
 
 		Apparel::Outfit CurrentOutfit() const
 		{
-			return MakeDressedOutfit(shirtSettings, trousersSettings, solesSettings, tightsSettings, showShirt, showTrousers, showSoles, showTights, Apparel::EShirtKind::Skinned);
+			return MakeDressedOutfit(shirtSettings, trousersSettings, solesSettings, tightsSettings, bodywearSettings, showShirt, showTrousers, showSoles, showTights, showBodywear, Apparel::EShirtKind::Skinned);
 		}
 
 		bool IsShirtCreated() const { return dresserBodyGiven && (bool)dresser->ShirtEntityId(); }
@@ -1650,10 +1652,12 @@ namespace
 				{
 					// Unskinned garments stay in statics; GPU-skinned tights go in dynamics so the scene binds their shared bone palette and casts skinned shadows
 					Components::ROID tightsId = dresser->TightsEntityId();
-					dresser->ForEachGarment([&sb, tightsId](Components::ROID garmentId)
+					Components::ROID bodywearId = dresser->BodywearEntityId();
+					const Apparel::IDollDresser* bodywearDresser = dresser;
+					dresser->ForEachGarment([&sb, tightsId, bodywearId, bodywearDresser](Components::ROID garmentId)
 					{
 						if (!garmentId) return;
-						if (tightsId && garmentId == tightsId) sb.AddDynamicObject(garmentId);
+						if ((tightsId && garmentId == tightsId) || (bodywearId && bodywearDresser->IsBodywearEntity(garmentId))) sb.AddDynamicObject(garmentId);
 						else sb.AddStatics(garmentId);
 					});
 				}
@@ -1974,6 +1978,26 @@ namespace
 			RebuildSceneList();
 		}
 
+		void SetShowBodywear(bool isShown) override
+		{
+			if (showBodywear == isShown) return;
+			showBodywear = isShown;
+			UpdateDresser();
+			RebuildSceneList();
+		}
+
+		void SetBodywearSettings(const BodywearSettings& settings, bool showIfOff) override
+		{
+			bodywearSettings = settings;
+			if (!showBodywear)
+			{
+				if (showIfOff) SetShowBodywear(true);
+				return;
+			}
+			UpdateDresser();
+			RebuildSceneList();
+		}
+
 		void SetTrousersSettings(const TrousersSettings& settings, bool showIfOff) override
 		{
 			bool geometryChanged = settings.length != trousersSettings.length || fabsf(settings.fit - trousersSettings.fit) > 1.0e-4f;
@@ -2269,6 +2293,8 @@ namespace
 			t.showTrousers = showTrousers;
 			t.showTights = showTights;
 			t.tights = tightsSettings;
+			t.showBodywear = showBodywear;
+			t.bodywear = bodywearSettings;
 			t.showSoles = showSoles;
 			t.soles = solesSettings;
 			t.trouserSkinLinkDebug = trouserSkinLinkDebug;

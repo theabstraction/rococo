@@ -1,0 +1,1470 @@
+// Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
+// Tight-fitting bodywear behind IBodywearGeometry (rococo.apparel.h):
+// reuses and overlays the character's LOD 0 skinned body mesh. Any overlaid body triangle is reported in CoveredBodyTriangles
+// so the body mesh does not render it. Straddling triangles along the garment's cut curve are split cleanly into Fabric (inside)
+// and SkinTrim (outside) sub-polygons with interpolated normals, UVs and folded 4-bone skin weights, giving a razor-sharp edge
+// with zero sawtooth, zero gaps and zero z-fighting.
+
+#include <rococo.apparel.h>
+#include "rococo.apparel.internal.h"
+#include <rococo.dolls.skinning.h>
+#include <rococo.tailor.h>
+#include <rococo.maths.h>
+#include <rococo.strings.h>
+#include <vector>
+#include <unordered_map>
+#include <algorithm>
+#include <cmath>
+
+namespace Rococo::Apparel
+{
+	namespace
+	{
+		constexpr float BODYWEAR_OVER_TIGHTS_CLEARANCE = 0.0009f; // 0.9 mm outside body mesh (0.5 mm proud of tights' 0.4 mm) when layered over tights
+		constexpr float BODYWEAR_NUDE_CLEARANCE = 0.0002f;        // 0.2 mm outside the body, inside tights (0.4 mm)
+		constexpr float BODYWEAR_OVER_NUDE_CLEARANCE = 0.0006f;   // 0.6 mm outside the body when the swimsuit is worn without tights
+		constexpr float BODYWEAR_STUDIO_CLEARANCE = 0.0004f;      // 0.4 mm in Garment Studio when body is shown translucent/wireframe
+		constexpr float BODYWEAR_RING_HALF_BAND = 0.015f;         // +/- 1.5 cm height band for Ring paint fill
+		constexpr float BODYWEAR_COL_COS_LIMIT = 0.978f;          // +/- 12 deg azimuthal band for Column paint fill
+		constexpr float BODYWEAR_SKIN_TRIM_GLOSS = 0.1f;
+
+		const RGBAb BODYWEAR_FALLBACK_SKIN(222, 184, 160, 0);
+
+		uint64 MakeUndirectedEdgeKey(int32 a, int32 b)
+		{
+			if (a > b) std::swap(a, b);
+			return ((uint64)(uint32)a << 32) | (uint64)(uint32)b;
+		}
+
+		// Blends two sets of 4 palette skin weights, keeping the four heaviest palette entries, weights summing to 65535
+		CoveredBodyBoneWeights BlendSkinWeights(const CoveredBodyBoneWeights& a, const CoveredBodyBoneWeights& b, float s)
+		{
+			int32 bones[8];
+			float ws[8];
+			int32 count = 0;
+			auto add = [&](const CoveredBodyBoneWeights& src, float f)
+			{
+				for (int k = 0; k < CoveredBodyBoneWeights::MAX_BONES_PER_VERTEX; k++)
+				{
+					float w = (float)src.weight[k] * f;
+					if (w <= 0.0f) continue;
+					int32 bone = (int32)src.index[k];
+					int32 at = -1;
+					for (int j = 0; j < count; j++) if (bones[j] == bone) { at = j; break; }
+					if (at < 0) { at = count++; bones[at] = bone; ws[at] = 0.0f; }
+					ws[at] += w;
+				}
+			};
+			add(a, 1.0f - s);
+			add(b, s);
+			for (int i = 0; i < count; i++)
+			{
+				for (int j = i + 1; j < count; j++)
+				{
+					if (ws[j] > ws[i]) { std::swap(ws[i], ws[j]); std::swap(bones[i], bones[j]); }
+				}
+			}
+			CoveredBodyBoneWeights r;
+			int32 keep = min(count, (int32)CoveredBodyBoneWeights::MAX_BONES_PER_VERTEX);
+			float sum = 0.0f;
+			for (int i = 0; i < keep; i++) sum += ws[i];
+			int32 total = 0;
+			for (int i = 0; i < keep; i++)
+			{
+				r.index[i] = (uint16)bones[i];
+				int32 q = sum > 0.0f ? (int32)(ws[i] / sum * 65535.0f + 0.5f) : 0;
+				r.weight[i] = (uint16)q;
+				total += q;
+			}
+			if (keep > 0) r.weight[0] = (uint16)clamp((int32)r.weight[0] + 65535 - total, 0, 65535);
+			return r;
+		}
+
+		RGBAb BlendRgb(RGBAb a, RGBAb b, float t)
+		{
+			float s = clamp(t, 0.0f, 1.0f);
+			auto ch = [s](uint8 ca, uint8 cb) -> uint8
+			{
+				return (uint8)clamp((int32)(ca + (cb - ca) * s + 0.5f), 0, 255);
+			};
+			return RGBAb(ch(a.red, b.red), ch(a.green, b.green), ch(a.blue, b.blue), 0);
+		}
+
+		float SmoothStep01(float t)
+		{
+			float x = clamp(t, 0.0f, 1.0f);
+			return x * x * (3.0f - 2.0f * x);
+		}
+	}
+
+	class BodywearGeometry final : public IBodywearGeometry
+	{
+		struct StoredCorner
+		{
+			Vec3 position{ 0, 0, 0 }; // On the body surface (bind pose)
+			Vec3 normal{ 0, 0, 1 };   // Vertex normal (bind pose)
+			Vec3 pushNormal{ 0, 0, 1 }; // Smooth outward normal for optional clearance offset
+			Vec2 uv{ 0, 0 };
+			CoveredBodyBoneWeights boneWeights;
+		};
+
+		struct TriMeta
+		{
+			EBodywearLayer layer = EBodywearLayer::Fabric;
+			int32 bodyVert[3] = { -1, -1, -1 }; // Original LOD 0 body vertex indices (-1 for cut corners)
+			Vec3 bindCentroid{ 0, 0, 0 };
+			Vec3 bindNormal{ 0, 0, 1 };
+			float bindHeight = 0.0f;
+			Vec2 radialDir{ 1, 0 }; // Unit horizontal direction from torso axis for Column fill
+		};
+
+		bool isBuilt = false;
+		std::vector<int32> paletteBones;
+		float topHeight = 0.0f;
+		Vec3 upAxis{ 0, 0, 1 };
+		Vec3 forwardAxis{ 1, 0, 0 };
+		Vec3 leftAxis{ 0, 1, 0 };
+
+		std::vector<StoredCorner> fabricCorners;    // 3 * fabricTriCount
+		std::vector<StoredCorner> skinTrimCorners;  // 3 * skinTrimTriCount (outside portion of straddling body triangles)
+		std::vector<TriMeta> triMeta;               // fabricTriCount
+		std::vector<uint8> triLayers;               // fabricTriCount
+		std::vector<uint8> coveredBodyTriangles;    // all overlaid body triangles (fully inside + straddling)
+		std::vector<uint8> fullyCoveredTriangles;   // body triangles completely inside the bodywear
+
+		std::vector<Vec3> posedPositions;
+		std::vector<Vec3> posedNormals;
+		std::vector<Vec2> posedUVs;
+
+		std::vector<Vec3> posedSkinTrimPositions;
+		std::vector<Vec3> posedSkinTrimNormals;
+		std::vector<Vec2> posedSkinTrimUVs;
+
+		bool nudeBodysuit = false;
+		std::vector<StoredCorner> neckTrimCorners;
+		std::vector<Vec3> posedNeckTrimPositions;
+		std::vector<Vec3> posedNeckTrimNormals;
+		std::vector<Vec2> posedNeckTrimUVs;
+
+		struct AppendageBodysuit
+		{
+			std::vector<StoredCorner> nude;
+			std::vector<StoredCorner> neckTrim;
+			std::vector<uint8> covered;
+		};
+		std::vector<AppendageBodysuit> appendageBodysuits;
+
+		std::unordered_map<int32, RGBAb> paintedTriangles;
+
+		void SyncPosedFromBind()
+		{
+			size_t n = fabricCorners.size();
+			posedPositions.resize(n);
+			posedNormals.resize(n);
+			posedUVs.resize(n);
+			for (size_t i = 0; i < n; i++)
+			{
+				posedPositions[i] = fabricCorners[i].position + fabricCorners[i].pushNormal * BODYWEAR_STUDIO_CLEARANCE;
+				posedNormals[i] = fabricCorners[i].normal;
+				posedUVs[i] = fabricCorners[i].uv;
+			}
+
+			size_t ns = skinTrimCorners.size();
+			posedSkinTrimPositions.resize(ns);
+			posedSkinTrimNormals.resize(ns);
+			posedSkinTrimUVs.resize(ns);
+			for (size_t i = 0; i < ns; i++)
+			{
+				posedSkinTrimPositions[i] = nudeBodysuit ? (skinTrimCorners[i].position + skinTrimCorners[i].pushNormal * BODYWEAR_NUDE_CLEARANCE) : skinTrimCorners[i].position;
+				posedSkinTrimNormals[i] = skinTrimCorners[i].normal;
+				posedSkinTrimUVs[i] = skinTrimCorners[i].uv;
+			}
+			size_t nn = neckTrimCorners.size();
+			posedNeckTrimPositions.resize(nn);
+			posedNeckTrimNormals.resize(nn);
+			posedNeckTrimUVs.resize(nn);
+			for (size_t i = 0; i < nn; i++)
+			{
+				posedNeckTrimPositions[i] = neckTrimCorners[i].position;
+				posedNeckTrimNormals[i] = neckTrimCorners[i].normal;
+				posedNeckTrimUVs[i] = neckTrimCorners[i].uv;
+			}
+		}
+
+		RGBAb CornerColourForTriangle(int32 triIdx, const BodywearSettings& settings, const GarmentMaterial& baseMat, bool sheerShader) const
+		{
+			RGBAb rgb = baseMat.colour;
+			auto it = paintedTriangles.find(triIdx);
+			if (it != paintedTriangles.end())
+			{
+				rgb = it->second;
+			}
+
+			float sheer = clamp(settings.sheerness, 0.0f, 1.0f);
+			if (sheerShader)
+			{
+				uint8 sheerByte = (uint8)clamp((int32)(sheer * 255.0f + 0.5f), 0, 255);
+				return RGBAb(rgb.red, rgb.green, rgb.blue, sheerByte);
+			}
+			else
+			{
+				float opacity = 1.0f - sheer;
+				return BlendRgb(BODYWEAR_FALLBACK_SKIN, rgb, opacity);
+			}
+		}
+
+	public:
+		bool IsBuilt() const override { return isBuilt; }
+
+		void Clear() override
+		{
+			isBuilt = false;
+			topHeight = 0.0f;
+			paletteBones.clear();
+			fabricCorners.clear();
+			skinTrimCorners.clear();
+			triMeta.clear();
+			triLayers.clear();
+			coveredBodyTriangles.clear();
+			fullyCoveredTriangles.clear();
+			posedPositions.clear();
+			posedNormals.clear();
+			posedUVs.clear();
+			posedSkinTrimPositions.clear();
+			posedSkinTrimNormals.clear();
+			posedSkinTrimUVs.clear();
+			nudeBodysuit = false;
+			neckTrimCorners.clear();
+			posedNeckTrimPositions.clear();
+			posedNeckTrimNormals.clear();
+			posedNeckTrimUVs.clear();
+			appendageBodysuits.clear();
+		}
+
+		void Build(const DollApparelSource& doll, cstr foldHelpers, uint32 bonePaletteCapacity, const BodywearSettings& settings) override
+		{
+			Clear();
+
+			if (!doll.body)
+			{
+				Throw(0, "IBodywearGeometry::Build: the bodywear cannot be made because the doll has no body sub model");
+			}
+			if (!doll.pose)
+			{
+				Throw(0, "IBodywearGeometry::Build: the bodywear cannot be made because the body %s has no pose", doll.body->Name());
+			}
+			if (doll.body->GetLODCount() <= 0)
+			{
+				Throw(0, "IBodywearGeometry::Build: the body %s has no LOD", doll.body->Name());
+			}
+
+			auto* subModel = doll.body;
+			auto* pose = doll.pose;
+			auto& lod = subModel->Lod(0);
+			auto bones = subModel->GetBoneArray();
+
+			// 1. Measure the doll model-agnostically from its body capsules
+			BindDollTailoring bindBody;
+			for (int32 i = 0; doll.capsules && i < doll.capsuleCount && i < Dolls::Weapons::MAX_BODY_CAPSULES; i++)
+			{
+				auto& c = doll.capsules[i];
+				int32 from = FindBoneByName(bones, c.from.c_str());
+				int32 to = FindBoneByName(bones, c.to.c_str());
+				if (from < 0 || to < 0)
+				{
+					Throw(0, "The bodywear of body %s: (BodyCapsule (Name %s) ...): skeleton has no bone %s",
+						subModel->Name(), c.name.c_str(), from < 0 ? c.from.c_str() : c.to.c_str());
+				}
+				Tailor::TailorCapsule cap;
+				cap.a = pose->GetBindWorld(from).GetPosition() + c.fromOffset;
+				cap.b = pose->GetBindWorld(to).GetPosition() + c.toOffset;
+				cap.radius = c.radius;
+				cap.part = ToTailorPart(c.part);
+				bindBody.capsules.push_back(cap);
+			}
+			bindBody.forward = NormalizeOr(doll.modelForward, Vec3{ 1, 0, 0 });
+			bindBody.up = Vec3{ 0, 0, 1 };
+
+			AutoFree<Tailor::ITailorSupervisor> tailor(Tailor::CreateTailor());
+			Tailor::TailorMeasurements measurements;
+			if (!tailor->TryMeasure(bindBody, measurements))
+			{
+				Throw(0, "The bodywear of body %s: doll file has no Torso capsule to measure", subModel->Name());
+			}
+			Tailor::TrousersMeasurements tm;
+			if (!Tailor::TryMeasureTrousers(bindBody, measurements, tm))
+			{
+				Throw(0, "The bodywear of body %s: doll file has no Thigh capsules on both sides", subModel->Name());
+			}
+
+			upAxis = measurements.up;
+			forwardAxis = measurements.forward;
+			leftAxis = measurements.left;
+
+			// 2. Build folded 4-bone skin weights identical to the body's own covered skin
+			std::vector<int32> foldTargets(bones.nElements);
+			AutoFree<Dolls::Skinning::ISubModelSkin> skin;
+			try
+			{
+				(void)Dolls::Skinning::MapSkinFolds(bones, foldHelpers ? foldHelpers : "", foldTargets.data(), (int32)foldTargets.size());
+				skin = Dolls::Skinning::BuildSubModelSkin(lod, (int32)bones.nElements, bonePaletteCapacity, { foldTargets.data(), foldTargets.size() });
+			}
+			catch (IException& ex)
+			{
+				Throw(ex.ErrorCode(), "IBodywearGeometry::Build: skin of body %s could not be built: %s", subModel->Name(), ex.Message());
+			}
+			auto weights = skin->VertexWeights();
+			auto pb = skin->PaletteBones();
+			paletteBones.assign(pb.data, pb.data + pb.nElements);
+			auto toWeights = [](const Dolls::Skinning::SkinWeights4& w)
+			{
+				CoveredBodyBoneWeights r;
+				for (int k = 0; k < CoveredBodyBoneWeights::MAX_BONES_PER_VERTEX; k++)
+				{
+					r.index[k] = (uint16)w.bone[k];
+					r.weight[k] = w.weight[k];
+				}
+				return r;
+			};
+
+			// 3. Gather LOD 0 body vertices and triangles in exact BuildCoveredBodySkin order
+			auto vertices = lod.GetVertexArray();
+			size_t nVerts = vertices.nElements;
+			std::vector<Vec3> bodyPos(nVerts);
+			std::vector<Vec3> smoothNormals(nVerts, Vec3{ 0, 0, 0 });
+			for (size_t i = 0; i < nVerts; i++) bodyPos[i] = vertices.data[i].position;
+
+			std::vector<Maths::Triangulation::IndexTriangle> bodyTris;
+			for (int32 s = 0; s < lod.GetSectionCount(); s++)
+			{
+				auto tris = lod.GetSection(s).GetTriangleArray();
+				for (size_t t = 0; t < tris.nElements; t++)
+				{
+					const auto& tri = tris.data[t];
+					bodyTris.push_back(Maths::Triangulation::IndexTriangle{ tri.A, tri.B, tri.C });
+					Vec3 e1 = bodyPos[(size_t)tri.B] - bodyPos[(size_t)tri.A];
+					Vec3 e2 = bodyPos[(size_t)tri.C] - bodyPos[(size_t)tri.A];
+					Vec3 fn = -Cross(e1, e2);
+					smoothNormals[(size_t)tri.A] = smoothNormals[(size_t)tri.A] + fn;
+					smoothNormals[(size_t)tri.B] = smoothNormals[(size_t)tri.B] + fn;
+					smoothNormals[(size_t)tri.C] = smoothNormals[(size_t)tri.C] + fn;
+				}
+			}
+			for (size_t i = 0; i < nVerts; i++)
+			{
+				smoothNormals[i] = NormalizeOr(smoothNormals[i], NormalizeOr(vertices.data[i].normal, Vec3{ 0, 0, 1 }));
+			}
+
+			size_t nBodyTris = bodyTris.size();
+			coveredBodyTriangles.assign(nBodyTris, 0);
+			fullyCoveredTriangles.assign(nBodyTris, 0);
+			if (nBodyTris == 0)
+			{
+				isBuilt = true;
+				return;
+			}
+
+			std::vector<uint32> regions(nBodyTris, Tailor::BodyRegionMask::Any);
+			Tailor::ClassifyBodyTrianglesByRegion(bindBody, measurements, bodyPos.data(), (int32)nVerts, bodyTris.data(), (int32)nBodyTris, regions.data());
+
+			const uint32 allowedMask = Tailor::BodyRegionMask::Pelvis | Tailor::BodyRegionMask::LeftLeg | Tailor::BodyRegionMask::RightLeg | Tailor::BodyRegionMask::Torso;
+			const uint32 excludedMask = Tailor::BodyRegionMask::LeftArm | Tailor::BodyRegionMask::RightArm | Tailor::BodyRegionMask::Head;
+
+			// 4. Measure the pelvis lateral midline, half-width, and true groin/crotch saddle height from the body mesh.
+			//    Centering lateral distance on the pelvis mesh midline keeps the groin V-cut symmetric even if the
+			//    upper torso capsules sit slightly off-center from the pelvis. Filtering for downward-facing midline
+			//    vertices isolates the actual crotch underside cleanly on any body mesh.
+			float waistH = tm.waistHeight;
+			float crotchH = tm.crotchHeight;
+			float pelvisMinY = 0.0f;
+			float pelvisMaxY = 0.0f;
+			bool foundPelvisVert = false;
+			for (size_t t = 0; t < nBodyTris; t++)
+			{
+				uint32 reg = regions[t];
+				if ((reg & allowedMask) == 0 || (reg & excludedMask) != 0) continue;
+				const auto& tri = bodyTris[t];
+				const int32 idx[3] = { tri.a, tri.b, tri.c };
+				for (int k = 0; k < 3; k++)
+				{
+					const Vec3& p = bodyPos[(size_t)idx[k]];
+					float h = Dot(p, upAxis);
+					if (h >= crotchH - 0.06f && h <= waistH)
+					{
+						float y = Dot(p - measurements.torsoAxis, leftAxis);
+						if (!foundPelvisVert)
+						{
+							pelvisMinY = y;
+							pelvisMaxY = y;
+							foundPelvisVert = true;
+						}
+						else
+						{
+							pelvisMinY = min(pelvisMinY, y);
+							pelvisMaxY = max(pelvisMaxY, y);
+						}
+					}
+				}
+			}
+			float pelvisMidY = foundPelvisVert ? 0.5f * (pelvisMinY + pelvisMaxY) : 0.0f;
+			float bodyHalfWidth = foundPelvisVert ? max(0.5f * (pelvisMaxY - pelvisMinY), 0.10f) : max(tm.hipRadius, 0.12f);
+
+			float thighTopH = 0.5f * (Dot(tm.legs[0].hip, upAxis) + Dot(tm.legs[1].hip, upAxis));
+			float kneeH = 0.5f * (Dot(tm.legs[0].knee, upAxis) + Dot(tm.legs[1].knee, upAxis));
+			float midThighH = 0.5f * (thighTopH + kneeH);
+			float crotchSearchMinH = min(midThighH, tm.crotchHeight - 0.06f);
+			float crotchSearchMaxH = min(waistH - 0.04f, thighTopH + 0.05f);
+			float crotchMidlineHalfW = max(tm.hipRadius * 0.18f, 0.025f);
+			float maxCrotchDepth = max(tm.hipRadius, 0.12f);
+
+			float groinMeshMinH = tm.crotchHeight;
+			bool foundGroinVert = false;
+			float groinFallbackMinH = tm.crotchHeight;
+			bool foundGroinFallback = false;
+
+			for (size_t t = 0; t < nBodyTris; t++)
+			{
+				uint32 reg = regions[t];
+				if ((reg & allowedMask) == 0 || (reg & excludedMask) != 0) continue;
+				const auto& tri = bodyTris[t];
+				const int32 idx[3] = { tri.a, tri.b, tri.c };
+				for (int k = 0; k < 3; k++)
+				{
+					size_t vi = (size_t)idx[k];
+					const Vec3& p = bodyPos[vi];
+					float h = Dot(p, upAxis);
+					if (h < crotchSearchMinH || h > crotchSearchMaxH) continue;
+
+					Vec3 rel = p - measurements.torsoAxis;
+					float absY = fabsf(Dot(rel, leftAxis) - pelvisMidY);
+					if (absY > crotchMidlineHalfW) continue;
+
+					float absX = fabsf(Dot(rel, forwardAxis));
+					if (absX > maxCrotchDepth) continue;
+
+					float nUp = Dot(smoothNormals[vi], upAxis);
+					if (nUp < -0.50f)
+					{
+						if (!foundGroinVert || h < groinMeshMinH)
+						{
+							groinMeshMinH = h;
+							foundGroinVert = true;
+						}
+					}
+					else if (nUp < -0.30f)
+					{
+						if (!foundGroinFallback || h < groinFallbackMinH)
+						{
+							groinFallbackMinH = h;
+							foundGroinFallback = true;
+						}
+					}
+				}
+			}
+
+			float groinSaddleH = foundGroinVert ? groinMeshMinH : (foundGroinFallback ? groinFallbackMinH : tm.crotchHeight);
+			groinSaddleH = clamp(groinSaddleH, midThighH, waistH - 0.08f);
+
+			// 5. V-cut bodywear signed distance function (shared groin & V-cut leg openings for VCutBriefs and VCutSwimsuit):
+			//    - On the front, both leg openings meet closely at the groin apex (tiny frontGussetHalfW at groinSaddleH)
+			//      and rise symmetrically at settings.vCutAngleDegrees (30 to 60 deg) so the cut follows the V of the inner
+			//      legs right into the groin without a flat horizontal tab onto the upper inner thigh.
+			//    - Underneath and on the back, a fuller gusset keeps the crotch underside and lower glutes covered and
+			//      sweeps up to meet the exact same side height at the outer hip.
+			//    - VCutBriefs: top edge height is controlled by settings.briefHeight (0.45 to 1.15 of crotch-to-waist span,
+			//      default 0.62 just under the hip, 1.0 at the waist, up to 1.15 just above the waist), with a gentle front V dip.
+			//    - VCutSwimsuit: continues up over the bust; top edge follows the mesh-measured upper side of the bustline
+			//      in front, passes cleanly under the arms at the sides, and curves downwards at the back by settings.backCurve.
+			const bool isSwimsuit = (settings.style == EBodywearStyle::VCutSwimsuit);
+			float pelvisSpan = max(waistH - crotchH, 0.08f);
+			float briefHeightFrac = clamp(settings.briefHeight, 0.45f, 1.15f);
+			float topBaseH = crotchH + pelvisSpan * briefHeightFrac;
+
+			float chestMidY = pelvisMidY;
+			float chestHalfWidth = max(measurements.halfWidth * 0.85f, 0.12f);
+			float leftNippleY = chestHalfWidth * 0.48f;
+			float rightNippleY = -chestHalfWidth * 0.48f;
+			float leftCupTopH = topBaseH;
+			float rightCupTopH = topBaseH;
+			float leftSideTopH = topBaseH;
+			float rightSideTopH = topBaseH;
+			float sideTopH = topBaseH;
+			float cupArcRadius = clamp(settings.cupRadius, 0.1f, 0.35f);
+			float backDrop = 0.0f;
+			float chestDepthScale = max(measurements.halfDepth * 0.50f, 0.04f);
+
+			auto evalCupArc = [](float y, float centerY, float crownH, float radius) -> float
+			{
+				float dy = min(fabsf(y - centerY), radius * 0.99f);
+				return crownH - (radius - sqrtf(max(radius * radius - dy * dy, 0.0f)));
+			};
+
+			if (isSwimsuit)
+			{
+				float neckH = measurements.neckBaseHeight;
+				float torsoSpan = max(neckH - waistH, 0.25f);
+				float armpitH = waistH + torsoSpan * 0.72f;
+				if (measurements.hasArms)
+				{
+					float shoulderH = 0.5f * (Dot(measurements.shoulders[0], upAxis) + Dot(measurements.shoulders[1], upAxis));
+					armpitH = shoulderH - measurements.armRadius;
+				}
+				armpitH = clamp(armpitH, waistH + torsoSpan * 0.50f, neckH - torsoSpan * 0.08f);
+
+				// Measure chest lateral midline and half-width from torso vertices between waist and armpit
+				float chestMinY = 0.0f;
+				float chestMaxY = 0.0f;
+				bool foundChestVert = false;
+				for (size_t t = 0; t < nBodyTris; t++)
+				{
+					uint32 reg = regions[t];
+					if ((reg & allowedMask) == 0 || (reg & excludedMask) != 0) continue;
+					const auto& tri = bodyTris[t];
+					const int32 idx[3] = { tri.a, tri.b, tri.c };
+					for (int k = 0; k < 3; k++)
+					{
+						const Vec3& p = bodyPos[(size_t)idx[k]];
+						float h = Dot(p, upAxis);
+						if (h >= waistH + torsoSpan * 0.15f && h <= armpitH + 0.02f)
+						{
+							float y = Dot(p - measurements.torsoAxis, leftAxis);
+							if (!foundChestVert)
+							{
+								chestMinY = y;
+								chestMaxY = y;
+								foundChestVert = true;
+							}
+							else
+							{
+								chestMinY = min(chestMinY, y);
+								chestMaxY = max(chestMaxY, y);
+							}
+						}
+					}
+				}
+				if (foundChestVert)
+				{
+					chestMidY = 0.5f * (chestMinY + chestMaxY);
+					chestHalfWidth = max(0.5f * (chestMaxY - chestMinY), 0.10f);
+				}
+
+				// Locate the left and right nipples as the forward-most torso vertices (max projection along forwardAxis)
+				// on each side of the chest. The lateral distance from the chest midline to each nipple gives that side's
+				// breast radius, placing each upper cup crown at nippleHeight + breastRadius.
+				float nippleSearchMinH = waistH + torsoSpan * 0.22f;
+				float nippleSearchMaxH = min(armpitH + 0.03f, neckH - torsoSpan * 0.10f);
+				bool foundLeftNipple = false;
+				bool foundRightNipple = false;
+				float leftMaxX = -FLT_MAX;
+				float rightMaxX = -FLT_MAX;
+				float leftNippleH = waistH + torsoSpan * 0.52f;
+				float rightNippleH = waistH + torsoSpan * 0.52f;
+
+				for (size_t t = 0; t < nBodyTris; t++)
+				{
+					uint32 reg = regions[t];
+					if ((reg & allowedMask) == 0 || (reg & excludedMask) != 0) continue;
+					const auto& tri = bodyTris[t];
+					const int32 idx[3] = { tri.a, tri.b, tri.c };
+					for (int k = 0; k < 3; k++)
+					{
+						size_t vi = (size_t)idx[k];
+						const Vec3& p = bodyPos[vi];
+						float h = Dot(p, upAxis);
+						if (h < nippleSearchMinH || h > nippleSearchMaxH) continue;
+
+						Vec3 rel = p - measurements.torsoAxis;
+						float x = Dot(rel, forwardAxis);
+						if (x <= 0.0f) continue;
+						if (Dot(smoothNormals[vi], forwardAxis) <= 0.15f) continue;
+
+						float y = Dot(rel, leftAxis) - chestMidY;
+						float absY = fabsf(y);
+						if (absY < 0.01f || absY > chestHalfWidth * 0.85f) continue;
+
+						if (y > 0.0f)
+						{
+							if (!foundLeftNipple || x > leftMaxX)
+							{
+								leftMaxX = x;
+								leftNippleY = y;
+								leftNippleH = h;
+								foundLeftNipple = true;
+							}
+						}
+						else
+						{
+							if (!foundRightNipple || x > rightMaxX)
+							{
+								rightMaxX = x;
+								rightNippleY = y;
+								rightNippleH = h;
+								foundRightNipple = true;
+							}
+						}
+					}
+				}
+
+				if (foundLeftNipple && !foundRightNipple)
+				{
+					rightNippleY = -leftNippleY;
+					rightNippleH = leftNippleH;
+					foundRightNipple = true;
+				}
+				else if (!foundLeftNipple && foundRightNipple)
+				{
+					leftNippleY = -rightNippleY;
+					leftNippleH = rightNippleH;
+					foundLeftNipple = true;
+				}
+				else if (!foundLeftNipple && !foundRightNipple)
+				{
+					leftNippleY = chestHalfWidth * 0.48f;
+					rightNippleY = -chestHalfWidth * 0.48f;
+					leftNippleH = waistH + torsoSpan * 0.52f;
+					rightNippleH = leftNippleH;
+				}
+
+				float maxBreastR = min(0.14f, chestHalfWidth * 0.65f);
+				float leftBreastRadius = clamp(fabsf(leftNippleY), 0.04f, max(maxBreastR, 0.05f));
+				float rightBreastRadius = clamp(fabsf(rightNippleY), 0.04f, max(maxBreastR, 0.05f));
+				float maxCupCrownH = min(armpitH + 0.04f, neckH - torsoSpan * 0.08f);
+				leftCupTopH = clamp(leftNippleH + leftBreastRadius, leftNippleH + 0.03f, max(maxCupCrownH, leftNippleH + 0.03f));
+				rightCupTopH = clamp(rightNippleH + rightBreastRadius, rightNippleH + 0.03f, max(maxCupCrownH, rightNippleH + 0.03f));
+
+				float armpitCapH = armpitH - 0.008f;
+				float leftArcAtSide = evalCupArc(chestHalfWidth, leftNippleY, leftCupTopH, cupArcRadius);
+				float rightArcAtSide = evalCupArc(-chestHalfWidth, rightNippleY, rightCupTopH, cupArcRadius);
+				leftSideTopH = clamp(min(leftArcAtSide, armpitCapH), waistH + torsoSpan * 0.45f, leftCupTopH);
+				rightSideTopH = clamp(min(rightArcAtSide, armpitCapH), waistH + torsoSpan * 0.45f, rightCupTopH);
+				sideTopH = 0.5f * (leftSideTopH + rightSideTopH);
+
+				float backCurveFrac = clamp(settings.backCurve, 0.0f, 1.0f);
+				float maxBackDrop = max(sideTopH - waistH, 0.08f) * 0.85f;
+				backDrop = maxBackDrop * backCurveFrac;
+				topBaseH = max(leftCupTopH, rightCupTopH);
+			}
+
+			topHeight = topBaseH;
+			float groinBaseH = groinSaddleH - min(0.004f, pelvisSpan * 0.02f);
+			if (groinBaseH > topBaseH - 0.01f)
+			{
+				groinBaseH = topBaseH - 0.01f;
+			}
+			float frontGroinH = min(groinSaddleH, topBaseH - 0.005f);
+			float frontGussetHalfW = bodyHalfWidth * 0.025f;
+			float backGussetHalfW = bodyHalfWidth * 0.12f;
+			float frontLatSpan = max(bodyHalfWidth - frontGussetHalfW, 0.03f);
+			float backLatSpan = max(bodyHalfWidth - backGussetHalfW, 0.03f);
+			float vCutAngleDeg = clamp(settings.vCutAngleDegrees, 30.0f, 60.0f);
+			float vCutSlope = tanf(vCutAngleDeg * (3.14159265f / 180.0f));
+			float maxSwimsuitLegH = min(sideTopH - 0.03f, waistH + pelvisSpan * 0.15f);
+			float maxSideBottomH = isSwimsuit ? max(maxSwimsuitLegH, groinBaseH + 0.02f) : topBaseH;
+			float sideBottomH = clamp(frontGroinH + frontLatSpan * vCutSlope, groinBaseH + 0.01f, maxSideBottomH);
+			float hipDepthScale = max(tm.hipRadius * 0.45f, 0.04f);
+
+			auto evalBodywearSdf = [&](cr_vec3 p) -> float
+			{
+				Vec3 rel = p - measurements.torsoAxis;
+				float h = Dot(p, upAxis);
+				float x = Dot(rel, forwardAxis);
+				float absY = fabsf(Dot(rel, leftAxis) - pelvisMidY);
+
+				float topH = topBaseH;
+				if (isSwimsuit)
+				{
+					float chestY = Dot(rel, leftAxis) - chestMidY;
+					float chestAbsY = fabsf(chestY);
+					float uChest = clamp(chestAbsY / chestHalfWidth, 0.0f, 1.0f);
+
+					// Each upper cup edge is a circular arc of radius cupArcRadius (0.1 to 0.35 m) centered laterally
+					// on its side's nipple at height nippleH + breastRadius. max(hLeft, hRight) forms a continuous
+					// two-cup bustline that dips at the center cleavage and tapers cleanly to the underarm side height.
+					float hLeft = evalCupArc(chestY, leftNippleY, leftCupTopH, cupArcRadius);
+					float hRight = evalCupArc(chestY, rightNippleY, rightCupTopH, cupArcRadius);
+					float frontTopH = max(hLeft, hRight);
+
+					float localSideH = chestY >= 0.0f ? leftSideTopH : rightSideTopH;
+					float outerBlend = SmoothStep01((uChest - 0.72f) / 0.28f);
+					frontTopH = frontTopH + (min(frontTopH, localSideH) - frontTopH) * outerBlend;
+
+					float sideLR = SmoothStep01(0.5f + 0.5f * (chestY / max(chestHalfWidth * 0.25f, 0.02f)));
+					float backSideH = rightSideTopH + (leftSideTopH - rightSideTopH) * sideLR;
+					float backTopH = backSideH - backDrop * (1.0f - uChest * uChest);
+					float fbTop = SmoothStep01(0.5f + 0.5f * (x / chestDepthScale));
+					topH = backTopH + (frontTopH - backTopH) * fbTop;
+				}
+				else
+				{
+					float uLat = clamp(absY / bodyHalfWidth, 0.0f, 1.0f);
+					float frontW = SmoothStep01(x / hipDepthScale);
+					topH = topBaseH - frontW * (1.0f - uLat * uLat) * (pelvisSpan * 0.10f);
+				}
+
+				float frontDy = max(absY - frontGussetHalfW, 0.0f);
+				float frontLegCapH = isSwimsuit ? min(topH - 0.02f, maxSideBottomH) : topH;
+				float frontLegH = min(frontGroinH + min(frontDy, frontLatSpan) * vCutSlope, frontLegCapH);
+
+				float backDy = max(absY - backGussetHalfW, 0.0f);
+				float backTLat = clamp(backDy / backLatSpan, 0.0f, 1.0f);
+				float backLegH = groinBaseH + (sideBottomH - groinBaseH) * powf(backTLat, 1.55f);
+
+				float fb = SmoothStep01(0.5f + 0.5f * (x / hipDepthScale));
+				float legH = backLegH + (frontLegH - backLegH) * fb;
+
+				float dTop = topH - h;
+				float dBot = h - legH;
+				return min(dTop, dBot);
+			};
+
+			// Evaluate SDF once per body vertex so shared edges interpolate bit-for-bit identically
+			std::vector<float> vertSdf(nVerts, -1.0f);
+			for (size_t i = 0; i < nVerts; i++)
+			{
+				vertSdf[i] = evalBodywearSdf(bodyPos[i]);
+			}
+
+			auto computeRadial = [&](cr_vec3 c, float h) -> Vec2
+			{
+				Vec3 axisPt = measurements.torsoAxis + upAxis * (h - Dot(measurements.torsoAxis, upAxis));
+				Vec3 d = c - axisPt;
+				d = d - upAxis * Dot(d, upAxis);
+				Vec2 r{ Dot(d, forwardAxis), Dot(d, leftAxis) };
+				float lenSq = r.x * r.x + r.y * r.y;
+				if (lenSq > 1.0e-10f)
+				{
+					float inv = 1.0f / sqrtf(lenSq);
+					return Vec2{ r.x * inv, r.y * inv };
+				}
+				return Vec2{ 1.0f, 0.0f };
+			};
+
+			struct SplitCorner
+			{
+				Vec3 p{ 0, 0, 0 };
+				Vec3 n{ 0, 0, 1 };
+				Vec3 pushN{ 0, 0, 1 };
+				Vec2 uv{ 0, 0 };
+				CoveredBodyBoneWeights w;
+				int32 bodyVert = -1;
+				float sdf = 0.0f;
+			};
+
+			// 6. Classify and clip body triangles against sdf == 0
+			float preMinH = groinBaseH - 0.08f;
+			float preMaxH = max(waistH, topBaseH) + 0.05f;
+
+			for (size_t t = 0; t < nBodyTris; t++)
+			{
+				uint32 reg = regions[t];
+				if ((reg & allowedMask) == 0 || (reg & excludedMask) != 0) continue;
+
+				const auto& tri = bodyTris[t];
+				const int32 idx[3] = { tri.a, tri.b, tri.c };
+
+				float h0 = Dot(bodyPos[(size_t)idx[0]], upAxis);
+				float h1 = Dot(bodyPos[(size_t)idx[1]], upAxis);
+				float h2 = Dot(bodyPos[(size_t)idx[2]], upAxis);
+				if (max(h0, max(h1, h2)) < preMinH || min(h0, min(h1, h2)) > preMaxH) continue;
+
+				float s0 = vertSdf[(size_t)idx[0]];
+				float s1 = vertSdf[(size_t)idx[1]];
+				float s2 = vertSdf[(size_t)idx[2]];
+
+				bool in0 = s0 >= 0.0f;
+				bool in1 = s1 >= 0.0f;
+				bool in2 = s2 >= 0.0f;
+
+				if (!in0 && !in1 && !in2) continue;
+
+				coveredBodyTriangles[t] = 1;
+				bool allIn = in0 && in1 && in2;
+				if (allIn) fullyCoveredTriangles[t] = 1;
+
+				SplitCorner corners[3];
+				for (int k = 0; k < 3; k++)
+				{
+					size_t vi = (size_t)idx[k];
+					corners[k].p = bodyPos[vi];
+					corners[k].n = NormalizeOr(vertices.data[vi].normal, smoothNormals[vi]);
+					corners[k].pushN = smoothNormals[vi];
+					corners[k].uv = vertices.data[vi].uv;
+					corners[k].w = (vi < weights.nElements) ? toWeights(weights.data[vi]) : CoveredBodyBoneWeights();
+					corners[k].bodyVert = idx[k];
+					corners[k].sdf = vertSdf[vi];
+				}
+
+				auto clipSdf = [&](bool keepInside) -> std::vector<SplitCorner>
+				{
+					std::vector<SplitCorner> poly;
+					poly.reserve(4);
+					for (int k = 0; k < 3; k++)
+					{
+						const SplitCorner& a = corners[k];
+						const SplitCorner& b = corners[(k + 1) % 3];
+						bool aIn = keepInside ? (a.sdf >= 0.0f) : (a.sdf <= 0.0f);
+						bool bIn = keepInside ? (b.sdf >= 0.0f) : (b.sdf <= 0.0f);
+						if (aIn) poly.push_back(a);
+						if (aIn != bIn)
+						{
+							float denom = b.sdf - a.sdf;
+							float frac = (fabsf(denom) > 1.0e-8f) ? clamp(-a.sdf / denom, 0.0f, 1.0f) : 0.5f;
+							SplitCorner cut;
+							cut.p = a.p + (b.p - a.p) * frac;
+							cut.n = NormalizeOr(a.n + (b.n - a.n) * frac, a.n);
+							cut.pushN = NormalizeOr(a.pushN + (b.pushN - a.pushN) * frac, a.pushN);
+							cut.uv = a.uv + (b.uv - a.uv) * frac;
+							cut.w = BlendSkinWeights(a.w, b.w, frac);
+							cut.bodyVert = -1;
+							cut.sdf = 0.0f;
+							poly.push_back(cut);
+						}
+					}
+					return poly;
+				};
+
+				auto emitFabric = [&](const std::vector<SplitCorner>& poly)
+				{
+					if (poly.size() < 3) return;
+					bool whole = poly.size() == 3 && poly[0].bodyVert >= 0 && poly[1].bodyVert >= 0 && poly[2].bodyVert >= 0;
+					for (size_t k = 1; k + 1 < poly.size(); k++)
+					{
+						const SplitCorner* pc[3] = { &poly[0], &poly[k], &poly[k + 1] };
+						Vec3 e1 = pc[1]->p - pc[0]->p;
+						Vec3 e2 = pc[2]->p - pc[0]->p;
+						if (Length(Cross(e1, e2)) < 1.0e-10f) continue;
+
+						Vec3 p[3];
+						for (int j = 0; j < 3; j++)
+						{
+							StoredCorner sc;
+							sc.position = pc[j]->p;
+							sc.normal = pc[j]->n;
+							sc.pushNormal = pc[j]->pushN;
+							sc.uv = pc[j]->uv;
+							sc.boneWeights = pc[j]->w;
+							fabricCorners.push_back(sc);
+							p[j] = sc.position;
+						}
+						TriMeta meta;
+						meta.layer = EBodywearLayer::Fabric;
+						if (whole)
+						{
+							for (int j = 0; j < 3; j++) meta.bodyVert[j] = poly[(size_t)j].bodyVert;
+						}
+						meta.bindCentroid = (p[0] + p[1] + p[2]) * (1.0f / 3.0f);
+						meta.bindNormal = NormalizeOr(-Cross(p[1] - p[0], p[2] - p[0]), pc[0]->n);
+						meta.bindHeight = Dot(meta.bindCentroid, upAxis);
+						meta.radialDir = computeRadial(meta.bindCentroid, meta.bindHeight);
+						triMeta.push_back(meta);
+						triLayers.push_back((uint8)EBodywearLayer::Fabric);
+					}
+				};
+
+				auto emitSkinTrim = [&](const std::vector<SplitCorner>& poly)
+				{
+					if (poly.size() < 3) return;
+					for (size_t k = 1; k + 1 < poly.size(); k++)
+					{
+						const SplitCorner* pc[3] = { &poly[0], &poly[k], &poly[k + 1] };
+						Vec3 e1 = pc[1]->p - pc[0]->p;
+						Vec3 e2 = pc[2]->p - pc[0]->p;
+						if (Length(Cross(e1, e2)) < 1.0e-10f) continue;
+						for (int j = 0; j < 3; j++)
+						{
+							StoredCorner sc;
+							sc.position = pc[j]->p;
+							sc.normal = pc[j]->n;
+							sc.pushNormal = pc[j]->pushN;
+							sc.uv = pc[j]->uv;
+							sc.boneWeights = pc[j]->w;
+							skinTrimCorners.push_back(sc);
+						}
+					}
+				};
+
+				if (allIn)
+				{
+					std::vector<SplitCorner> wholePoly = { corners[0], corners[1], corners[2] };
+					emitFabric(wholePoly);
+				}
+				else
+				{
+					emitFabric(clipSdf(true));
+					emitSkinTrim(clipSdf(false));
+				}
+			}
+
+			// 7. Non-brief bodywear: replace the whole body below the neck with an opaque nude overlay.
+			//    Arms, hands, legs and feet are included. The garment's own fabric and painting indices stay unchanged.
+			nudeBodysuit = (settings.style != EBodywearStyle::VCutBriefs);
+			if (nudeBodysuit)
+			{
+				skinTrimCorners.clear();
+
+				// Continue from the measured base of the neck halfway toward the underside of the head capsule,
+				// so the lower neck, including the sides where straps may rise above the neck base, is covered.
+				float neckCutH = measurements.neckBaseHeight;
+				float headBottomH = FLT_MAX;
+				for (const auto& cap : bindBody.capsules)
+				{
+					if (cap.part == Tailor::ETailorBodyPart::Head)
+					{
+						float bottom = min(Dot(cap.a, upAxis), Dot(cap.b, upAxis)) - cap.radius;
+						headBottomH = min(headBottomH, bottom);
+					}
+				}
+				float neckExtension = 0.25f * max(measurements.neckRadius, 0.0f);
+				if (headBottomH < FLT_MAX && headBottomH > neckCutH)
+				{
+					neckExtension = min(0.5f * (headBottomH - neckCutH), max(measurements.neckRadius, 0.0f));
+				}
+				neckCutH += neckExtension;
+
+				auto buildSurface = [&](const Dolls::Geometry::ILod& surfaceLod, const Dolls::Skinning::ISubModelSkin& surfaceSkin,
+					const std::vector<Vec3>& positions, const std::vector<Vec3>& normals, const std::vector<uint32>* surfaceRegions, uint64 skippedSections,
+					std::vector<StoredCorner>& nude, std::vector<StoredCorner>& neckTrim, std::vector<uint8>& covered)
+				{
+					auto surfaceVertices = surfaceLod.GetVertexArray();
+					auto surfaceWeights = surfaceSkin.VertexWeights();
+					size_t t = 0;
+					for (int32 s = 0; s < surfaceLod.GetSectionCount(); s++)
+					{
+						auto tris = surfaceLod.GetSection(s).GetTriangleArray();
+						for (size_t st = 0; st < tris.nElements; st++, t++)
+						{
+							if (s < 64 && (skippedSections & (uint64(1) << s)) != 0) continue;
+							const auto& tri = tris.data[st];
+							const int32 idx[3] = { tri.A, tri.B, tri.C };
+							bool isArm = surfaceRegions != nullptr &&
+								((*surfaceRegions)[t] & (Tailor::BodyRegionMask::LeftArm | Tailor::BodyRegionMask::RightArm)) != 0;
+
+							SplitCorner corners[3];
+							int32 insideCount = 0;
+							for (int k = 0; k < 3; k++)
+							{
+								size_t vi = (size_t)idx[k];
+								corners[k].p = positions[vi];
+								corners[k].n = NormalizeOr(surfaceVertices.data[vi].normal, normals[vi]);
+								corners[k].pushN = normals[vi];
+								corners[k].uv = surfaceVertices.data[vi].uv;
+								corners[k].w = (vi < surfaceWeights.nElements) ? toWeights(surfaceWeights.data[vi]) : CoveredBodyBoneWeights();
+								corners[k].bodyVert = idx[k];
+								corners[k].sdf = isArm ? 1.0f : (neckCutH - Dot(positions[vi], upAxis));
+								if (corners[k].sdf >= 0.0f) insideCount++;
+							}
+							if (insideCount == 0) continue;
+
+							covered[t] = 1;
+
+							auto emit = [&](const std::vector<SplitCorner>& poly, std::vector<StoredCorner>& out)
+							{
+								for (size_t k = 1; k + 1 < poly.size(); k++)
+								{
+									const SplitCorner* pc[3] = { &poly[0], &poly[k], &poly[k + 1] };
+									if (Length(Cross(pc[1]->p - pc[0]->p, pc[2]->p - pc[0]->p)) < 1.0e-10f) continue;
+									for (int j = 0; j < 3; j++)
+									{
+										StoredCorner sc;
+										sc.position = pc[j]->p;
+										sc.normal = pc[j]->n;
+										sc.pushNormal = pc[j]->pushN;
+										sc.uv = pc[j]->uv;
+										sc.boneWeights = pc[j]->w;
+										out.push_back(sc);
+									}
+								}
+							};
+
+							if (insideCount == 3)
+							{
+								if (Length(Cross(corners[1].p - corners[0].p, corners[2].p - corners[0].p)) >= 1.0e-10f)
+								{
+									for (int k = 0; k < 3; k++)
+									{
+										StoredCorner sc;
+										sc.position = corners[k].p;
+										sc.normal = corners[k].n;
+										sc.pushNormal = corners[k].pushN;
+										sc.uv = corners[k].uv;
+										sc.boneWeights = corners[k].w;
+										nude.push_back(sc);
+									}
+								}
+								continue;
+							}
+
+							auto clipNeck = [&](bool keepBelow) -> std::vector<SplitCorner>
+							{
+								std::vector<SplitCorner> poly;
+								poly.reserve(4);
+								for (int k = 0; k < 3; k++)
+								{
+									const SplitCorner& a = corners[k];
+									const SplitCorner& b = corners[(k + 1) % 3];
+									bool aIn = keepBelow ? (a.sdf >= 0.0f) : (a.sdf <= 0.0f);
+									bool bIn = keepBelow ? (b.sdf >= 0.0f) : (b.sdf <= 0.0f);
+									if (aIn) poly.push_back(a);
+									if (aIn != bIn)
+									{
+										float denom = b.sdf - a.sdf;
+										float frac = fabsf(denom) > 1.0e-8f ? clamp(-a.sdf / denom, 0.0f, 1.0f) : 0.5f;
+										SplitCorner cut;
+										cut.p = a.p + (b.p - a.p) * frac;
+										cut.n = NormalizeOr(a.n + (b.n - a.n) * frac, a.n);
+										cut.pushN = NormalizeOr(a.pushN + (b.pushN - a.pushN) * frac, a.pushN);
+										cut.uv = a.uv + (b.uv - a.uv) * frac;
+										cut.w = BlendSkinWeights(a.w, b.w, frac);
+										cut.bodyVert = -1;
+										cut.sdf = 0.0f;
+										poly.push_back(cut);
+									}
+								}
+								return poly;
+							};
+							emit(clipNeck(true), nude);
+							emit(clipNeck(false), neckTrim);
+						}
+					}
+				};
+
+				skinTrimCorners.reserve(nBodyTris * 3);
+				buildSurface(lod, *skin, bodyPos, smoothNormals, &regions, 0, skinTrimCorners, neckTrimCorners, coveredBodyTriangles);
+
+				// A face appendage may carry the lower neck and the tops of the shoulders. Cover that part too.
+				int32 appendageCount = doll.appendages ? max(doll.appendageCount, 0) : 0;
+				appendageBodysuits.resize((size_t)appendageCount);
+				for (int32 ai = 0; ai < appendageCount; ai++)
+				{
+					const auto* appendage = doll.appendages[ai];
+					if (!appendage || appendage->GetLODCount() <= 0) continue;
+					auto& appendageLod = appendage->Lod(0);
+					auto av = appendageLod.GetVertexArray();
+					bool reachesBelowNeck = false;
+					for (size_t i = 0; i < av.nElements; i++)
+					{
+						if (Dot(av.data[i].position, upAxis) <= neckCutH)
+						{
+							reachesBelowNeck = true;
+							break;
+						}
+					}
+					if (!reachesBelowNeck) continue;
+
+					auto appendageBones = appendage->GetBoneArray();
+					AutoFree<Dolls::Skinning::ISubModelSkin> appendageSkin;
+					try
+					{
+						std::vector<int32> appendageFolds(appendageBones.nElements);
+						cstr appendageHelpers = (doll.appendageFoldHelpers && doll.appendageFoldHelpers[ai]) ? doll.appendageFoldHelpers[ai] : "";
+						(void)Dolls::Skinning::MapSkinFolds(appendageBones, appendageHelpers, appendageFolds.data(), (int32)appendageFolds.size());
+						appendageSkin = Dolls::Skinning::BuildSubModelSkin(appendageLod, (int32)appendageBones.nElements, bonePaletteCapacity, { appendageFolds.data(), appendageFolds.size() });
+					}
+					catch (IException& ex)
+					{
+						Throw(ex.ErrorCode(), "IBodywearGeometry::Build: skin of appendage %s could not be built: %s", appendage->Name(), ex.Message());
+					}
+
+					std::vector<Vec3> appendagePos(av.nElements, Vec3{ 0, 0, 0 });
+					std::vector<Vec3> appendageNormals(av.nElements, Vec3{ 0, 0, 0 });
+					for (size_t i = 0; i < av.nElements; i++) appendagePos[i] = av.data[i].position;
+					size_t appendageTriCount = 0;
+					for (int32 s = 0; s < appendageLod.GetSectionCount(); s++)
+					{
+						auto tris = appendageLod.GetSection(s).GetTriangleArray();
+						appendageTriCount += tris.nElements;
+						for (size_t t = 0; t < tris.nElements; t++)
+						{
+							const auto& tri = tris.data[t];
+							Vec3 fn = -Cross(appendagePos[(size_t)tri.B] - appendagePos[(size_t)tri.A], appendagePos[(size_t)tri.C] - appendagePos[(size_t)tri.A]);
+							appendageNormals[(size_t)tri.A] = appendageNormals[(size_t)tri.A] + fn;
+							appendageNormals[(size_t)tri.B] = appendageNormals[(size_t)tri.B] + fn;
+							appendageNormals[(size_t)tri.C] = appendageNormals[(size_t)tri.C] + fn;
+						}
+					}
+					for (size_t i = 0; i < av.nElements; i++)
+					{
+						appendageNormals[i] = NormalizeOr(appendageNormals[i], NormalizeOr(av.data[i].normal, Vec3{ 0, 0, 1 }));
+					}
+					auto& out = appendageBodysuits[(size_t)ai];
+					out.covered.assign(appendageTriCount, 0);
+					buildSurface(appendageLod, *appendageSkin, appendagePos, appendageNormals, nullptr, doll.appendageSkippedSections ? doll.appendageSkippedSections[ai] : 0, out.nude, out.neckTrim, out.covered);
+				}
+			}
+
+			SyncPosedFromBind();
+			isBuilt = true;
+		}
+
+		const uint8* CoveredBodyTriangles(OUT int32& count) const override
+		{
+			count = (int32)coveredBodyTriangles.size();
+			return count > 0 ? coveredBodyTriangles.data() : nullptr;
+		}
+
+		const uint8* FullyCoveredBodyTriangles(OUT int32& count) const override
+		{
+			count = (int32)fullyCoveredTriangles.size();
+			return count > 0 ? fullyCoveredTriangles.data() : nullptr;
+		}
+
+		void Pose(Dolls::Skinning::ISkeletonPose& pose) override
+		{
+			if (!isBuilt) return;
+
+			std::vector<Matrix4x4> palette(paletteBones.size());
+			if (!paletteBones.empty())
+			{
+				pose.ComputePalette({ paletteBones.data(), paletteBones.size() }, palette.data());
+			}
+			int32 paletteCount = (int32)palette.size();
+
+			auto skinArray = [&](const std::vector<StoredCorner>& src, float offset, std::vector<Vec3>& outPos, std::vector<Vec3>& outNrm, std::vector<Vec2>& outUV)
+			{
+				size_t n = src.size();
+				outPos.resize(n);
+				outNrm.resize(n);
+				outUV.resize(n);
+				for (size_t i = 0; i < n; i++)
+				{
+					const auto& sc = src[i];
+					Vec3 bindP = offset != 0.0f ? (sc.position + sc.pushNormal * offset) : sc.position;
+					Vec3 pos{ 0, 0, 0 };
+					Vec3 nrm{ 0, 0, 0 };
+					float totalW = 0.0f;
+					for (int k = 0; k < CoveredBodyBoneWeights::MAX_BONES_PER_VERTEX; k++)
+					{
+						uint16 w16 = sc.boneWeights.weight[k];
+						if (w16 == 0) continue;
+						int32 pi = (int32)sc.boneWeights.index[k];
+						if (pi < 0 || pi >= paletteCount) continue;
+						float w = (float)w16 * (1.0f / 65535.0f);
+						const Matrix4x4& m = palette[(size_t)pi];
+						Vec4 p4 = m * Vec4{ bindP.x, bindP.y, bindP.z, 1.0f };
+						Vec4 n4 = m * Vec4{ sc.normal.x, sc.normal.y, sc.normal.z, 0.0f };
+						pos = pos + Vec3{ p4.x, p4.y, p4.z } * w;
+						nrm = nrm + Vec3{ n4.x, n4.y, n4.z } * w;
+						totalW += w;
+					}
+					if (totalW > 1.0e-5f)
+					{
+						float inv = 1.0f / totalW;
+						outPos[i] = pos * inv;
+						outNrm[i] = NormalizeOr(nrm, sc.normal);
+					}
+					else
+					{
+						outPos[i] = bindP;
+						outNrm[i] = sc.normal;
+					}
+					outUV[i] = sc.uv;
+				}
+			};
+
+			skinArray(fabricCorners, BODYWEAR_STUDIO_CLEARANCE, posedPositions, posedNormals, posedUVs);
+			skinArray(skinTrimCorners, nudeBodysuit ? BODYWEAR_NUDE_CLEARANCE : 0.0f, posedSkinTrimPositions, posedSkinTrimNormals, posedSkinTrimUVs);
+			skinArray(neckTrimCorners, 0.0f, posedNeckTrimPositions, posedNeckTrimNormals, posedNeckTrimUVs);
+		}
+
+		int32 TriangleCount() const override { return (int32)triMeta.size(); }
+		int32 CornerCount() const override { return (int32)fabricCorners.size(); }
+		int32 SkinTrimCornerCount() const override { return (int32)skinTrimCorners.size(); }
+
+		void WriteSkinnedCorners(const BodywearSettings& settings, bool sheerShader, bool overTights, OUT CoveredBodyCorner* corners, int32 capacity) const override
+		{
+			int32 nCorners = (int32)fabricCorners.size();
+			if (nCorners == 0) return;
+			if (!corners || capacity < nCorners)
+			{
+				Throw(0, "IBodywearGeometry::WriteSkinnedCorners: need capacity %d, got %d", nCorners, capacity);
+			}
+
+			GarmentMaterial baseMat = BodywearMaterial(settings);
+			float offset = overTights ? BODYWEAR_OVER_TIGHTS_CLEARANCE : (nudeBodysuit ? BODYWEAR_OVER_NUDE_CLEARANCE : 0.0f);
+			int32 nTris = (int32)triMeta.size();
+			for (int32 t = 0; t < nTris; t++)
+			{
+				RGBAb col = CornerColourForTriangle(t, settings, baseMat, sheerShader);
+				for (int32 k = 0; k < 3; k++)
+				{
+					int32 ci = 3 * t + k;
+					const auto& sc = fabricCorners[(size_t)ci];
+					auto& dst = corners[ci];
+					dst.position = offset != 0.0f ? (sc.position + sc.pushNormal * offset) : sc.position;
+					dst.normal = sc.normal;
+					dst.uv = sc.uv;
+					dst.colour = col;
+					dst.gloss = baseMat.gloss;
+					dst.boneWeights = sc.boneWeights;
+				}
+			}
+		}
+
+		void WriteSkinTrimSkinnedCorners(OUT CoveredBodyCorner* corners, int32 capacity) const override
+		{
+			int32 nCorners = (int32)skinTrimCorners.size();
+			if (nCorners == 0) return;
+			if (!corners || capacity < nCorners)
+			{
+				Throw(0, "IBodywearGeometry::WriteSkinTrimSkinnedCorners: need capacity %d, got %d", nCorners, capacity);
+			}
+			for (int32 i = 0; i < nCorners; i++)
+			{
+				const auto& sc = skinTrimCorners[(size_t)i];
+				auto& dst = corners[i];
+				dst.position = nudeBodysuit ? (sc.position + sc.pushNormal * BODYWEAR_NUDE_CLEARANCE) : sc.position;
+				dst.normal = sc.normal;
+				dst.uv = sc.uv;
+				dst.colour = BODYWEAR_FALLBACK_SKIN;
+				dst.gloss = BODYWEAR_SKIN_TRIM_GLOSS;
+				dst.boneWeights = sc.boneWeights;
+			}
+		}
+
+		void WritePosedDrawCorners(const BodywearSettings& settings, bool sheerShader, IApparelDrawSink& sink) const override
+		{
+			if (!isBuilt || triMeta.empty()) return;
+			GarmentMaterial baseMat = BodywearMaterial(settings);
+			int32 nTris = (int32)triMeta.size();
+			for (int32 t = 0; t < nTris; t++)
+			{
+				RGBAb col = CornerColourForTriangle(t, settings, baseMat, sheerShader);
+				GarmentMaterial m;
+				m.colour = col;
+				m.gloss = baseMat.gloss;
+				m.keepsTextures = sheerShader;
+				GarmentDrawCorner c[3];
+				for (int32 k = 0; k < 3; k++)
+				{
+					size_t ci = (size_t)(3 * t + k);
+					c[k].position = posedPositions[ci];
+					c[k].normal = posedNormals[ci];
+					c[k].uv = posedUVs[ci];
+					c[k].material = m;
+				}
+				sink.AddTriangle(c[0], c[1], c[2]);
+			}
+		}
+
+		void GetPosedDrawMesh(OUT const Vec3*& positions, OUT const Vec3*& normals, OUT const Vec2*& uvs, OUT const uint8*& outTriLayers, OUT int32& cornerCount) const override
+		{
+			cornerCount = (int32)posedPositions.size();
+			positions = cornerCount > 0 ? posedPositions.data() : nullptr;
+			normals = cornerCount > 0 ? posedNormals.data() : nullptr;
+			uvs = cornerCount > 0 ? posedUVs.data() : nullptr;
+			outTriLayers = !triLayers.empty() ? triLayers.data() : nullptr;
+		}
+
+		void WritePosedSkinTrimCorners(IApparelDrawSink& sink) const override
+		{
+			if (!isBuilt || posedSkinTrimPositions.empty()) return;
+			GarmentMaterial m;
+			m.colour = BODYWEAR_FALLBACK_SKIN;
+			m.gloss = BODYWEAR_SKIN_TRIM_GLOSS;
+			m.keepsTextures = !nudeBodysuit;
+			size_t nCorners = posedSkinTrimPositions.size();
+			for (size_t i = 0; i + 2 < nCorners; i += 3)
+			{
+				GarmentDrawCorner c[3];
+				for (size_t k = 0; k < 3; k++)
+				{
+					c[k].position = posedSkinTrimPositions[i + k];
+					c[k].normal = posedSkinTrimNormals[i + k];
+					c[k].uv = posedSkinTrimUVs[i + k];
+					c[k].material = m;
+				}
+				sink.AddTriangle(c[0], c[1], c[2]);
+			}
+		}
+
+	private:
+		static void WriteSurfaceCorners(const std::vector<StoredCorner>& src, float offset, OUT CoveredBodyCorner* corners, int32 capacity)
+		{
+			int32 n = (int32)src.size();
+			if (n == 0) return;
+			if (!corners || capacity < n)
+			{
+				Throw(0, "IBodywearGeometry: bodysuit surface needs capacity %d, got %d", n, capacity);
+			}
+			for (int32 i = 0; i < n; i++)
+			{
+				const auto& sc = src[(size_t)i];
+				auto& dst = corners[i];
+				dst.position = offset != 0.0f ? (sc.position + sc.pushNormal * offset) : sc.position;
+				dst.normal = sc.normal;
+				dst.uv = sc.uv;
+				dst.colour = BODYWEAR_FALLBACK_SKIN;
+				dst.gloss = BODYWEAR_SKIN_TRIM_GLOSS;
+				dst.boneWeights = sc.boneWeights;
+			}
+		}
+
+	public:
+		bool HasNudeBodysuit() const override { return nudeBodysuit; }
+		int32 NeckTrimCornerCount() const override { return (int32)neckTrimCorners.size(); }
+
+		void WriteNeckTrimSkinnedCorners(OUT CoveredBodyCorner* corners, int32 capacity) const override
+		{
+			WriteSurfaceCorners(neckTrimCorners, 0.0f, corners, capacity);
+		}
+
+		void WritePosedNeckTrimCorners(IApparelDrawSink& sink) const override
+		{
+			if (!isBuilt) return;
+			GarmentMaterial m;
+			m.colour = BODYWEAR_FALLBACK_SKIN;
+			m.gloss = BODYWEAR_SKIN_TRIM_GLOSS;
+			m.keepsTextures = true;
+			for (size_t i = 0; i + 2 < posedNeckTrimPositions.size(); i += 3)
+			{
+				GarmentDrawCorner c[3];
+				for (size_t k = 0; k < 3; k++)
+				{
+					c[k].position = posedNeckTrimPositions[i + k];
+					c[k].normal = posedNeckTrimNormals[i + k];
+					c[k].uv = posedNeckTrimUVs[i + k];
+					c[k].material = m;
+				}
+				sink.AddTriangle(c[0], c[1], c[2]);
+			}
+		}
+
+		int32 AppendageBodysuitCornerCount(int32 appendageIndex) const override
+		{
+			if (appendageIndex < 0 || (size_t)appendageIndex >= appendageBodysuits.size()) return 0;
+			return (int32)appendageBodysuits[(size_t)appendageIndex].nude.size();
+		}
+
+		void WriteAppendageBodysuitSkinnedCorners(int32 appendageIndex, OUT CoveredBodyCorner* corners, int32 capacity) const override
+		{
+			if (appendageIndex < 0 || (size_t)appendageIndex >= appendageBodysuits.size()) return;
+			WriteSurfaceCorners(appendageBodysuits[(size_t)appendageIndex].nude, BODYWEAR_NUDE_CLEARANCE, corners, capacity);
+		}
+
+		const uint8* CoveredAppendageTriangles(int32 appendageIndex, OUT int32& count) const override
+		{
+			count = 0;
+			if (appendageIndex < 0 || (size_t)appendageIndex >= appendageBodysuits.size()) return nullptr;
+			const auto& covered = appendageBodysuits[(size_t)appendageIndex].covered;
+			count = (int32)covered.size();
+			return count > 0 ? covered.data() : nullptr;
+		}
+
+		int32 AppendageNeckTrimCornerCount(int32 appendageIndex) const override
+		{
+			if (appendageIndex < 0 || (size_t)appendageIndex >= appendageBodysuits.size()) return 0;
+			return (int32)appendageBodysuits[(size_t)appendageIndex].neckTrim.size();
+		}
+
+		void WriteAppendageNeckTrimSkinnedCorners(int32 appendageIndex, OUT CoveredBodyCorner* corners, int32 capacity) const override
+		{
+			if (appendageIndex < 0 || (size_t)appendageIndex >= appendageBodysuits.size()) return;
+			WriteSurfaceCorners(appendageBodysuits[(size_t)appendageIndex].neckTrim, 0.0f, corners, capacity);
+		}
+
+		float TopHeight() const override { return topHeight; }
+
+		void SetPaintedTriangles(const TriangleColourOverride* overrides, int32 count) override
+		{
+			paintedTriangles.clear();
+			if (!overrides || count <= 0) return;
+			for (int32 i = 0; i < count; i++)
+			{
+				if (overrides[i].triangleIndex >= 0)
+				{
+					paintedTriangles[overrides[i].triangleIndex] = overrides[i].colour;
+				}
+			}
+		}
+
+		int32 CollectPaintFillTriangles(int32 seedTriangle, EShoePaintFillMode fillMode, OUT int32* outTriangles, int32 maxOut) const override
+		{
+			int32 nTris = (int32)triMeta.size();
+			if (!isBuilt || seedTriangle < 0 || seedTriangle >= nTris || !outTriangles || maxOut <= 0) return 0;
+
+			if (fillMode == EShoePaintFillMode::Triangle)
+			{
+				outTriangles[0] = seedTriangle;
+				return 1;
+			}
+
+			const TriMeta& seed = triMeta[(size_t)seedTriangle];
+
+			if (fillMode == EShoePaintFillMode::Quad)
+			{
+				outTriangles[0] = seedTriangle;
+				if (maxOut < 2 || seed.bodyVert[0] < 0) return 1;
+
+				float bestLenSq = -1.0f;
+				uint64 diagKey = 0;
+				for (int e = 0; e < 3; e++)
+				{
+					int32 va = seed.bodyVert[e];
+					int32 vb = seed.bodyVert[(e + 1) % 3];
+					Vec3 d = fabricCorners[(size_t)(3 * seedTriangle + ((e + 1) % 3))].position - fabricCorners[(size_t)(3 * seedTriangle + e)].position;
+					float lsq = Dot(d, d);
+					if (lsq > bestLenSq)
+					{
+						bestLenSq = lsq;
+						diagKey = MakeUndirectedEdgeKey(va, vb);
+					}
+				}
+
+				for (int32 t = 0; t < nTris; t++)
+				{
+					if (t == seedTriangle) continue;
+					const TriMeta& cand = triMeta[(size_t)t];
+					if (cand.layer != seed.layer || cand.bodyVert[0] < 0) continue;
+					if (Dot(cand.bindNormal, seed.bindNormal) < 0.65f) continue;
+					for (int e = 0; e < 3; e++)
+					{
+						if (MakeUndirectedEdgeKey(cand.bodyVert[e], cand.bodyVert[(e + 1) % 3]) == diagKey)
+						{
+							outTriangles[1] = t;
+							return 2;
+						}
+					}
+				}
+				return 1;
+			}
+
+			int32 written = 0;
+			if (fillMode == EShoePaintFillMode::Ring)
+			{
+				for (int32 t = 0; t < nTris && written < maxOut; t++)
+				{
+					const TriMeta& cand = triMeta[(size_t)t];
+					if (fabsf(cand.bindHeight - seed.bindHeight) <= BODYWEAR_RING_HALF_BAND)
+					{
+						outTriangles[written++] = t;
+					}
+				}
+				return written;
+			}
+
+			if (fillMode == EShoePaintFillMode::Column)
+			{
+				for (int32 t = 0; t < nTris && written < maxOut; t++)
+				{
+					const TriMeta& cand = triMeta[(size_t)t];
+					float cosA = cand.radialDir.x * seed.radialDir.x + cand.radialDir.y * seed.radialDir.y;
+					if (cosA >= BODYWEAR_COL_COS_LIMIT)
+					{
+						outTriangles[written++] = t;
+					}
+				}
+				return written;
+			}
+
+			outTriangles[0] = seedTriangle;
+			return 1;
+		}
+
+		void Free() override { delete this; }
+	};
+
+	IBodywearGeometry* CreateBodywearGeometry()
+	{
+		return new BodywearGeometry();
+	}
+}

@@ -35,6 +35,7 @@ namespace Rococo::Animatrix
 			case Apparel::EGarmentStudioKind::Shirt:    return "animatrix.shirt.stage.floor";
 			case Apparel::EGarmentStudioKind::Trousers: return "animatrix.trousers.stage.floor";
 			case Apparel::EGarmentStudioKind::Tights:   return "animatrix.tights.stage.floor";
+			case Apparel::EGarmentStudioKind::Bodywear: return "animatrix.bodywear.stage.floor";
 			default:                                    return "animatrix.outfit.stage.floor";
 			}
 		}
@@ -48,6 +49,7 @@ namespace Rococo::Animatrix
 			ShirtSettings shirtSettings;
 			TrousersSettings trousersSettings;
 			TightsSettings tightsSettings;
+			BodywearSettings bodywearSettings;
 			bool isActive = false;
 
 			ROID floorId;
@@ -276,6 +278,7 @@ namespace Rococo::Animatrix
 				studio->SetShirtSettings(shirtSettings);
 				studio->SetTrousersSettings(trousersSettings);
 				studio->SetTightsSettings(tightsSettings);
+				studio->SetBodywearSettings(bodywearSettings);
 				if (isActive)
 				{
 					SyncAndRebuild();
@@ -302,6 +305,7 @@ namespace Rococo::Animatrix
 				studio->SetShirtSettings(shirtSettings);
 				studio->SetTrousersSettings(trousersSettings);
 				studio->SetTightsSettings(tightsSettings);
+				studio->SetBodywearSettings(bodywearSettings);
 				studio->RebuildIfDirty();
 				UpdateSkinLinks();
 
@@ -352,6 +356,14 @@ namespace Rococo::Animatrix
 				ClearPick();
 				tightsSettings = settings;
 				studio->SetTightsSettings(settings);
+				SyncAndRebuild();
+			}
+
+			void SetBodywearSettings(const BodywearSettings& settings) override
+			{
+				ClearPick();
+				bodywearSettings = settings;
+				studio->SetBodywearSettings(settings);
 				SyncAndRebuild();
 			}
 
@@ -542,6 +554,11 @@ namespace Rococo::Animatrix
 				return studio ? studio->CollectTightsPaintFillTriangles(seedTriangle, fillMode, outTriangles, maxOut) : 0;
 			}
 
+			int32 CollectBodywearPaintFillTriangles(int32 seedTriangle, Apparel::EShoePaintFillMode fillMode, OUT int32* outTriangles, int32 maxOut) const override
+			{
+				return studio ? studio->CollectBodywearPaintFillTriangles(seedTriangle, fillMode, outTriangles, maxOut) : 0;
+			}
+
 			void SetPaintedTriangles(Apparel::EGarmentPaintTarget target, const Apparel::TriangleColourOverride* overrides, int32 count) override
 			{
 				studio->SetPaintedTriangles(target, overrides, count);
@@ -569,6 +586,7 @@ namespace Rococo::Animatrix
 				studio->GetDiagnostics(OUT telemetry.diagnostics);
 				telemetry.pick = picked;
 				telemetry.tights = tightsSettings;
+				telemetry.bodywear = bodywearSettings;
 			}
 
 			void Free() override { delete this; }

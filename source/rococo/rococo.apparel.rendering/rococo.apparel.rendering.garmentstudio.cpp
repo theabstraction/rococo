@@ -63,6 +63,7 @@ namespace Rococo::Apparel
 			case EGarmentLayer::TightsWaistband: return RGBAb(245, 220, 90, 0);
 			case EGarmentLayer::TightsBrief:     return RGBAb(235, 120, 190, 0);
 			case EGarmentLayer::TightsLegs:      return RGBAb(110, 215, 245, 0);
+			case EGarmentLayer::BodywearFabric:  return RGBAb(245, 130, 175, 0);
 			default:                      return RGBAb(220, 220, 220, 0);
 			}
 		}
@@ -95,9 +96,19 @@ namespace Rococo::Apparel
 			return kind == EGarmentStudioKind::Tights;
 		}
 
+		bool KindIncludesBodywear(EGarmentStudioKind kind)
+		{
+			return kind == EGarmentStudioKind::Bodywear;
+		}
+
 		bool IsTightsLayer(EGarmentLayer layer)
 		{
 			return layer == EGarmentLayer::TightsWaistband || layer == EGarmentLayer::TightsBrief || layer == EGarmentLayer::TightsLegs;
+		}
+
+		bool IsBodywearLayer(EGarmentLayer layer)
+		{
+			return layer == EGarmentLayer::BodywearFabric;
 		}
 
 		EGarmentLayer TightsLayerToGarmentLayer(uint8 tLayer)
@@ -112,6 +123,7 @@ namespace Rococo::Apparel
 
 		bool LayerBelongsToKind(EGarmentStudioKind kind, EGarmentLayer layer)
 		{
+			if (IsBodywearLayer(layer)) return KindIncludesBodywear(kind);
 			if (IsTightsLayer(layer)) return KindIncludesTights(kind);
 			if (layer == EGarmentLayer::Trousers) return KindIncludesTrousers(kind);
 			return KindIncludesShirt(kind);
@@ -350,6 +362,7 @@ namespace Rococo::Apparel
 			ShirtSettings shirtSettings;
 			TrousersSettings trousersSettings;
 			TightsSettings tightsSettings;
+			BodywearSettings bodywearSettings;
 			bool geometryDirty = false;
 			bool meshesDirty = false;
 			bool bodyDirty = false;
@@ -378,7 +391,11 @@ namespace Rococo::Apparel
 			AutoFree<ISkinnedTrousersGeometry> trousersGeometry = CreateSkinnedTrousersGeometry();
 			AutoFree<IOutfitLayering> outfitLayering = CreateOutfitLayering();
 			AutoFree<ITightsGeometry> tightsGeometry = CreateTightsGeometry();
+			AutoFree<IBodywearGeometry> bodywearGeometry = CreateBodywearGeometry();
 			AutoFree<IDressedCoveredBody> coveredBody;
+			ROID skinTrimEntityId;
+			ROID neckTrimEntityId;
+			bool hasSkinTrimMesh = false;
 
 			GarmentMeshDiagnostics diagnostics;
 			std::vector<FrontTriRecord> frontTriangles;
@@ -447,6 +464,9 @@ namespace Rococo::Apparel
 				hasWireOverlayMesh = false;
 				DeprecateEntity(seamsId);
 				hasSeamsMesh = false;
+				DeprecateEntity(skinTrimEntityId);
+				DeprecateEntity(neckTrimEntityId);
+				hasSkinTrimMesh = false;
 			}
 
 			void DestroyDollEntities()
@@ -466,6 +486,8 @@ namespace Rococo::Apparel
 				appendageCount = 0;
 				if (shirtGeometry) shirtGeometry->Clear();
 				if (trousersGeometry) trousersGeometry->Clear();
+				if (tightsGeometry) tightsGeometry->Clear();
+				if (bodywearGeometry) bodywearGeometry->Clear();
 				frontTriangles.clear();
 				diagnostics = GarmentMeshDiagnostics();
 				hasDoll = false;
@@ -566,6 +588,7 @@ namespace Rococo::Apparel
 				bool builtShirt = false;
 				bool builtTrousers = false;
 				bool builtTights = false;
+				bool builtBodywear = false;
 
 				if (KindIncludesTrousers(kind))
 				{
@@ -595,6 +618,24 @@ namespace Rococo::Apparel
 					catch (IException&)
 					{
 						tightsGeometry->Clear();
+					}
+				}
+
+				if (KindIncludesBodywear(kind))
+				{
+					cstr helpers = "";
+					for (int32 i = 0; i < doll.skinFoldCount; i++)
+					{
+						if (Strings::EqI(doll.skinFolds[i].subModel.c_str(), doll.body.c_str())) { helpers = doll.skinFolds[i].helperBones.c_str(); break; }
+					}
+					try
+					{
+						bodywearGeometry->Build(src, helpers, Graphics::BoneMatrices::BONE_MATRIX_CAPACITY, bodywearSettings);
+						builtBodywear = bodywearGeometry->IsBuilt();
+					}
+					catch (IException&)
+					{
+						bodywearGeometry->Clear();
 					}
 				}
 
@@ -640,6 +681,7 @@ namespace Rococo::Apparel
 					if (builtTrousers) trousersGeometry->Pose(*pose);
 					if (builtShirt) shirtGeometry->Pose(*pose);
 					if (builtTights) tightsGeometry->Pose(*pose);
+					if (builtBodywear) bodywearGeometry->Pose(*pose);
 				}
 
 				if (builtTrousers)
@@ -649,6 +691,10 @@ namespace Rococo::Apparel
 				if (builtTights)
 				{
 					diagnostics.waistHeight = tightsGeometry->WaistHeight();
+				}
+				if (builtBodywear)
+				{
+					diagnostics.waistHeight = bodywearGeometry->TopHeight();
 				}
 
 				// Gather front-face triangle records, diagnostics and bounding box for camera framing
@@ -687,6 +733,7 @@ namespace Rococo::Apparel
 					diagnostics.totalTriangles++;
 					diagnostics.totalVertices += 3;
 					if (IsTightsLayer(layer)) diagnostics.tightsTriangles++;
+					if (IsBodywearLayer(layer)) diagnostics.bodywearTriangles++;
 					else if (isShirt) diagnostics.shirtTriangles++;
 					else diagnostics.trousersTriangles++;
 
@@ -779,6 +826,25 @@ namespace Rococo::Apparel
 					bodyDirty = true;
 				}
 
+				if (builtBodywear)
+				{
+					const Vec3* pos = nullptr;
+					const Vec3* nrm = nullptr;
+					const Vec2* uvs = nullptr;
+					const uint8* bLayers = nullptr;
+					int32 count = 0;
+					bodywearGeometry->GetPosedDrawMesh(pos, nrm, uvs, bLayers, count);
+					if (pos && nrm && count > 0)
+					{
+						for (int32 i = 0; i + 2 < count; i += 3)
+						{
+							int32 ti = i / 3;
+							recordFrontTri(pos[i], pos[i + 1], pos[i + 2], nrm[i], nrm[i + 1], nrm[i + 2], EGarmentLayer::BodywearFabric, false, ti);
+						}
+					}
+					bodyDirty = true;
+				}
+
 				if (hasBounds)
 				{
 					diagnostics.focusCentre = (bbMin + bbMax) * 0.5f;
@@ -846,6 +912,12 @@ namespace Rococo::Apparel
 
 			void WriteSolidLayer(EGarmentLayer layer, StudioDrawSink& sink, bool tightsSheerShader) const
 			{
+				if (IsBodywearLayer(layer))
+				{
+					if (!bodywearGeometry || !bodywearGeometry->IsBuilt()) return;
+					bodywearGeometry->WritePosedDrawCorners(bodywearSettings, tightsSheerShader, sink);
+					return;
+				}
 				if (IsTightsLayer(layer))
 				{
 					if (!tightsGeometry || !tightsGeometry->IsBuilt()) return;
@@ -954,19 +1026,20 @@ namespace Rococo::Apparel
 					SafeFormat(suffix, "layer.%d", i);
 					HString mName = MeshName(suffix);
 
-					bool isSolidTights = IsTightsLayer(layer) && mode != EShoeLayerRenderMode::Wireframe && !showWinding;
+					bool isSolidSheer = (IsTightsLayer(layer) || IsBodywearLayer(layer)) && mode != EShoeLayerRenderMode::Wireframe && !showWinding;
 					bool tightsHasColour = false, tightsHasNormal = false;
-					bool tightsSheerShader = isSolidTights && QueryTightsShaderSupport(platform, doll, OUT tightsHasColour, OUT tightsHasNormal);
+					bool tightsSheerShader = isSolidSheer && QueryTightsShaderSupport(platform, doll, OUT tightsHasColour, OUT tightsHasNormal);
 
-					bool isSolidShirt = KindIncludesShirt(kind) && !IsTightsLayer(layer) && layer != EGarmentLayer::Trousers
+					bool isSolidShirt = KindIncludesShirt(kind) && !IsTightsLayer(layer) && !IsBodywearLayer(layer) && layer != EGarmentLayer::Trousers
 						&& mode != EShoeLayerRenderMode::Wireframe && !showWinding;
 					Graphics::MaterialVertexData shirtFabric;
 					if (isSolidShirt)
 					{
 						shirtFabric = LoadShirtFabricMaterial(platform, shirtSettings.weave);
 					}
-					int32 colourSlice = tightsHasColour ? 0 : -1;
-					int32 normalSlice = tightsHasNormal ? 0 : -1;
+					bool nudeBodysuit = IsBodywearLayer(layer) && bodywearGeometry && bodywearGeometry->IsBuilt() && bodywearGeometry->HasNudeBodysuit();
+					int32 colourSlice = tightsHasColour && !nudeBodysuit ? 0 : -1;
+					int32 normalSlice = tightsHasNormal && !nudeBodysuit ? 0 : -1;
 					if (isSolidShirt && shirtFabric.txColourId != TextureSliceId(-1))
 					{
 						colourSlice = shirtFabric.txColourId.ToInt();
@@ -993,9 +1066,9 @@ namespace Rococo::Apparel
 					{
 						if (tightsSheerShader)
 						{
-							ApplyTightsShaderSection(platform, doll, mName.c_str(), sink.triangleCount * 3);
+							ApplyTightsShaderSection(platform, doll, mName.c_str(), sink.triangleCount * 3, nudeBodysuit);
 						}
-						if (KindIncludesShirt(kind) && !IsTightsLayer(layer) && layer != EGarmentLayer::Trousers)
+						if (KindIncludesShirt(kind) && !IsTightsLayer(layer) && !IsBodywearLayer(layer) && layer != EGarmentLayer::Trousers)
 						{
 							// Locomotion binds the weave shader when the shirt has no fabric texture. The layer mesh is reused, so a wireframe or winding view puts the default shader back
 							if (isSolidShirt && shirtFabric.txColourId == TextureSliceId(-1))
@@ -1015,6 +1088,37 @@ namespace Rococo::Apparel
 							body->SetTransparency(mode == EShoeLayerRenderMode::Translucent ? TRANSLUCENT_TRANSPARENCY : 0.0f);
 						}
 						layerHasMesh[i] = true;
+					}
+				}
+
+				if (KindIncludesBodywear(kind) && bodywearGeometry && bodywearGeometry->IsBuilt() && bodywearGeometry->SkinTrimCornerCount() > 0)
+				{
+					HString trimName = MeshName("bodywear.skintrim");
+					mb.Begin(to_fstring(trimName));
+					StudioDrawSink trimSink(mb, -1, -1, false);
+					bodywearGeometry->WritePosedSkinTrimCorners(trimSink);
+					mb.End(true, false);
+					if (trimSink.triangleCount > 0)
+					{
+						ApplyBodySkinShaderSection(platform, doll, trimName.c_str(), trimSink.triangleCount * 3, bodywearGeometry->HasNudeBodysuit());
+						mb.SetShadowCasting(to_fstring(trimName), true);
+						skinTrimEntityId = CreateSimpleEntity(trimName.c_str(), dollModel);
+						hasSkinTrimMesh = true;
+					}
+				}
+
+				if (KindIncludesBodywear(kind) && bodywearGeometry && bodywearGeometry->IsBuilt() && bodywearGeometry->NeckTrimCornerCount() > 0)
+				{
+					HString neckName = MeshName("bodywear.necktrim");
+					mb.Begin(to_fstring(neckName));
+					StudioDrawSink neckSink(mb, -1, -1, false);
+					bodywearGeometry->WritePosedNeckTrimCorners(neckSink);
+					mb.End(true, false);
+					if (neckSink.triangleCount > 0)
+					{
+						ApplyBodySkinShaderSection(platform, doll, neckName.c_str(), neckSink.triangleCount * 3);
+						mb.SetShadowCasting(to_fstring(neckName), true);
+						neckTrimEntityId = CreateSimpleEntity(neckName.c_str(), dollModel);
 					}
 				}
 
@@ -1114,16 +1218,22 @@ namespace Rococo::Apparel
 			void RebuildBodyDisplay()
 			{
 				if (!hasDoll) return;
-				if (KindIncludesTights(kind) && coveredBody)
+				if ((KindIncludesTights(kind) || KindIncludesBodywear(kind)) && coveredBody)
 				{
 					DollDresserBinding binding;
 					binding.owner = owner.c_str();
 					binding.doll = &doll;
 					binding.bodyId = bodyId;
-					if (bodyMode == ELegDisplayMode::Opaque && tightsGeometry && tightsGeometry->IsBuilt())
+					if (bodyMode == ELegDisplayMode::Opaque && KindIncludesTights(kind) && tightsGeometry && tightsGeometry->IsBuilt())
 					{
 						int32 covCount = 0;
 						const uint8* cov = tightsGeometry->CoveredBodyTriangles(OUT covCount);
+						coveredBody->Sync(binding, cov, covCount);
+					}
+					else if (bodyMode == ELegDisplayMode::Opaque && KindIncludesBodywear(kind) && bodywearGeometry && bodywearGeometry->IsBuilt())
+					{
+						int32 covCount = 0;
+						const uint8* cov = bodywearGeometry->CoveredBodyTriangles(OUT covCount);
 						coveredBody->Sync(binding, cov, covCount);
 					}
 					else
@@ -1355,7 +1465,7 @@ namespace Rococo::Apparel
 				{
 					layerModes[i] = EShoeLayerRenderMode::Opaque;
 				}
-				if (KindIncludesTights(kind))
+				if (KindIncludesTights(kind) || KindIncludesBodywear(kind))
 				{
 					HString covName = MeshName("body.covered");
 					coveredBody = CreateDressedCoveredBody(platform, covName.c_str());
@@ -1392,6 +1502,12 @@ namespace Rococo::Apparel
 			{
 				tightsSettings = settings;
 				if (KindIncludesTights(kind)) geometryDirty = true;
+			}
+
+			void SetBodywearSettings(const BodywearSettings& settings) override
+			{
+				bodywearSettings = settings;
+				if (KindIncludesBodywear(kind)) geometryDirty = true;
 			}
 
 			void SetLayerMode(EGarmentLayer layer, EShoeLayerRenderMode mode) override
@@ -1527,6 +1643,8 @@ namespace Rococo::Apparel
 				if (!hasDoll) return;
 				bool showBody = (bodyMode == ELegDisplayMode::Opaque || bodyMode == ELegDisplayMode::Translucent || bodyMode == ELegDisplayMode::TranslucentWire);
 				if (showBody && bodyId) sb.AddDynamicObject(bodyId);
+				if (bodyMode == ELegDisplayMode::Opaque && hasSkinTrimMesh && skinTrimEntityId) sb.AddDynamicObject(skinTrimEntityId);
+				if (bodyMode == ELegDisplayMode::Opaque && neckTrimEntityId) sb.AddDynamicObject(neckTrimEntityId);
 				if (showBody)
 				{
 					for (int32 i = 0; i < appendageCount; i++)
@@ -1625,12 +1743,23 @@ namespace Rococo::Apparel
 					tightsGeometry->SetPaintedTriangles(overrides, count);
 					if (KindIncludesTights(kind)) meshesDirty = true;
 				}
+				else if (target == EGarmentPaintTarget::Bodywear && bodywearGeometry)
+				{
+					bodywearGeometry->SetPaintedTriangles(overrides, count);
+					if (KindIncludesBodywear(kind)) meshesDirty = true;
+				}
 			}
 
 			int32 CollectTightsPaintFillTriangles(int32 seedTriangle, EShoePaintFillMode fillMode, OUT int32* outTriangles, int32 maxOut) const override
 			{
 				if (!tightsGeometry || !tightsGeometry->IsBuilt()) return 0;
 				return tightsGeometry->CollectPaintFillTriangles(seedTriangle, fillMode, outTriangles, maxOut);
+			}
+
+			int32 CollectBodywearPaintFillTriangles(int32 seedTriangle, EShoePaintFillMode fillMode, OUT int32* outTriangles, int32 maxOut) const override
+			{
+				if (!bodywearGeometry || !bodywearGeometry->IsBuilt()) return 0;
+				return bodywearGeometry->CollectPaintFillTriangles(seedTriangle, fillMode, outTriangles, maxOut);
 			}
 
 			void GetFocusRegion(OUT Vec3& outCentre, OUT float& outRadius) const override
@@ -1693,6 +1822,7 @@ namespace Rococo::Apparel
 		case EGarmentStudioKind::Trousers: return "Trousers Design";
 		case EGarmentStudioKind::Outfit:   return "Shirt & Trousers Design";
 		case EGarmentStudioKind::Tights:   return "Tights Design";
+		case EGarmentStudioKind::Bodywear: return "Bodywear Design";
 		default:                           return "Garment Design";
 		}
 	}
@@ -1709,6 +1839,7 @@ namespace Rococo::Apparel
 		case EGarmentLayer::TightsWaistband: return "Waistband";
 		case EGarmentLayer::TightsBrief:     return "Brief / Pelvis";
 		case EGarmentLayer::TightsLegs:      return "Legs";
+		case EGarmentLayer::BodywearFabric:  return "Bodywear";
 		default:                      return "Unknown";
 		}
 	}

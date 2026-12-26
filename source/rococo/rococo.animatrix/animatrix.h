@@ -281,7 +281,8 @@ namespace Rococo::Animatrix
 		ShirtDesign = 9,    // The Shirt Design mode: tailored shirt layers, seams, normals, winding and triangle picking
 		TrousersDesign = 10, // The Trousers Design mode: tailored trousers inspection, normals, winding and triangle picking
 		OutfitDesign = 11,  // The Shirt & Trousers Design mode: shirt and trousers layered together, tucking, normals, winding and picking
-		TightsDesign = 12   // The Tights Design mode: sheer tights with banded waist on the full model, inspector and mesh painter
+		TightsDesign = 12,  // The Tights Design mode: sheer tights with banded waist on the full model, inspector and mesh painter
+		BodywearDesign = 13 // The Bodywear Design mode: tight-fitting bodywear overlaying the body mesh (e.g. V cut briefs)
 	};
 
 	// The apparel style settings and enums now live in rococo.apparel (rococo.apparel.h), which drafts, fits and skins the shoes, shirts and trousers.
@@ -299,6 +300,9 @@ namespace Rococo::Animatrix
 	using Apparel::ETightsStyle;
 	using Apparel::ETightsLayer;
 	using Apparel::TightsSettings;
+	using Apparel::EBodywearStyle;
+	using Apparel::EBodywearLayer;
+	using Apparel::BodywearSettings;
 	using Apparel::ESkinLinkDebug;
 
 	// The page the toolbar puts on show
@@ -312,7 +316,8 @@ namespace Rococo::Animatrix
 		ShirtDesign = 5,    // Shirt Design: free WASD + mouse look around the tailored shirt with part layers, seams, normals, winding and picking
 		TrousersDesign = 6, // Trousers Design: free WASD + mouse look around the tailored trousers with body view, normals, winding and picking
 		OutfitDesign = 7,   // Outfit Design: free WASD + mouse look around shirt and trousers layered together with tucking, layers, seams, normals, winding and picking
-		TightsDesign = 8    // Tights Design: full-model sheer tights debugger and mesh painter
+		TightsDesign = 8,   // Tights Design: full-model sheer tights debugger and mesh painter
+		BodywearDesign = 9  // Bodywear Design: tight-fitting bodywear debugger and mesh painter
 	};
 
 	// The parameters of the walk, the run and the sprint that are best judged by eye, each a field of IK::WalkSettings that the panel gives a slider on the tab of GetWalkTuning(...).tab.
@@ -455,6 +460,20 @@ namespace Rococo::Animatrix
 		float tightsBandHeightMm = 32.0f;
 		bool hasTightsBandThicknessMm = false;
 		float tightsBandThicknessMm = 2.0f;
+		bool hasBodywearSheerness = false;
+		float bodywearSheerness = 0.0f;
+		bool hasBodywearGloss = false;
+		float bodywearGloss = 0.16f;
+		bool hasBodywearStyle = false;
+		EBodywearStyle bodywearStyle = EBodywearStyle::VCutBriefs;
+		bool hasBodywearVCutAngle = false;
+		float bodywearVCutAngleDegrees = 30.0f;
+		bool hasBodywearBriefHeight = false;
+		float bodywearBriefHeight = 0.62f;
+		bool hasBodywearBackCurve = false;
+		float bodywearBackCurve = 0.25f;
+		bool hasBodywearCupRadius = false;
+		float bodywearCupRadius = 0.35f;
 	};
 
 	struct AnimatrixConfig
@@ -604,7 +623,9 @@ namespace Rococo::Animatrix
 		bool showShirt;         // The tailored skinned shirt on the runner
 		bool showTrousers;
 		bool showTights;
-		TightsSettings tights;      // The tailored skinned trousers on the runner
+		TightsSettings tights;      // The sheer tights on the runner
+		bool showBodywear;
+		BodywearSettings bodywear;  // Tight-fitting bodywear overlaying the body mesh
 		bool showSoles = false; // The shoe soles fitted to her feet
 		ShoeSettings soles; // Thickness, toe rise, heel elevation and colour of the soles
 		TrousersSettings trousers; // Length, fit, colour and weave of the trousers
@@ -682,6 +703,8 @@ namespace Rococo::Animatrix
 		virtual void SetTrousersSettings(const TrousersSettings& settings, bool showIfOff = true) = 0;
 		virtual void SetShowTights(bool isShown) = 0;
 		virtual void SetTightsSettings(const TightsSettings& settings, bool showIfOff = true) = 0;
+		virtual void SetShowBodywear(bool isShown) = 0;
+		virtual void SetBodywearSettings(const BodywearSettings& settings, bool showIfOff = true) = 0;
 		// The skin link debug draw of the trousers: 0 off, 1 all links, 2 seams and suspect links
 		virtual void SetTrouserSkinLinkDebug(int32 mode) = 0;
 		// The shoe soles fitted to her feet: shown or hidden. Wearing them raises the doll by the height of the soles
@@ -858,6 +881,8 @@ namespace Rococo::Animatrix
 		virtual void SetTrousersSettings(const TrousersSettings& settings, bool showIfOff = true) = 0;
 		virtual void SetShowTights(bool isShown) = 0;
 		virtual void SetTightsSettings(const TightsSettings& settings, bool showIfOff = true) = 0;
+		virtual void SetShowBodywear(bool isShown) = 0;
+		virtual void SetBodywearSettings(const BodywearSettings& settings, bool showIfOff = true) = 0;
 		// The skin link debug draw of the trousers: 0 off, 1 all links, 2 seams and suspect links
 		virtual void SetTrouserSkinLinkDebug(int32 mode) = 0;
 		// The shoe soles fitted to her feet: shown or hidden. Wearing them raises the doll by the height of the soles
@@ -978,6 +1003,8 @@ namespace Rococo::Animatrix
 		virtual void SetTrousersSettings(const TrousersSettings& settings, bool showIfOff = true) = 0;
 		virtual void SetShowTights(bool isShown) = 0;
 		virtual void SetTightsSettings(const TightsSettings& settings, bool showIfOff = true) = 0;
+		virtual void SetShowBodywear(bool isShown) = 0;
+		virtual void SetBodywearSettings(const BodywearSettings& settings, bool showIfOff = true) = 0;
 		// The skin link debug draw of the trousers: 0 off, 1 all links, 2 seams and suspect links
 		virtual void SetTrouserSkinLinkDebug(int32 mode) = 0;
 		// The shoe soles fitted to her feet: shown or hidden. Wearing them raises the doll by the height of the soles
@@ -1092,6 +1119,7 @@ namespace Rococo::Animatrix
 		RGBAb paintColour{ 212, 52, 52, 255 };
 		int32 paintedTriangleCount = 0;
 		TightsSettings tights;
+		BodywearSettings bodywear;
 	};
 
 	// Thin stage shell for Shirt, Trousers, and Outfit (Shirt & Trousers) debugging stages:
@@ -1108,6 +1136,7 @@ namespace Rococo::Animatrix
 		virtual void SetShirtSettings(const ShirtSettings& settings) = 0;
 		virtual void SetTrousersSettings(const TrousersSettings& settings) = 0;
 		virtual void SetTightsSettings(const TightsSettings& settings) = 0;
+		virtual void SetBodywearSettings(const BodywearSettings& settings) = 0;
 		virtual void CycleLayerMode(Apparel::EGarmentLayer layer) = 0;
 		virtual void SetAllLayersMode(Apparel::EShoeLayerRenderMode mode) = 0;
 		// Shows or hides the shirt layers (bodice, sleeves, cuffs and collar) of this design screen, keeping the camera where it is.
@@ -1134,6 +1163,7 @@ namespace Rococo::Animatrix
 		virtual void ClearPick() = 0;
 		virtual void SetPaintedTriangles(Apparel::EGarmentPaintTarget target, const Apparel::TriangleColourOverride* overrides, int32 count) = 0;
 		[[nodiscard]] virtual int32 CollectTightsPaintFillTriangles(int32 seedTriangle, Apparel::EShoePaintFillMode fillMode, OUT int32* outTriangles, int32 maxOut) const = 0;
+		[[nodiscard]] virtual int32 CollectBodywearPaintFillTriangles(int32 seedTriangle, Apparel::EShoePaintFillMode fillMode, OUT int32* outTriangles, int32 maxOut) const = 0;
 
 		virtual void GetTelemetry(OUT GarmentDesignTelemetry& telemetry) const = 0;
 		virtual void Free() = 0;
@@ -1437,7 +1467,19 @@ namespace Rococo::Animatrix
 		TightsColourWhite,
 		TightsColourGreen,
 		TightsColourBlue,
-		TightsColourGold
+		TightsColourGold,
+		ModeBodywearDesign,
+		ToggleStageBodywear,
+		GarmentLayerCycleBodywearFabric,
+		BodywearStyleVCutBriefs,
+		BodywearStyleVCutSwimsuit,
+		BodywearColourBlack,
+		BodywearColourNavy,
+		BodywearColourRed,
+		BodywearColourWhite,
+		BodywearColourGreen,
+		BodywearColourBlue,
+		BodywearColourGold
 	};
 
 	// The values the panel's sliders set
@@ -1478,7 +1520,13 @@ namespace Rococo::Animatrix
 		TightsGloss = 32,                   // 0 to 1, nylon/microfiber gloss of the tights
 		TightsBandHeightMm = 33,            // 10 to 60 mm, height of the elastic waistband
 		TightsBandThicknessMm = 34,         // 0.5 to 5.0 mm, outward extrusion of the elastic waistband
-		Count = 35
+		BodywearSheerness = 35,             // 0 to 1, how sheer the bodywear is facing the camera
+		BodywearGloss = 36,                 // 0 to 1, fabric gloss of the bodywear
+		BodywearVCutAngle = 37,             // 30 to 60 degrees, upward angle of the front V-cut leg opening
+		BodywearBriefHeight = 38,           // 0.45 to 1.15, top edge height from crotch (0) to waist (1) and just above waist
+		BodywearBackCurve = 39,             // 0 to 1, V-cut swimsuit back U-curve scoop depth toward the waist
+		BodywearCupRadius = 40,             // 0.1 to 0.35 m, V-cut swimsuit upper cup arc radius per breast
+		Count = 41
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range

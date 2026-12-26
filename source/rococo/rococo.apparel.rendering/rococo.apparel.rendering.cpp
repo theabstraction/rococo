@@ -51,6 +51,15 @@ namespace
 		return a.style == b.style && fabsf(a.waistBandHeightMm - b.waistBandHeightMm) <= 1.0e-3f && fabsf(a.waistBandThicknessMm - b.waistBandThicknessMm) <= 1.0e-3f;
 	}
 
+	bool SameBodywearShape(const BodywearSettings& a, const BodywearSettings& b)
+	{
+		return a.style == b.style
+			&& fabsf(a.vCutAngleDegrees - b.vCutAngleDegrees) <= 1.0e-3f
+			&& fabsf(a.briefHeight - b.briefHeight) <= 1.0e-4f
+			&& fabsf(a.backCurve - b.backCurve) <= 1.0e-4f
+			&& fabsf(a.cupRadius - b.cupRadius) <= 1.0e-4f;
+	}
+
 	// Whether the soles settings differ in the shape of the soles, as the animatrix decides it. The colours and gloss are put on the existing soles
 	bool SameSolesShape(const ShoeSettings& a, const ShoeSettings& b)
 	{
@@ -98,6 +107,7 @@ namespace
 		AutoFree<IDressedTrousers> trousers;
 		AutoFree<IDressedSoles> soles;
 		AutoFree<IDressedTights> tights;
+		AutoFree<IDressedBodywear> bodywear;
 		AutoFree<IOutfitLayering> apparelOutfit = CreateOutfitLayering();
 		AutoFree<IDressedCoveredBody> coveredBody;
 		bool clothDollPlaced = false;
@@ -145,6 +155,7 @@ namespace
 			trousers->Destroy();
 			soles->Destroy();
 			tights->Destroy();
+			bodywear->Destroy();
 		}
 
 		// Makes again the garments whose settings changed, or all of them when the doll or its entities changed
@@ -179,14 +190,35 @@ namespace
 				trousers->SetAppearance(outfit.trousers);
 			}
 
+			// Build bodywear before tights so tights can exclude fully-covered bodywear triangles when both are worn
+			bool bodywearWanted = outfit.isBodywearShown;
 			bool tightsWanted = outfit.isTightsShown;
+			bool bodywearCoverageChanged = (bodywearWanted != builtOutfit.isBodywearShown) || (bodywearWanted && !SameBodywearShape(outfit.bodywear, builtOutfit.bodywear));
+			bool tightsToggleChanged = (tightsWanted != builtOutfit.isTightsShown);
+
+			if (!bodywearWanted)
+			{
+				if (bodywear->IsCreated()) bodywear->Destroy();
+			}
+			else if (all || !bodywear->IsCreated() || !SameBodywearShape(outfit.bodywear, builtOutfit.bodywear))
+			{
+				bodywear->Create(Binding(), outfit.bodywear, tightsWanted);
+			}
+			else if (tightsToggleChanged || !SameSettings(outfit.bodywear, builtOutfit.bodywear))
+			{
+				bodywear->SetAppearance(outfit.bodywear, tightsWanted);
+			}
+
 			if (!tightsWanted)
 			{
 				if (tights->IsCreated()) tights->Destroy();
 			}
-			else if (all || !tights->IsCreated() || !SameTightsShape(outfit.tights, builtOutfit.tights))
+			else if (all || !tights->IsCreated() || bodywearCoverageChanged || !SameTightsShape(outfit.tights, builtOutfit.tights))
 			{
-				tights->Create(Binding(), outfit.tights);
+				int32 bwExclCount = 0;
+				const uint8* bwExcl = (bodywearWanted && bodywear->IsCreated()) ? bodywear->FullyCoveredBodyTriangles(OUT bwExclCount) : nullptr;
+				bool nudeBodysuit = bodywearWanted && bodywear->IsCreated() && outfit.bodywear.style != EBodywearStyle::VCutBriefs;
+				tights->Create(Binding(), outfit.tights, bwExcl, bwExclCount, nudeBodysuit);
 			}
 			else if (!SameSettings(outfit.tights, builtOutfit.tights))
 			{
@@ -401,6 +433,7 @@ namespace
 			}
 			FollowDollModel(bodyId, trousers->EntityId());
 			if (outfit.isTightsShown && tights->IsCreated()) tights->Update(bodyId);
+			if (outfit.isBodywearShown && bodywear->IsCreated()) bodywear->Update(bodyId);
 		}
 
 		// Merges b into the union in merged, and swaps it into unionCovered
@@ -437,6 +470,13 @@ namespace
 				const uint8* tightsCovered = tights->CoveredBodyTriangles(OUT tightsCount);
 				MergeInto(tightsCovered, tightsCount, covered, coveredCount);
 			}
+			// Bodywear hides every body triangle it overlays (the bodywear mesh renders them instead)
+			if (outfit.isBodywearShown && bodywear->IsCreated())
+			{
+				int32 bodywearCount = 0;
+				const uint8* bodywearCovered = bodywear->CoveredBodyTriangles(OUT bodywearCount);
+				MergeInto(bodywearCovered, bodywearCount, covered, coveredCount);
+			}
 			// A closed shoe or an open-toe shoe hides the foot triangles below its collar entrance, while the soles are shown. Sole only and sandals hide none
 			if (outfit.isSolesShown && soles->IsCreated())
 			{
@@ -461,6 +501,7 @@ namespace
 			trousers = CreateDressedTrousers(platform);
 			soles = CreateDressedSoles(platform);
 			tights = CreateDressedTights(platform);
+			bodywear = CreateDressedBodywear(platform);
 			HString coveredName;
 			Strings::Format(coveredName, "%s.body.covered", owner.c_str());
 			coveredBody = CreateDressedCoveredBody(platform, coveredName.c_str());
@@ -533,6 +574,9 @@ namespace
 			case EGarmentPaintTarget::Tights:
 				if (tights) tights->SetPaintedTriangles(overrides, count);
 				break;
+			case EGarmentPaintTarget::Bodywear:
+				if (bodywear) bodywear->SetPaintedTriangles(overrides, count);
+				break;
 			default:
 				break;
 			}
@@ -591,6 +635,15 @@ namespace
 			{
 				lambda(tights->EntityId());
 			}
+			if (outfit.isBodywearShown && bodywear->IsCreated())
+			{
+				lambda(bodywear->EntityId());
+				for (int32 ai = 0; ai < MAX_DOLL_APPENDAGES; ai++)
+				{
+					Components::ROID overlayId = bodywear->AppendageBodysuitEntityId(ai);
+					if (overlayId) lambda(bodywear->AppendageBodysuitEntityId(ai));
+				}
+			}
 		}
 
 		float SoleLift() const override
@@ -617,6 +670,22 @@ namespace
 		Components::ROID TightsEntityId() const override
 		{
 			return tights->EntityId();
+		}
+
+		Components::ROID BodywearEntityId() const override
+		{
+			return bodywear->EntityId();
+		}
+
+		bool IsBodywearEntity(Components::ROID id) const override
+		{
+			if (!id || !bodywear->IsCreated()) return false;
+			if (id == bodywear->EntityId()) return true;
+			for (int32 ai = 0; ai < MAX_DOLL_APPENDAGES; ai++)
+			{
+				if (id == bodywear->AppendageBodysuitEntityId(ai)) return true;
+			}
+			return false;
 		}
 
 		void SetClothStiffnessAndDamping(float bendStiffness, float damping) override
@@ -648,6 +717,13 @@ namespace
 		{
 			if (!outfit.isTightsShown || !tights->IsCreated()) return false;
 			tights->InspectGeometry(lambda);
+			return true;
+		}
+
+		bool InspectBodywear(Rococo::Function<void(const IBodywearGeometry&)> lambda) const override
+		{
+			if (!outfit.isBodywearShown || !bodywear->IsCreated()) return false;
+			bodywear->InspectGeometry(lambda);
 			return true;
 		}
 
