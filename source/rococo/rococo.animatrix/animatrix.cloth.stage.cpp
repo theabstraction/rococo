@@ -1713,6 +1713,28 @@ namespace
 			RebuildSceneList();
 		}
 
+		void OnDollMorphed() override
+		{
+			if (!isActive || !hasDoll || !dollBodyId) return;
+			auto& dolls = platform.world.dollHouse;
+			IdDollModel modelId = dolls.LoadDoll(to_fstring(doll.path));
+			dolls.BindSkinnedBody(dollBodyId, modelId, to_fstring(doll.body));
+			if (auto sk = API::ForISkeletonComponent::Get(dollBodyId)) sk->MarkPaletteStale();
+			for (int32 i = 0; i < dollAppendageCount && i < doll.appendageCount; i++)
+			{
+				dolls.BindSkinnedBody(dollAppendageIds[i], modelId, to_fstring(doll.appendages[i]));
+				if (auto sk = API::ForISkeletonComponent::Get(dollAppendageIds[i])) sk->MarkPaletteStale();
+			}
+			if (dresserBodyGiven)
+			{
+				Apparel::DollDescription description;
+				ToDollDescription(doll, OUT description);
+				dresser->SetDollDescription(description);
+				UpdateDresser();
+				RebuildSceneList();
+			}
+		}
+
 		void SetDiagOverlay(bool isOn) override
 		{
 			isDiagOverlay = isOn;

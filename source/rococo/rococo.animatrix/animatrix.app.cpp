@@ -688,6 +688,17 @@ namespace
 			clothStage->SetBodywearSettings(bodywear, false);
 			for (int32 i = 0; i < (int32)Apparel::EGarmentStudioKind::Count; i++) garmentStages[i]->SetBodywearSettings(bodywear);
 			clothStage->SetClothGloss(config.clothing.cloth);
+
+			DollMorphSettings morph = t.modelMorph;
+			if (config.clothing.hasModelMorphWaistNipPercent) morph.waistNipPercent = clamp((int32)(config.clothing.modelMorphWaistNipPercent + 0.5f), 0, 30);
+			if (config.clothing.hasModelMorphWaistAbove) morph.waistNipAbove = clamp(config.clothing.modelMorphWaistAbove, 0.02f, 0.30f);
+			if (config.clothing.hasModelMorphWaistBelow) morph.waistNipBelow = clamp(config.clothing.modelMorphWaistBelow, 0.02f, 0.30f);
+			if (config.clothing.hasModelMorphUpperLeg) morph.upperLegLengthen = clamp(config.clothing.modelMorphUpperLeg, 0.0f, 0.5f);
+			if (config.clothing.hasModelMorphLowerLeg) morph.lowerLegLengthen = clamp(config.clothing.modelMorphLowerLeg, 0.0f, 0.5f);
+			if (config.clothing.hasModelMorphWaistNipPercent || config.clothing.hasModelMorphWaistAbove || config.clothing.hasModelMorphWaistBelow || config.clothing.hasModelMorphUpperLeg || config.clothing.hasModelMorphLowerLeg)
+			{
+				ApplyModelMorph(morph);
+			}
 		}
 
 		bool SavePreset(HString& savedPing)
@@ -1460,6 +1471,21 @@ namespace
 					ApplyBodywearSettings(bw, mode != EAnimatrixMode::BodywearDesign);
 				}
 				break;
+			case EAnimatrixAction::ModelMorphWaistNip0:
+			case EAnimatrixAction::ModelMorphWaistNip10:
+			case EAnimatrixAction::ModelMorphWaistNip20:
+			case EAnimatrixAction::ModelMorphWaistNip30:
+				{
+					StageTelemetry t{};
+					stage->GetTelemetry(t);
+					DollMorphSettings morph = t.modelMorph;
+					morph.waistNipPercent = action == EAnimatrixAction::ModelMorphWaistNip10 ? 10
+						: action == EAnimatrixAction::ModelMorphWaistNip20 ? 20
+						: action == EAnimatrixAction::ModelMorphWaistNip30 ? 30
+						: 0;
+					ApplyModelMorph(morph);
+				}
+				break;
 			case EAnimatrixAction::BodywearColourBlack:
 			case EAnimatrixAction::BodywearColourNavy:
 			case EAnimatrixAction::BodywearColourRed:
@@ -2063,6 +2089,36 @@ namespace
 			}
 		}
 
+		void ApplyModelMorph(const DollMorphSettings& morph)
+		{
+			DollMorphSettings clamped{};
+			clamped.waistNipPercent = clamp(morph.waistNipPercent, 0, 30);
+			clamped.waistNipAbove = clamp(morph.waistNipAbove, 0.02f, 0.30f);
+			clamped.waistNipBelow = clamp(morph.waistNipBelow, 0.02f, 0.30f);
+			clamped.upperLegLengthen = clamp(morph.upperLegLengthen, 0.0f, 0.5f);
+			clamped.lowerLegLengthen = clamp(morph.lowerLegLengthen, 0.0f, 0.5f);
+
+			stage->SetModelMorph(clamped);
+			weaponStage->OnDollMorphed();
+			clothStage->OnDollMorphed();
+			shoeStage->OnDollMorphed();
+			for (int32 i = 0; i < (int32)Apparel::EGarmentStudioKind::Count; i++)
+			{
+				garmentStages[i]->OnDollMorphed();
+			}
+
+			config.clothing.modelMorphWaistNipPercent = (float)clamped.waistNipPercent;
+			config.clothing.hasModelMorphWaistNipPercent = true;
+			config.clothing.modelMorphWaistAbove = clamped.waistNipAbove;
+			config.clothing.hasModelMorphWaistAbove = true;
+			config.clothing.modelMorphWaistBelow = clamped.waistNipBelow;
+			config.clothing.hasModelMorphWaistBelow = true;
+			config.clothing.modelMorphUpperLeg = clamped.upperLegLengthen;
+			config.clothing.hasModelMorphUpperLeg = true;
+			config.clothing.modelMorphLowerLeg = clamped.lowerLegLengthen;
+			config.clothing.hasModelMorphLowerLeg = true;
+		}
+
 		void ApplyBodywearSettings(const BodywearSettings& bw, bool showIfOff)
 		{
 			stage->SetBodywearSettings(bw, showIfOff);
@@ -2301,6 +2357,21 @@ namespace
 				else if (setting == EAnimatrixSetting::BodywearMeshCollarSheerness) bw.meshCollarSheerness = clamp(value, 0.0f, 1.0f);
 				else if (setting == EAnimatrixSetting::BodywearMeshCollarHeightMm) bw.meshCollarHeightMm = clamp(value, 10.0f, 30.0f);
 				ApplyBodywearSettings(bw, mode != EAnimatrixMode::BodywearDesign);
+				break;
+			}
+			case EAnimatrixSetting::ModelMorphWaistAbove:
+			case EAnimatrixSetting::ModelMorphWaistBelow:
+			case EAnimatrixSetting::ModelMorphUpperLeg:
+			case EAnimatrixSetting::ModelMorphLowerLeg:
+			{
+				StageTelemetry t{};
+				stage->GetTelemetry(t);
+				DollMorphSettings morph = t.modelMorph;
+				if (setting == EAnimatrixSetting::ModelMorphWaistAbove) morph.waistNipAbove = clamp(value, 0.02f, 0.30f);
+				else if (setting == EAnimatrixSetting::ModelMorphWaistBelow) morph.waistNipBelow = clamp(value, 0.02f, 0.30f);
+				else if (setting == EAnimatrixSetting::ModelMorphUpperLeg) morph.upperLegLengthen = clamp(value, 0.0f, 0.5f);
+				else if (setting == EAnimatrixSetting::ModelMorphLowerLeg) morph.lowerLegLengthen = clamp(value, 0.0f, 0.5f);
+				ApplyModelMorph(morph);
 				break;
 			}
 			case EAnimatrixSetting::BootHeight:

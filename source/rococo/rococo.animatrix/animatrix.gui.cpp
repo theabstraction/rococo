@@ -307,6 +307,10 @@ namespace
 		case EAnimatrixAction::BodywearMeshTopSleeveless: return t.bodywear.swimsuitMeshTop == ESwimsuitMeshTop::Sleeveless;
 		case EAnimatrixAction::BodywearMeshTopSleeved: return t.bodywear.swimsuitMeshTop == ESwimsuitMeshTop::Sleeved;
 		case EAnimatrixAction::BodywearMeshTopUnderbust: return t.bodywear.swimsuitMeshTop == ESwimsuitMeshTop::UnderbustTurtleneck;
+		case EAnimatrixAction::ModelMorphWaistNip0: return t.modelMorph.waistNipPercent < 5;
+		case EAnimatrixAction::ModelMorphWaistNip10: return t.modelMorph.waistNipPercent >= 5 && t.modelMorph.waistNipPercent < 15;
+		case EAnimatrixAction::ModelMorphWaistNip20: return t.modelMorph.waistNipPercent >= 15 && t.modelMorph.waistNipPercent < 25;
+		case EAnimatrixAction::ModelMorphWaistNip30: return t.modelMorph.waistNipPercent >= 25;
 		case EAnimatrixAction::BodywearLeotardSleeveSleeveless: return t.bodywear.leotardSleeve == ELeotardSleeve::Sleeveless;
 		case EAnimatrixAction::BodywearLeotardSleeveCap: return t.bodywear.leotardSleeve == ELeotardSleeve::Cap;
 		case EAnimatrixAction::BodywearLeotardSleeveShort: return t.bodywear.leotardSleeve == ELeotardSleeve::Short;
@@ -398,6 +402,10 @@ namespace
 		case EAnimatrixAction::BodywearMeshTopSleeveless:
 		case EAnimatrixAction::BodywearMeshTopSleeved:
 		case EAnimatrixAction::BodywearMeshTopUnderbust:
+		case EAnimatrixAction::ModelMorphWaistNip0:
+		case EAnimatrixAction::ModelMorphWaistNip10:
+		case EAnimatrixAction::ModelMorphWaistNip20:
+		case EAnimatrixAction::ModelMorphWaistNip30:
 		case EAnimatrixAction::BodywearLeotardSleeveSleeveless:
 		case EAnimatrixAction::BodywearLeotardSleeveCap:
 		case EAnimatrixAction::BodywearLeotardSleeveShort:
@@ -1448,6 +1456,19 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			BeginClothingSection("Soles", false);
 			AddButtonRow("Soles", ERowKind::Toggle, { ButtonSpec{ "Soles", EAnimatrixAction::ToggleStageSoles } });
 			AddShoeGenerationControls(4, 5);
+
+			buildingClothingGroup = EClothingGroup::None;
+			BeginClothingSection("Model morph", false);
+			AddButtonRow("Waist nip", ERowKind::Choice, {
+				ButtonSpec{ "0%", EAnimatrixAction::ModelMorphWaistNip0 },
+				ButtonSpec{ "10%", EAnimatrixAction::ModelMorphWaistNip10 },
+				ButtonSpec{ "20%", EAnimatrixAction::ModelMorphWaistNip20 },
+				ButtonSpec{ "30%", EAnimatrixAction::ModelMorphWaistNip30 }
+			});
+			AddSlider("Nip above", EAnimatrixSetting::ModelMorphWaistAbove, 0.02, 0.30, 0.01, 1.0, "%.2f m");
+			AddSlider("Nip below", EAnimatrixSetting::ModelMorphWaistBelow, 0.02, 0.30, 0.01, 1.0, "%.2f m");
+			AddSlider("Upper leg", EAnimatrixSetting::ModelMorphUpperLeg, 0.0, 50.0, 1.0, 0.01, "+%.0f%%");
+			AddSlider("Lower leg", EAnimatrixSetting::ModelMorphLowerLeg, 0.0, 50.0, 1.0, 0.01, "+%.0f%%");
 			EndClothingSection();
 			AddSlider("Cloth gloss", EAnimatrixSetting::ClothGloss, 0.0, 1.0, 0.01, 1.0, "%.2f");
 			if (clothOnlyRowCount < MAX_CLOTH_ONLY_ROWS) clothOnlyRows[clothOnlyRowCount++] = lastRow;
@@ -2610,6 +2631,10 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixSetting::BodywearExtrusionMm: return clamp(t.bodywear.extrusionMm, 0.0f, 3.0f);
 			case EAnimatrixSetting::BodywearMeshCollarSheerness: return clamp(t.bodywear.meshCollarSheerness, 0.0f, 1.0f);
 			case EAnimatrixSetting::BodywearMeshCollarHeightMm: return clamp(t.bodywear.meshCollarHeightMm, 10.0f, 30.0f);
+			case EAnimatrixSetting::ModelMorphWaistAbove: return clamp(t.modelMorph.waistNipAbove, 0.02f, 0.30f);
+			case EAnimatrixSetting::ModelMorphWaistBelow: return clamp(t.modelMorph.waistNipBelow, 0.02f, 0.30f);
+			case EAnimatrixSetting::ModelMorphUpperLeg: return clamp(t.modelMorph.upperLegLengthen, 0.0f, 0.5f);
+			case EAnimatrixSetting::ModelMorphLowerLeg: return clamp(t.modelMorph.lowerLegLengthen, 0.0f, 0.5f);
 			case EAnimatrixSetting::ShoeFootBend: return shoeDesignShown.footBendDegrees;
 			case EAnimatrixSetting::ShirtGloss: return t.shirt.gloss;
 			case EAnimatrixSetting::TrouserGloss: return t.trousers.gloss;
@@ -2667,7 +2692,11 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 					row.setting == EAnimatrixSetting::ShirtLength ||
 					row.setting == EAnimatrixSetting::ShirtSleeveLength ||
 					row.setting == EAnimatrixSetting::ShirtUpperArmTaper ||
-					row.setting == EAnimatrixSetting::ShirtWristTaper);
+					row.setting == EAnimatrixSetting::ShirtWristTaper ||
+					row.setting == EAnimatrixSetting::ModelMorphWaistAbove ||
+					row.setting == EAnimatrixSetting::ModelMorphWaistBelow ||
+					row.setting == EAnimatrixSetting::ModelMorphUpperLeg ||
+					row.setting == EAnimatrixSetting::ModelMorphLowerLeg);
 				if (isShirtGeometry && draggedSlider == i)
 				{
 					// Defer cloth re-drape until mouse release so dragging stays smooth while showing the live readout

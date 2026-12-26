@@ -4352,6 +4352,28 @@ namespace
 			if (geometryChanged || !wasCreated) RebuildSceneList();
 		}
 
+		void OnDollMorphed() override
+		{
+			if (opponent) opponent->OnDollMorphed();
+			if (!isActive || !hasDoll || !bodyId) return;
+			auto& doll = config.doll;
+			auto& dolls = platform.world.dollHouse;
+			IdDollModel modelId = dolls.LoadDoll(to_fstring(doll.path));
+			dolls.BindSkinnedBody(bodyId, modelId, to_fstring(doll.body));
+			for (int32 i = 0; i < appendageEntityCount && i < doll.appendageCount; i++)
+			{
+				dolls.BindSkinnedBody(appendageIds[i], modelId, to_fstring(doll.appendages[i]));
+			}
+			if (dresserBodyGiven)
+			{
+				Apparel::DollDescription description;
+				ToDollDescription(config.doll, OUT description);
+				dresser->SetDollDescription(description);
+				UpdateDresser();
+				RebuildSceneList();
+			}
+		}
+
 		void SetAIMode(bool isOn) override
 		{
 			if (isAIMode == isOn) return;

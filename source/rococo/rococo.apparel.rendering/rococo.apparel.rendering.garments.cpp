@@ -1190,7 +1190,7 @@ namespace
 			bool sheerShader = fabricCount > 0 && QueryTightsShaderSupport(platform, cachedDoll, OUT hasColourTex, OUT hasNormalTex);
 
 			std::vector<CoveredBodyCorner> corners((size_t)(fabricCount + nudeCount + neckCount));
-			if (fabricCount > 0) geometry->WriteAppendageFabricSkinnedCorners(ai, settings, sheerShader, corners.data(), fabricCount);
+			if (fabricCount > 0) geometry->WriteAppendageFabricSkinnedCorners(ai, settings, sheerShader, layeredOverTights, corners.data(), fabricCount);
 			if (nudeCount > 0) geometry->WriteAppendageBodysuitSkinnedCorners(ai, corners.data() + fabricCount, nudeCount);
 			if (neckCount > 0) geometry->WriteAppendageNeckTrimSkinnedCorners(ai, corners.data() + fabricCount + nudeCount, neckCount);
 

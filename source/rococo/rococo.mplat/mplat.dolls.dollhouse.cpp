@@ -3349,6 +3349,56 @@ namespace Rococo::Dolls
 					return existingDoll->Id();
 				}
 			}
+
+			void ApplyDollMorph(IdDollModel id, const DollMorphLandmarks& landmarks, const DollMorphSettings& morph) override
+			{
+				dollLoader.ApplyDollMorph(id, landmarks, morph);
+				IDollModel* model = dollLoader.Find(id);
+				if (!model) return;
+
+				std::vector<Vec3> positions;
+				std::vector<Vec3> normals;
+				for (int32 subModelIndex = 0; subModelIndex < model->SubModelCount(); subModelIndex++)
+				{
+					const Geometry::ISubModel& subModel = model->GetSubModel(subModelIndex);
+					if (subModel.GetLODCount() <= 0) continue;
+					const Geometry::ILod& lod = subModel.Lod(0);
+					auto vertices = lod.GetVertexArray();
+
+					positions.clear();
+					normals.clear();
+					for (int32 sectionIndex = 0; sectionIndex < lod.GetSectionCount(); sectionIndex++)
+					{
+						auto triangles = lod.GetSection(sectionIndex).GetTriangleArray();
+						for (size_t i = 0; i < triangles.nElements; i++)
+						{
+							Geometry::Triangle t = triangles.data[i];
+							positions.push_back(vertices.data[t.A].position);
+							positions.push_back(vertices.data[t.B].position);
+							positions.push_back(vertices.data[t.C].position);
+							normals.push_back(vertices.data[t.A].normal);
+							normals.push_back(vertices.data[t.B].normal);
+							normals.push_back(vertices.data[t.C].normal);
+						}
+					}
+					if (positions.empty()) continue;
+
+					char meshName[MAX_FQ_NAME_LEN + 1];
+					FormatDollMeshName(meshName, model->Name(), subModel.Name(), 0);
+					char skinnedMeshName[MAX_FQ_NAME_LEN + 1];
+					FormatSkinnedDollMeshName(skinnedMeshName, model->Name(), subModel.Name(), 0);
+
+					for (cstr name : { (cstr)meshName, (cstr)skinnedMeshName })
+					{
+						ID_SYS_MESH meshId;
+						AABB bounds;
+						if (meshes.TryGetByName(name, OUT meshId, OUT bounds))
+						{
+							renderer.Meshes().UpdateDynamicPositionsAndNormals(meshId, positions.data(), normals.data(), (uint32)positions.size());
+						}
+					}
+				}
+			}
 		};
 	}
 

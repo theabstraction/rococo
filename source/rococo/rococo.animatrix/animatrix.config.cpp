@@ -787,6 +787,31 @@ namespace
 				clothing.bodywearMeshCollarHeightMm = clamp(GetFloat(a), 10.0f, 30.0f);
 				clothing.hasBodywearMeshCollarHeightMm = true;
 			}
+			else if (Eq(a.Name(), "ModelMorphWaistNipPercent"))
+			{
+				clothing.modelMorphWaistNipPercent = clamp(GetFloat(a), 0.0f, 30.0f);
+				clothing.hasModelMorphWaistNipPercent = true;
+			}
+			else if (Eq(a.Name(), "ModelMorphWaistAbove"))
+			{
+				clothing.modelMorphWaistAbove = clamp(GetFloat(a), 0.02f, 0.30f);
+				clothing.hasModelMorphWaistAbove = true;
+			}
+			else if (Eq(a.Name(), "ModelMorphWaistBelow"))
+			{
+				clothing.modelMorphWaistBelow = clamp(GetFloat(a), 0.02f, 0.30f);
+				clothing.hasModelMorphWaistBelow = true;
+			}
+			else if (Eq(a.Name(), "ModelMorphUpperLeg"))
+			{
+				clothing.modelMorphUpperLeg = clamp(GetFloat(a), 0.0f, 0.5f);
+				clothing.hasModelMorphUpperLeg = true;
+			}
+			else if (Eq(a.Name(), "ModelMorphLowerLeg"))
+			{
+				clothing.modelMorphLowerLeg = clamp(GetFloat(a), 0.0f, 0.5f);
+				clothing.hasModelMorphLowerLeg = true;
+			}
 			else if (Eq(a.Name(), "BodywearLeotardSleeve"))
 			{
 				cstr sl = GetString(a);
@@ -1789,7 +1814,11 @@ namespace Rococo::Animatrix
 	{ "Mesh sheer", "Sheerness of the swimsuit turtle-neck mesh top facing the camera (0% opaque to 100% sheer; fabric colour dominates at grazing angles)." },
 	{ "Extrusion", "Outward offset of the leotard and V cut briefs, from 0 to 3 mm, with an inward rim along the cut edges." },
 	{ "Collar sheer", "Sheerness of the swimsuit turtleneck collar facing the camera (0% opaque to 100% sheer; collar colour dominates at grazing angles)." },
-	{ "Collar height", "Vertical height of the upright swimsuit turtleneck collar band on the neck, from 10 to 30 mm." }
+	{ "Collar height", "Vertical height of the upright swimsuit turtleneck collar band on the neck, from 10 to 30 mm." },
+	{ "Nip above", "Distance above the waist line where the smooth waist nip blend begins, in metres (0.02 to 0.30 m)." },
+	{ "Nip below", "Distance below the waist line where the smooth waist nip blend begins, in metres (0.02 to 0.30 m)." },
+	{ "Upper leg", "Lengthens both upper legs along hip-to-knee by 0% to 50%, lifting the pelvis so feet stay on the floor." },
+	{ "Lower leg", "Lengthens both lower legs along knee-to-ankle by 0% to 50%, lifting the pelvis so feet stay on the floor." }
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");
@@ -2272,6 +2301,11 @@ namespace Rococo::Animatrix
 		}
 		AppendNumber(b, "BodywearMeshCollarSheerness", clamp(config.clothing.bodywearMeshCollarSheerness, 0.0f, 1.0f));
 		AppendNumber(b, "BodywearMeshCollarHeightMm", clamp(config.clothing.bodywearMeshCollarHeightMm, 10.0f, 30.0f));
+		AppendNumber(b, "ModelMorphWaistNipPercent", clamp(config.clothing.modelMorphWaistNipPercent, 0.0f, 30.0f));
+		AppendNumber(b, "ModelMorphWaistAbove", clamp(config.clothing.modelMorphWaistAbove, 0.02f, 0.30f));
+		AppendNumber(b, "ModelMorphWaistBelow", clamp(config.clothing.modelMorphWaistBelow, 0.02f, 0.30f));
+		AppendNumber(b, "ModelMorphUpperLeg", clamp(config.clothing.modelMorphUpperLeg, 0.0f, 0.5f));
+		AppendNumber(b, "ModelMorphLowerLeg", clamp(config.clothing.modelMorphLowerLeg, 0.0f, 0.5f));
 		b.AddAtomicAttribute("BodywearLeotardSleeve", Apparel::LeotardSleeveName(config.clothing.bodywearLeotardSleeve));
 		{
 			cstr nlName = "Scoop";

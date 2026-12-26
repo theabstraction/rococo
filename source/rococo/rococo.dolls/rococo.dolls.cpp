@@ -8,6 +8,9 @@
 #include <rococo.functional.h>
 #include <rococo.binaries.h>
 #include <vector>
+#include <unordered_map>
+#include <cmath>
+#include <rococo.maths.h>
 #include <rococo.io.h>
 
 using namespace Rococo::Sex;
@@ -19,6 +22,7 @@ namespace Rococo::Dolls
 {
 	namespace Impl
 	{
+		using Triangle = Rococo::Dolls::Geometry::Triangle;
 		enum { MAX_NAME_LENGTH = 255 };
 
 		int AssertGetIndex(cr_sex s, cstr err)
@@ -166,6 +170,584 @@ namespace Rococo::Dolls
 			}
 
 			std::vector<SubModel> subModels;
+
+			struct SubModelSnapshot
+			{
+				std::vector<Bone> bones;
+				std::vector<std::vector<Vertex>> lodVertices;
+			};
+			bool hasMorphSnapshot = false;
+			std::vector<SubModelSnapshot> morphSnapshot;
+
+			static Matrix4x4 MatrixFromTransform(const Transform& t)
+			{
+				Quat unitRotation;
+				if (!TryNormalize(t.rotation, OUT unitRotation))
+				{
+					unitRotation = Quat();
+				}
+				Matrix4x4 rotation;
+				Matrix4x4::FromQuatAndThenTranspose(unitRotation, OUT rotation);
+				return Matrix4x4::Translate(t.translation) * rotation * Matrix4x4::Scale(t.scale.x, t.scale.y, t.scale.z);
+			}
+
+			static void ParseBoneChain(const SubModel& sm, cstr chainSpec, std::vector<int32>& outBones)
+			{
+				outBones.clear();
+				if (!chainSpec || !*chainSpec) return;
+				cstr p = chainSpec;
+				while (*p)
+				{
+					while (*p == ' ' || *p == '\t' || *p == ',' || *p == ';') p++;
+					if (!*p) break;
+					cstr start = p;
+					while (*p && *p != ' ' && *p != '\t' && *p != ',' && *p != ';') p++;
+					char buf[MAX_NAME_LENGTH + 1];
+					size_t len = (size_t)(p - start);
+					if (len > MAX_NAME_LENGTH) len = MAX_NAME_LENGTH;
+					memcpy(buf, start, len);
+					buf[len] = 0;
+					int32 idx = sm.GetBoneIndex(buf);
+					if (idx >= 0) outBones.push_back(idx);
+				}
+			}
+
+			static void MarkSubtree(const std::vector<Bone>& bones, int32 rootBone, std::vector<uint8>& mask)
+			{
+				if (rootBone < 0 || (size_t)rootBone >= bones.size()) return;
+				mask[(size_t)rootBone] = 1;
+				for (size_t i = (size_t)rootBone + 1; i < bones.size(); i++)
+				{
+					int32 parent = bones[i].parentBoneId;
+					if (parent >= 0 && (size_t)parent < mask.size() && mask[(size_t)parent] != 0)
+					{
+						mask[i] = 1;
+					}
+				}
+			}
+
+			static float SmoothStep01(float t)
+			{
+				float x = clamp(t, 0.0f, 1.0f);
+				return x * x * (3.0f - 2.0f * x);
+			}
+
+			static Vec3 NormalizeOrFallback(cr_vec3 v, cr_vec3 fallback)
+			{
+				float len = Length(v);
+				return len > 1.0e-6f ? (v * (1.0f / len)) : fallback;
+			}
+
+			static void RecomputeSmoothNormals(LOD& lod, const std::vector<Vertex>& origVerts)
+			{
+				size_t nVerts = lod.vertices.size();
+				if (nVerts == 0 || origVerts.size() != nVerts) return;
+
+				std::vector<Vec3> accum(nVerts, Vec3{ 0, 0, 0 });
+				for (const auto& sec : lod.sections)
+				{
+					for (const auto& tri : sec.triangles)
+					{
+						if (tri.A < 0 || tri.B < 0 || tri.C < 0 ||
+							(size_t)tri.A >= nVerts || (size_t)tri.B >= nVerts || (size_t)tri.C >= nVerts) continue;
+						const Vec3& pA = lod.vertices[(size_t)tri.A].position;
+						const Vec3& pB = lod.vertices[(size_t)tri.B].position;
+						const Vec3& pC = lod.vertices[(size_t)tri.C].position;
+						Vec3 fn = Cross(pB - pA, pC - pA);
+						if (Dot(fn, fn) < 1.0e-18f) continue;
+						Vec3 origN = origVerts[(size_t)tri.A].normal + origVerts[(size_t)tri.B].normal + origVerts[(size_t)tri.C].normal;
+						if (Dot(fn, origN) < 0.0f) fn = fn * -1.0f;
+						accum[(size_t)tri.A] = accum[(size_t)tri.A] + fn;
+						accum[(size_t)tri.B] = accum[(size_t)tri.B] + fn;
+						accum[(size_t)tri.C] = accum[(size_t)tri.C] + fn;
+					}
+				}
+
+				// Weld smooth normals across UV seams (vertices sharing original position and agreeing original normal)
+				auto posKey = [](cr_vec3 p) -> uint64
+				{
+					int64 ix = (int64)llround((double)p.x * 10000.0);
+					int64 iy = (int64)llround((double)p.y * 10000.0);
+					int64 iz = (int64)llround((double)p.z * 10000.0);
+					uint64 h = (uint64)ix * 73856093ULL;
+					h ^= (uint64)iy * 19349663ULL;
+					h ^= (uint64)iz * 83492791ULL;
+					return h;
+				};
+
+				std::unordered_map<uint64, std::vector<size_t>> buckets;
+				buckets.reserve(nVerts);
+				for (size_t i = 0; i < nVerts; i++)
+				{
+					buckets[posKey(origVerts[i].position)].push_back(i);
+				}
+
+				for (size_t i = 0; i < nVerts; i++)
+				{
+					const auto& bucket = buckets[posKey(origVerts[i].position)];
+					Vec3 sum{ 0, 0, 0 };
+					const Vec3& op = origVerts[i].position;
+					const Vec3& on = origVerts[i].normal;
+					for (size_t j : bucket)
+					{
+						Vec3 dp = origVerts[j].position - op;
+						if (Dot(dp, dp) > 1.0e-7f) continue;
+						if (Dot(origVerts[j].normal, on) < 0.90f) continue;
+						sum = sum + accum[j];
+					}
+					float len = Length(sum);
+					lod.vertices[i].normal = len > 1.0e-12f ? (sum * (1.0f / len)) : origVerts[i].normal;
+				}
+			}
+
+			// Finds the natural waist of the unmorphed bind-pose body: the narrowest horizontal torso slice between the pelvis and the shoulders.
+			// Arm-subtree vertices (the arm chains are shoulder to wrist) are left out by their bone weights, so hanging arms and hands do not widen a slice.
+			// The slice width is its extent along the doll's left axis, and the torso axis is the centre of that slice's horizontal bounds.
+			static bool FindNaturalWaist(const LOD& lod, const std::vector<Vertex>& verts, const std::vector<uint8>& armMask, size_t nBones,
+				cr_vec3 fwdAxis, cr_vec3 leftAxis, float zLow, float zHigh, float& waistHeight, Vec3& torsoAxis)
+			{
+				size_t nVerts = verts.size();
+				if (nVerts == 0 || lod.sections.empty() || zHigh - zLow < 0.02f) return false;
+
+				std::vector<uint8> isArm(nVerts, 0);
+				for (size_t vi = 0; vi < nVerts; vi++)
+				{
+					float totalW = 0.0f;
+					float armW = 0.0f;
+					for (int k = 0; k < Vertex::MAX_INFLUENCES; k++)
+					{
+						int32 w = verts[vi].influences[k].weight;
+						if (w <= 0) continue;
+						int32 bi = verts[vi].influences[k].boneId;
+						totalW += (float)w;
+						if (bi >= 0 && (size_t)bi < nBones && armMask[(size_t)bi]) armW += (float)w;
+					}
+					isArm[vi] = (totalW > 0.0f && armW > 0.5f * totalW) ? 1 : 0;
+				}
+
+				const float step = 0.002f;
+				int32 nSlices = (int32)floorf((zHigh - zLow) / step) + 1;
+				float bestWidth = 0.0f;
+				bool found = false;
+				std::vector<Vec3> slicePoints;
+
+				for (int32 si = 0; si < nSlices; si++)
+				{
+					float h = zLow + step * (float)si;
+					slicePoints.clear();
+					for (const auto& sec : lod.sections)
+					{
+						for (const auto& tri : sec.triangles)
+						{
+							if (tri.A < 0 || tri.B < 0 || tri.C < 0 ||
+								(size_t)tri.A >= nVerts || (size_t)tri.B >= nVerts || (size_t)tri.C >= nVerts) continue;
+							if (isArm[(size_t)tri.A] || isArm[(size_t)tri.B] || isArm[(size_t)tri.C]) continue;
+							const Vec3* p[3] = { &verts[(size_t)tri.A].position, &verts[(size_t)tri.B].position, &verts[(size_t)tri.C].position };
+							for (int e = 0; e < 3; e++)
+							{
+								const Vec3& a = *p[e];
+								const Vec3& b = *p[(e + 1) % 3];
+								float da = a.z - h;
+								float db = b.z - h;
+								if (da == 0.0f)
+								{
+									slicePoints.push_back(a);
+								}
+								else if ((da < 0.0f && db > 0.0f) || (da > 0.0f && db < 0.0f))
+								{
+									slicePoints.push_back(a + (b - a) * (da / (da - db)));
+								}
+							}
+						}
+					}
+					if (slicePoints.size() < 3) continue;
+
+					float latMin = 0.0f, latMax = 0.0f, fwdMin = 0.0f, fwdMax = 0.0f;
+					for (size_t i = 0; i < slicePoints.size(); i++)
+					{
+						float lat = Dot(slicePoints[i], leftAxis);
+						float fwd = Dot(slicePoints[i], fwdAxis);
+						if (i == 0)
+						{
+							latMin = latMax = lat;
+							fwdMin = fwdMax = fwd;
+						}
+						else
+						{
+							latMin = min(latMin, lat);
+							latMax = max(latMax, lat);
+							fwdMin = min(fwdMin, fwd);
+							fwdMax = max(fwdMax, fwd);
+						}
+					}
+
+					float width = latMax - latMin;
+					if (width <= 1.0e-4f) continue;
+					if (!found || width < bestWidth)
+					{
+						found = true;
+						bestWidth = width;
+						waistHeight = h;
+						torsoAxis = leftAxis * (0.5f * (latMin + latMax)) + fwdAxis * (0.5f * (fwdMin + fwdMax));
+						torsoAxis.z = 0.0f;
+					}
+				}
+				return found;
+			}
+
+			void ApplyMorph(const DollMorphLandmarks& landmarks, const DollMorphSettings& morph) override
+			{
+				if (!hasMorphSnapshot)
+				{
+					morphSnapshot.resize(subModels.size());
+					for (size_t s = 0; s < subModels.size(); s++)
+					{
+						morphSnapshot[s].bones = subModels[s].bones;
+						morphSnapshot[s].lodVertices.resize(subModels[s].lods.size());
+						for (size_t l = 0; l < subModels[s].lods.size(); l++)
+						{
+							morphSnapshot[s].lodVertices[l] = subModels[s].lods[l].vertices;
+						}
+					}
+					hasMorphSnapshot = true;
+				}
+
+				// Always start from the unmorphed bind-pose snapshot (zero cumulative drift)
+				for (size_t s = 0; s < subModels.size(); s++)
+				{
+					subModels[s].bones = morphSnapshot[s].bones;
+					for (size_t l = 0; l < subModels[s].lods.size(); l++)
+					{
+						subModels[s].lods[l].vertices = morphSnapshot[s].lodVertices[l];
+					}
+				}
+
+				float nipFrac = clamp((float)morph.waistNipPercent * 0.01f, 0.0f, 0.30f);
+				float nipAbove = clamp(morph.waistNipAbove, 0.02f, 0.30f);
+				float nipBelow = clamp(morph.waistNipBelow, 0.02f, 0.30f);
+				float uFrac = clamp(morph.upperLegLengthen, 0.0f, 0.50f);
+				float lFrac = clamp(morph.lowerLegLengthen, 0.0f, 0.50f);
+
+				if (nipFrac <= 1.0e-5f && uFrac <= 1.0e-5f && lFrac <= 1.0e-5f)
+				{
+					return;
+				}
+
+				// Locate the body submodel
+				size_t bodySubIdx = 0;
+				bool foundBody = false;
+				if (landmarks.bodySubModel && *landmarks.bodySubModel)
+				{
+					for (size_t s = 0; s < subModels.size(); s++)
+					{
+						if (Eq(subModels[s].Name(), landmarks.bodySubModel))
+						{
+							bodySubIdx = s;
+							foundBody = true;
+							break;
+						}
+					}
+				}
+				if (!foundBody && subModels.empty()) return;
+
+				const SubModel& bodySm = subModels[bodySubIdx];
+				const auto& bodyOrigBones = morphSnapshot[bodySubIdx].bones;
+				size_t nBodyBones = bodyOrigBones.size();
+				std::vector<Matrix4x4> bodyOrigWorld(nBodyBones, Matrix4x4::Identity());
+				std::vector<Vec3> bodyOrigOrigin(nBodyBones, Vec3{ 0, 0, 0 });
+				for (size_t i = 0; i < nBodyBones; i++)
+				{
+					int32 p = bodyOrigBones[i].parentBoneId;
+					Matrix4x4 local = MatrixFromTransform(bodyOrigBones[i].transform);
+					bodyOrigWorld[i] = (p >= 0 && (size_t)p < i) ? (bodyOrigWorld[(size_t)p] * local) : local;
+					bodyOrigOrigin[i] = bodyOrigWorld[i].GetPosition();
+				}
+
+				Vec3 upAxis{ 0, 0, 1 };
+				Vec3 fwdAxis = NormalizeOrFallback(Vec3{ landmarks.modelForward.x, landmarks.modelForward.y, 0.0f }, Vec3{ 1, 0, 0 });
+				Vec3 leftAxis = Cross(upAxis, fwdAxis);
+
+				std::vector<int32> legChain[2];
+				ParseBoneChain(bodySm, landmarks.leftLeg, legChain[0]);
+				ParseBoneChain(bodySm, landmarks.rightLeg, legChain[1]);
+
+				std::vector<int32> armChain[2];
+				ParseBoneChain(bodySm, landmarks.leftArm, armChain[0]);
+				ParseBoneChain(bodySm, landmarks.rightArm, armChain[1]);
+
+				std::vector<uint8> bodyArmMask(nBodyBones, 0);
+				for (int side = 0; side < 2; side++)
+				{
+					if (!armChain[side].empty()) MarkSubtree(bodyOrigBones, armChain[side][0], bodyArmMask);
+				}
+
+				std::vector<uint8> bodyLegMask[2];
+				bool hasLeg[2] = { false, false };
+				Vec3 hipPos[2] = { Vec3{ 0, 0, 0 }, Vec3{ 0, 0, 0 } };
+				Vec3 kneePos[2] = { Vec3{ 0, 0, 0 }, Vec3{ 0, 0, 0 } };
+				Vec3 anklePos[2] = { Vec3{ 0, 0, 0 }, Vec3{ 0, 0, 0 } };
+				Vec3 dirUpper[2] = { Vec3{ 0, 0, -1 }, Vec3{ 0, 0, -1 } };
+				Vec3 dirLower[2] = { Vec3{ 0, 0, -1 }, Vec3{ 0, 0, -1 } };
+				float lenUpper[2] = { 0.4f, 0.4f };
+				float lenLower[2] = { 0.4f, 0.4f };
+				Vec3 dUpper[2] = { Vec3{ 0, 0, 0 }, Vec3{ 0, 0, 0 } };
+				Vec3 dLower[2] = { Vec3{ 0, 0, 0 }, Vec3{ 0, 0, 0 } };
+				float liftZSum = 0.0f;
+				int32 validLegs = 0;
+
+				for (int side = 0; side < 2; side++)
+				{
+					bodyLegMask[side].assign(nBodyBones, 0);
+					if (legChain[side].size() >= 3)
+					{
+						int32 hb = legChain[side][0];
+						int32 kb = legChain[side][1];
+						int32 ab = legChain[side][2];
+						MarkSubtree(bodyOrigBones, hb, bodyLegMask[side]);
+						hipPos[side] = bodyOrigOrigin[(size_t)hb];
+						kneePos[side] = bodyOrigOrigin[(size_t)kb];
+						anklePos[side] = bodyOrigOrigin[(size_t)ab];
+						Vec3 vu = kneePos[side] - hipPos[side];
+						Vec3 vl = anklePos[side] - kneePos[side];
+						float lu = Length(vu);
+						float ll = Length(vl);
+						if (lu > 0.05f && ll > 0.05f)
+						{
+							lenUpper[side] = lu;
+							lenLower[side] = ll;
+							dirUpper[side] = vu * (1.0f / lu);
+							dirLower[side] = vl * (1.0f / ll);
+							dUpper[side] = vu * uFrac;
+							dLower[side] = vl * lFrac;
+							liftZSum += -(dUpper[side].z + dLower[side].z);
+							validLegs++;
+							hasLeg[side] = true;
+						}
+					}
+				}
+
+				float liftZ = validLegs > 0 ? max(0.0f, liftZSum / (float)validLegs) : 0.0f;
+				bool doLegs = (uFrac > 1.0e-5f || lFrac > 1.0e-5f) && validLegs > 0;
+
+				int32 bodyPelvisBone = (landmarks.pelvisBone && *landmarks.pelvisBone) ? bodySm.GetBoneIndex(landmarks.pelvisBone) : -1;
+				// Fallback when no waist can be measured: the pelvis, or the origin, with the nip 0.10 m above the pelvis
+				Vec3 torsoAxis = bodyPelvisBone >= 0 ? bodyOrigOrigin[(size_t)bodyPelvisBone] : Vec3{ 0, 0, 0 };
+				float waistH = bodyPelvisBone >= 0 ? bodyOrigOrigin[(size_t)bodyPelvisBone].z + 0.10f : 1.0f;
+				if (landmarks.hasTorsoMeasurement)
+				{
+					torsoAxis = landmarks.torsoAxis;
+					waistH = landmarks.waistHeight;
+				}
+				else if (nipFrac > 1.0e-5f && bodyPelvisBone >= 0 && !bodySm.lods.empty() && !morphSnapshot[bodySubIdx].lodVertices.empty())
+				{
+					// Natural waist from the unmorphed snapshot: narrowest torso slice between the pelvis and the shoulders (first bones of the arm chains)
+					float shoulderZ = 0.0f;
+					int32 shoulderCount = 0;
+					for (int side = 0; side < 2; side++)
+					{
+						if (!armChain[side].empty())
+						{
+							shoulderZ += bodyOrigOrigin[(size_t)armChain[side][0]].z;
+							shoulderCount++;
+						}
+					}
+					if (shoulderCount > 0)
+					{
+						float foundWaist = 0.0f;
+						Vec3 foundAxis{ 0, 0, 0 };
+						if (FindNaturalWaist(bodySm.lods[0], morphSnapshot[bodySubIdx].lodVertices[0], bodyArmMask, nBodyBones,
+							fwdAxis, leftAxis, bodyOrigOrigin[(size_t)bodyPelvisBone].z, shoulderZ / (float)shoulderCount, foundWaist, foundAxis))
+						{
+							waistH = foundWaist;
+							torsoAxis = foundAxis;
+						}
+					}
+				}
+
+				auto evalLegStretch = [&](cr_vec3 origP, int side) -> Vec3
+				{
+					if (!hasLeg[side]) return Vec3{ 0, 0, 0 };
+					float tu = clamp(Dot(origP - hipPos[side], dirUpper[side]) / lenUpper[side], 0.0f, 1.0f);
+					float tl = clamp(Dot(origP - kneePos[side], dirLower[side]) / lenLower[side], 0.0f, 1.0f);
+					return dUpper[side] * tu + dLower[side] * tl;
+				};
+
+				// 1. Morph vertices of every submodel
+				for (size_t s = 0; s < subModels.size(); s++)
+				{
+					SubModel& sm = subModels[s];
+					bool isBody = (s == bodySubIdx);
+					for (size_t l = 0; l < sm.lods.size(); l++)
+					{
+						LOD& lod = sm.lods[l];
+						const auto& origVerts = morphSnapshot[s].lodVertices[l];
+						if (isBody)
+						{
+							for (size_t vi = 0; vi < lod.vertices.size(); vi++)
+							{
+								const Vec3& origP = origVerts[vi].position;
+								Vec3 p = origP;
+
+								float totalW = 0.0f;
+								float armW = 0.0f;
+								float legW[2] = { 0.0f, 0.0f };
+								for (int k = 0; k < Vertex::MAX_INFLUENCES; k++)
+								{
+									int32 w = origVerts[vi].influences[k].weight;
+									if (w <= 0) continue;
+									int32 bi = origVerts[vi].influences[k].boneId;
+									float fw = (float)w;
+									totalW += fw;
+									if (bi >= 0 && (size_t)bi < nBodyBones)
+									{
+										if (bodyArmMask[(size_t)bi]) armW += fw;
+										if (bodyLegMask[0][(size_t)bi]) legW[0] += fw;
+										if (bodyLegMask[1][(size_t)bi]) legW[1] += fw;
+									}
+								}
+								float nonArmFrac = totalW > 0.0f ? clamp(1.0f - (armW / totalW), 0.0f, 1.0f) : 1.0f;
+
+								// Waist nip: smooth C1 blend from 0 at [waistH - nipBelow, waistH + nipAbove] to nipFrac at waistH
+								if (nipFrac > 1.0e-5f && nonArmFrac > 1.0e-4f)
+								{
+									float h = origP.z;
+									float blend = 0.0f;
+									if (h >= waistH && h < waistH + nipAbove)
+									{
+										blend = 1.0f - SmoothStep01((h - waistH) / nipAbove);
+									}
+									else if (h < waistH && h > waistH - nipBelow)
+									{
+										blend = 1.0f - SmoothStep01((waistH - h) / nipBelow);
+									}
+									if (blend > 0.0f)
+									{
+										Vec3 radial{ origP.x - torsoAxis.x, origP.y - torsoAxis.y, 0.0f };
+										p = p - radial * (nipFrac * blend * nonArmFrac);
+									}
+								}
+
+								// Leg lengthening + floor-preserving pelvis lift
+								if (doLegs)
+								{
+									int side = (legW[0] > legW[1] + 1.0e-3f) ? 0
+										: (legW[1] > legW[0] + 1.0e-3f) ? 1
+										: (Dot(origP - torsoAxis, leftAxis) >= 0.0f ? 0 : 1);
+									if (!hasLeg[side]) side = 1 - side;
+									Vec3 legDelta = evalLegStretch(origP, side) * nonArmFrac;
+									p = p + legDelta + Vec3{ 0.0f, 0.0f, liftZ };
+								}
+
+								lod.vertices[vi].position = p;
+							}
+							RecomputeSmoothNormals(lod, origVerts);
+						}
+						else if (doLegs && liftZ > 1.0e-6f)
+						{
+							for (size_t vi = 0; vi < lod.vertices.size(); vi++)
+							{
+								lod.vertices[vi].position.z += liftZ;
+							}
+						}
+					}
+				}
+
+				// 2. Update bind-pose bone translations ONLY for leg lengthening (and pelvis floor lift); waist nip leaves all bones untouched
+				if (doLegs)
+				{
+					for (size_t s = 0; s < subModels.size(); s++)
+					{
+						SubModel& sm = subModels[s];
+						const auto& origBones = morphSnapshot[s].bones;
+						size_t nb = origBones.size();
+						if (nb == 0) continue;
+
+						std::vector<Matrix4x4> origWorld(nb, Matrix4x4::Identity());
+						std::vector<Vec3> origOrig(nb, Vec3{ 0, 0, 0 });
+						for (size_t i = 0; i < nb; i++)
+						{
+							int32 p = origBones[i].parentBoneId;
+							Matrix4x4 local = MatrixFromTransform(origBones[i].transform);
+							origWorld[i] = (p >= 0 && (size_t)p < i) ? (origWorld[(size_t)p] * local) : local;
+							origOrig[i] = origWorld[i].GetPosition();
+						}
+
+						int32 pelvisIdx = (landmarks.pelvisBone && *landmarks.pelvisBone) ? sm.GetBoneIndex(landmarks.pelvisBone) : -1;
+						if (pelvisIdx < 0)
+						{
+							for (size_t i = 0; i < nb; i++)
+							{
+								if (origBones[i].parentBoneId == 0 && origOrig[i].z > 0.1f) { pelvisIdx = (int32)i; break; }
+							}
+						}
+
+						std::vector<uint8> pelvisMask(nb, 0);
+						if (pelvisIdx >= 0) MarkSubtree(origBones, pelvisIdx, pelvisMask);
+
+						std::vector<int32> smLeg[2];
+						ParseBoneChain(sm, landmarks.leftLeg, smLeg[0]);
+						ParseBoneChain(sm, landmarks.rightLeg, smLeg[1]);
+
+						std::vector<uint8> smHipMask[2], smKneeMask[2], smAnkleMask[2];
+						for (int side = 0; side < 2; side++)
+						{
+							smHipMask[side].assign(nb, 0);
+							smKneeMask[side].assign(nb, 0);
+							smAnkleMask[side].assign(nb, 0);
+							if (smLeg[side].size() >= 3)
+							{
+								MarkSubtree(origBones, smLeg[side][0], smHipMask[side]);
+								MarkSubtree(origBones, smLeg[side][1], smKneeMask[side]);
+								MarkSubtree(origBones, smLeg[side][2], smAnkleMask[side]);
+							}
+						}
+
+						std::vector<Matrix4x4> newWorld(nb, Matrix4x4::Identity());
+						for (size_t i = 0; i < nb; i++)
+						{
+							Vec3 delta{ 0, 0, 0 };
+							if (pelvisMask[i])
+							{
+								delta = Vec3{ 0.0f, 0.0f, liftZ };
+								for (int side = 0; side < 2; side++)
+								{
+									if (!hasLeg[side] || !smHipMask[side][i]) continue;
+									if (smAnkleMask[side][i])
+									{
+										delta = dUpper[side] + dLower[side] + Vec3{ 0.0f, 0.0f, liftZ };
+									}
+									else if (smKneeMask[side][i])
+									{
+										float tl = clamp(Dot(origOrig[i] - kneePos[side], dirLower[side]) / lenLower[side], 0.0f, 1.0f);
+										delta = dUpper[side] + dLower[side] * tl + Vec3{ 0.0f, 0.0f, liftZ };
+									}
+									else
+									{
+										float tu = clamp(Dot(origOrig[i] - hipPos[side], dirUpper[side]) / lenUpper[side], 0.0f, 1.0f);
+										delta = dUpper[side] * tu + Vec3{ 0.0f, 0.0f, liftZ };
+									}
+									break;
+								}
+							}
+
+							Vec3 newOrigin = origOrig[i] + delta;
+							int32 p = origBones[i].parentBoneId;
+							if (p >= 0 && (size_t)p < i)
+							{
+								Matrix4x4 invParent = InvertMatrix(newWorld[(size_t)p]);
+								Vec4 loc = invParent * Vec4{ newOrigin.x, newOrigin.y, newOrigin.z, 1.0f };
+								sm.bones[i].transform.translation = Vec3{ loc.x, loc.y, loc.z };
+								newWorld[i] = newWorld[(size_t)p] * MatrixFromTransform(sm.bones[i].transform);
+							}
+							else
+							{
+								sm.bones[i].transform.translation = newOrigin;
+								newWorld[i] = MatrixFromTransform(sm.bones[i].transform);
+							}
+						}
+					}
+				}
+			}
 
 			// The doll that the binary cache fills in. ReadBinary adds the Hair if the payload has it
 			explicit DollModel(IdDollModel _id) : id(_id)
@@ -1189,6 +1771,15 @@ namespace Rococo::Dolls
 				}
 
 				return *i.first->second;
+			}
+
+			void ApplyDollMorph(IdDollModel id, const DollMorphLandmarks& landmarks, const DollMorphSettings& morph) override
+			{
+				if (!id || id.value < 1 || (size_t)id.value > dollModels.size())
+				{
+					Throw(0, "%s: invalid doll id %d", __FUNCTION__, id.value);
+				}
+				dollModels[(size_t)(id.value - 1)]->ApplyMorph(landmarks, morph);
 			}
 		};
 	}

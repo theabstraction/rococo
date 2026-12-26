@@ -37,6 +37,9 @@ namespace Rococo::Dolls
 
 		// Sets the heel slope pitch (0 to 45 degrees, 0 for flat shoes) on the entity's active walker, if it has one. Returns true if the entity has an active walker
 		virtual bool SetWalkHeelPitch(Components::ROID entityId, Degrees heelPitch) = 0;
+
+		// Applies a reversible bind-pose morph to the loaded doll model and uploads updated positions and normals to its GPU meshes
+		virtual void ApplyDollMorph(IdDollModel id, const DollMorphLandmarks& landmarks, const DollMorphSettings& morph) = 0;
 	};
 
 	// The doll house keeps what is shared by every doll body: the doll models' renderer meshes, the animation loader and the portfolio library.

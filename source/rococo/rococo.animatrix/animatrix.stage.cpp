@@ -6,6 +6,7 @@
 #include "animatrix.impl.h"
 #include <rococo.apparel.rendering.h>
 #include <rococo.mplat.h>
+#include <rococo.mplat.dolls.h>
 #include <rococo.renderer.h>
 #include <rococo.renderer.textures.h>
 #include <RAL/RAL.h>
@@ -228,6 +229,7 @@ namespace
 		TightsSettings tightsSettings;
 		bool showBodywear = false;
 		BodywearSettings bodywearSettings;
+		DollMorphSettings modelMorph;
 		bool isLinkDebugInScene = false;
 		bool areBonesDrawn = false;
 		bool isBoneMeshStale = true;
@@ -1395,6 +1397,8 @@ namespace
 				dollModelId = dolls.LoadDoll(to_fstring(doll.path));
 				ApplySkinFolds();
 				ApplySections();
+				// Always applied: the loaded model is cached and may still carry an earlier morph, which all-zero controls must restore away
+				ApplyCurrentMorphToModel();
 
 				Matrix4x4 model = Maths::GetHeadingMatrix(doll.modelForward, Degrees{ direction > 0 ? 0.0f : 180.0f }, StartPosition());
 
@@ -2386,6 +2390,53 @@ namespace
 			viewZoom = clamp(viewZoom * powf(0.9f, (float)clicks), 0.25f, 8.0f);
 		}
 
+		void ApplyCurrentMorphToModel()
+		{
+			if (!dollModelId) return;
+			auto& doll = config.doll;
+			Dolls::DollMorphLandmarks landmarks{};
+			landmarks.bodySubModel = to_fstring(doll.body);
+			landmarks.modelForward = doll.modelForward;
+			landmarks.pelvisBone = to_fstring(doll.pelvis);
+			landmarks.leftLeg = to_fstring(doll.leftLeg);
+			landmarks.rightLeg = to_fstring(doll.rightLeg);
+			landmarks.leftArm = to_fstring(doll.leftArm);
+			landmarks.rightArm = to_fstring(doll.rightArm);
+			platform.world.dollHouseSupervisor.ApplyDollMorph(dollModelId, landmarks, modelMorph);
+		}
+
+		void SetModelMorph(const DollMorphSettings& morph) override
+		{
+			modelMorph = morph;
+			if (!hasDoll || !dollModelId || !bodyId) return;
+
+			ApplyCurrentMorphToModel();
+
+			auto& doll = config.doll;
+			auto& dolls = platform.world.dollHouse;
+			dolls.BindSkinnedBody(bodyId, dollModelId, to_fstring(doll.body));
+			for (int32 i = 0; i < appendageEntityCount; i++)
+			{
+				dolls.BindSkinnedBody(appendageIds[i], dollModelId, to_fstring(appendageSubModels[i]));
+			}
+			dolls.SetIKForward(bodyId, doll.modelForward);
+			for (int32 i = 0; i < appendageEntityCount; i++)
+			{
+				dolls.FollowIK(appendageIds[i], bodyId);
+			}
+			ConfigureWalk();
+
+			if (dresserBodyGiven)
+			{
+				Apparel::DollDescription description;
+				ToDollDescription(config.doll, OUT description);
+				dresser->SetDollDescription(description);
+				UpdateDresser();
+			}
+			isBoneMeshStale = true;
+			RebuildSceneList();
+		}
+
 		void GetTelemetry(StageTelemetry& t) const override
 		{
 			t = StageTelemetry{};
@@ -2414,6 +2465,7 @@ namespace
 			t.tights = tightsSettings;
 			t.showBodywear = showBodywear;
 			t.bodywear = bodywearSettings;
+			t.modelMorph = modelMorph;
 			t.showSoles = showSoles;
 			t.soles = solesSettings;
 			t.trouserSkinLinkDebug = trouserSkinLinkDebug;

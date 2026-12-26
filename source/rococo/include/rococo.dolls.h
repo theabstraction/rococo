@@ -109,9 +109,36 @@ namespace Rococo::Dolls
 		virtual const Geometry::ISubModel& GetSubModel(int32 index) const = 0;
 	};
 
+	// Reversible bind-pose body morph: waist nip (0/10/20/30% with smooth upper/lower transition distances)
+	// and upper/lower leg lengthening (0% to 50% each), with smooth normal recomputation and consistent leg-bone bind translation.
+	struct DollMorphSettings
+	{
+		int32 waistNipPercent = 0;     // 0, 10, 20, or 30 (% horizontal radius reduction at the waist line)
+		float waistNipAbove = 0.14f;   // Metres above the waist line where the nip lerp begins (0.02 to 0.30 m)
+		float waistNipBelow = 0.12f;   // Metres below the waist line where the nip lerp begins (0.02 to 0.30 m)
+		float upperLegLengthen = 0.0f; // 0.0 to 0.50 (0% to 50% hip-to-knee lengthening)
+		float lowerLegLengthen = 0.0f; // 0.0 to 50% (0.0 to 0.50 knee-to-ankle lengthening)
+	};
+
+	// Model-agnostic anatomical landmarks for ApplyDollMorph, taken from the doll's configuration and capsules
+	struct DollMorphLandmarks
+	{
+		cstr bodySubModel = "";
+		Vec3 modelForward{ 1, 0, 0 };
+		cstr pelvisBone = "";
+		cstr leftLeg = "";
+		cstr rightLeg = "";
+		cstr leftArm = "";
+		cstr rightArm = "";
+		float waistHeight = 0.0f;
+		Vec3 torsoAxis{ 0, 0, 0 };
+		bool hasTorsoMeasurement = false;
+	};
+
 	ROCOCO_INTERFACE IDollModelSupervisor: IDollModel
 	{
 		virtual void Free() = 0;
+		virtual void ApplyMorph(const DollMorphLandmarks& landmarks, const DollMorphSettings& morph) { UNUSED(landmarks); UNUSED(morph); }
 	};
 
 	// How LoadFromPingPath obtained an asset. See the loaders below.
@@ -182,6 +209,9 @@ namespace Rococo::Dolls
 		// If a doll already has the derived name it is returned and onLoad is not called, as for the other loaders, so scripts can run again. The derived doll has no source file and no binary cache.
 		// onLoad is called once for a new doll, before it is kept, and if it throws then nothing is kept. Throws if the source id is invalid or the spec is rejected by CreateFilteredDoll
 		virtual IDollModel& DeriveFilteredDoll(IdDollModel sourceId, cstr derivedName, const FilteredDollSpec& spec, Rococo::Function<void(const IDollModel&)> onLoad) = 0;
+
+		// Applies a reversible bind-pose morph to the loaded doll model (always computed from its unmorphed snapshot).
+		virtual void ApplyDollMorph(IdDollModel id, const DollMorphLandmarks& landmarks, const DollMorphSettings& morph) = 0;
 	};
 
 	ROCOCO_INTERFACE IDollLoaderSupervisor : IDollLoader

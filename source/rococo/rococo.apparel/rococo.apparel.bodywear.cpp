@@ -97,6 +97,99 @@ namespace Rococo::Apparel
 			float x = clamp(t, 0.0f, 1.0f);
 			return x * x * (3.0f - 2.0f * x);
 		}
+
+		// Welds area-weighted face normal sums by 3D position so coincident vertices across UV seams
+		// and body-to-appendage seams extrude along identical outward normals without opening cracks.
+		struct SpatialNormalGrid
+		{
+			static constexpr float CELL_SIZE = 0.0005f;
+			static constexpr float WELD_RADIUS_SQ = CELL_SIZE * CELL_SIZE;
+			static constexpr size_t EMPTY_HEAD = (size_t)-1;
+
+			struct Entry
+			{
+				Vec3 pos{ 0, 0, 0 };
+				Vec3 normalSum{ 0, 0, 0 };
+			};
+
+			std::vector<Entry> entries;
+			std::vector<size_t> entryNext;
+			std::unordered_map<uint64, size_t> cellHead;
+
+			static uint64 PackCellKey(int32 cx, int32 cy, int32 cz)
+			{
+				uint64 ux = (uint64)(uint32)(cx + 0x100000) & 0x1FFFFFull;
+				uint64 uy = (uint64)(uint32)(cy + 0x100000) & 0x1FFFFFull;
+				uint64 uz = (uint64)(uint32)(cz + 0x100000) & 0x1FFFFFull;
+				return (ux << 42) | (uy << 21) | uz;
+			}
+
+			static void CellCoords(cr_vec3 p, OUT int32& cx, OUT int32& cy, OUT int32& cz)
+			{
+				cx = (int32)floorf(p.x / CELL_SIZE);
+				cy = (int32)floorf(p.y / CELL_SIZE);
+				cz = (int32)floorf(p.z / CELL_SIZE);
+			}
+
+			void AddMesh(const std::vector<Vec3>& positions, const std::vector<Vec3>& rawFaceNormalSums)
+			{
+				size_t count = min(positions.size(), rawFaceNormalSums.size());
+				entries.reserve(entries.size() + count);
+				entryNext.reserve(entryNext.size() + count);
+				for (size_t i = 0; i < count; i++)
+				{
+					if (Dot(rawFaceNormalSums[i], rawFaceNormalSums[i]) <= 1.0e-18f) continue;
+					int32 cx = 0;
+					int32 cy = 0;
+					int32 cz = 0;
+					CellCoords(positions[i], OUT cx, OUT cy, OUT cz);
+					uint64 key = PackCellKey(cx, cy, cz);
+					size_t idx = entries.size();
+					entries.push_back(Entry{ positions[i], rawFaceNormalSums[i] });
+					auto it = cellHead.find(key);
+					if (it == cellHead.end())
+					{
+						entryNext.push_back(EMPTY_HEAD);
+						cellHead.emplace(key, idx);
+					}
+					else
+					{
+						entryNext.push_back(it->second);
+						it->second = idx;
+					}
+				}
+			}
+
+			Vec3 QueryWeldedNormal(cr_vec3 p, cr_vec3 ownRawSum, cr_vec3 fallback) const
+			{
+				int32 cx = 0;
+				int32 cy = 0;
+				int32 cz = 0;
+				CellCoords(p, OUT cx, OUT cy, OUT cz);
+				bool hasOwn = Dot(ownRawSum, ownRawSum) > 1.0e-18f;
+				Vec3 total{ 0, 0, 0 };
+				for (int32 dx = -1; dx <= 1; dx++)
+				{
+					for (int32 dy = -1; dy <= 1; dy++)
+					{
+						for (int32 dz = -1; dz <= 1; dz++)
+						{
+							auto it = cellHead.find(PackCellKey(cx + dx, cy + dy, cz + dz));
+							if (it == cellHead.end()) continue;
+							for (size_t idx = it->second; idx != EMPTY_HEAD; idx = entryNext[idx])
+							{
+								const auto& e = entries[idx];
+								Vec3 d = e.pos - p;
+								if (Dot(d, d) > WELD_RADIUS_SQ) continue;
+								if (hasOwn && Dot(e.normalSum, ownRawSum) < 0.0f) continue;
+								total = total + e.normalSum;
+							}
+						}
+					}
+				}
+				return NormalizeOr(total, NormalizeOr(ownRawSum, fallback));
+			}
+		};
 	}
 
 	class BodywearGeometry final : public IBodywearGeometry
@@ -394,7 +487,7 @@ namespace Rococo::Apparel
 			auto vertices = lod.GetVertexArray();
 			size_t nVerts = vertices.nElements;
 			std::vector<Vec3> bodyPos(nVerts);
-			std::vector<Vec3> smoothNormals(nVerts, Vec3{ 0, 0, 0 });
+			std::vector<Vec3> rawBodyNormals(nVerts, Vec3{ 0, 0, 0 });
 			for (size_t i = 0; i < nVerts; i++) bodyPos[i] = vertices.data[i].position;
 
 			std::vector<Maths::Triangulation::IndexTriangle> bodyTris;
@@ -408,14 +501,44 @@ namespace Rococo::Apparel
 					Vec3 e1 = bodyPos[(size_t)tri.B] - bodyPos[(size_t)tri.A];
 					Vec3 e2 = bodyPos[(size_t)tri.C] - bodyPos[(size_t)tri.A];
 					Vec3 fn = -Cross(e1, e2);
-					smoothNormals[(size_t)tri.A] = smoothNormals[(size_t)tri.A] + fn;
-					smoothNormals[(size_t)tri.B] = smoothNormals[(size_t)tri.B] + fn;
-					smoothNormals[(size_t)tri.C] = smoothNormals[(size_t)tri.C] + fn;
+					rawBodyNormals[(size_t)tri.A] = rawBodyNormals[(size_t)tri.A] + fn;
+					rawBodyNormals[(size_t)tri.B] = rawBodyNormals[(size_t)tri.B] + fn;
+					rawBodyNormals[(size_t)tri.C] = rawBodyNormals[(size_t)tri.C] + fn;
 				}
 			}
+
+			SpatialNormalGrid normalGrid;
+			normalGrid.AddMesh(bodyPos, rawBodyNormals);
+			for (int32 ai = 0; doll.appendages && ai < doll.appendageCount; ai++)
+			{
+				const auto* appModel = doll.appendages[ai];
+				if (!appModel || appModel->GetLODCount() <= 0) continue;
+				auto& appLod = appModel->Lod(0);
+				auto av = appLod.GetVertexArray();
+				std::vector<Vec3> appPos(av.nElements, Vec3{ 0, 0, 0 });
+				std::vector<Vec3> appRawNormals(av.nElements, Vec3{ 0, 0, 0 });
+				for (size_t i = 0; i < av.nElements; i++) appPos[i] = av.data[i].position;
+				uint64 skipped = doll.appendageSkippedSections ? doll.appendageSkippedSections[ai] : 0;
+				for (int32 s = 0; s < appLod.GetSectionCount(); s++)
+				{
+					if (s < 64 && (skipped & (uint64(1) << s)) != 0) continue;
+					auto tris = appLod.GetSection(s).GetTriangleArray();
+					for (size_t t = 0; t < tris.nElements; t++)
+					{
+						const auto& tri = tris.data[t];
+						Vec3 fn = -Cross(appPos[(size_t)tri.B] - appPos[(size_t)tri.A], appPos[(size_t)tri.C] - appPos[(size_t)tri.A]);
+						appRawNormals[(size_t)tri.A] = appRawNormals[(size_t)tri.A] + fn;
+						appRawNormals[(size_t)tri.B] = appRawNormals[(size_t)tri.B] + fn;
+						appRawNormals[(size_t)tri.C] = appRawNormals[(size_t)tri.C] + fn;
+					}
+				}
+				normalGrid.AddMesh(appPos, appRawNormals);
+			}
+
+			std::vector<Vec3> smoothNormals(nVerts, Vec3{ 0, 0, 0 });
 			for (size_t i = 0; i < nVerts; i++)
 			{
-				smoothNormals[i] = NormalizeOr(smoothNormals[i], NormalizeOr(vertices.data[i].normal, Vec3{ 0, 0, 1 }));
+				smoothNormals[i] = normalGrid.QueryWeldedNormal(bodyPos[i], rawBodyNormals[i], NormalizeOr(vertices.data[i].normal, Vec3{ 0, 0, 1 }));
 			}
 
 			size_t nBodyTris = bodyTris.size();
@@ -1240,13 +1363,14 @@ namespace Rococo::Apparel
 				CoveredBodyBoneWeights w;
 				int32 bodyVert = -1;
 				float sdf = 0.0f;
+				float outerSdf = 1.0f;
 			};
 
 			// 6. Classify and clip body triangles against sdf == 0
 			float preMinH = groinBaseH - 0.08f;
 			float preMaxH = max(max(waistH, topBaseH), hasUpperTorsoOverlay ? neckCutH : topBaseH) + 0.05f;
 
-			auto clipPoly = [](const std::vector<SplitCorner>& src, bool keepInside) -> std::vector<SplitCorner>
+			auto clipPoly = [](const std::vector<SplitCorner>& src, bool keepInside, bool updateOuterSdf = true) -> std::vector<SplitCorner>
 			{
 				std::vector<SplitCorner> poly;
 				size_t n = src.size();
@@ -1261,30 +1385,51 @@ namespace Rococo::Apparel
 					if (aIn) poly.push_back(a);
 					if (aIn != bIn)
 					{
-						float denom = b.sdf - a.sdf;
-						float frac = (fabsf(denom) > 1.0e-8f) ? clamp(-a.sdf / denom, 0.0f, 1.0f) : 0.5f;
+						// Canonicalize endpoint order so shared edges between adjacent triangles produce bit-for-bit identical cut vertices
+						bool swapOrder = false;
+						if (a.bodyVert >= 0 && b.bodyVert >= 0)
+						{
+							swapOrder = (a.bodyVert > b.bodyVert);
+						}
+						else if (a.p.x != b.p.x)
+						{
+							swapOrder = (a.p.x > b.p.x);
+						}
+						else if (a.p.y != b.p.y)
+						{
+							swapOrder = (a.p.y > b.p.y);
+						}
+						else
+						{
+							swapOrder = (a.p.z > b.p.z);
+						}
+						const SplitCorner& p0 = swapOrder ? b : a;
+						const SplitCorner& p1 = swapOrder ? a : b;
+						float denom = p1.sdf - p0.sdf;
+						float frac = (fabsf(denom) > 1.0e-8f) ? clamp(-p0.sdf / denom, 0.0f, 1.0f) : 0.5f;
 						SplitCorner cut;
-						cut.p = a.p + (b.p - a.p) * frac;
-						cut.n = NormalizeOr(a.n + (b.n - a.n) * frac, a.n);
-						cut.pushN = NormalizeOr(a.pushN + (b.pushN - a.pushN) * frac, a.pushN);
-						cut.uv = a.uv + (b.uv - a.uv) * frac;
-						cut.w = BlendSkinWeights(a.w, b.w, frac);
+						cut.p = p0.p + (p1.p - p0.p) * frac;
+						cut.n = NormalizeOr(p0.n + (p1.n - p0.n) * frac, p0.n);
+						cut.pushN = NormalizeOr(p0.pushN + (p1.pushN - p0.pushN) * frac, p0.pushN);
+						cut.uv = p0.uv + (p1.uv - p0.uv) * frac;
+						cut.w = BlendSkinWeights(p0.w, p1.w, frac);
 						cut.bodyVert = -1;
 						cut.sdf = 0.0f;
+						cut.outerSdf = updateOuterSdf ? 0.0f : (p0.outerSdf + (p1.outerSdf - p0.outerSdf) * frac);
 						poly.push_back(cut);
 					}
 				}
 				return poly;
 			};
 
-			auto emitFabric = [&](const std::vector<SplitCorner>& poly, EBodywearFabricZone fabricZone)
+			auto emitFabric = [&](const std::vector<SplitCorner>& poly, EBodywearFabricZone fabricZone, bool checkBodyUnion = true)
 			{
 				if (poly.size() < 3) return;
 				bool whole = poly.size() == 3 && poly[0].bodyVert >= 0 && poly[1].bodyVert >= 0 && poly[2].bodyVert >= 0;
 				bool anyPositive = false;
 				for (const auto& c : poly)
 				{
-					if (c.sdf > 1.0e-5f) { anyPositive = true; break; }
+					if (c.outerSdf > 1.0e-5f) { anyPositive = true; break; }
 				}
 				for (size_t k = 1; k + 1 < poly.size(); k++)
 				{
@@ -1327,7 +1472,20 @@ namespace Rococo::Apparel
 					{
 						const SplitCorner& a = poly[k];
 						const SplitCorner& b = poly[(k + 1) % m];
-						if (fabsf(a.sdf) > 1.0e-5f || fabsf(b.sdf) > 1.0e-5f) continue;
+						if (fabsf(a.outerSdf) > 1.0e-5f || fabsf(b.outerSdf) > 1.0e-5f) continue;
+
+						if (checkBodyUnion && hasSwimsuitMeshTop)
+						{
+							Vec3 mid = (a.p + b.p) * 0.5f;
+							if (fabricZone == EBodywearFabricZone::Base)
+							{
+								if (evalSwimsuitMeshTopSdf(mid) >= -0.002f) continue;
+							}
+							else
+							{
+								if (evalBodywearSdf(mid) >= -0.002f) continue;
+							}
+						}
 
 						Vec3 aOut = a.p + a.pushN * extrusionMeters;
 						Vec3 bOut = b.p + b.pushN * extrusionMeters;
@@ -1405,8 +1563,8 @@ namespace Rococo::Apparel
 				{
 					std::vector<SplitCorner> splitPoly = poly;
 					for (auto& c : splitPoly) c.sdf = evalCollarSdf(c.p);
-					emitFabric(clipPoly(splitPoly, true), EBodywearFabricZone::MeshCollar);
-					emitFabric(clipPoly(splitPoly, false), belowCollarZone);
+					emitFabric(clipPoly(splitPoly, true, false), EBodywearFabricZone::MeshCollar);
+					emitFabric(clipPoly(splitPoly, false, false), belowCollarZone);
 				}
 			};
 
@@ -1503,6 +1661,7 @@ namespace Rococo::Apparel
 							}
 							armPoly[(size_t)k].sdf = d;
 						}
+						armPoly[(size_t)k].outerSdf = armPoly[(size_t)k].sdf;
 						if (armPoly[(size_t)k].sdf >= 0.0f) armIn++;
 					}
 					if (armIn == 0) continue;
@@ -1512,12 +1671,12 @@ namespace Rococo::Apparel
 					if (armIn == 3)
 					{
 						fullyCoveredTriangles[t] = 1;
-						emitFabric(armPoly, armZone);
+						emitFabric(armPoly, armZone, false);
 					}
 					else
 					{
-						emitFabric(clipPoly(armPoly, true), armZone);
-						emitTrimTo(clipPoly(armPoly, false), skinTrimCorners, &skinTrimBodyTris, (int32)t);
+						emitFabric(clipPoly(armPoly, true, true), armZone, false);
+						emitTrimTo(clipPoly(armPoly, false, true), skinTrimCorners, &skinTrimBodyTris, (int32)t);
 					}
 					continue;
 				}
@@ -1557,6 +1716,7 @@ namespace Rococo::Apparel
 					basePoly[(size_t)k].w = (vi < weights.nElements) ? toWeights(weights.data[vi]) : CoveredBodyBoneWeights();
 					basePoly[(size_t)k].bodyVert = idx[k];
 					basePoly[(size_t)k].sdf = vertSdf[vi];
+					basePoly[(size_t)k].outerSdf = vertSdf[vi];
 				}
 
 				auto emitInsideSwim = [&](const std::vector<SplitCorner>& swimPoly)
@@ -1586,8 +1746,8 @@ namespace Rococo::Apparel
 					}
 					else
 					{
-						emitMeshSplitCollar(clipPoly(splitSwim, true), EBodywearFabricZone::MeshOverSwimsuit);
-						emitFabric(clipPoly(splitSwim, false), EBodywearFabricZone::Base);
+						emitMeshSplitCollar(clipPoly(splitSwim, true, false), EBodywearFabricZone::MeshOverSwimsuit);
+						emitFabric(clipPoly(splitSwim, false, false), EBodywearFabricZone::Base);
 					}
 				};
 
@@ -1615,6 +1775,7 @@ namespace Rococo::Apparel
 						for (auto& c : outsideSwim)
 						{
 							c.sdf = (c.bodyVert >= 0) ? vertMeshTopSdf[(size_t)c.bodyVert] : evalSwimsuitMeshTopSdf(c.p);
+							c.outerSdf = c.sdf;
 							if (c.sdf >= 0.0f) anyMIn = true;
 							else allMIn = false;
 						}
@@ -1813,25 +1974,28 @@ namespace Rococo::Apparel
 					}
 
 					std::vector<Vec3> appendagePos(av.nElements, Vec3{ 0, 0, 0 });
-					std::vector<Vec3> appendageNormals(av.nElements, Vec3{ 0, 0, 0 });
+					std::vector<Vec3> rawAppendageNormals(av.nElements, Vec3{ 0, 0, 0 });
 					for (size_t i = 0; i < av.nElements; i++) appendagePos[i] = av.data[i].position;
 					size_t appendageTriCount = 0;
+					uint64 skippedAppSections = doll.appendageSkippedSections ? doll.appendageSkippedSections[ai] : 0;
 					for (int32 s = 0; s < appendageLod.GetSectionCount(); s++)
 					{
 						auto tris = appendageLod.GetSection(s).GetTriangleArray();
 						appendageTriCount += tris.nElements;
+						if (s < 64 && (skippedAppSections & (uint64(1) << s)) != 0) continue;
 						for (size_t t = 0; t < tris.nElements; t++)
 						{
 							const auto& tri = tris.data[t];
 							Vec3 fn = -Cross(appendagePos[(size_t)tri.B] - appendagePos[(size_t)tri.A], appendagePos[(size_t)tri.C] - appendagePos[(size_t)tri.A]);
-							appendageNormals[(size_t)tri.A] = appendageNormals[(size_t)tri.A] + fn;
-							appendageNormals[(size_t)tri.B] = appendageNormals[(size_t)tri.B] + fn;
-							appendageNormals[(size_t)tri.C] = appendageNormals[(size_t)tri.C] + fn;
+							rawAppendageNormals[(size_t)tri.A] = rawAppendageNormals[(size_t)tri.A] + fn;
+							rawAppendageNormals[(size_t)tri.B] = rawAppendageNormals[(size_t)tri.B] + fn;
+							rawAppendageNormals[(size_t)tri.C] = rawAppendageNormals[(size_t)tri.C] + fn;
 						}
 					}
+					std::vector<Vec3> appendageNormals(av.nElements, Vec3{ 0, 0, 0 });
 					for (size_t i = 0; i < av.nElements; i++)
 					{
-						appendageNormals[i] = NormalizeOr(appendageNormals[i], NormalizeOr(av.data[i].normal, Vec3{ 0, 0, 1 }));
+						appendageNormals[i] = normalGrid.QueryWeldedNormal(appendagePos[i], rawAppendageNormals[i], NormalizeOr(av.data[i].normal, Vec3{ 0, 0, 1 }));
 					}
 					auto& out = appendageBodysuits[(size_t)ai];
 					out.covered.assign(appendageTriCount, 0);
@@ -1853,6 +2017,7 @@ namespace Rococo::Apparel
 								apPoly[(size_t)k].w = sc.boneWeights;
 								float d = hasSwimsuitMeshTop ? evalSwimsuitMeshTopSdf(sc.position) : evalLeotardUpperSdf(sc.position);
 								apPoly[(size_t)k].sdf = d;
+								apPoly[(size_t)k].outerSdf = d;
 								if (d >= 0.0f) inCount++;
 							}
 							auto emitAppendageFabricZone = [&](const std::vector<SplitCorner>& poly, EBodywearFabricZone apZone)
@@ -1861,7 +2026,7 @@ namespace Rococo::Apparel
 								bool anyPositive = false;
 								for (const auto& c : poly)
 								{
-									if (c.sdf > 1.0e-5f) { anyPositive = true; break; }
+									if (c.outerSdf > 1.0e-5f) { anyPositive = true; break; }
 								}
 								for (size_t k = 1; k + 1 < poly.size(); k++)
 								{
@@ -1887,7 +2052,7 @@ namespace Rococo::Apparel
 									{
 										const SplitCorner& a = poly[k];
 										const SplitCorner& b = poly[(k + 1) % m];
-										if (fabsf(a.sdf) > 1.0e-5f || fabsf(b.sdf) > 1.0e-5f) continue;
+										if (fabsf(a.outerSdf) > 1.0e-5f || fabsf(b.outerSdf) > 1.0e-5f) continue;
 										Vec3 aOut = a.p + a.pushN * extrusionMeters;
 										Vec3 bOut = b.p + b.pushN * extrusionMeters;
 										Vec3 aIn = a.p;
@@ -1940,8 +2105,8 @@ namespace Rococo::Apparel
 								{
 									std::vector<SplitCorner> splitPoly = poly;
 									for (auto& c : splitPoly) c.sdf = evalCollarSdf(c.p);
-									emitAppendageFabricZone(clipPoly(splitPoly, true), EBodywearFabricZone::MeshCollar);
-									emitAppendageFabricZone(clipPoly(splitPoly, false), baseZone);
+									emitAppendageFabricZone(clipPoly(splitPoly, true, false), EBodywearFabricZone::MeshCollar);
+									emitAppendageFabricZone(clipPoly(splitPoly, false, false), baseZone);
 								}
 							};
 
@@ -2248,7 +2413,7 @@ namespace Rococo::Apparel
 			return (int32)appendageBodysuits[(size_t)appendageIndex].fabric.size();
 		}
 
-		void WriteAppendageFabricSkinnedCorners(int32 appendageIndex, const BodywearSettings& settings, bool sheerShader, OUT CoveredBodyCorner* corners, int32 capacity) const override
+		void WriteAppendageFabricSkinnedCorners(int32 appendageIndex, const BodywearSettings& settings, bool sheerShader, bool overTights, OUT CoveredBodyCorner* corners, int32 capacity) const override
 		{
 			if (appendageIndex < 0 || (size_t)appendageIndex >= appendageBodysuits.size()) return;
 			const auto& ap = appendageBodysuits[(size_t)appendageIndex];
@@ -2259,6 +2424,7 @@ namespace Rococo::Apparel
 				Throw(0, "IBodywearGeometry::WriteAppendageFabricSkinnedCorners: need capacity %d, got %d", n, capacity);
 			}
 			GarmentMaterial baseMat = BodywearMaterial(settings);
+			float offset = overTights ? BODYWEAR_OVER_TIGHTS_CLEARANCE : BODYWEAR_OVER_NUDE_CLEARANCE;
 			for (int32 i = 0; i < n; i++)
 			{
 				const auto& sc = ap.fabric[(size_t)i];
@@ -2273,7 +2439,7 @@ namespace Rococo::Apparel
 					rgb = BlendRgb(RGBAb(0, 0, 0, 0), rgb, BODYWEAR_RIM_AO_SCALE);
 				}
 				auto& dst = corners[i];
-				dst.position = sc.position + sc.pushNormal * BODYWEAR_OVER_NUDE_CLEARANCE;
+				dst.position = sc.position + sc.pushNormal * offset;
 				dst.normal = sc.normal;
 				dst.uv = sc.uv;
 				dst.colour = PackSheerColour(rgb, sheer, sheerShader);

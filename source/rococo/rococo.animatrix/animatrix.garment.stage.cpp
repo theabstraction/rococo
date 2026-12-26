@@ -367,6 +367,15 @@ namespace Rococo::Animatrix
 				SyncAndRebuild();
 			}
 
+			void OnDollMorphed() override
+			{
+				Apparel::DollDescription desc;
+				ToDollDescription(config.doll, desc);
+				ClearPick();
+				studio->SetDoll(desc);
+				if (isActive) SyncAndRebuild();
+			}
+
 			void CycleLayerMode(Apparel::EGarmentLayer layer) override
 			{
 				int32 next = ((int32)studio->LayerMode(layer) + 1) % 4;

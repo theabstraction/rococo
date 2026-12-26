@@ -42,6 +42,7 @@ namespace Rococo
 namespace Rococo::Animatrix
 {
 	using Rococo::Strings::HString;
+	using Dolls::DollMorphSettings;
 
 	// The limits of the weapons files and doll files, from Rococo::Dolls::Weapons
 	constexpr int32 MAX_WEAPONS = Dolls::Weapons::MAX_WEAPONS;             // (Weapon ...) directives of a weapons file
@@ -495,6 +496,16 @@ namespace Rococo::Animatrix
 		ELeotardNeckline bodywearLeotardNeckline = ELeotardNeckline::Scoop;
 		bool hasBodywearExtrusionMm = false;
 		float bodywearExtrusionMm = 0.0f;
+		bool hasModelMorphWaistNipPercent = false;
+		float modelMorphWaistNipPercent = 0.0f;
+		bool hasModelMorphWaistAbove = false;
+		float modelMorphWaistAbove = 0.14f;
+		bool hasModelMorphWaistBelow = false;
+		float modelMorphWaistBelow = 0.12f;
+		bool hasModelMorphUpperLeg = false;
+		float modelMorphUpperLeg = 0.0f;
+		bool hasModelMorphLowerLeg = false;
+		float modelMorphLowerLeg = 0.0f;
 	};
 
 	struct AnimatrixConfig
@@ -647,6 +658,7 @@ namespace Rococo::Animatrix
 		TightsSettings tights;      // The sheer tights on the runner
 		bool showBodywear;
 		BodywearSettings bodywear;  // Tight-fitting bodywear overlaying the body mesh
+		DollMorphSettings modelMorph; // Live bind-pose waist nip and leg lengthening morph
 		bool showSoles = false; // The shoe soles fitted to her feet
 		ShoeSettings soles; // Thickness, toe rise, heel elevation and colour of the soles
 		TrousersSettings trousers; // Length, fit, colour and weave of the trousers
@@ -775,6 +787,7 @@ namespace Rococo::Animatrix
 		virtual void DragView(int32 dx, int32 dy) = 0;
 		virtual void ZoomBy(int32 clicks) = 0;
 
+		virtual void SetModelMorph(const DollMorphSettings& morph) = 0;
 		virtual void GetTelemetry(StageTelemetry& telemetry) const = 0;
 
 		// The last error loading or setting up the doll, or else the sky box, or blank
@@ -937,6 +950,7 @@ namespace Rococo::Animatrix
 		// Moves the free camera by its own axes: forward along its levelled view, right along its right and up along the world's up, each -1 to 1, at the given speed in metres a second, for real seconds
 		virtual void MoveFreeCamera(float forward, float right, float up, float metresPerSecond, float realSeconds) = 0;
 
+		virtual void OnDollMorphed() = 0;
 		virtual void GetTelemetry(WeaponTelemetry& telemetry) const = 0;
 		virtual void Free() = 0;
 	};
@@ -1048,6 +1062,7 @@ namespace Rococo::Animatrix
 		// Moves the orbit camera and its target together: forward towards the target and right, level, and up vertical, at metresPerSecond for realSeconds
 		virtual void MoveView(float forward, float right, float up, float metresPerSecond, float realSeconds) = 0;
 
+		virtual void OnDollMorphed() = 0;
 		virtual void GetTelemetry(ClothTelemetry& telemetry) const = 0;
 		virtual void Free() = 0;
 	};
@@ -1087,6 +1102,7 @@ namespace Rococo::Animatrix
 		virtual void Update(Seconds dt) = 0;
 
 		virtual void SetSolesSettings(const ShoeSettings& settings) = 0;
+		virtual void OnDollMorphed() = 0;
 		virtual void CycleLayerMode(Apparel::EShoeLayer layer) = 0;
 		virtual void SetAllLayersMode(Apparel::EShoeLayerRenderMode mode) = 0;
 		virtual void SetLegMode(Apparel::ELegDisplayMode mode) = 0;
@@ -1162,6 +1178,7 @@ namespace Rococo::Animatrix
 		virtual void SetTrousersSettings(const TrousersSettings& settings) = 0;
 		virtual void SetTightsSettings(const TightsSettings& settings) = 0;
 		virtual void SetBodywearSettings(const BodywearSettings& settings) = 0;
+		virtual void OnDollMorphed() = 0;
 		virtual void CycleLayerMode(Apparel::EGarmentLayer layer) = 0;
 		virtual void SetAllLayersMode(Apparel::EShoeLayerRenderMode mode) = 0;
 		// Shows or hides the shirt layers (bodice, sleeves, cuffs and collar) of this design screen, keeping the camera where it is.
@@ -1503,6 +1520,10 @@ namespace Rococo::Animatrix
 		BodywearMeshTopSleeveless,
 		BodywearMeshTopSleeved,
 		BodywearMeshTopUnderbust,
+		ModelMorphWaistNip0,               // Model morph waist nip: 0% (unchanged)
+		ModelMorphWaistNip10,              // Model morph waist nip: 10%
+		ModelMorphWaistNip20,              // Model morph waist nip: 20%
+		ModelMorphWaistNip30,              // Model morph waist nip: 30%
 		BodywearLeotardSleeveSleeveless,
 		BodywearLeotardSleeveCap,
 		BodywearLeotardSleeveShort,
@@ -1571,7 +1592,11 @@ namespace Rococo::Animatrix
 		BodywearExtrusionMm = 42,           // 0 to 3 mm, outward extrusion with inward rim for leotard and V-cut briefs
 		BodywearMeshCollarSheerness = 43,   // 0 to 1, how sheer the swimsuit turtleneck collar is facing the camera
 		BodywearMeshCollarHeightMm = 44,    // 10 to 30 mm, vertical height of the upright swimsuit turtleneck collar
-		Count = 45
+		ModelMorphWaistAbove = 45,          // 0.02 to 0.30 m, distance above the waist line where the waist nip blend begins
+		ModelMorphWaistBelow = 46,          // 0.02 to 0.30 m, distance below the waist line where the waist nip blend begins
+		ModelMorphUpperLeg = 47,            // 0 to 0.5, fractional lengthening of the upper legs (hip to knee)
+		ModelMorphLowerLeg = 48,            // 0 to 0.5, fractional lengthening of the lower legs (knee to ankle)
+		Count = 49
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range

@@ -995,7 +995,7 @@ namespace Rococo::Apparel
 		// Skin appendages, such as a face that extends down over the neck and shoulders, below the same neck cut.
 		// Corners use the appendage's own bone palette.
 		[[nodiscard]] virtual int32 AppendageFabricCornerCount(int32 appendageIndex) const = 0;
-		virtual void WriteAppendageFabricSkinnedCorners(int32 appendageIndex, const BodywearSettings& settings, bool sheerShader, OUT CoveredBodyCorner* corners, int32 capacity) const = 0;
+		virtual void WriteAppendageFabricSkinnedCorners(int32 appendageIndex, const BodywearSettings& settings, bool sheerShader, bool overTights, OUT CoveredBodyCorner* corners, int32 capacity) const = 0;
 		[[nodiscard]] virtual int32 AppendageBodysuitCornerCount(int32 appendageIndex) const = 0;
 		virtual void WriteAppendageBodysuitSkinnedCorners(int32 appendageIndex, OUT CoveredBodyCorner* corners, int32 capacity) const = 0;
 		[[nodiscard]] virtual const uint8* CoveredAppendageTriangles(int32 appendageIndex, OUT int32& count) const = 0;
