@@ -1051,6 +1051,7 @@ namespace
 		AutoFree<IBodywearGeometry> geometry = CreateBodywearGeometry();
 		BodywearSettings settings;
 		bool layeredOverTights = false;
+		std::vector<uint8> cachedExcludedNude;
 
 		struct AppendageOverlay
 		{
@@ -1298,6 +1299,7 @@ namespace
 			meshId = ID_SYS_MESH();
 			hasMesh = false;
 			meshName = HString();
+			cachedExcludedNude.clear();
 			if (geometry) geometry->Clear();
 		}
 
@@ -1358,6 +1360,21 @@ namespace
 		{
 			settings = bodywearSettings;
 			layeredOverTights = overTights;
+			if (!IsCreated()) return;
+			RebuildMesh();
+			if (auto bwBody = Components::API::ForIBodyComponent::Get(entityId)) bwBody->SetMeshByName(to_fstring(meshName.c_str()));
+		}
+
+		void SetExcludedNudeTriangles(const uint8* excluded, int32 count) override
+		{
+			size_t newCount = (excluded && count > 0) ? (size_t)count : 0;
+			if (newCount == cachedExcludedNude.size() && (newCount == 0 || memcmp(cachedExcludedNude.data(), excluded, newCount) == 0))
+			{
+				return;
+			}
+			if (newCount > 0) cachedExcludedNude.assign(excluded, excluded + newCount);
+			else cachedExcludedNude.clear();
+			if (geometry) geometry->SetExcludedNudeTriangles(excluded, count);
 			if (!IsCreated()) return;
 			RebuildMesh();
 			if (auto bwBody = Components::API::ForIBodyComponent::Get(entityId)) bwBody->SetMeshByName(to_fstring(meshName.c_str()));

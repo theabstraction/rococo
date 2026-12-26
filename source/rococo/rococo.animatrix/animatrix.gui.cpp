@@ -91,6 +91,7 @@ namespace
 	constexpr int32 MODE_TOOL_COUNT = 10;   // Locomotion, Face, Weapons, Cloth, ShoeDesign, ShirtDesign, TrousersDesign, OutfitDesign, TightsDesign and BodywearDesign
 	constexpr int32 TAB_STRIP_HEIGHT = 22;
 	constexpr int32 ALWAYS_ON_PAGE = -1;    // A row above the tabs, on show whatever the tab
+	constexpr cstr CLOTHING_SECTION_META = "ClothingSection";
 	const RGBAb ACTIVE_SLIDER_EDGE(255, 168, 24, 255); // The amber of the bones the active slider lights
 
 	// The floating hint box: the panel's dark body, a little more opaque so the stage does not show through the words, its title in the amber of the active slider
@@ -717,6 +718,18 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		bool clothingPressBlocked = false; // The left button went down on a locked row, so the rest of that press is swallowed too
 		bool clothingPressFree = false;    // The left button went down elsewhere, so its drag, such as a slider drag, is not swallowed when it passes over a locked row
 
+		struct ClothingSection
+		{
+			cstr caption = nullptr;
+			IGRWidgetButton* headerButton = nullptr;
+			IGRWidgetDivision* body = nullptr;
+			EClothingGroup group = EClothingGroup::None;
+			bool isExpanded = false;
+		};
+		enum { MAX_CLOTHING_SECTIONS = 12 };
+		ClothingSection clothingSections[MAX_CLOTHING_SECTIONS];
+		int32 clothingSectionCount = 0;
+
 		enum { CLOTHING_COLOUR_COUNT = 15 }; // 0..11 as before, 12 clothing bodywear, 13 bodywear design colour, 14 bodywear paint
 		IGRWidgetText* tightsPaintText = nullptr;
 		HString tightsPaintLine;
@@ -806,6 +819,93 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			SetColour(row.Panel(), EGRSchemeColourSurface::CONTAINER_BACKGROUND, STRIP_COLOUR);
 			auto& t = AddText(row.Widget(), caption, boldFontId, TEXT_INDENT);
 			SetColour(t.Panel(), EGRSchemeColourSurface::NAME_TEXT, HEADER_TEXT_COLOUR);
+		}
+
+		void DropCollapsedColourFocus()
+		{
+			int64 focus = platform.graphics.GR.GetFocusId();
+			if (focus < 0) return;
+			for (int32 i = 0; i < CLOTHING_COLOUR_COUNT; i++)
+			{
+				if (!colourPickers[i] || !colourPickers[i]->Panel().IsCollapsedOrAncestorCollasped()) continue;
+				for (int32 c = 0; c < 4; c++)
+				{
+					auto* editor = colourPickers[i]->ChannelEditor(c);
+					if (editor && editor->Panel().Id() == focus)
+					{
+						platform.graphics.GR.SetFocus(-1);
+						return;
+					}
+				}
+			}
+		}
+
+		void SetClothingSectionExpanded(int32 index, bool isExpanded)
+		{
+			if (index < 0 || index >= clothingSectionCount) return;
+			auto& sec = clothingSections[index];
+			sec.isExpanded = isExpanded;
+			if (sec.body)
+			{
+				sec.body->Panel().SetCollapsed(!isExpanded);
+			}
+			if (sec.headerButton && sec.caption)
+			{
+				char title[128] = { 0 };
+				SafeFormat(title, "%s %s", isExpanded ? "[-]" : "[+]", sec.caption);
+				sec.headerButton->SetTitle(title);
+			}
+			if (!isExpanded)
+			{
+				if (draggedSlider >= 0 && sliders[draggedSlider].row && !IsOnShow(sliders[draggedSlider].row->Panel()))
+				{
+					draggedSlider = -1;
+				}
+				DropCollapsedColourFocus();
+				UpdateHint();
+			}
+		}
+
+		void ToggleClothingSection(int32 index)
+		{
+			if (index < 0 || index >= clothingSectionCount) return;
+			SetClothingSectionExpanded(index, !clothingSections[index].isExpanded);
+		}
+
+		void EndClothingSection()
+		{
+			rowParent = nullptr;
+		}
+
+		// A collapsible section of the left clothing panel: a clickable [+]/[-] header row followed by a body division that collapses to zero height
+		void BeginClothingSection(cstr caption, bool startExpanded)
+		{
+			EndClothingSection();
+			EClothingGroup savedGroup = buildingClothingGroup;
+			buildingClothingGroup = EClothingGroup::None;
+			auto& headerRow = AddRowDivision(HEADER_HEIGHT);
+			SetColour(headerRow.Panel(), EGRSchemeColourSurface::CONTAINER_BACKGROUND, STRIP_COLOUR);
+			auto& headerBtn = CreateButton(headerRow.Widget());
+			headerBtn.SetFontId(boldFontId, false);
+			headerBtn.SetAlignment(LeftAndVCentred(), { TEXT_INDENT, 0 });
+			headerBtn.Subscribe(*this);
+			headerBtn.Panel().Remove(EGRPanelFlags::AcceptsFocus);
+			headerBtn.Panel().SetExpandToParentHorizontally().SetExpandToParentVertically();
+
+			auto& body = CreateDivision(clothingPanel->Widget());
+			body.Panel().SetExpandToParentHorizontally().SetFitChildrenVertically().SetLayoutDirection(ELayoutDirection::TopToBottom);
+			MakeBackgroundTransparent(body.Panel());
+
+			buildingClothingGroup = savedGroup;
+			rowParent = &body.Widget();
+
+			if (clothingSectionCount < MAX_CLOTHING_SECTIONS)
+			{
+				int32 idx = clothingSectionCount++;
+				clothingSections[idx] = ClothingSection{ caption, &headerBtn, &body, savedGroup, false };
+				headerBtn.SetMetaData(GRControlMetaData{ idx, CLOTHING_SECTION_META }, true);
+				SetClothingSectionExpanded(idx, startExpanded);
+			}
 		}
 
 		// A row of a name cell, tinted by its kind, and the value cell, which it returns. The row itself is given too, if asked for
@@ -1223,7 +1323,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				SetColour(t.Panel(), EGRSchemeColourSurface::NAME_TEXT, HEADER_TEXT_COLOUR);
 			}
 			buildingClothingGroup = EClothingGroup::Shirt;
-			AddHeader("Shirt: live tailored fit");
+			BeginClothingSection("Shirt: live tailored fit", false);
 			AddButtonRow("Shirt", ERowKind::Toggle, { ButtonSpec{ "Shirt", EAnimatrixAction::ToggleStageShirt }, ButtonSpec{ "Skin links L", EAnimatrixAction::CycleStageSkinLinks }, ButtonSpec{ "Reset", EAnimatrixAction::ResetStageShirt } });
 			AddButtonRow("Diag", ERowKind::Toggle, { ButtonSpec{ "Diag G", EAnimatrixAction::ToggleShirtDiag }, ButtonSpec{ "Dump shirt F9", EAnimatrixAction::DumpShirtSnapshot } });
 			AddButtonRow("Wind", ERowKind::Toggle, { ButtonSpec{ "Shirt wind", EAnimatrixAction::ToggleClothShirtWind } });
@@ -1237,12 +1337,12 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddButtonRow("Mesh pts", ERowKind::Choice, { ButtonSpec{ "10k", EAnimatrixAction::ShirtMesh10k }, ButtonSpec{ "20k", EAnimatrixAction::ShirtMesh20k }, ButtonSpec{ "40k", EAnimatrixAction::ShirtMesh40k }, ButtonSpec{ "80k", EAnimatrixAction::ShirtMesh80k } });
 			AddButtonRow("Dense", ERowKind::Choice, { ButtonSpec{ "160k", EAnimatrixAction::ShirtMesh160k }, ButtonSpec{ "320k", EAnimatrixAction::ShirtMesh320k }, ButtonSpec{ "640k", EAnimatrixAction::ShirtMesh640k } });
 
-			AddHeader("Colours");
+			BeginClothingSection("Colours", false);
 			AddColourRow("Body", 0, nullptr, EAnimatrixAction::None);
 			AddColourRow("Sleeves", 1, "Match", EAnimatrixAction::ShirtSleeveMatch);
 			AddColourRow("Cuffs", 2, "Match", EAnimatrixAction::ShirtCuffMatch);
 
-			AddHeader("Cut and taper");
+			BeginClothingSection("Cut and taper", false);
 			AddSlider("Narrowness", EAnimatrixSetting::ShirtNarrowness, -100.0, 100.0, 5.0, 0.01, "%+.0f%%");
 			AddSlider("Shirt length", EAnimatrixSetting::ShirtLength, -0.12, 1.00, 0.01, 1.0, "%+.2f m");
 			AddSlider("Sleeve length", EAnimatrixSetting::ShirtSleeveLength, 0.20, 1.95, 0.05, 1.0, "%.2f");
@@ -1252,8 +1352,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddSlider("Shirt gloss", EAnimatrixSetting::ShirtGloss, 0.0, 1.0, 0.01, 1.0, "%.2f");
 
 			buildingClothingGroup = EClothingGroup::Trousers;
-			AddHeader("Trousers");
-			trouserRows[trouserRowCount++] = lastRow;
+			BeginClothingSection("Trousers", false);
 			AddButtonRow("Trousers", ERowKind::Toggle, { ButtonSpec{ "Trousers", EAnimatrixAction::ToggleStageTrousers }, ButtonSpec{ "Tr. links", EAnimatrixAction::CycleTrouserSkinLinks } });
 			trouserRows[trouserRowCount++] = lastRow;
 			AddButtonRow("Length", ERowKind::Choice, { ButtonSpec{ "Shorts", EAnimatrixAction::TrouserLengthShorts }, ButtonSpec{ "Knee", EAnimatrixAction::TrouserLengthKnee }, ButtonSpec{ "Capri", EAnimatrixAction::TrouserLengthCapri }, ButtonSpec{ "Full", EAnimatrixAction::TrouserLengthFull } });
@@ -1270,19 +1369,20 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			trouserRows[trouserRowCount++] = lastRow;
 
 			buildingClothingGroup = EClothingGroup::Tights;
-			AddHeader("Tights");
+			BeginClothingSection("Tights", false);
 			AddButtonRow("Tights", ERowKind::Toggle, { ButtonSpec{ "Tights", EAnimatrixAction::ToggleStageTights } });
 			AddTightsGenerationControls(9);
 
 			buildingClothingGroup = EClothingGroup::Bodywear;
-			AddHeader("Bodywear");
+			BeginClothingSection("Bodywear", false);
 			AddButtonRow("Bodywear", ERowKind::Toggle, { ButtonSpec{ "Bodywear", EAnimatrixAction::ToggleStageBodywear } });
 			AddBodywearGenerationControls(12);
 
 			buildingClothingGroup = EClothingGroup::Shoes;
-			AddHeader("Soles");
+			BeginClothingSection("Soles", false);
 			AddButtonRow("Soles", ERowKind::Toggle, { ButtonSpec{ "Soles", EAnimatrixAction::ToggleStageSoles } });
 			AddShoeGenerationControls(4, 5);
+			EndClothingSection();
 			AddSlider("Cloth gloss", EAnimatrixSetting::ClothGloss, 0.0, 1.0, 0.01, 1.0, "%.2f");
 			if (clothOnlyRowCount < MAX_CLOTH_ONLY_ROWS) clothOnlyRows[clothOnlyRowCount++] = lastRow;
 			buildingClothingGroup = EClothingGroup::None;
@@ -2205,6 +2305,11 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 
 			ev.routing = EGREventRouting::Terminate;
 			auto meta = ev.button.MetaData();
+			if (meta.stringData && Eq(meta.stringData, CLOTHING_SECTION_META))
+			{
+				ToggleClothingSection((int32)meta.intData);
+				return;
+			}
 			actions.Execute((EAnimatrixAction)meta.intData);
 		}
 

@@ -225,6 +225,13 @@ namespace
 				tights->SetAppearance(outfit.tights);
 			}
 
+			if (bodywearWanted && bodywear->IsCreated())
+			{
+				int32 tightsExclCount = 0;
+				const uint8* tightsExcl = (tightsWanted && tights->IsCreated()) ? tights->CoveredBodyTriangles(OUT tightsExclCount) : nullptr;
+				bodywear->SetExcludedNudeTriangles(tightsExcl, tightsExclCount);
+			}
+
 			bool solesWanted = outfit.isSolesShown;
 			if (!solesWanted)
 			{

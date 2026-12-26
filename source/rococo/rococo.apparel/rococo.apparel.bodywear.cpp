@@ -21,7 +21,8 @@ namespace Rococo::Apparel
 	namespace
 	{
 		constexpr float BODYWEAR_OVER_TIGHTS_CLEARANCE = 0.0009f; // 0.9 mm outside body mesh (0.5 mm proud of tights' 0.4 mm) when layered over tights
-		constexpr float BODYWEAR_NUDE_CLEARANCE = 0.0002f;        // 0.2 mm outside the body, inside tights (0.4 mm)
+		constexpr float BODYWEAR_NUDE_CLEARANCE = 0.0f;           // Flush with the hidden body surface (and neck trim at 0.0 mm) on skinned stages
+		constexpr float BODYWEAR_STUDIO_NUDE_CLEARANCE = 0.0002f; // 0.2 mm in Garment Studio where the body may be shown translucent/wireframe
 		constexpr float BODYWEAR_OVER_NUDE_CLEARANCE = 0.0006f;   // 0.6 mm outside the body when the swimsuit is worn without tights
 		constexpr float BODYWEAR_STUDIO_CLEARANCE = 0.0004f;      // 0.4 mm in Garment Studio when body is shown translucent/wireframe
 		constexpr float BODYWEAR_RING_HALF_BAND = 0.015f;         // +/- 1.5 cm height band for Ring paint fill
@@ -141,6 +142,8 @@ namespace Rococo::Apparel
 		std::vector<Vec2> posedSkinTrimUVs;
 
 		bool nudeBodysuit = false;
+		std::vector<int32> skinTrimBodyTris;
+		std::vector<uint8> excludedNudeTriangles;
 		std::vector<StoredCorner> neckTrimCorners;
 		std::vector<Vec3> posedNeckTrimPositions;
 		std::vector<Vec3> posedNeckTrimNormals;
@@ -175,7 +178,7 @@ namespace Rococo::Apparel
 			posedSkinTrimUVs.resize(ns);
 			for (size_t i = 0; i < ns; i++)
 			{
-				posedSkinTrimPositions[i] = nudeBodysuit ? (skinTrimCorners[i].position + skinTrimCorners[i].pushNormal * BODYWEAR_NUDE_CLEARANCE) : skinTrimCorners[i].position;
+				posedSkinTrimPositions[i] = nudeBodysuit ? (skinTrimCorners[i].position + skinTrimCorners[i].pushNormal * BODYWEAR_STUDIO_NUDE_CLEARANCE) : skinTrimCorners[i].position;
 				posedSkinTrimNormals[i] = skinTrimCorners[i].normal;
 				posedSkinTrimUVs[i] = skinTrimCorners[i].uv;
 			}
@@ -234,6 +237,8 @@ namespace Rococo::Apparel
 			posedSkinTrimNormals.clear();
 			posedSkinTrimUVs.clear();
 			nudeBodysuit = false;
+			skinTrimBodyTris.clear();
+			excludedNudeTriangles.clear();
 			neckTrimCorners.clear();
 			posedNeckTrimPositions.clear();
 			posedNeckTrimNormals.clear();
@@ -880,6 +885,7 @@ namespace Rococo::Apparel
 							sc.boneWeights = pc[j]->w;
 							skinTrimCorners.push_back(sc);
 						}
+						skinTrimBodyTris.push_back((int32)t);
 					}
 				};
 
@@ -900,7 +906,10 @@ namespace Rococo::Apparel
 			nudeBodysuit = (settings.style != EBodywearStyle::VCutBriefs);
 			if (nudeBodysuit)
 			{
-				skinTrimCorners.clear();
+				// Keep outside sub-polygons of triangles straddling the garment cut (already in skinTrimCorners)
+				// and skip all body triangles already handled by step 6 (fully covered or straddling) so the nude
+				// bodysuit never duplicates coplanar triangles underneath the garment fabric.
+				std::vector<uint8> fabricHandled = coveredBodyTriangles;
 
 				// Continue from the measured base of the neck halfway toward the underside of the head capsule,
 				// so the lower neck, including the sides where straps may rise above the neck base, is covered.
@@ -923,6 +932,7 @@ namespace Rococo::Apparel
 
 				auto buildSurface = [&](const Dolls::Geometry::ILod& surfaceLod, const Dolls::Skinning::ISubModelSkin& surfaceSkin,
 					const std::vector<Vec3>& positions, const std::vector<Vec3>& normals, const std::vector<uint32>* surfaceRegions, uint64 skippedSections,
+					const std::vector<uint8>* skipTriangles, std::vector<int32>* outNudeBodyTris,
 					std::vector<StoredCorner>& nude, std::vector<StoredCorner>& neckTrim, std::vector<uint8>& covered)
 				{
 					auto surfaceVertices = surfaceLod.GetVertexArray();
@@ -934,6 +944,7 @@ namespace Rococo::Apparel
 						for (size_t st = 0; st < tris.nElements; st++, t++)
 						{
 							if (s < 64 && (skippedSections & (uint64(1) << s)) != 0) continue;
+							if (skipTriangles && t < skipTriangles->size() && (*skipTriangles)[t] != 0) continue;
 							const auto& tri = tris.data[st];
 							const int32 idx[3] = { tri.A, tri.B, tri.C };
 							bool isArm = surfaceRegions != nullptr &&
@@ -957,7 +968,7 @@ namespace Rococo::Apparel
 
 							covered[t] = 1;
 
-							auto emit = [&](const std::vector<SplitCorner>& poly, std::vector<StoredCorner>& out)
+							auto emit = [&](const std::vector<SplitCorner>& poly, std::vector<StoredCorner>& out, std::vector<int32>* bodyTrisOut)
 							{
 								for (size_t k = 1; k + 1 < poly.size(); k++)
 								{
@@ -973,6 +984,7 @@ namespace Rococo::Apparel
 										sc.boneWeights = pc[j]->w;
 										out.push_back(sc);
 									}
+									if (bodyTrisOut) bodyTrisOut->push_back((int32)t);
 								}
 							};
 
@@ -990,6 +1002,7 @@ namespace Rococo::Apparel
 										sc.boneWeights = corners[k].w;
 										nude.push_back(sc);
 									}
+									if (outNudeBodyTris) outNudeBodyTris->push_back((int32)t);
 								}
 								continue;
 							}
@@ -1022,14 +1035,15 @@ namespace Rococo::Apparel
 								}
 								return poly;
 							};
-							emit(clipNeck(true), nude);
-							emit(clipNeck(false), neckTrim);
+							emit(clipNeck(true), nude, outNudeBodyTris);
+							emit(clipNeck(false), neckTrim, nullptr);
 						}
 					}
 				};
 
 				skinTrimCorners.reserve(nBodyTris * 3);
-				buildSurface(lod, *skin, bodyPos, smoothNormals, &regions, 0, skinTrimCorners, neckTrimCorners, coveredBodyTriangles);
+				skinTrimBodyTris.reserve(nBodyTris);
+				buildSurface(lod, *skin, bodyPos, smoothNormals, &regions, 0, &fabricHandled, &skinTrimBodyTris, skinTrimCorners, neckTrimCorners, coveredBodyTriangles);
 
 				// A face appendage may carry the lower neck and the tops of the shoulders. Cover that part too.
 				int32 appendageCount = doll.appendages ? max(doll.appendageCount, 0) : 0;
@@ -1088,7 +1102,7 @@ namespace Rococo::Apparel
 					}
 					auto& out = appendageBodysuits[(size_t)ai];
 					out.covered.assign(appendageTriCount, 0);
-					buildSurface(appendageLod, *appendageSkin, appendagePos, appendageNormals, nullptr, doll.appendageSkippedSections ? doll.appendageSkippedSections[ai] : 0, out.nude, out.neckTrim, out.covered);
+					buildSurface(appendageLod, *appendageSkin, appendagePos, appendageNormals, nullptr, doll.appendageSkippedSections ? doll.appendageSkippedSections[ai] : 0, nullptr, nullptr, out.nude, out.neckTrim, out.covered);
 				}
 			}
 
@@ -1162,13 +1176,30 @@ namespace Rococo::Apparel
 			};
 
 			skinArray(fabricCorners, BODYWEAR_STUDIO_CLEARANCE, posedPositions, posedNormals, posedUVs);
-			skinArray(skinTrimCorners, nudeBodysuit ? BODYWEAR_NUDE_CLEARANCE : 0.0f, posedSkinTrimPositions, posedSkinTrimNormals, posedSkinTrimUVs);
+			skinArray(skinTrimCorners, nudeBodysuit ? BODYWEAR_STUDIO_NUDE_CLEARANCE : 0.0f, posedSkinTrimPositions, posedSkinTrimNormals, posedSkinTrimUVs);
 			skinArray(neckTrimCorners, 0.0f, posedNeckTrimPositions, posedNeckTrimNormals, posedNeckTrimUVs);
 		}
 
 		int32 TriangleCount() const override { return (int32)triMeta.size(); }
 		int32 CornerCount() const override { return (int32)fabricCorners.size(); }
-		int32 SkinTrimCornerCount() const override { return (int32)skinTrimCorners.size(); }
+		bool IsSkinTrimTriExcluded(size_t triIndex) const
+		{
+			if (!nudeBodysuit || excludedNudeTriangles.empty() || triIndex >= skinTrimBodyTris.size()) return false;
+			int32 bodyTri = skinTrimBodyTris[triIndex];
+			return bodyTri >= 0 && (size_t)bodyTri < excludedNudeTriangles.size() && excludedNudeTriangles[(size_t)bodyTri] != 0;
+		}
+
+		int32 SkinTrimCornerCount() const override
+		{
+			if (!nudeBodysuit || excludedNudeTriangles.empty()) return (int32)skinTrimCorners.size();
+			size_t nTris = skinTrimCorners.size() / 3;
+			int32 kept = 0;
+			for (size_t t = 0; t < nTris; t++)
+			{
+				if (!IsSkinTrimTriExcluded(t)) kept++;
+			}
+			return kept * 3;
+		}
 
 		void WriteSkinnedCorners(const BodywearSettings& settings, bool sheerShader, bool overTights, OUT CoveredBodyCorner* corners, int32 capacity) const override
 		{
@@ -1202,22 +1233,29 @@ namespace Rococo::Apparel
 
 		void WriteSkinTrimSkinnedCorners(OUT CoveredBodyCorner* corners, int32 capacity) const override
 		{
-			int32 nCorners = (int32)skinTrimCorners.size();
+			int32 nCorners = SkinTrimCornerCount();
 			if (nCorners == 0) return;
 			if (!corners || capacity < nCorners)
 			{
 				Throw(0, "IBodywearGeometry::WriteSkinTrimSkinnedCorners: need capacity %d, got %d", nCorners, capacity);
 			}
-			for (int32 i = 0; i < nCorners; i++)
+			float offset = nudeBodysuit ? BODYWEAR_NUDE_CLEARANCE : 0.0f;
+			size_t nTris = skinTrimCorners.size() / 3;
+			int32 outIdx = 0;
+			for (size_t t = 0; t < nTris; t++)
 			{
-				const auto& sc = skinTrimCorners[(size_t)i];
-				auto& dst = corners[i];
-				dst.position = nudeBodysuit ? (sc.position + sc.pushNormal * BODYWEAR_NUDE_CLEARANCE) : sc.position;
-				dst.normal = sc.normal;
-				dst.uv = sc.uv;
-				dst.colour = BODYWEAR_FALLBACK_SKIN;
-				dst.gloss = BODYWEAR_SKIN_TRIM_GLOSS;
-				dst.boneWeights = sc.boneWeights;
+				if (IsSkinTrimTriExcluded(t)) continue;
+				for (size_t k = 0; k < 3; k++)
+				{
+					const auto& sc = skinTrimCorners[t * 3 + k];
+					auto& dst = corners[outIdx++];
+					dst.position = offset != 0.0f ? (sc.position + sc.pushNormal * offset) : sc.position;
+					dst.normal = sc.normal;
+					dst.uv = sc.uv;
+					dst.colour = BODYWEAR_FALLBACK_SKIN;
+					dst.gloss = BODYWEAR_SKIN_TRIM_GLOSS;
+					dst.boneWeights = sc.boneWeights;
+				}
 			}
 		}
 
@@ -1262,9 +1300,11 @@ namespace Rococo::Apparel
 			m.colour = BODYWEAR_FALLBACK_SKIN;
 			m.gloss = BODYWEAR_SKIN_TRIM_GLOSS;
 			m.keepsTextures = !nudeBodysuit;
-			size_t nCorners = posedSkinTrimPositions.size();
-			for (size_t i = 0; i + 2 < nCorners; i += 3)
+			size_t nTris = posedSkinTrimPositions.size() / 3;
+			for (size_t t = 0; t < nTris; t++)
 			{
+				if (IsSkinTrimTriExcluded(t)) continue;
+				size_t i = t * 3;
 				GarmentDrawCorner c[3];
 				for (size_t k = 0; k < 3; k++)
 				{
@@ -1301,6 +1341,18 @@ namespace Rococo::Apparel
 
 	public:
 		bool HasNudeBodysuit() const override { return nudeBodysuit; }
+
+		void SetExcludedNudeTriangles(const uint8* excluded, int32 count) override
+		{
+			if (excluded && count > 0)
+			{
+				excludedNudeTriangles.assign(excluded, excluded + count);
+			}
+			else
+			{
+				excludedNudeTriangles.clear();
+			}
+		}
 		int32 NeckTrimCornerCount() const override { return (int32)neckTrimCorners.size(); }
 
 		void WriteNeckTrimSkinnedCorners(OUT CoveredBodyCorner* corners, int32 capacity) const override

@@ -938,6 +938,8 @@ namespace Rococo::Apparel
 		virtual void WritePosedSkinTrimCorners(IApparelDrawSink& sink) const = 0;
 		// Non-brief bodywear: SkinTrim holds the nude bodysuit up to the neck. Neck trim restores the original skin above the neck cut.
 		[[nodiscard]] virtual bool HasNudeBodysuit() const = 0;
+		// Excludes body triangles already covered by another opaque layer (such as tights) from the nude bodysuit surface without altering CoveredBodyTriangles.
+		virtual void SetExcludedNudeTriangles(const uint8* excluded, int32 count) = 0;
 		[[nodiscard]] virtual int32 NeckTrimCornerCount() const = 0;
 		virtual void WriteNeckTrimSkinnedCorners(OUT CoveredBodyCorner* corners, int32 capacity) const = 0;
 		virtual void WritePosedNeckTrimCorners(IApparelDrawSink& sink) const = 0;

@@ -182,6 +182,7 @@ namespace Rococo::Apparel
 		[[nodiscard]] virtual const uint8* FullyCoveredBodyTriangles(OUT int32& count) const = 0;
 		virtual void Create(const DollDresserBinding& binding, const BodywearSettings& settings, bool overTights) = 0;
 		virtual void SetAppearance(const BodywearSettings& settings, bool overTights) = 0;
+		virtual void SetExcludedNudeTriangles(const uint8* excluded, int32 count) = 0;
 		virtual void SetPaintedTriangles(const TriangleColourOverride* overrides, int32 count) = 0;
 		virtual void Update(Components::ROID bodyId) = 0;
 		virtual void Destroy() = 0;
