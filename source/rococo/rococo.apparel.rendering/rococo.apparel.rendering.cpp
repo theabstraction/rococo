@@ -57,7 +57,12 @@ namespace
 			&& fabsf(a.vCutAngleDegrees - b.vCutAngleDegrees) <= 1.0e-3f
 			&& fabsf(a.briefHeight - b.briefHeight) <= 1.0e-4f
 			&& fabsf(a.backCurve - b.backCurve) <= 1.0e-4f
-			&& fabsf(a.cupRadius - b.cupRadius) <= 1.0e-4f;
+			&& fabsf(a.cupRadius - b.cupRadius) <= 1.0e-4f
+			&& a.swimsuitMeshTop == b.swimsuitMeshTop
+			&& fabsf(a.meshCollarHeightMm - b.meshCollarHeightMm) <= 1.0e-3f
+			&& a.leotardSleeve == b.leotardSleeve
+			&& a.leotardNeckline == b.leotardNeckline
+			&& fabsf(a.extrusionMm - b.extrusionMm) <= 1.0e-4f;
 	}
 
 	// Whether the soles settings differ in the shape of the soles, as the animatrix decides it. The colours and gloss are put on the existing soles

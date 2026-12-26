@@ -711,7 +711,8 @@ namespace
 				cstr style = GetString(a);
 				if (Eq(style, "VCutBriefs") || Eq(style, "V cut briefs")) clothing.bodywearStyle = Animatrix::EBodywearStyle::VCutBriefs;
 				else if (Eq(style, "VCutSwimsuit") || Eq(style, "V cut swimsuit")) clothing.bodywearStyle = Animatrix::EBodywearStyle::VCutSwimsuit;
-				else ThrowSex(d.S(), "BodywearStyle must be VCutBriefs or VCutSwimsuit");
+				else if (Eq(style, "Leotard")) clothing.bodywearStyle = Animatrix::EBodywearStyle::Leotard;
+				else ThrowSex(d.S(), "BodywearStyle must be VCutBriefs, VCutSwimsuit or Leotard");
 				clothing.hasBodywearStyle = true;
 			}
 			else if (Eq(a.Name(), "BodywearBriefHeight"))
@@ -728,6 +729,91 @@ namespace
 			{
 				clothing.bodywearCupRadius = clamp(GetFloat(a), 0.1f, 0.35f);
 				clothing.hasBodywearCupRadius = true;
+			}
+			else if (Eq(a.Name(), "BodywearMeshTop"))
+			{
+				cstr mt = GetString(a);
+				if (Eq(mt, "None") || Eq(mt, "Off")) clothing.bodywearMeshTop = Animatrix::ESwimsuitMeshTop::None;
+				else if (Eq(mt, "Sleeveless")) clothing.bodywearMeshTop = Animatrix::ESwimsuitMeshTop::Sleeveless;
+				else if (Eq(mt, "Sleeved")) clothing.bodywearMeshTop = Animatrix::ESwimsuitMeshTop::Sleeved;
+				else if (Eq(mt, "Underbust") || Eq(mt, "UnderbustTurtleneck")) clothing.bodywearMeshTop = Animatrix::ESwimsuitMeshTop::UnderbustTurtleneck;
+				else ThrowSex(d.S(), "BodywearMeshTop must be None, Sleeveless, Sleeved or Underbust");
+				clothing.hasBodywearMeshTop = true;
+			}
+			else if (Eq(a.Name(), "BodywearMeshTopSheerness"))
+			{
+				clothing.bodywearMeshTopSheerness = clamp(GetFloat(a), 0.0f, 1.0f);
+				clothing.hasBodywearMeshTopSheerness = true;
+			}
+			else if (Eq(a.Name(), "BodywearMeshTopColour") || Eq(a.Name(), "BodywearMeshCollarColour"))
+			{
+				cstr hex = GetString(a);
+				if (hex[0] == '#') hex++;
+				auto hexNib = [](char ch) -> int32
+				{
+					if (ch >= '0' && ch <= '9') return ch - '0';
+					if (ch >= 'a' && ch <= 'f') return 10 + (ch - 'a');
+					if (ch >= 'A' && ch <= 'F') return 10 + (ch - 'A');
+					return -1;
+				};
+				int32 nibs[6] = { -1, -1, -1, -1, -1, -1 };
+				bool valid = true;
+				for (int ni = 0; ni < 6; ni++)
+				{
+					if (hex[ni] == 0) { valid = false; break; }
+					nibs[ni] = hexNib(hex[ni]);
+					if (nibs[ni] < 0) { valid = false; break; }
+				}
+				if (!valid || hex[6] != 0) ThrowSex(d.S(), "%s must be a #RRGGBB hex colour", a.Name());
+				RGBAb col((uint8)((nibs[0] << 4) | nibs[1]), (uint8)((nibs[2] << 4) | nibs[3]), (uint8)((nibs[4] << 4) | nibs[5]), 255);
+				if (Eq(a.Name(), "BodywearMeshTopColour"))
+				{
+					clothing.bodywearMeshTopColour = col;
+					clothing.hasBodywearMeshTopColour = true;
+				}
+				else
+				{
+					clothing.bodywearMeshCollarColour = col;
+					clothing.hasBodywearMeshCollarColour = true;
+				}
+			}
+			else if (Eq(a.Name(), "BodywearMeshCollarSheerness"))
+			{
+				clothing.bodywearMeshCollarSheerness = clamp(GetFloat(a), 0.0f, 1.0f);
+				clothing.hasBodywearMeshCollarSheerness = true;
+			}
+			else if (Eq(a.Name(), "BodywearMeshCollarHeightMm"))
+			{
+				clothing.bodywearMeshCollarHeightMm = clamp(GetFloat(a), 10.0f, 30.0f);
+				clothing.hasBodywearMeshCollarHeightMm = true;
+			}
+			else if (Eq(a.Name(), "BodywearLeotardSleeve"))
+			{
+				cstr sl = GetString(a);
+				if (Eq(sl, "Sleeveless")) clothing.bodywearLeotardSleeve = Animatrix::ELeotardSleeve::Sleeveless;
+				else if (Eq(sl, "Cap")) clothing.bodywearLeotardSleeve = Animatrix::ELeotardSleeve::Cap;
+				else if (Eq(sl, "Short")) clothing.bodywearLeotardSleeve = Animatrix::ELeotardSleeve::Short;
+				else if (Eq(sl, "Long")) clothing.bodywearLeotardSleeve = Animatrix::ELeotardSleeve::Long;
+				else ThrowSex(d.S(), "BodywearLeotardSleeve must be Sleeveless, Cap, Short or Long");
+				clothing.hasBodywearLeotardSleeve = true;
+			}
+			else if (Eq(a.Name(), "BodywearLeotardNeckline"))
+			{
+				cstr nl = GetString(a);
+				if (Eq(nl, "Scoop")) clothing.bodywearLeotardNeckline = Animatrix::ELeotardNeckline::Scoop;
+				else if (Eq(nl, "Crew")) clothing.bodywearLeotardNeckline = Animatrix::ELeotardNeckline::Crew;
+				else if (Eq(nl, "VNeck") || Eq(nl, "V-neck")) clothing.bodywearLeotardNeckline = Animatrix::ELeotardNeckline::VNeck;
+				else if (Eq(nl, "Square")) clothing.bodywearLeotardNeckline = Animatrix::ELeotardNeckline::Square;
+				else if (Eq(nl, "Sweetheart")) clothing.bodywearLeotardNeckline = Animatrix::ELeotardNeckline::Sweetheart;
+				else if (Eq(nl, "Halter")) clothing.bodywearLeotardNeckline = Animatrix::ELeotardNeckline::Halter;
+				else if (Eq(nl, "Turtleneck")) clothing.bodywearLeotardNeckline = Animatrix::ELeotardNeckline::Turtleneck;
+				else ThrowSex(d.S(), "BodywearLeotardNeckline must be Scoop, Crew, VNeck, Square, Sweetheart, Halter or Turtleneck");
+				clothing.hasBodywearLeotardNeckline = true;
+			}
+			else if (Eq(a.Name(), "BodywearExtrusionMm"))
+			{
+				clothing.bodywearExtrusionMm = clamp(GetFloat(a), 0.0f, 3.0f);
+				clothing.hasBodywearExtrusionMm = true;
 			}
 			else if (Eq(a.Name(), "ShirtBoning"))
 			{
@@ -1699,7 +1785,11 @@ namespace Rococo::Animatrix
 	{ "V cut angle", "Upward angle of the front V-cut leg opening from the groin toward the hip (30 to 60 degrees)." },
 	{ "Brief height", "Top edge height of the briefs as a percentage of the crotch-to-waist span (45% low hip, 62% under hip, 100% waist, 115% just above waist)." },
 	{ "Back curve", "Downward U-curve depth at the back of the V cut swimsuit (0% level across back, 25% gentle dip, 100% deep low-back scoop)." },
-	{ "Cup radius", "Arc radius of each upper cup edge on the V cut swimsuit in metres (0.10 m tight sweetheart curve to 0.35 m gentler curve)." }
+	{ "Cup radius", "Arc radius of each upper cup edge on the V cut swimsuit in metres (0.10 m tight sweetheart curve to 0.35 m gentler curve)." },
+	{ "Mesh sheer", "Sheerness of the swimsuit turtle-neck mesh top facing the camera (0% opaque to 100% sheer; fabric colour dominates at grazing angles)." },
+	{ "Extrusion", "Outward offset of the leotard and V cut briefs, from 0 to 3 mm, with an inward rim along the cut edges." },
+	{ "Collar sheer", "Sheerness of the swimsuit turtleneck collar facing the camera (0% opaque to 100% sheer; collar colour dominates at grazing angles)." },
+	{ "Collar height", "Vertical height of the upright swimsuit turtleneck collar band on the neck, from 10 to 30 mm." }
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");
@@ -2156,11 +2246,48 @@ namespace Rococo::Animatrix
 		AppendNumber(b, "TightsBandThicknessMm", config.clothing.tightsBandThicknessMm);
 		AppendNumber(b, "BodywearSheerness", config.clothing.bodywearSheerness);
 		AppendNumber(b, "BodywearGloss", config.clothing.bodywearGloss);
-		b.AddAtomicAttribute("BodywearStyle", config.clothing.bodywearStyle == EBodywearStyle::VCutSwimsuit ? "VCutSwimsuit" : "VCutBriefs");
+		b.AddAtomicAttribute("BodywearStyle", config.clothing.bodywearStyle == EBodywearStyle::VCutSwimsuit ? "VCutSwimsuit" : config.clothing.bodywearStyle == EBodywearStyle::Leotard ? "Leotard" : "VCutBriefs");
 		AppendNumber(b, "BodywearVCutAngleDegrees", config.clothing.bodywearVCutAngleDegrees);
 		AppendNumber(b, "BodywearBriefHeight", config.clothing.bodywearBriefHeight);
 		AppendNumber(b, "BodywearBackCurve", config.clothing.bodywearBackCurve);
 		AppendNumber(b, "BodywearCupRadius", clamp(config.clothing.bodywearCupRadius, 0.1f, 0.35f));
+		{
+			cstr mtName = "None";
+			switch (config.clothing.bodywearMeshTop)
+			{
+			case ESwimsuitMeshTop::Sleeveless:          mtName = "Sleeveless"; break;
+			case ESwimsuitMeshTop::Sleeved:             mtName = "Sleeved"; break;
+			case ESwimsuitMeshTop::UnderbustTurtleneck: mtName = "Underbust"; break;
+			default:                                    mtName = "None"; break;
+			}
+			b.AddAtomicAttribute("BodywearMeshTop", mtName);
+		}
+		AppendNumber(b, "BodywearMeshTopSheerness", clamp(config.clothing.bodywearMeshTopSheerness, 0.0f, 1.0f));
+		{
+			char hexBuf[16];
+			SafeFormat(hexBuf, "#%02X%02X%02X", config.clothing.bodywearMeshTopColour.red, config.clothing.bodywearMeshTopColour.green, config.clothing.bodywearMeshTopColour.blue);
+			b.AddStringLiteral("BodywearMeshTopColour", hexBuf);
+			SafeFormat(hexBuf, "#%02X%02X%02X", config.clothing.bodywearMeshCollarColour.red, config.clothing.bodywearMeshCollarColour.green, config.clothing.bodywearMeshCollarColour.blue);
+			b.AddStringLiteral("BodywearMeshCollarColour", hexBuf);
+		}
+		AppendNumber(b, "BodywearMeshCollarSheerness", clamp(config.clothing.bodywearMeshCollarSheerness, 0.0f, 1.0f));
+		AppendNumber(b, "BodywearMeshCollarHeightMm", clamp(config.clothing.bodywearMeshCollarHeightMm, 10.0f, 30.0f));
+		b.AddAtomicAttribute("BodywearLeotardSleeve", Apparel::LeotardSleeveName(config.clothing.bodywearLeotardSleeve));
+		{
+			cstr nlName = "Scoop";
+			switch (config.clothing.bodywearLeotardNeckline)
+			{
+			case ELeotardNeckline::Crew:       nlName = "Crew"; break;
+			case ELeotardNeckline::VNeck:      nlName = "VNeck"; break;
+			case ELeotardNeckline::Square:     nlName = "Square"; break;
+			case ELeotardNeckline::Sweetheart: nlName = "Sweetheart"; break;
+			case ELeotardNeckline::Halter:     nlName = "Halter"; break;
+			case ELeotardNeckline::Turtleneck: nlName = "Turtleneck"; break;
+			default:                           nlName = "Scoop"; break;
+			}
+			b.AddAtomicAttribute("BodywearLeotardNeckline", nlName);
+		}
+		AppendNumber(b, "BodywearExtrusionMm", clamp(config.clothing.bodywearExtrusionMm, 0.0f, 3.0f));
 		b.AddAtomicAttribute("ShirtBoning", Apparel::ShirtBoningName(config.clothing.shirtBoning));
 		b.AddAtomicAttribute("TrouserBoningSeams", config.clothing.trouserBoningSeams ? "true" : "false");
 		b.AddAtomicAttribute("TrouserBoningPockets", config.clothing.trouserBoningPockets ? "true" : "false");

@@ -234,10 +234,50 @@ namespace Rococo::Apparel
 	{
 		VCutBriefs = 0,   // Classic leotard bottom: high-cut leg openings rising from groin to just under the hip
 		VCutSwimsuit = 1, // Overbust V-cut one-piece swimsuit: same V-cut leg openings, top follows upper bustline and curves down at the back
-		Count = 2
+		Leotard = 2,      // Fitted dance leotard: V-cut brief leg openings with selectable sleeve length and neckline
+		Count = 3
 	};
 
 	[[nodiscard]] ROCOCO_APPAREL_API cstr BodywearStyleName(EBodywearStyle style);
+
+	// Sheer turtle-neck leotard-like mesh top option for the V-cut swimsuit
+	enum class ESwimsuitMeshTop : int32
+	{
+		None = 0,                // Standard overbust V-cut swimsuit without mesh top
+		Sleeveless = 1,          // Sheer turtle-neck mesh top over chest, shoulders and lower neck, stopping at the armholes
+		Sleeved = 2,             // Sheer turtle-neck mesh top continuing down both arms to the wrists
+		UnderbustTurtleneck = 3, // Long-sleeve sheer mesh from wrists to neck and under the bust, with separate turtleneck collar colour and sheerness
+		Count = 4
+	};
+
+	[[nodiscard]] ROCOCO_APPAREL_API cstr SwimsuitMeshTopName(ESwimsuitMeshTop meshTop);
+
+	// Sleeve length options for EBodywearStyle::Leotard
+	enum class ELeotardSleeve : int32
+	{
+		Sleeveless = 0,
+		Cap = 1,
+		Short = 2,
+		Long = 3,
+		Count = 4
+	};
+
+	[[nodiscard]] ROCOCO_APPAREL_API cstr LeotardSleeveName(ELeotardSleeve sleeve);
+
+	// Neckline cut options for EBodywearStyle::Leotard
+	enum class ELeotardNeckline : int32
+	{
+		Scoop = 0,
+		Crew = 1,
+		VNeck = 2,
+		Square = 3,
+		Sweetheart = 4,
+		Halter = 5,
+		Turtleneck = 6,
+		Count = 7
+	};
+
+	[[nodiscard]] ROCOCO_APPAREL_API cstr LeotardNecklineName(ELeotardNeckline neckline);
 
 	// Structural surface groups of generated bodywear
 	enum class EBodywearLayer : int32
@@ -260,6 +300,15 @@ namespace Rococo::Apparel
 		float briefHeight = 0.62f;             // Top edge height from crotch (0) to waist (1) and just above waist (up to 1.15)
 		float backCurve = 0.25f;               // V-cut swimsuit back U-curve depth: 0 level across back to 1 deep low-back scoop toward waist
 		float cupRadius = 0.35f;               // V-cut swimsuit upper cup arc radius in metres (0.1 tight curve to 0.35 gentler curve)
+		ESwimsuitMeshTop swimsuitMeshTop = ESwimsuitMeshTop::None; // Sheer turtle-neck mesh top added to VCutSwimsuit
+		float meshTopSheerness = 0.65f;        // 0 opaque to 1 sheerest facing camera for the swimsuit mesh top
+		ELeotardSleeve leotardSleeve = ELeotardSleeve::Sleeveless; // Sleeve length for EBodywearStyle::Leotard
+		ELeotardNeckline leotardNeckline = ELeotardNeckline::Scoop; // Neckline cut for EBodywearStyle::Leotard
+		float extrusionMm = 0.0f;              // 0 to 3 mm outward extrusion with inward boundary rim (leotard and V-cut briefs)
+		RGBAb meshTopColour{ 26, 26, 30, 255 };    // Mesh fabric colour for ESwimsuitMeshTop::UnderbustTurtleneck
+		RGBAb meshCollarColour{ 26, 26, 30, 255 }; // Turtleneck collar colour for all active swimsuit mesh top options
+		float meshCollarSheerness = 0.0f;      // 0 opaque to 1 sheerest facing camera for the swimsuit turtleneck collar
+		float meshCollarHeightMm = 20.0f;      // 10 to 30 mm vertical height of the upright swimsuit turtleneck collar
 	};
 
 
@@ -945,6 +994,8 @@ namespace Rococo::Apparel
 		virtual void WritePosedNeckTrimCorners(IApparelDrawSink& sink) const = 0;
 		// Skin appendages, such as a face that extends down over the neck and shoulders, below the same neck cut.
 		// Corners use the appendage's own bone palette.
+		[[nodiscard]] virtual int32 AppendageFabricCornerCount(int32 appendageIndex) const = 0;
+		virtual void WriteAppendageFabricSkinnedCorners(int32 appendageIndex, const BodywearSettings& settings, bool sheerShader, OUT CoveredBodyCorner* corners, int32 capacity) const = 0;
 		[[nodiscard]] virtual int32 AppendageBodysuitCornerCount(int32 appendageIndex) const = 0;
 		virtual void WriteAppendageBodysuitSkinnedCorners(int32 appendageIndex, OUT CoveredBodyCorner* corners, int32 capacity) const = 0;
 		[[nodiscard]] virtual const uint8* CoveredAppendageTriangles(int32 appendageIndex, OUT int32& count) const = 0;

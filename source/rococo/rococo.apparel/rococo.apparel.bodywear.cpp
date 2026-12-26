@@ -28,6 +28,7 @@ namespace Rococo::Apparel
 		constexpr float BODYWEAR_RING_HALF_BAND = 0.015f;         // +/- 1.5 cm height band for Ring paint fill
 		constexpr float BODYWEAR_COL_COS_LIMIT = 0.978f;          // +/- 12 deg azimuthal band for Column paint fill
 		constexpr float BODYWEAR_SKIN_TRIM_GLOSS = 0.1f;
+		constexpr float BODYWEAR_RIM_AO_SCALE = 0.72f;            // Subtle ambient-occlusion darkening on the inward boundary rim
 
 		const RGBAb BODYWEAR_FALLBACK_SKIN(222, 184, 160, 0);
 
@@ -109,9 +110,19 @@ namespace Rococo::Apparel
 			CoveredBodyBoneWeights boneWeights;
 		};
 
+		enum class EBodywearFabricZone : uint8
+		{
+			Base = 0,
+			MeshTop = 1,
+			MeshOverSwimsuit = 2,
+			MeshCollar = 3
+		};
+
 		struct TriMeta
 		{
 			EBodywearLayer layer = EBodywearLayer::Fabric;
+			EBodywearFabricZone zone = EBodywearFabricZone::Base;
+			bool isRim = false;
 			int32 bodyVert[3] = { -1, -1, -1 }; // Original LOD 0 body vertex indices (-1 for cut corners)
 			Vec3 bindCentroid{ 0, 0, 0 };
 			Vec3 bindNormal{ 0, 0, 1 };
@@ -151,6 +162,9 @@ namespace Rococo::Apparel
 
 		struct AppendageBodysuit
 		{
+			std::vector<StoredCorner> fabric;
+			std::vector<uint8> fabricIsRim;
+			std::vector<uint8> fabricZone;
 			std::vector<StoredCorner> nude;
 			std::vector<StoredCorner> neckTrim;
 			std::vector<uint8> covered;
@@ -194,26 +208,70 @@ namespace Rococo::Apparel
 			}
 		}
 
+		static void ResolveZoneAppearance(EBodywearFabricZone zone, const BodywearSettings& settings, const GarmentMaterial& baseMat, OUT RGBAb& outRgb, OUT float& outSheer)
+		{
+			const bool isUnderbust = (settings.swimsuitMeshTop == ESwimsuitMeshTop::UnderbustTurtleneck);
+			switch (zone)
+			{
+			case EBodywearFabricZone::MeshTop:
+				outRgb = isUnderbust ? settings.meshTopColour : baseMat.colour;
+				outSheer = clamp(settings.meshTopSheerness, 0.0f, 1.0f);
+				return;
+			case EBodywearFabricZone::MeshCollar:
+				outRgb = settings.meshCollarColour;
+				outSheer = clamp(settings.meshCollarSheerness, 0.0f, 1.0f);
+				return;
+			case EBodywearFabricZone::MeshOverSwimsuit:
+			{
+				float sSwim = clamp(settings.sheerness, 0.0f, 1.0f);
+				float sMesh = clamp(settings.meshTopSheerness, 0.0f, 1.0f);
+				float aSwim = 1.0f - sSwim;
+				float aMesh = 1.0f - sMesh;
+				float aTotal = aMesh + aSwim * (1.0f - aMesh);
+				outSheer = clamp(1.0f - aTotal, 0.0f, 1.0f);
+				outRgb = aTotal > 1.0e-5f
+					? BlendRgb(baseMat.colour, settings.meshTopColour, aMesh / aTotal)
+					: settings.meshTopColour;
+				return;
+			}
+			case EBodywearFabricZone::Base:
+			default:
+				outRgb = baseMat.colour;
+				outSheer = clamp(settings.sheerness, 0.0f, 1.0f);
+				return;
+			}
+		}
+
+		static RGBAb PackSheerColour(RGBAb rgb, float sheer, bool sheerShader)
+		{
+			if (sheerShader)
+			{
+				uint8 sheerByte = (uint8)clamp((int32)(sheer * 255.0f + 0.5f), 0, 255);
+				return RGBAb(rgb.red, rgb.green, rgb.blue, sheerByte);
+			}
+			return BlendRgb(BODYWEAR_FALLBACK_SKIN, rgb, 1.0f - sheer);
+		}
+
 		RGBAb CornerColourForTriangle(int32 triIdx, const BodywearSettings& settings, const GarmentMaterial& baseMat, bool sheerShader) const
 		{
+			EBodywearFabricZone zone = (triIdx >= 0 && (size_t)triIdx < triMeta.size()) ? triMeta[(size_t)triIdx].zone : EBodywearFabricZone::Base;
 			RGBAb rgb = baseMat.colour;
+			float sheer = 0.0f;
+			ResolveZoneAppearance(zone, settings, baseMat, OUT rgb, OUT sheer);
+
 			auto it = paintedTriangles.find(triIdx);
 			if (it != paintedTriangles.end())
 			{
 				rgb = it->second;
 			}
 
-			float sheer = clamp(settings.sheerness, 0.0f, 1.0f);
-			if (sheerShader)
+			bool isRim = triIdx >= 0 && (size_t)triIdx < triMeta.size() && triMeta[(size_t)triIdx].isRim;
+			if (isRim)
 			{
-				uint8 sheerByte = (uint8)clamp((int32)(sheer * 255.0f + 0.5f), 0, 255);
-				return RGBAb(rgb.red, rgb.green, rgb.blue, sheerByte);
+				rgb = BlendRgb(RGBAb(0, 0, 0, 0), rgb, BODYWEAR_RIM_AO_SCALE);
 			}
-			else
-			{
-				float opacity = 1.0f - sheer;
-				return BlendRgb(BODYWEAR_FALLBACK_SKIN, rgb, opacity);
-			}
+
+			return PackSheerColour(rgb, sheer, sheerShader);
 		}
 
 	public:
@@ -480,10 +538,51 @@ namespace Rococo::Apparel
 			//      default 0.62 just under the hip, 1.0 at the waist, up to 1.15 just above the waist), with a gentle front V dip.
 			//    - VCutSwimsuit: continues up over the bust; top edge follows the mesh-measured upper side of the bustline
 			//      in front, passes cleanly under the arms at the sides, and curves downwards at the back by settings.backCurve.
+			const bool isBriefs = (settings.style == EBodywearStyle::VCutBriefs);
 			const bool isSwimsuit = (settings.style == EBodywearStyle::VCutSwimsuit);
+			const bool isLeotard = (settings.style == EBodywearStyle::Leotard);
+			const float extrusionMeters = (isBriefs || isLeotard) ? clamp(settings.extrusionMm, 0.0f, 3.0f) * 0.001f : 0.0f;
+			const bool isUnderbustMeshTop = isSwimsuit && (settings.swimsuitMeshTop == ESwimsuitMeshTop::UnderbustTurtleneck);
+			const bool hasSwimsuitMeshTop = isSwimsuit && (settings.swimsuitMeshTop != ESwimsuitMeshTop::None);
+			const bool swimsuitMeshSleeved = isSwimsuit && (settings.swimsuitMeshTop == ESwimsuitMeshTop::Sleeved || isUnderbustMeshTop);
+			const bool hasUpperTorsoOverlay = hasSwimsuitMeshTop || isLeotard;
 			float pelvisSpan = max(waistH - crotchH, 0.08f);
 			float briefHeightFrac = clamp(settings.briefHeight, 0.45f, 1.15f);
 			float topBaseH = crotchH + pelvisSpan * briefHeightFrac;
+
+			// Compute the neck cut height once so the nude bodysuit and turtle-neck mesh top meet at the exact same collar height.
+			float headBottomH = FLT_MAX;
+			for (const auto& cap : bindBody.capsules)
+			{
+				if (cap.part == Tailor::ETailorBodyPart::Head)
+				{
+					float bottom = min(Dot(cap.a, upAxis), Dot(cap.b, upAxis)) - cap.radius;
+					headBottomH = min(headBottomH, bottom);
+				}
+			}
+			float defaultNeckCutH = measurements.neckBaseHeight;
+			{
+				float neckExtension = 0.25f * max(measurements.neckRadius, 0.0f);
+				if (headBottomH < FLT_MAX && headBottomH > defaultNeckCutH)
+				{
+					neckExtension = min(0.5f * (headBottomH - defaultNeckCutH), max(measurements.neckRadius, 0.0f));
+				}
+				defaultNeckCutH += neckExtension;
+			}
+			float neckCutH = defaultNeckCutH;
+			float neckAxisX = 0.0f;
+			float neckAxisY = pelvisMidY;
+			float neckCylR = max(measurements.neckRadius, 0.045f);
+			float collarBottomH = defaultNeckCutH - 0.015f;
+
+			float torsoSpanShared = max(measurements.neckBaseHeight - waistH, 0.25f);
+			float armpitHShared = waistH + torsoSpanShared * 0.72f;
+			if (measurements.hasArms)
+			{
+				float shoulderH = 0.5f * (Dot(measurements.shoulders[0], upAxis) + Dot(measurements.shoulders[1], upAxis));
+				armpitHShared = shoulderH - measurements.armRadius;
+			}
+			armpitHShared = clamp(armpitHShared, waistH + torsoSpanShared * 0.50f, measurements.neckBaseHeight - torsoSpanShared * 0.08f);
 
 			float chestMidY = pelvisMidY;
 			float chestHalfWidth = max(measurements.halfWidth * 0.85f, 0.12f);
@@ -494,6 +593,7 @@ namespace Rococo::Apparel
 			float leftSideTopH = topBaseH;
 			float rightSideTopH = topBaseH;
 			float sideTopH = topBaseH;
+			float underbustH = waistH + torsoSpanShared * 0.30f;
 			float cupArcRadius = clamp(settings.cupRadius, 0.1f, 0.35f);
 			float backDrop = 0.0f;
 			float chestDepthScale = max(measurements.halfDepth * 0.50f, 0.04f);
@@ -504,19 +604,8 @@ namespace Rococo::Apparel
 				return crownH - (radius - sqrtf(max(radius * radius - dy * dy, 0.0f)));
 			};
 
-			if (isSwimsuit)
+			if (isSwimsuit || isLeotard)
 			{
-				float neckH = measurements.neckBaseHeight;
-				float torsoSpan = max(neckH - waistH, 0.25f);
-				float armpitH = waistH + torsoSpan * 0.72f;
-				if (measurements.hasArms)
-				{
-					float shoulderH = 0.5f * (Dot(measurements.shoulders[0], upAxis) + Dot(measurements.shoulders[1], upAxis));
-					armpitH = shoulderH - measurements.armRadius;
-				}
-				armpitH = clamp(armpitH, waistH + torsoSpan * 0.50f, neckH - torsoSpan * 0.08f);
-
-				// Measure chest lateral midline and half-width from torso vertices between waist and armpit
 				float chestMinY = 0.0f;
 				float chestMaxY = 0.0f;
 				bool foundChestVert = false;
@@ -530,7 +619,7 @@ namespace Rococo::Apparel
 					{
 						const Vec3& p = bodyPos[(size_t)idx[k]];
 						float h = Dot(p, upAxis);
-						if (h >= waistH + torsoSpan * 0.15f && h <= armpitH + 0.02f)
+						if (h >= waistH + torsoSpanShared * 0.15f && h <= armpitHShared + 0.02f)
 						{
 							float y = Dot(p - measurements.torsoAxis, leftAxis);
 							if (!foundChestVert)
@@ -552,6 +641,13 @@ namespace Rococo::Apparel
 					chestMidY = 0.5f * (chestMinY + chestMaxY);
 					chestHalfWidth = max(0.5f * (chestMaxY - chestMinY), 0.10f);
 				}
+			}
+
+			if (isSwimsuit || isLeotard)
+			{
+				float neckH = measurements.neckBaseHeight;
+				float torsoSpan = torsoSpanShared;
+				float armpitH = armpitHShared;
 
 				// Locate the left and right nipples as the forward-most torso vertices (max projection along forwardAxis)
 				// on each side of the chest. The lateral distance from the chest midline to each nipple gives that side's
@@ -648,6 +744,164 @@ namespace Rococo::Apparel
 				float maxBackDrop = max(sideTopH - waistH, 0.08f) * 0.85f;
 				backDrop = maxBackDrop * backCurveFrac;
 				topBaseH = max(leftCupTopH, rightCupTopH);
+
+				float leftUnderbustH = leftNippleH - leftBreastRadius;
+				float rightUnderbustH = rightNippleH - rightBreastRadius;
+				float rawUnderbustH = min(leftUnderbustH, rightUnderbustH);
+				float minUnderbustH = waistH + torsoSpan * 0.16f;
+				float maxUnderbustH = min(min(leftCupTopH, rightCupTopH) - 0.04f, sideTopH - 0.02f);
+				underbustH = clamp(rawUnderbustH, minUnderbustH, max(maxUnderbustH, minUnderbustH));
+			}
+
+			// Measure the purely vertical cylindrical neck for the swimsuit turtleneck collar so it never spreads onto
+			// the shoulders or the widening trapezius/neck-shoulder curve, and spans settings.meshCollarHeightMm (10-30 mm).
+			if (hasSwimsuitMeshTop)
+			{
+				neckAxisY = chestMidY;
+				float scanMinH = measurements.neckBaseHeight - 0.02f;
+				float scanMaxH = (headBottomH < FLT_MAX && headBottomH > defaultNeckCutH + 0.01f)
+					? min(headBottomH, defaultNeckCutH + 0.06f)
+					: (defaultNeckCutH + 0.06f);
+				float latLimit = chestHalfWidth * 0.90f;
+
+				auto visitNeckVerts = [&](auto&& visitor)
+				{
+					for (size_t vi = 0; vi < nVerts; vi++)
+					{
+						const Vec3& p = bodyPos[vi];
+						float vh = Dot(p, upAxis);
+						if (vh < scanMinH || vh > scanMaxH) continue;
+						Vec3 rel = p - measurements.torsoAxis;
+						float vy = Dot(rel, leftAxis);
+						if (fabsf(vy - chestMidY) > latLimit) continue;
+						visitor(vh, Dot(rel, forwardAxis), vy, smoothNormals[vi]);
+					}
+					for (int32 ai = 0; doll.appendages && ai < doll.appendageCount; ai++)
+					{
+						const auto* appModel = doll.appendages[ai];
+						if (!appModel || appModel->GetLODCount() <= 0) continue;
+						auto av = appModel->Lod(0).GetVertexArray();
+						for (size_t vi = 0; vi < av.nElements; vi++)
+						{
+							const Vec3& p = av.data[vi].position;
+							float vh = Dot(p, upAxis);
+							if (vh < scanMinH || vh > scanMaxH) continue;
+							Vec3 rel = p - measurements.torsoAxis;
+							float vy = Dot(rel, leftAxis);
+							if (fabsf(vy - chestMidY) > latLimit) continue;
+							visitor(vh, Dot(rel, forwardAxis), vy, NormalizeOr(av.data[vi].normal, Vec3{ 1, 0, 0 }));
+						}
+					}
+				};
+
+				// Pass 1: locate upright neck cylinder axis and radius from nearly-vertical vertices around mid/upper neck
+				float sumX = 0.0f;
+				float sumY = 0.0f;
+				int32 cylCount = 0;
+				float cylBandMinH = defaultNeckCutH - 0.015f;
+				float cylBandMaxH = min(scanMaxH, defaultNeckCutH + 0.035f);
+				float cylLatMax = max(measurements.neckRadius * 1.4f, chestHalfWidth * 0.55f);
+				visitNeckVerts([&](float vh, float vx, float vy, cr_vec3 vn)
+				{
+					if (vh < cylBandMinH || vh > cylBandMaxH) return;
+					if (fabsf(vy - chestMidY) > cylLatMax) return;
+					if (fabsf(Dot(vn, upAxis)) > 0.25f) return;
+					sumX += vx;
+					sumY += vy;
+					cylCount++;
+				});
+				if (cylCount > 0)
+				{
+					neckAxisX = sumX / (float)cylCount;
+					neckAxisY = sumY / (float)cylCount;
+					float sumR = 0.0f;
+					int32 rCount = 0;
+					visitNeckVerts([&](float vh, float vx, float vy, cr_vec3 vn)
+					{
+						if (vh < cylBandMinH || vh > cylBandMaxH) return;
+						if (fabsf(vy - chestMidY) > cylLatMax) return;
+						if (fabsf(Dot(vn, upAxis)) > 0.25f) return;
+						float dx = vx - neckAxisX;
+						float dy = vy - neckAxisY;
+						sumR += sqrtf(dx * dx + dy * dy);
+						rCount++;
+					});
+					if (rCount > 0)
+					{
+						float avgR = sumR / (float)rCount;
+						neckCylR = clamp(avgR * 1.05f, 0.035f, max(measurements.neckRadius * 1.15f, 0.075f));
+					}
+				}
+
+				// Pass 2: bin vertices vertically and walk down from the upright neck until the widening curve or shoulder slope begins
+				constexpr int32 NECK_BINS = 48;
+				float binSpan = max(scanMaxH - scanMinH, 0.04f);
+				float binStep = binSpan / (float)NECK_BINS;
+				int32 binCount[NECK_BINS] = { 0 };
+				float binMaxR[NECK_BINS] = { 0.0f };
+				float binMaxLatY[NECK_BINS] = { 0.0f };
+				float binMaxUpN[NECK_BINS] = { -1.0f };
+				for (int32 b = 0; b < NECK_BINS; b++) binMaxUpN[b] = -1.0f;
+
+				visitNeckVerts([&](float vh, float vx, float vy, cr_vec3 vn)
+				{
+					int32 b = clamp((int32)((vh - scanMinH) / binStep), 0, NECK_BINS - 1);
+					float dx = vx - neckAxisX;
+					float dy = vy - neckAxisY;
+					float r = sqrtf(dx * dx + dy * dy);
+					float absLat = fabsf(dy);
+					if (r <= neckCylR * 2.2f)
+					{
+						binCount[b]++;
+						if (r > binMaxR[b]) binMaxR[b] = r;
+					}
+					if (absLat <= chestHalfWidth * 0.85f && absLat > binMaxLatY[b])
+					{
+						binMaxLatY[b] = absLat;
+					}
+					if (r <= neckCylR * 1.6f)
+					{
+						float upN = Dot(vn, upAxis);
+						if (upN > binMaxUpN[b]) binMaxUpN[b] = upN;
+					}
+				});
+
+				int32 startBin = clamp((int32)((defaultNeckCutH - scanMinH) / binStep), 0, NECK_BINS - 1);
+				int32 maxSearchBin = clamp((int32)((min(scanMaxH, defaultNeckCutH + 0.03f) - scanMinH) / binStep), startBin, NECK_BINS - 1);
+				for (int32 b = maxSearchBin; b >= startBin; b--)
+				{
+					if (binCount[b] > 0 && binMaxUpN[b] <= 0.25f && binMaxR[b] <= neckCylR * 1.12f)
+					{
+						startBin = b;
+						break;
+					}
+				}
+
+				bool foundFlare = false;
+				float flareTopH = max(measurements.neckBaseHeight + 0.015f, defaultNeckCutH - 0.010f);
+				for (int32 b = startBin; b >= 0; b--)
+				{
+					if (binCount[b] == 0) continue;
+					if (binMaxR[b] > neckCylR * 1.10f || binMaxLatY[b] > neckCylR * 1.12f || binMaxUpN[b] > 0.25f)
+					{
+						flareTopH = scanMinH + (float)(b + 1) * binStep;
+						foundFlare = true;
+						break;
+					}
+				}
+				if (!foundFlare)
+				{
+					flareTopH = max(measurements.neckBaseHeight + 0.015f, defaultNeckCutH - 0.010f);
+				}
+
+				collarBottomH = flareTopH;
+				float collarHeightM = clamp(settings.meshCollarHeightMm, 10.0f, 30.0f) * 0.001f;
+				float collarTopH = collarBottomH + collarHeightM;
+				if (headBottomH < FLT_MAX && headBottomH > collarBottomH + 0.010f)
+				{
+					collarTopH = min(collarTopH, headBottomH);
+				}
+				neckCutH = collarTopH;
 			}
 
 			topHeight = topBaseH;
@@ -664,9 +918,216 @@ namespace Rococo::Apparel
 			float vCutAngleDeg = clamp(settings.vCutAngleDegrees, 30.0f, 60.0f);
 			float vCutSlope = tanf(vCutAngleDeg * (3.14159265f / 180.0f));
 			float maxSwimsuitLegH = min(sideTopH - 0.03f, waistH + pelvisSpan * 0.15f);
-			float maxSideBottomH = isSwimsuit ? max(maxSwimsuitLegH, groinBaseH + 0.02f) : topBaseH;
+			float maxSideBottomH = (isSwimsuit || isLeotard) ? max(maxSwimsuitLegH, groinBaseH + 0.02f) : topBaseH;
 			float sideBottomH = clamp(frontGroinH + frontLatSpan * vCutSlope, groinBaseH + 0.01f, maxSideBottomH);
 			float hipDepthScale = max(tm.hipRadius * 0.45f, 0.04f);
+
+			// Armhole and arm-length helpers (model-agnostic, from TailorMeasurements)
+			float shoulderY = chestHalfWidth;
+			Vec3 upperArmDir[2] = { leftAxis, leftAxis * -1.0f };
+			float upperArmLen[2] = { 0.28f, 0.28f };
+			Vec3 forearmDir[2] = { leftAxis, leftAxis * -1.0f };
+			float forearmLen[2] = { 0.25f, 0.25f };
+			if (measurements.hasArms)
+			{
+				float sy0 = fabsf(Dot(measurements.shoulders[0] - measurements.torsoAxis, leftAxis) - chestMidY);
+				float sy1 = fabsf(Dot(measurements.shoulders[1] - measurements.torsoAxis, leftAxis) - chestMidY);
+				shoulderY = max(0.5f * (sy0 + sy1), chestHalfWidth * 0.85f);
+				for (int side = 0; side < 2; side++)
+				{
+					Vec3 uv = measurements.elbows[side] - measurements.shoulders[side];
+					float ul = Length(uv);
+					upperArmLen[side] = max(ul, 0.05f);
+					upperArmDir[side] = ul > 1.0e-5f ? uv * (1.0f / ul) : (side == 0 ? leftAxis : leftAxis * -1.0f);
+					if (measurements.hasForearms)
+					{
+						Vec3 fv = measurements.wrists[side] - measurements.elbows[side];
+						float fl = Length(fv);
+						forearmLen[side] = max(fl, 0.05f);
+						forearmDir[side] = fl > 1.0e-5f ? fv * (1.0f / fl) : upperArmDir[side];
+					}
+				}
+			}
+
+			auto evalArmholeY = [&](float h) -> float
+			{
+				float armR = max(measurements.armRadius, 0.04f);
+				float tArm = SmoothStep01((h - armpitHShared) / (armR * 1.5f));
+				return shoulderY + tArm * (armR * 0.35f);
+			};
+
+			auto evalArmDist = [&](cr_vec3 p, int side) -> float
+			{
+				float u = Dot(p - measurements.shoulders[side], upperArmDir[side]);
+				if (!measurements.hasForearms || u <= upperArmLen[side])
+				{
+					return u;
+				}
+				float f = Dot(p - measurements.elbows[side], forearmDir[side]);
+				return upperArmLen[side] + max(0.0f, f);
+			};
+
+			auto evalSwimsuitTopH = [&](cr_vec3 rel, float x) -> float
+			{
+				float chestY = Dot(rel, leftAxis) - chestMidY;
+				float chestAbsY = fabsf(chestY);
+				float uChest = clamp(chestAbsY / chestHalfWidth, 0.0f, 1.0f);
+
+				// Each upper cup edge is a circular arc of radius cupArcRadius (0.1 to 0.35 m) centered laterally
+				// on its side's nipple at height nippleH + breastRadius. max(hLeft, hRight) forms a continuous
+				// two-cup bustline that dips at the center cleavage and tapers cleanly to the underarm side height.
+				float hLeft = evalCupArc(chestY, leftNippleY, leftCupTopH, cupArcRadius);
+				float hRight = evalCupArc(chestY, rightNippleY, rightCupTopH, cupArcRadius);
+				float frontTopH = max(hLeft, hRight);
+
+				float localSideH = chestY >= 0.0f ? leftSideTopH : rightSideTopH;
+				float outerBlend = SmoothStep01((uChest - 0.72f) / 0.28f);
+				frontTopH = frontTopH + (min(frontTopH, localSideH) - frontTopH) * outerBlend;
+
+				float sideLR = SmoothStep01(0.5f + 0.5f * (chestY / max(chestHalfWidth * 0.25f, 0.02f)));
+				float backSideH = rightSideTopH + (leftSideTopH - rightSideTopH) * sideLR;
+				float backTopH = backSideH - backDrop * (1.0f - uChest * uChest);
+				float fbTop = SmoothStep01(0.5f + 0.5f * (x / chestDepthScale));
+				return backTopH + (frontTopH - backTopH) * fbTop;
+			};
+
+			auto evalSwimsuitMeshTopSdf = [&](cr_vec3 p) -> float
+			{
+				float h = Dot(p, upAxis);
+				float dNeck = neckCutH - h;
+				if (isUnderbustMeshTop)
+				{
+					return min(h - underbustH, dNeck);
+				}
+				Vec3 rel = p - measurements.torsoAxis;
+				float x = Dot(rel, forwardAxis);
+				float topH = evalSwimsuitTopH(rel, x);
+				float dAbove = h - topH;
+				float d = min(dAbove, dNeck);
+				if (!swimsuitMeshSleeved)
+				{
+					float chestAbsY = fabsf(Dot(rel, leftAxis) - chestMidY);
+					float dArmhole = evalArmholeY(h) - chestAbsY;
+					d = min(d, dArmhole);
+				}
+				return d;
+			};
+
+			// 6 standard leotard necklines: Scoop, Crew, V-neck, Square, Sweetheart, Halter.
+			// Returns >= 0 inside the garment fabric and < 0 inside the open neckline cutout.
+			auto evalLeotardNecklineSdf = [&](cr_vec3 p) -> float
+			{
+				Vec3 rel = p - measurements.torsoAxis;
+				float h = Dot(p, upAxis);
+				float x = Dot(rel, forwardAxis);
+				float chestAbsY = fabsf(Dot(rel, leftAxis) - chestMidY);
+				float fb = SmoothStep01(0.5f + 0.5f * (x / chestDepthScale));
+				float neckBaseH = measurements.neckBaseHeight;
+
+				auto evalEllipticalCutout = [&](float rx, float centerH, float ry) -> float
+				{
+					float safeRx = max(rx, 0.02f);
+					float safeRy = max(ry, 0.02f);
+					float dy = chestAbsY / safeRx;
+					float dh = min(0.0f, (h - centerH) / safeRy);
+					return (sqrtf(dy * dy + dh * dh) - 1.0f) * min(safeRx, safeRy);
+				};
+
+				switch (settings.leotardNeckline)
+				{
+				case ELeotardNeckline::Crew:
+				{
+					float rx = max(measurements.neckRadius * 1.35f, chestHalfWidth * 0.36f);
+					float centerH = neckBaseH + 0.025f;
+					float ryFront = torsoSpanShared * 0.11f + 0.025f;
+					float ryBack = torsoSpanShared * 0.05f + 0.025f;
+					return evalEllipticalCutout(rx, centerH, ryBack + (ryFront - ryBack) * fb);
+				}
+				case ELeotardNeckline::VNeck:
+				{
+					float rx = max(chestHalfWidth * 0.50f, 0.05f);
+					float vFrontApexH = neckBaseH - torsoSpanShared * 0.35f;
+					float vBackApexH = neckBaseH - torsoSpanShared * 0.20f;
+					float apexH = vBackApexH + (vFrontApexH - vBackApexH) * fb;
+					float topCornerH = neckBaseH + 0.01f;
+					float slope = (topCornerH - apexH) / rx;
+					float vLineH = apexH + slope * chestAbsY;
+					return (vLineH - h) / sqrtf(1.0f + slope * slope);
+				}
+				case ELeotardNeckline::Square:
+				{
+					float rx = chestHalfWidth * 0.52f;
+					float frontFloorH = neckBaseH - torsoSpanShared * 0.27f;
+					float backFloorH = neckBaseH - torsoSpanShared * 0.21f;
+					float floorH = backFloorH + (frontFloorH - backFloorH) * fb;
+					return max(chestAbsY - rx, floorH - h);
+				}
+				case ELeotardNeckline::Sweetheart:
+				{
+					float rx = max(chestHalfWidth * 0.54f, 0.05f);
+					float u = clamp(chestAbsY / rx, 0.0f, 1.0f);
+					float centerDipH = neckBaseH - torsoSpanShared * 0.34f;
+					float strapTopH = neckBaseH + 0.01f;
+					float frontCurveH = centerDipH + (strapTopH - centerDipH) * (u * u) + torsoSpanShared * 0.11f * sinf(u * 3.14159265f);
+					float dFront = max(chestAbsY - rx, frontCurveH - h);
+					float dBack = evalEllipticalCutout(rx, strapTopH, torsoSpanShared * 0.24f);
+					return dBack + (dFront - dBack) * fb;
+				}
+				case ELeotardNeckline::Halter:
+				{
+					float neckSpan = max(neckCutH - neckBaseH, 0.025f);
+					float collarTopH = min(neckBaseH + neckSpan * 0.82f, neckCutH);
+					float collarHalfW = max(measurements.neckRadius * 1.05f, chestHalfWidth * 0.28f);
+					float outerY = max(chestHalfWidth * 0.92f, collarHalfW + 0.04f);
+					float tLat = clamp((chestAbsY - collarHalfW) / (outerY - collarHalfW), 0.0f, 1.0f);
+					float halterEdgeH = collarTopH + ((armpitHShared - 0.01f) - collarTopH) * tLat;
+					float dFront = halterEdgeH - h;
+
+					// Raised, narrower halter back: tapers inward from the underarms up into the collar
+					// so the collar joins the back continuously at the same elevation (collarTopH) around
+					// front, sides, and rear, with a narrow raised keyhole in the upper center back.
+					float dBack = halterEdgeH - h;
+					float collarBotH = neckBaseH - torsoSpanShared * 0.05f;
+					float backFloorH = armpitHShared + torsoSpanShared * 0.06f;
+					if (collarBotH > backFloorH + 0.02f)
+					{
+						float keyCenterH = 0.5f * (backFloorH + collarBotH);
+						float keyRy = 0.5f * (collarBotH - backFloorH);
+						float keyRx = min(max(chestHalfWidth * 0.26f, 0.03f), collarHalfW * 0.85f);
+						float ky = chestAbsY / max(keyRx, 0.02f);
+						float kh = (h - keyCenterH) / max(keyRy, 0.02f);
+						float dKeyhole = (sqrtf(ky * ky + kh * kh) - 1.0f) * min(keyRx, keyRy);
+						dBack = min(dBack, dKeyhole);
+					}
+					return dBack + (dFront - dBack) * fb;
+				}
+				case ELeotardNeckline::Turtleneck:
+					return neckCutH - h;
+				case ELeotardNeckline::Scoop:
+				default:
+				{
+					float rx = chestHalfWidth * 0.52f;
+					float centerH = neckBaseH + 0.01f;
+					float ryFront = torsoSpanShared * 0.28f;
+					float ryBack = torsoSpanShared * 0.24f;
+					return evalEllipticalCutout(rx, centerH, ryBack + (ryFront - ryBack) * fb);
+				}
+				}
+			};
+
+			auto evalLeotardUpperSdf = [&](cr_vec3 p) -> float
+			{
+				float h = Dot(p, upAxis);
+				float d = min(neckCutH - h, evalLeotardNecklineSdf(p));
+				if (settings.leotardSleeve == ELeotardSleeve::Sleeveless)
+				{
+					float armR = max(measurements.armRadius, 0.04f);
+					float chestAbsY = fabsf(Dot(p - measurements.torsoAxis, leftAxis) - chestMidY);
+					float dArmhole = max(evalArmholeY(h) - chestAbsY, (armpitHShared - armR * 0.5f) - h);
+					d = min(d, dArmhole);
+				}
+				return d;
+			};
 
 			auto evalBodywearSdf = [&](cr_vec3 p) -> float
 			{
@@ -676,38 +1137,27 @@ namespace Rococo::Apparel
 				float absY = fabsf(Dot(rel, leftAxis) - pelvisMidY);
 
 				float topH = topBaseH;
+				float dTop = 0.0f;
 				if (isSwimsuit)
 				{
-					float chestY = Dot(rel, leftAxis) - chestMidY;
-					float chestAbsY = fabsf(chestY);
-					float uChest = clamp(chestAbsY / chestHalfWidth, 0.0f, 1.0f);
-
-					// Each upper cup edge is a circular arc of radius cupArcRadius (0.1 to 0.35 m) centered laterally
-					// on its side's nipple at height nippleH + breastRadius. max(hLeft, hRight) forms a continuous
-					// two-cup bustline that dips at the center cleavage and tapers cleanly to the underarm side height.
-					float hLeft = evalCupArc(chestY, leftNippleY, leftCupTopH, cupArcRadius);
-					float hRight = evalCupArc(chestY, rightNippleY, rightCupTopH, cupArcRadius);
-					float frontTopH = max(hLeft, hRight);
-
-					float localSideH = chestY >= 0.0f ? leftSideTopH : rightSideTopH;
-					float outerBlend = SmoothStep01((uChest - 0.72f) / 0.28f);
-					frontTopH = frontTopH + (min(frontTopH, localSideH) - frontTopH) * outerBlend;
-
-					float sideLR = SmoothStep01(0.5f + 0.5f * (chestY / max(chestHalfWidth * 0.25f, 0.02f)));
-					float backSideH = rightSideTopH + (leftSideTopH - rightSideTopH) * sideLR;
-					float backTopH = backSideH - backDrop * (1.0f - uChest * uChest);
-					float fbTop = SmoothStep01(0.5f + 0.5f * (x / chestDepthScale));
-					topH = backTopH + (frontTopH - backTopH) * fbTop;
+					topH = evalSwimsuitTopH(rel, x);
+					dTop = topH - h;
+				}
+				else if (isLeotard)
+				{
+					topH = evalSwimsuitTopH(rel, x);
+					dTop = evalLeotardUpperSdf(p);
 				}
 				else
 				{
 					float uLat = clamp(absY / bodyHalfWidth, 0.0f, 1.0f);
 					float frontW = SmoothStep01(x / hipDepthScale);
 					topH = topBaseH - frontW * (1.0f - uLat * uLat) * (pelvisSpan * 0.10f);
+					dTop = topH - h;
 				}
 
 				float frontDy = max(absY - frontGussetHalfW, 0.0f);
-				float frontLegCapH = isSwimsuit ? min(topH - 0.02f, maxSideBottomH) : topH;
+				float frontLegCapH = (isSwimsuit || isLeotard) ? min(topH - 0.02f, maxSideBottomH) : topH;
 				float frontLegH = min(frontGroinH + min(frontDy, frontLatSpan) * vCutSlope, frontLegCapH);
 
 				float backDy = max(absY - backGussetHalfW, 0.0f);
@@ -717,16 +1167,28 @@ namespace Rococo::Apparel
 				float fb = SmoothStep01(0.5f + 0.5f * (x / hipDepthScale));
 				float legH = backLegH + (frontLegH - backLegH) * fb;
 
-				float dTop = topH - h;
 				float dBot = h - legH;
 				return min(dTop, dBot);
 			};
 
 			// Evaluate SDF once per body vertex so shared edges interpolate bit-for-bit identically
 			std::vector<float> vertSdf(nVerts, -1.0f);
+			std::vector<float> vertMeshTopSdf;
+			if (hasSwimsuitMeshTop)
+			{
+				vertMeshTopSdf.resize(nVerts, -1.0f);
+			}
 			for (size_t i = 0; i < nVerts; i++)
 			{
 				vertSdf[i] = evalBodywearSdf(bodyPos[i]);
+				if (hasSwimsuitMeshTop)
+				{
+					vertMeshTopSdf[i] = evalSwimsuitMeshTopSdf(bodyPos[i]);
+				}
+			}
+			if (hasUpperTorsoOverlay)
+			{
+				topHeight = max(topHeight, neckCutH);
 			}
 
 			auto computeRadial = [&](cr_vec3 c, float h) -> Vec2
@@ -757,15 +1219,283 @@ namespace Rococo::Apparel
 
 			// 6. Classify and clip body triangles against sdf == 0
 			float preMinH = groinBaseH - 0.08f;
-			float preMaxH = max(waistH, topBaseH) + 0.05f;
+			float preMaxH = max(max(waistH, topBaseH), hasUpperTorsoOverlay ? neckCutH : topBaseH) + 0.05f;
+
+			auto clipPoly = [](const std::vector<SplitCorner>& src, bool keepInside) -> std::vector<SplitCorner>
+			{
+				std::vector<SplitCorner> poly;
+				size_t n = src.size();
+				if (n < 3) return poly;
+				poly.reserve(n + 1);
+				for (size_t k = 0; k < n; k++)
+				{
+					const SplitCorner& a = src[k];
+					const SplitCorner& b = src[(k + 1) % n];
+					bool aIn = keepInside ? (a.sdf >= 0.0f) : (a.sdf <= 0.0f);
+					bool bIn = keepInside ? (b.sdf >= 0.0f) : (b.sdf <= 0.0f);
+					if (aIn) poly.push_back(a);
+					if (aIn != bIn)
+					{
+						float denom = b.sdf - a.sdf;
+						float frac = (fabsf(denom) > 1.0e-8f) ? clamp(-a.sdf / denom, 0.0f, 1.0f) : 0.5f;
+						SplitCorner cut;
+						cut.p = a.p + (b.p - a.p) * frac;
+						cut.n = NormalizeOr(a.n + (b.n - a.n) * frac, a.n);
+						cut.pushN = NormalizeOr(a.pushN + (b.pushN - a.pushN) * frac, a.pushN);
+						cut.uv = a.uv + (b.uv - a.uv) * frac;
+						cut.w = BlendSkinWeights(a.w, b.w, frac);
+						cut.bodyVert = -1;
+						cut.sdf = 0.0f;
+						poly.push_back(cut);
+					}
+				}
+				return poly;
+			};
+
+			auto emitFabric = [&](const std::vector<SplitCorner>& poly, EBodywearFabricZone fabricZone)
+			{
+				if (poly.size() < 3) return;
+				bool whole = poly.size() == 3 && poly[0].bodyVert >= 0 && poly[1].bodyVert >= 0 && poly[2].bodyVert >= 0;
+				bool anyPositive = false;
+				for (const auto& c : poly)
+				{
+					if (c.sdf > 1.0e-5f) { anyPositive = true; break; }
+				}
+				for (size_t k = 1; k + 1 < poly.size(); k++)
+				{
+					const SplitCorner* pc[3] = { &poly[0], &poly[k], &poly[k + 1] };
+					Vec3 e1 = pc[1]->p - pc[0]->p;
+					Vec3 e2 = pc[2]->p - pc[0]->p;
+					if (Length(Cross(e1, e2)) < 1.0e-10f) continue;
+
+					Vec3 p[3];
+					for (int j = 0; j < 3; j++)
+					{
+						StoredCorner sc;
+						sc.position = extrusionMeters > 1.0e-6f ? (pc[j]->p + pc[j]->pushN * extrusionMeters) : pc[j]->p;
+						sc.normal = pc[j]->n;
+						sc.pushNormal = pc[j]->pushN;
+						sc.uv = pc[j]->uv;
+						sc.boneWeights = pc[j]->w;
+						fabricCorners.push_back(sc);
+						p[j] = sc.position;
+					}
+					TriMeta meta;
+					meta.layer = EBodywearLayer::Fabric;
+					meta.zone = fabricZone;
+					if (whole)
+					{
+						for (int j = 0; j < 3; j++) meta.bodyVert[j] = poly[(size_t)j].bodyVert;
+					}
+					meta.bindCentroid = (p[0] + p[1] + p[2]) * (1.0f / 3.0f);
+					meta.bindNormal = NormalizeOr(-Cross(p[1] - p[0], p[2] - p[0]), pc[0]->n);
+					meta.bindHeight = Dot(meta.bindCentroid, upAxis);
+					meta.radialDir = computeRadial(meta.bindCentroid, meta.bindHeight);
+					triMeta.push_back(meta);
+					triLayers.push_back((uint8)EBodywearLayer::Fabric);
+				}
+
+				if (extrusionMeters > 1.0e-6f && anyPositive)
+				{
+					size_t m = poly.size();
+					for (size_t k = 0; k < m; k++)
+					{
+						const SplitCorner& a = poly[k];
+						const SplitCorner& b = poly[(k + 1) % m];
+						if (fabsf(a.sdf) > 1.0e-5f || fabsf(b.sdf) > 1.0e-5f) continue;
+
+						Vec3 aOut = a.p + a.pushN * extrusionMeters;
+						Vec3 bOut = b.p + b.pushN * extrusionMeters;
+						Vec3 aIn = a.p;
+						Vec3 bIn = b.p;
+						if (Length(bOut - aOut) < 1.0e-6f) continue;
+
+						Vec3 rimN = NormalizeOr(-Cross(aIn - aOut, bIn - aOut), NormalizeOr(a.n + b.n, a.n));
+
+						StoredCorner cAOut{ aOut, rimN, a.pushN, a.uv, a.w };
+						StoredCorner cBOut{ bOut, rimN, b.pushN, b.uv, b.w };
+						StoredCorner cAIn{ aIn, rimN, Vec3{ 0, 0, 0 }, a.uv, a.w };
+						StoredCorner cBIn{ bIn, rimN, Vec3{ 0, 0, 0 }, b.uv, b.w };
+
+						auto pushRimTri = [&](const StoredCorner& t0, const StoredCorner& t1, const StoredCorner& t2)
+						{
+							Vec3 e1 = t1.position - t0.position;
+							Vec3 e2 = t2.position - t0.position;
+							if (Length(Cross(e1, e2)) < 1.0e-10f) return;
+							fabricCorners.push_back(t0);
+							fabricCorners.push_back(t1);
+							fabricCorners.push_back(t2);
+							TriMeta meta;
+							meta.layer = EBodywearLayer::Fabric;
+							meta.zone = fabricZone;
+							meta.isRim = true;
+							meta.bindCentroid = (t0.position + t1.position + t2.position) * (1.0f / 3.0f);
+							meta.bindNormal = rimN;
+							meta.bindHeight = Dot(meta.bindCentroid, upAxis);
+							meta.radialDir = computeRadial(meta.bindCentroid, meta.bindHeight);
+							triMeta.push_back(meta);
+							triLayers.push_back((uint8)EBodywearLayer::Fabric);
+						};
+
+						pushRimTri(cAOut, cAIn, cBIn);
+						pushRimTri(cAOut, cBIn, cBOut);
+					}
+				}
+			};
+
+			auto evalCollarSdf = [&](cr_vec3 p) -> float
+			{
+				float ch = Dot(p, upAxis) - collarBottomH;
+				Vec3 rel = p - measurements.torsoAxis;
+				float dx = Dot(rel, forwardAxis) - neckAxisX;
+				float dy = Dot(rel, leftAxis) - neckAxisY;
+				float r = sqrtf(dx * dx + dy * dy);
+				return min(ch, neckCylR * 1.30f - r);
+			};
+
+			auto emitMeshSplitCollar = [&](const std::vector<SplitCorner>& poly, EBodywearFabricZone belowCollarZone)
+			{
+				if (poly.size() < 3) return;
+				if (!hasSwimsuitMeshTop)
+				{
+					emitFabric(poly, belowCollarZone);
+					return;
+				}
+				bool anyAbove = false;
+				bool anyBelow = false;
+				for (const auto& c : poly)
+				{
+					if (evalCollarSdf(c.p) >= 0.0f) anyAbove = true;
+					else anyBelow = true;
+				}
+				if (!anyAbove)
+				{
+					emitFabric(poly, belowCollarZone);
+				}
+				else if (!anyBelow)
+				{
+					emitFabric(poly, EBodywearFabricZone::MeshCollar);
+				}
+				else
+				{
+					std::vector<SplitCorner> splitPoly = poly;
+					for (auto& c : splitPoly) c.sdf = evalCollarSdf(c.p);
+					emitFabric(clipPoly(splitPoly, true), EBodywearFabricZone::MeshCollar);
+					emitFabric(clipPoly(splitPoly, false), belowCollarZone);
+				}
+			};
+
+			auto emitTrimTo = [&](const std::vector<SplitCorner>& poly, std::vector<StoredCorner>& out, std::vector<int32>* bodyTrisOut, int32 bodyTriIdx)
+			{
+				if (poly.size() < 3) return;
+				for (size_t k = 1; k + 1 < poly.size(); k++)
+				{
+					const SplitCorner* pc[3] = { &poly[0], &poly[k], &poly[k + 1] };
+					Vec3 e1 = pc[1]->p - pc[0]->p;
+					Vec3 e2 = pc[2]->p - pc[0]->p;
+					if (Length(Cross(e1, e2)) < 1.0e-10f) continue;
+					for (int j = 0; j < 3; j++)
+					{
+						StoredCorner sc;
+						sc.position = pc[j]->p;
+						sc.normal = pc[j]->n;
+						sc.pushNormal = pc[j]->pushN;
+						sc.uv = pc[j]->uv;
+						sc.boneWeights = pc[j]->w;
+						out.push_back(sc);
+					}
+					if (bodyTrisOut) bodyTrisOut->push_back(bodyTriIdx);
+				}
+			};
 
 			for (size_t t = 0; t < nBodyTris; t++)
 			{
 				uint32 reg = regions[t];
-				if ((reg & allowedMask) == 0 || (reg & excludedMask) != 0) continue;
+				bool isArmTri = (reg & (Tailor::BodyRegionMask::LeftArm | Tailor::BodyRegionMask::RightArm)) != 0;
+				bool isHeadTri = (reg & Tailor::BodyRegionMask::Head) != 0;
+
+				if (!hasUpperTorsoOverlay)
+				{
+					if ((reg & allowedMask) == 0 || (reg & excludedMask) != 0) continue;
+				}
+				else
+				{
+					if ((reg & allowedMask) == 0 && !isArmTri && !isHeadTri) continue;
+				}
 
 				const auto& tri = bodyTris[t];
 				const int32 idx[3] = { tri.a, tri.b, tri.c };
+
+				if (hasUpperTorsoOverlay && isArmTri)
+				{
+					int side = (reg & Tailor::BodyRegionMask::LeftArm) != 0 ? 0 : 1;
+					bool hasSleeves = hasSwimsuitMeshTop ? swimsuitMeshSleeved : (settings.leotardSleeve != ELeotardSleeve::Sleeveless);
+					float maxSleeveS = 0.0f;
+					if (hasSwimsuitMeshTop)
+					{
+						maxSleeveS = measurements.hasForearms
+							? (upperArmLen[side] + forearmLen[side] * 0.96f)
+							: (upperArmLen[side] * 1.85f);
+					}
+					else
+					{
+						switch (settings.leotardSleeve)
+						{
+						case ELeotardSleeve::Cap:   maxSleeveS = upperArmLen[side] * 0.24f; break;
+						case ELeotardSleeve::Short: maxSleeveS = upperArmLen[side] * 0.52f; break;
+						case ELeotardSleeve::Long:
+							maxSleeveS = measurements.hasForearms
+								? (upperArmLen[side] + forearmLen[side] * 0.96f)
+								: (upperArmLen[side] * 1.85f);
+							break;
+						default: maxSleeveS = 0.0f; break;
+						}
+					}
+
+					std::vector<SplitCorner> armPoly(3);
+					int32 armIn = 0;
+					for (int k = 0; k < 3; k++)
+					{
+						size_t vi = (size_t)idx[k];
+						armPoly[(size_t)k].p = bodyPos[vi];
+						armPoly[(size_t)k].n = NormalizeOr(vertices.data[vi].normal, smoothNormals[vi]);
+						armPoly[(size_t)k].pushN = smoothNormals[vi];
+						armPoly[(size_t)k].uv = vertices.data[vi].uv;
+						armPoly[(size_t)k].w = (vi < weights.nElements) ? toWeights(weights.data[vi]) : CoveredBodyBoneWeights();
+						armPoly[(size_t)k].bodyVert = idx[k];
+						if (hasSleeves)
+						{
+							armPoly[(size_t)k].sdf = maxSleeveS - evalArmDist(bodyPos[vi], side);
+						}
+						else
+						{
+							float h = Dot(bodyPos[vi], upAxis);
+							float chestAbsY = fabsf(Dot(bodyPos[vi] - measurements.torsoAxis, leftAxis) - chestMidY);
+							float d = min(evalArmholeY(h) - chestAbsY, h - (armpitHShared - 0.02f));
+							if (isLeotard)
+							{
+								d = min(d, evalLeotardNecklineSdf(bodyPos[vi]));
+							}
+							armPoly[(size_t)k].sdf = d;
+						}
+						if (armPoly[(size_t)k].sdf >= 0.0f) armIn++;
+					}
+					if (armIn == 0) continue;
+
+					coveredBodyTriangles[t] = 1;
+					EBodywearFabricZone armZone = hasSwimsuitMeshTop ? EBodywearFabricZone::MeshTop : EBodywearFabricZone::Base;
+					if (armIn == 3)
+					{
+						fullyCoveredTriangles[t] = 1;
+						emitFabric(armPoly, armZone);
+					}
+					else
+					{
+						emitFabric(clipPoly(armPoly, true), armZone);
+						emitTrimTo(clipPoly(armPoly, false), skinTrimCorners, &skinTrimBodyTris, (int32)t);
+					}
+					continue;
+				}
 
 				float h0 = Dot(bodyPos[(size_t)idx[0]], upAxis);
 				float h1 = Dot(bodyPos[(size_t)idx[1]], upAxis);
@@ -780,124 +1510,119 @@ namespace Rococo::Apparel
 				bool in1 = s1 >= 0.0f;
 				bool in2 = s2 >= 0.0f;
 
-				if (!in0 && !in1 && !in2) continue;
+				bool meshIn0 = hasSwimsuitMeshTop && vertMeshTopSdf[(size_t)idx[0]] >= 0.0f;
+				bool meshIn1 = hasSwimsuitMeshTop && vertMeshTopSdf[(size_t)idx[1]] >= 0.0f;
+				bool meshIn2 = hasSwimsuitMeshTop && vertMeshTopSdf[(size_t)idx[2]] >= 0.0f;
+
+				if (!in0 && !in1 && !in2 && !meshIn0 && !meshIn1 && !meshIn2) continue;
 
 				coveredBodyTriangles[t] = 1;
-				bool allIn = in0 && in1 && in2;
-				if (allIn) fullyCoveredTriangles[t] = 1;
+				bool allSwimIn = in0 && in1 && in2;
+				bool allCovered = (in0 || meshIn0) && (in1 || meshIn1) && (in2 || meshIn2);
+				if (allCovered) fullyCoveredTriangles[t] = 1;
 
-				SplitCorner corners[3];
+				std::vector<SplitCorner> basePoly(3);
 				for (int k = 0; k < 3; k++)
 				{
 					size_t vi = (size_t)idx[k];
-					corners[k].p = bodyPos[vi];
-					corners[k].n = NormalizeOr(vertices.data[vi].normal, smoothNormals[vi]);
-					corners[k].pushN = smoothNormals[vi];
-					corners[k].uv = vertices.data[vi].uv;
-					corners[k].w = (vi < weights.nElements) ? toWeights(weights.data[vi]) : CoveredBodyBoneWeights();
-					corners[k].bodyVert = idx[k];
-					corners[k].sdf = vertSdf[vi];
+					basePoly[(size_t)k].p = bodyPos[vi];
+					basePoly[(size_t)k].n = NormalizeOr(vertices.data[vi].normal, smoothNormals[vi]);
+					basePoly[(size_t)k].pushN = smoothNormals[vi];
+					basePoly[(size_t)k].uv = vertices.data[vi].uv;
+					basePoly[(size_t)k].w = (vi < weights.nElements) ? toWeights(weights.data[vi]) : CoveredBodyBoneWeights();
+					basePoly[(size_t)k].bodyVert = idx[k];
+					basePoly[(size_t)k].sdf = vertSdf[vi];
 				}
 
-				auto clipSdf = [&](bool keepInside) -> std::vector<SplitCorner>
+				auto emitInsideSwim = [&](const std::vector<SplitCorner>& swimPoly)
 				{
-					std::vector<SplitCorner> poly;
-					poly.reserve(4);
-					for (int k = 0; k < 3; k++)
+					if (swimPoly.size() < 3) return;
+					if (!isUnderbustMeshTop)
 					{
-						const SplitCorner& a = corners[k];
-						const SplitCorner& b = corners[(k + 1) % 3];
-						bool aIn = keepInside ? (a.sdf >= 0.0f) : (a.sdf <= 0.0f);
-						bool bIn = keepInside ? (b.sdf >= 0.0f) : (b.sdf <= 0.0f);
-						if (aIn) poly.push_back(a);
-						if (aIn != bIn)
-						{
-							float denom = b.sdf - a.sdf;
-							float frac = (fabsf(denom) > 1.0e-8f) ? clamp(-a.sdf / denom, 0.0f, 1.0f) : 0.5f;
-							SplitCorner cut;
-							cut.p = a.p + (b.p - a.p) * frac;
-							cut.n = NormalizeOr(a.n + (b.n - a.n) * frac, a.n);
-							cut.pushN = NormalizeOr(a.pushN + (b.pushN - a.pushN) * frac, a.pushN);
-							cut.uv = a.uv + (b.uv - a.uv) * frac;
-							cut.w = BlendSkinWeights(a.w, b.w, frac);
-							cut.bodyVert = -1;
-							cut.sdf = 0.0f;
-							poly.push_back(cut);
-						}
+						emitFabric(swimPoly, EBodywearFabricZone::Base);
+						return;
 					}
-					return poly;
-				};
-
-				auto emitFabric = [&](const std::vector<SplitCorner>& poly)
-				{
-					if (poly.size() < 3) return;
-					bool whole = poly.size() == 3 && poly[0].bodyVert >= 0 && poly[1].bodyVert >= 0 && poly[2].bodyVert >= 0;
-					for (size_t k = 1; k + 1 < poly.size(); k++)
+					bool anyOver = false;
+					bool allOver = true;
+					std::vector<SplitCorner> splitSwim = swimPoly;
+					for (auto& c : splitSwim)
 					{
-						const SplitCorner* pc[3] = { &poly[0], &poly[k], &poly[k + 1] };
-						Vec3 e1 = pc[1]->p - pc[0]->p;
-						Vec3 e2 = pc[2]->p - pc[0]->p;
-						if (Length(Cross(e1, e2)) < 1.0e-10f) continue;
-
-						Vec3 p[3];
-						for (int j = 0; j < 3; j++)
-						{
-							StoredCorner sc;
-							sc.position = pc[j]->p;
-							sc.normal = pc[j]->n;
-							sc.pushNormal = pc[j]->pushN;
-							sc.uv = pc[j]->uv;
-							sc.boneWeights = pc[j]->w;
-							fabricCorners.push_back(sc);
-							p[j] = sc.position;
-						}
-						TriMeta meta;
-						meta.layer = EBodywearLayer::Fabric;
-						if (whole)
-						{
-							for (int j = 0; j < 3; j++) meta.bodyVert[j] = poly[(size_t)j].bodyVert;
-						}
-						meta.bindCentroid = (p[0] + p[1] + p[2]) * (1.0f / 3.0f);
-						meta.bindNormal = NormalizeOr(-Cross(p[1] - p[0], p[2] - p[0]), pc[0]->n);
-						meta.bindHeight = Dot(meta.bindCentroid, upAxis);
-						meta.radialDir = computeRadial(meta.bindCentroid, meta.bindHeight);
-						triMeta.push_back(meta);
-						triLayers.push_back((uint8)EBodywearLayer::Fabric);
+						c.sdf = (c.bodyVert >= 0) ? vertMeshTopSdf[(size_t)c.bodyVert] : evalSwimsuitMeshTopSdf(c.p);
+						if (c.sdf >= 0.0f) anyOver = true;
+						else allOver = false;
+					}
+					if (!anyOver)
+					{
+						emitFabric(swimPoly, EBodywearFabricZone::Base);
+					}
+					else if (allOver)
+					{
+						emitMeshSplitCollar(splitSwim, EBodywearFabricZone::MeshOverSwimsuit);
+					}
+					else
+					{
+						emitMeshSplitCollar(clipPoly(splitSwim, true), EBodywearFabricZone::MeshOverSwimsuit);
+						emitFabric(clipPoly(splitSwim, false), EBodywearFabricZone::Base);
 					}
 				};
 
-				auto emitSkinTrim = [&](const std::vector<SplitCorner>& poly)
+				if (allSwimIn)
 				{
-					if (poly.size() < 3) return;
-					for (size_t k = 1; k + 1 < poly.size(); k++)
-					{
-						const SplitCorner* pc[3] = { &poly[0], &poly[k], &poly[k + 1] };
-						Vec3 e1 = pc[1]->p - pc[0]->p;
-						Vec3 e2 = pc[2]->p - pc[0]->p;
-						if (Length(Cross(e1, e2)) < 1.0e-10f) continue;
-						for (int j = 0; j < 3; j++)
-						{
-							StoredCorner sc;
-							sc.position = pc[j]->p;
-							sc.normal = pc[j]->n;
-							sc.pushNormal = pc[j]->pushN;
-							sc.uv = pc[j]->uv;
-							sc.boneWeights = pc[j]->w;
-							skinTrimCorners.push_back(sc);
-						}
-						skinTrimBodyTris.push_back((int32)t);
-					}
-				};
-
-				if (allIn)
-				{
-					std::vector<SplitCorner> wholePoly = { corners[0], corners[1], corners[2] };
-					emitFabric(wholePoly);
+					emitInsideSwim(basePoly);
 				}
 				else
 				{
-					emitFabric(clipSdf(true));
-					emitSkinTrim(clipSdf(false));
+					std::vector<SplitCorner> outsideSwim;
+					if (in0 || in1 || in2)
+					{
+						emitInsideSwim(clipPoly(basePoly, true));
+						outsideSwim = clipPoly(basePoly, false);
+					}
+					else
+					{
+						outsideSwim = basePoly;
+					}
+
+					if (hasSwimsuitMeshTop && outsideSwim.size() >= 3)
+					{
+						bool anyMIn = false;
+						bool allMIn = true;
+						for (auto& c : outsideSwim)
+						{
+							c.sdf = (c.bodyVert >= 0) ? vertMeshTopSdf[(size_t)c.bodyVert] : evalSwimsuitMeshTopSdf(c.p);
+							if (c.sdf >= 0.0f) anyMIn = true;
+							else allMIn = false;
+						}
+						if (allMIn)
+						{
+							emitMeshSplitCollar(outsideSwim, EBodywearFabricZone::MeshTop);
+						}
+						else
+						{
+							std::vector<SplitCorner> rem = outsideSwim;
+							if (anyMIn)
+							{
+								emitMeshSplitCollar(clipPoly(outsideSwim, true), EBodywearFabricZone::MeshTop);
+								rem = clipPoly(outsideSwim, false);
+							}
+							if (rem.size() >= 3)
+							{
+								for (auto& c : rem) c.sdf = neckCutH - Dot(c.p, upAxis);
+								emitTrimTo(clipPoly(rem, true), skinTrimCorners, &skinTrimBodyTris, (int32)t);
+								emitTrimTo(clipPoly(rem, false), neckTrimCorners, nullptr, -1);
+							}
+						}
+					}
+					else if (isLeotard && outsideSwim.size() >= 3)
+					{
+						for (auto& c : outsideSwim) c.sdf = neckCutH - Dot(c.p, upAxis);
+						emitTrimTo(clipPoly(outsideSwim, true), skinTrimCorners, &skinTrimBodyTris, (int32)t);
+						emitTrimTo(clipPoly(outsideSwim, false), neckTrimCorners, nullptr, -1);
+					}
+					else
+					{
+						emitTrimTo(outsideSwim, skinTrimCorners, &skinTrimBodyTris, (int32)t);
+					}
 				}
 			}
 
@@ -911,24 +1636,7 @@ namespace Rococo::Apparel
 				// bodysuit never duplicates coplanar triangles underneath the garment fabric.
 				std::vector<uint8> fabricHandled = coveredBodyTriangles;
 
-				// Continue from the measured base of the neck halfway toward the underside of the head capsule,
-				// so the lower neck, including the sides where straps may rise above the neck base, is covered.
-				float neckCutH = measurements.neckBaseHeight;
-				float headBottomH = FLT_MAX;
-				for (const auto& cap : bindBody.capsules)
-				{
-					if (cap.part == Tailor::ETailorBodyPart::Head)
-					{
-						float bottom = min(Dot(cap.a, upAxis), Dot(cap.b, upAxis)) - cap.radius;
-						headBottomH = min(headBottomH, bottom);
-					}
-				}
-				float neckExtension = 0.25f * max(measurements.neckRadius, 0.0f);
-				if (headBottomH < FLT_MAX && headBottomH > neckCutH)
-				{
-					neckExtension = min(0.5f * (headBottomH - neckCutH), max(measurements.neckRadius, 0.0f));
-				}
-				neckCutH += neckExtension;
+				// Reuse neckCutH computed above so the nude bodysuit and turtle-neck mesh top meet at the exact same collar height.
 
 				auto buildSurface = [&](const Dolls::Geometry::ILod& surfaceLod, const Dolls::Skinning::ISubModelSkin& surfaceSkin,
 					const std::vector<Vec3>& positions, const std::vector<Vec3>& normals, const std::vector<uint32>* surfaceRegions, uint64 skippedSections,
@@ -1102,7 +1810,135 @@ namespace Rococo::Apparel
 					}
 					auto& out = appendageBodysuits[(size_t)ai];
 					out.covered.assign(appendageTriCount, 0);
-					buildSurface(appendageLod, *appendageSkin, appendagePos, appendageNormals, nullptr, doll.appendageSkippedSections ? doll.appendageSkippedSections[ai] : 0, nullptr, nullptr, out.nude, out.neckTrim, out.covered);
+					if (hasUpperTorsoOverlay)
+					{
+						std::vector<StoredCorner> belowNeck;
+						buildSurface(appendageLod, *appendageSkin, appendagePos, appendageNormals, nullptr, doll.appendageSkippedSections ? doll.appendageSkippedSections[ai] : 0, nullptr, nullptr, belowNeck, out.neckTrim, out.covered);
+						for (size_t ci = 0; ci + 2 < belowNeck.size(); ci += 3)
+						{
+							std::vector<SplitCorner> apPoly(3);
+							int32 inCount = 0;
+							for (int k = 0; k < 3; k++)
+							{
+								const auto& sc = belowNeck[ci + (size_t)k];
+								apPoly[(size_t)k].p = sc.position;
+								apPoly[(size_t)k].n = sc.normal;
+								apPoly[(size_t)k].pushN = sc.pushNormal;
+								apPoly[(size_t)k].uv = sc.uv;
+								apPoly[(size_t)k].w = sc.boneWeights;
+								float d = hasSwimsuitMeshTop ? evalSwimsuitMeshTopSdf(sc.position) : evalLeotardUpperSdf(sc.position);
+								apPoly[(size_t)k].sdf = d;
+								if (d >= 0.0f) inCount++;
+							}
+							auto emitAppendageFabricZone = [&](const std::vector<SplitCorner>& poly, EBodywearFabricZone apZone)
+							{
+								if (poly.size() < 3) return;
+								bool anyPositive = false;
+								for (const auto& c : poly)
+								{
+									if (c.sdf > 1.0e-5f) { anyPositive = true; break; }
+								}
+								for (size_t k = 1; k + 1 < poly.size(); k++)
+								{
+									const SplitCorner* pc[3] = { &poly[0], &poly[k], &poly[k + 1] };
+									if (Length(Cross(pc[1]->p - pc[0]->p, pc[2]->p - pc[0]->p)) < 1.0e-10f) continue;
+									for (int j = 0; j < 3; j++)
+									{
+										StoredCorner sc;
+										sc.position = extrusionMeters > 1.0e-6f ? (pc[j]->p + pc[j]->pushN * extrusionMeters) : pc[j]->p;
+										sc.normal = pc[j]->n;
+										sc.pushNormal = pc[j]->pushN;
+										sc.uv = pc[j]->uv;
+										sc.boneWeights = pc[j]->w;
+										out.fabric.push_back(sc);
+									}
+									out.fabricIsRim.push_back(0);
+									out.fabricZone.push_back((uint8)apZone);
+								}
+								if (extrusionMeters > 1.0e-6f && anyPositive)
+								{
+									size_t m = poly.size();
+									for (size_t k = 0; k < m; k++)
+									{
+										const SplitCorner& a = poly[k];
+										const SplitCorner& b = poly[(k + 1) % m];
+										if (fabsf(a.sdf) > 1.0e-5f || fabsf(b.sdf) > 1.0e-5f) continue;
+										Vec3 aOut = a.p + a.pushN * extrusionMeters;
+										Vec3 bOut = b.p + b.pushN * extrusionMeters;
+										Vec3 aIn = a.p;
+										Vec3 bIn = b.p;
+										if (Length(bOut - aOut) < 1.0e-6f) continue;
+										Vec3 rimN = NormalizeOr(-Cross(aIn - aOut, bIn - aOut), NormalizeOr(a.n + b.n, a.n));
+										StoredCorner cAOut{ aOut, rimN, a.pushN, a.uv, a.w };
+										StoredCorner cBOut{ bOut, rimN, b.pushN, b.uv, b.w };
+										StoredCorner cAIn{ aIn, rimN, Vec3{ 0, 0, 0 }, a.uv, a.w };
+										StoredCorner cBIn{ bIn, rimN, Vec3{ 0, 0, 0 }, b.uv, b.w };
+										auto pushApRim = [&](const StoredCorner& t0, const StoredCorner& t1, const StoredCorner& t2)
+										{
+											if (Length(Cross(t1.position - t0.position, t2.position - t0.position)) < 1.0e-10f) return;
+											out.fabric.push_back(t0);
+											out.fabric.push_back(t1);
+											out.fabric.push_back(t2);
+											out.fabricIsRim.push_back(1);
+											out.fabricZone.push_back((uint8)apZone);
+										};
+										pushApRim(cAOut, cAIn, cBIn);
+										pushApRim(cAOut, cBIn, cBOut);
+									}
+								}
+							};
+
+							auto emitAppendageFabric = [&](const std::vector<SplitCorner>& poly)
+							{
+								EBodywearFabricZone baseZone = hasSwimsuitMeshTop ? EBodywearFabricZone::MeshTop : EBodywearFabricZone::Base;
+								if (!hasSwimsuitMeshTop)
+								{
+									emitAppendageFabricZone(poly, baseZone);
+									return;
+								}
+								bool anyAbove = false;
+								bool anyBelow = false;
+								for (const auto& c : poly)
+								{
+									if (evalCollarSdf(c.p) >= 0.0f) anyAbove = true;
+									else anyBelow = true;
+								}
+								if (!anyAbove)
+								{
+									emitAppendageFabricZone(poly, baseZone);
+								}
+								else if (!anyBelow)
+								{
+									emitAppendageFabricZone(poly, EBodywearFabricZone::MeshCollar);
+								}
+								else
+								{
+									std::vector<SplitCorner> splitPoly = poly;
+									for (auto& c : splitPoly) c.sdf = evalCollarSdf(c.p);
+									emitAppendageFabricZone(clipPoly(splitPoly, true), EBodywearFabricZone::MeshCollar);
+									emitAppendageFabricZone(clipPoly(splitPoly, false), baseZone);
+								}
+							};
+
+							if (inCount == 3)
+							{
+								emitAppendageFabric(apPoly);
+							}
+							else if (inCount == 0)
+							{
+								emitTrimTo(apPoly, out.nude, nullptr, -1);
+							}
+							else
+							{
+								emitAppendageFabric(clipPoly(apPoly, true));
+								emitTrimTo(clipPoly(apPoly, false), out.nude, nullptr, -1);
+							}
+						}
+					}
+					else
+					{
+						buildSurface(appendageLod, *appendageSkin, appendagePos, appendageNormals, nullptr, doll.appendageSkippedSections ? doll.appendageSkippedSections[ai] : 0, nullptr, nullptr, out.nude, out.neckTrim, out.covered);
+					}
 				}
 			}
 
@@ -1378,6 +2214,46 @@ namespace Rococo::Apparel
 					c[k].material = m;
 				}
 				sink.AddTriangle(c[0], c[1], c[2]);
+			}
+		}
+
+		int32 AppendageFabricCornerCount(int32 appendageIndex) const override
+		{
+			if (appendageIndex < 0 || (size_t)appendageIndex >= appendageBodysuits.size()) return 0;
+			return (int32)appendageBodysuits[(size_t)appendageIndex].fabric.size();
+		}
+
+		void WriteAppendageFabricSkinnedCorners(int32 appendageIndex, const BodywearSettings& settings, bool sheerShader, OUT CoveredBodyCorner* corners, int32 capacity) const override
+		{
+			if (appendageIndex < 0 || (size_t)appendageIndex >= appendageBodysuits.size()) return;
+			const auto& ap = appendageBodysuits[(size_t)appendageIndex];
+			int32 n = (int32)ap.fabric.size();
+			if (n == 0) return;
+			if (!corners || capacity < n)
+			{
+				Throw(0, "IBodywearGeometry::WriteAppendageFabricSkinnedCorners: need capacity %d, got %d", n, capacity);
+			}
+			GarmentMaterial baseMat = BodywearMaterial(settings);
+			for (int32 i = 0; i < n; i++)
+			{
+				const auto& sc = ap.fabric[(size_t)i];
+				size_t triIdx = (size_t)(i / 3);
+				bool isRim = triIdx < ap.fabricIsRim.size() && ap.fabricIsRim[triIdx] != 0;
+				EBodywearFabricZone zone = triIdx < ap.fabricZone.size() ? (EBodywearFabricZone)ap.fabricZone[triIdx] : EBodywearFabricZone::Base;
+				RGBAb rgb = baseMat.colour;
+				float sheer = 0.0f;
+				ResolveZoneAppearance(zone, settings, baseMat, OUT rgb, OUT sheer);
+				if (isRim)
+				{
+					rgb = BlendRgb(RGBAb(0, 0, 0, 0), rgb, BODYWEAR_RIM_AO_SCALE);
+				}
+				auto& dst = corners[i];
+				dst.position = sc.position + sc.pushNormal * BODYWEAR_OVER_NUDE_CLEARANCE;
+				dst.normal = sc.normal;
+				dst.uv = sc.uv;
+				dst.colour = PackSheerColour(rgb, sheer, sheerShader);
+				dst.gloss = baseMat.gloss;
+				dst.boneWeights = sc.boneWeights;
 			}
 		}
 

@@ -72,7 +72,7 @@ namespace
 	constexpr int32 STATUS_LINES = 3;
 	constexpr int32 STATUS_LINE_CHARS = 52;
 	constexpr int32 TELEMETRY_LINES = 8;
-	constexpr int32 MAX_BUTTONS = 420;
+	constexpr int32 MAX_BUTTONS = 480;
 	constexpr int32 MAX_SLIDERS = 128;
 	constexpr int32 TAB_COUNT = 14;         // EPanelTab: Stage..ShoeDesign + ShirtDesign, TrousersDesign, OutfitDesign, TightsDesign, BodywearDesign
 	constexpr int32 TOOLBAR_HEIGHT = 40;    // The toolbar at the top left: File, then the tools of the modes, with 32 x 32 icons
@@ -280,6 +280,22 @@ namespace
 		case EAnimatrixAction::ToggleStageBodywear: return t.showBodywear;
 		case EAnimatrixAction::BodywearStyleVCutBriefs: return t.bodywear.style == EBodywearStyle::VCutBriefs;
 		case EAnimatrixAction::BodywearStyleVCutSwimsuit: return t.bodywear.style == EBodywearStyle::VCutSwimsuit;
+		case EAnimatrixAction::BodywearStyleLeotard: return t.bodywear.style == EBodywearStyle::Leotard;
+		case EAnimatrixAction::BodywearMeshTopNone: return t.bodywear.swimsuitMeshTop == ESwimsuitMeshTop::None;
+		case EAnimatrixAction::BodywearMeshTopSleeveless: return t.bodywear.swimsuitMeshTop == ESwimsuitMeshTop::Sleeveless;
+		case EAnimatrixAction::BodywearMeshTopSleeved: return t.bodywear.swimsuitMeshTop == ESwimsuitMeshTop::Sleeved;
+		case EAnimatrixAction::BodywearMeshTopUnderbust: return t.bodywear.swimsuitMeshTop == ESwimsuitMeshTop::UnderbustTurtleneck;
+		case EAnimatrixAction::BodywearLeotardSleeveSleeveless: return t.bodywear.leotardSleeve == ELeotardSleeve::Sleeveless;
+		case EAnimatrixAction::BodywearLeotardSleeveCap: return t.bodywear.leotardSleeve == ELeotardSleeve::Cap;
+		case EAnimatrixAction::BodywearLeotardSleeveShort: return t.bodywear.leotardSleeve == ELeotardSleeve::Short;
+		case EAnimatrixAction::BodywearLeotardSleeveLong: return t.bodywear.leotardSleeve == ELeotardSleeve::Long;
+		case EAnimatrixAction::BodywearLeotardNecklineScoop: return t.bodywear.leotardNeckline == ELeotardNeckline::Scoop;
+		case EAnimatrixAction::BodywearLeotardNecklineCrew: return t.bodywear.leotardNeckline == ELeotardNeckline::Crew;
+		case EAnimatrixAction::BodywearLeotardNecklineVNeck: return t.bodywear.leotardNeckline == ELeotardNeckline::VNeck;
+		case EAnimatrixAction::BodywearLeotardNecklineSquare: return t.bodywear.leotardNeckline == ELeotardNeckline::Square;
+		case EAnimatrixAction::BodywearLeotardNecklineSweetheart: return t.bodywear.leotardNeckline == ELeotardNeckline::Sweetheart;
+		case EAnimatrixAction::BodywearLeotardNecklineHalter: return t.bodywear.leotardNeckline == ELeotardNeckline::Halter;
+		case EAnimatrixAction::BodywearLeotardNecklineTurtleneck: return t.bodywear.leotardNeckline == ELeotardNeckline::Turtleneck;
 		case EAnimatrixAction::BodywearColourBlack: return !t.bodywear.useCustomColour && t.bodywear.colour == EGarmentColour::Black;
 		case EAnimatrixAction::BodywearColourNavy:  return !t.bodywear.useCustomColour && t.bodywear.colour == EGarmentColour::Navy;
 		case EAnimatrixAction::BodywearColourRed:   return !t.bodywear.useCustomColour && t.bodywear.colour == EGarmentColour::Red;
@@ -355,6 +371,22 @@ namespace
 		case EAnimatrixAction::ToggleStageBodywear:
 		case EAnimatrixAction::BodywearStyleVCutBriefs:
 		case EAnimatrixAction::BodywearStyleVCutSwimsuit:
+		case EAnimatrixAction::BodywearStyleLeotard:
+		case EAnimatrixAction::BodywearMeshTopNone:
+		case EAnimatrixAction::BodywearMeshTopSleeveless:
+		case EAnimatrixAction::BodywearMeshTopSleeved:
+		case EAnimatrixAction::BodywearMeshTopUnderbust:
+		case EAnimatrixAction::BodywearLeotardSleeveSleeveless:
+		case EAnimatrixAction::BodywearLeotardSleeveCap:
+		case EAnimatrixAction::BodywearLeotardSleeveShort:
+		case EAnimatrixAction::BodywearLeotardSleeveLong:
+		case EAnimatrixAction::BodywearLeotardNecklineScoop:
+		case EAnimatrixAction::BodywearLeotardNecklineCrew:
+		case EAnimatrixAction::BodywearLeotardNecklineVNeck:
+		case EAnimatrixAction::BodywearLeotardNecklineSquare:
+		case EAnimatrixAction::BodywearLeotardNecklineSweetheart:
+		case EAnimatrixAction::BodywearLeotardNecklineHalter:
+		case EAnimatrixAction::BodywearLeotardNecklineTurtleneck:
 		case EAnimatrixAction::BodywearColourBlack:
 		case EAnimatrixAction::BodywearColourNavy:
 		case EAnimatrixAction::BodywearColourRed:
@@ -693,7 +725,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 
 		// The clothing panel, docked to the left under the toolbar, shared by every mode: the shirt and the trousers, moved here from the right hand panel
 		IGRWidgetDivision* clothingPanel = nullptr;
-		enum { MAX_TROUSER_ROWS = 10, MAX_CLOTH_ONLY_ROWS = 2, MAX_HEEL_SLOPE_ROWS = 4, MAX_WELLINGTON_ROWS = 8 };
+		enum { MAX_TROUSER_ROWS = 10, MAX_CLOTH_ONLY_ROWS = 2, MAX_HEEL_SLOPE_ROWS = 4, MAX_WELLINGTON_ROWS = 8, MAX_SWIMSUIT_ROWS = 12, MAX_MESH_TOP_ROWS = 10, MAX_UNDERBUST_MESH_ROWS = 4, MAX_LEOTARD_ROWS = 10 };
 		IGRWidgetDivision* trouserRows[MAX_TROUSER_ROWS] = { nullptr }; // The trousers, on show in every mode
 		int32 trouserRowCount = 0;
 		IGRWidgetDivision* clothOnlyRows[MAX_CLOTH_ONLY_ROWS] = { nullptr }; // Shown in the Cloth mode only: the shirt wind
@@ -702,6 +734,14 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		int32 heelSlopeRowCount = 0;
 		IGRWidgetDivision* wellingtonRows[MAX_WELLINGTON_ROWS] = { nullptr }; // Shown for Wellington only
 		int32 wellingtonRowCount = 0;
+		IGRWidgetDivision* swimsuitRows[MAX_SWIMSUIT_ROWS] = { nullptr }; // Shown for VCutSwimsuit only
+		int32 swimsuitRowCount = 0;
+		IGRWidgetDivision* meshTopRows[MAX_MESH_TOP_ROWS] = { nullptr }; // Shown when VCutSwimsuit mesh top is active
+		int32 meshTopRowCount = 0;
+		IGRWidgetDivision* underbustMeshRows[MAX_UNDERBUST_MESH_ROWS] = { nullptr }; // Shown when VCutSwimsuit underbust turtleneck mesh top is active
+		int32 underbustMeshRowCount = 0;
+		IGRWidgetDivision* leotardRows[MAX_LEOTARD_ROWS] = { nullptr }; // Shown for Leotard only
+		int32 leotardRowCount = 0;
 		bool isBuildingClothing = false;
 
 		// Which garment each row of the clothing panel belongs to, so a design screen can lock the rows of the other garments
@@ -711,7 +751,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			IGRWidgetDivision* row = nullptr;
 			EClothingGroup group = EClothingGroup::None;
 		};
-		enum { MAX_CLOTHING_ROWS = 96 };
+		enum { MAX_CLOTHING_ROWS = 128 };
 		ClothingRow clothingRows[MAX_CLOTHING_ROWS];
 		int32 clothingRowCount = 0;
 		EClothingGroup buildingClothingGroup = EClothingGroup::None; // The garment of the rows being built now
@@ -730,7 +770,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		ClothingSection clothingSections[MAX_CLOTHING_SECTIONS];
 		int32 clothingSectionCount = 0;
 
-		enum { CLOTHING_COLOUR_COUNT = 15 }; // 0..11 as before, 12 clothing bodywear, 13 bodywear design colour, 14 bodywear paint
+		enum { CLOTHING_COLOUR_COUNT = 19 }; // 0..14 as before, 15/16 mesh top colour, 17/18 mesh collar colour
 		IGRWidgetText* tightsPaintText = nullptr;
 		HString tightsPaintLine;
 		IGRWidgetText* bodywearPaintText = nullptr;
@@ -1002,7 +1042,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			}
 			shownColours[part] = colour;
 			hasShownColour[part] = true;
-			int32 mappedPart = (part == 8 || part == 11 || part == 14) ? 6 : (part == 12 || part == 13) ? 8 : (part == 9 || part == 10) ? 7 : part == 6 ? 4 : part == 7 ? 5 : part;
+			int32 mappedPart = (part == 8 || part == 11 || part == 14) ? 6 : (part == 17 || part == 18) ? 10 : (part == 15 || part == 16) ? 9 : (part == 12 || part == 13) ? 8 : (part == 9 || part == 10) ? 7 : part == 6 ? 4 : part == 7 ? 5 : part;
 			actions.SetClothingColour(mappedPart, colour);
 		}
 
@@ -1082,6 +1122,10 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			ShowColour(12, bwCol);
 			ShowColour(13, bwCol);
 			ShowColour(14, garmentDesignShown[(int32)Apparel::EGarmentStudioKind::Bodywear].paintColour);
+			ShowColour(15, bw.meshTopColour);
+			ShowColour(16, bw.meshTopColour);
+			ShowColour(17, bw.meshCollarColour);
+			ShowColour(18, bw.meshCollarColour);
 		}
 
 		SliderRow* AddSliderRow(cstr name, double minValue, double maxValue, double quantum, double toSetting, cstr format)
@@ -1376,7 +1420,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			buildingClothingGroup = EClothingGroup::Bodywear;
 			BeginClothingSection("Bodywear", false);
 			AddButtonRow("Bodywear", ERowKind::Toggle, { ButtonSpec{ "Bodywear", EAnimatrixAction::ToggleStageBodywear } });
-			AddBodywearGenerationControls(12);
+			AddBodywearGenerationControls(12, 15, 17);
 
 			buildingClothingGroup = EClothingGroup::Shoes;
 			BeginClothingSection("Soles", false);
@@ -1410,11 +1454,12 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddSlider("Band depth", EAnimatrixSetting::TightsBandThicknessMm, 0.5, 5.0, 0.1, 1.0, "%.1f mm");
 		}
 
-		void AddBodywearGenerationControls(int32 colourPart)
+		void AddBodywearGenerationControls(int32 colourPart, int32 meshColourPart, int32 collarColourPart)
 		{
 			AddButtonRow("Style", ERowKind::Choice, {
 				ButtonSpec{ "V cut briefs", EAnimatrixAction::BodywearStyleVCutBriefs },
-				ButtonSpec{ "V cut swimsuit", EAnimatrixAction::BodywearStyleVCutSwimsuit }
+				ButtonSpec{ "V cut swimsuit", EAnimatrixAction::BodywearStyleVCutSwimsuit },
+				ButtonSpec{ "Leotard", EAnimatrixAction::BodywearStyleLeotard }
 			});
 			AddButtonRow("Preset", ERowKind::Choice, {
 				ButtonSpec{ "Black", EAnimatrixAction::BodywearColourBlack },
@@ -1432,8 +1477,48 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddSlider("Bodywear gloss", EAnimatrixSetting::BodywearGloss, 0.0, 1.0, 0.01, 1.0, "%.2f");
 			AddSlider("V cut angle", EAnimatrixSetting::BodywearVCutAngle, 30.0, 60.0, 1.0, 1.0, "%.0f deg");
 			AddSlider("Brief height", EAnimatrixSetting::BodywearBriefHeight, 45.0, 115.0, 1.0, 0.01, "%.0f%%");
+			AddSlider("Extrusion", EAnimatrixSetting::BodywearExtrusionMm, 0.0, 3.0, 0.1, 1.0, "%.1f mm");
 			AddSlider("Back curve", EAnimatrixSetting::BodywearBackCurve, 0.0, 100.0, 1.0, 0.01, "%.0f%%");
+			if (swimsuitRowCount < MAX_SWIMSUIT_ROWS) swimsuitRows[swimsuitRowCount++] = lastRow;
 			AddSlider("Cup radius", EAnimatrixSetting::BodywearCupRadius, 0.1, 0.35, 0.01, 1.0, "%.2f m");
+			if (swimsuitRowCount < MAX_SWIMSUIT_ROWS) swimsuitRows[swimsuitRowCount++] = lastRow;
+			AddButtonRow("Mesh top", ERowKind::Choice, {
+				ButtonSpec{ "Off", EAnimatrixAction::BodywearMeshTopNone },
+				ButtonSpec{ "Sleeveless", EAnimatrixAction::BodywearMeshTopSleeveless },
+				ButtonSpec{ "Sleeved", EAnimatrixAction::BodywearMeshTopSleeved },
+				ButtonSpec{ "Underbust", EAnimatrixAction::BodywearMeshTopUnderbust }
+			});
+			if (swimsuitRowCount < MAX_SWIMSUIT_ROWS) swimsuitRows[swimsuitRowCount++] = lastRow;
+			AddSlider("Mesh sheer", EAnimatrixSetting::BodywearMeshTopSheerness, 0.0, 100.0, 1.0, 0.01, "%.0f%%");
+			if (meshTopRowCount < MAX_MESH_TOP_ROWS) meshTopRows[meshTopRowCount++] = lastRow;
+			AddColourRow("Mesh colour", meshColourPart, nullptr, EAnimatrixAction::None);
+			if (underbustMeshRowCount < MAX_UNDERBUST_MESH_ROWS) underbustMeshRows[underbustMeshRowCount++] = lastRow;
+			AddColourRow("Collar colour", collarColourPart, nullptr, EAnimatrixAction::None);
+			if (meshTopRowCount < MAX_MESH_TOP_ROWS) meshTopRows[meshTopRowCount++] = lastRow;
+			AddSlider("Collar sheer", EAnimatrixSetting::BodywearMeshCollarSheerness, 0.0, 100.0, 1.0, 0.01, "%.0f%%");
+			if (meshTopRowCount < MAX_MESH_TOP_ROWS) meshTopRows[meshTopRowCount++] = lastRow;
+			AddSlider("Collar height", EAnimatrixSetting::BodywearMeshCollarHeightMm, 10.0, 30.0, 1.0, 1.0, "%.0f mm");
+			if (meshTopRowCount < MAX_MESH_TOP_ROWS) meshTopRows[meshTopRowCount++] = lastRow;
+			AddButtonRow("Sleeves", ERowKind::Choice, {
+				ButtonSpec{ "Sleeveless", EAnimatrixAction::BodywearLeotardSleeveSleeveless },
+				ButtonSpec{ "Cap", EAnimatrixAction::BodywearLeotardSleeveCap },
+				ButtonSpec{ "Short", EAnimatrixAction::BodywearLeotardSleeveShort },
+				ButtonSpec{ "Long", EAnimatrixAction::BodywearLeotardSleeveLong }
+			});
+			if (leotardRowCount < MAX_LEOTARD_ROWS) leotardRows[leotardRowCount++] = lastRow;
+			AddButtonRow("Neckline", ERowKind::Choice, {
+				ButtonSpec{ "Scoop", EAnimatrixAction::BodywearLeotardNecklineScoop },
+				ButtonSpec{ "Crew", EAnimatrixAction::BodywearLeotardNecklineCrew },
+				ButtonSpec{ "V-neck", EAnimatrixAction::BodywearLeotardNecklineVNeck },
+				ButtonSpec{ "Square", EAnimatrixAction::BodywearLeotardNecklineSquare }
+			});
+			if (leotardRowCount < MAX_LEOTARD_ROWS) leotardRows[leotardRowCount++] = lastRow;
+			AddButtonRow("", ERowKind::Choice, {
+				ButtonSpec{ "Sweetheart", EAnimatrixAction::BodywearLeotardNecklineSweetheart },
+				ButtonSpec{ "Halter", EAnimatrixAction::BodywearLeotardNecklineHalter },
+				ButtonSpec{ "Turtleneck", EAnimatrixAction::BodywearLeotardNecklineTurtleneck }
+			});
+			if (leotardRowCount < MAX_LEOTARD_ROWS) leotardRows[leotardRowCount++] = lastRow;
 		}
 
 		void AddShoeGenerationControls(int32 soleColourPart, int32 upperColourPart)
@@ -1944,7 +2029,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				bodywearPaintText = &AddReadOnly("Painted");
 
 				AddHeader("Bodywear Generation");
-				AddBodywearGenerationControls(13);
+				AddBodywearGenerationControls(13, 16, 18);
 			}
 
 			AddHeader("Mesh Diagnostics");
@@ -2152,7 +2237,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case 3: return EClothingGroup::Trousers;
 			case 4: case 5: case 6: case 7: case 8: return EClothingGroup::Shoes;
 			case 9: case 10: case 11: return EClothingGroup::Tights;
-			case 12: case 13: case 14: return EClothingGroup::Bodywear;
+			case 12: case 13: case 14: case 15: case 16: case 17: case 18: return EClothingGroup::Bodywear;
 			default: return EClothingGroup::None;
 			}
 		}
@@ -2499,6 +2584,10 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixSetting::BodywearBriefHeight: return t.bodywear.briefHeight;
 			case EAnimatrixSetting::BodywearBackCurve: return t.bodywear.backCurve;
 			case EAnimatrixSetting::BodywearCupRadius: return clamp(t.bodywear.cupRadius, 0.1f, 0.35f);
+			case EAnimatrixSetting::BodywearMeshTopSheerness: return clamp(t.bodywear.meshTopSheerness, 0.0f, 1.0f);
+			case EAnimatrixSetting::BodywearExtrusionMm: return clamp(t.bodywear.extrusionMm, 0.0f, 3.0f);
+			case EAnimatrixSetting::BodywearMeshCollarSheerness: return clamp(t.bodywear.meshCollarSheerness, 0.0f, 1.0f);
+			case EAnimatrixSetting::BodywearMeshCollarHeightMm: return clamp(t.bodywear.meshCollarHeightMm, 10.0f, 30.0f);
 			case EAnimatrixSetting::ShoeFootBend: return shoeDesignShown.footBendDegrees;
 			case EAnimatrixSetting::ShirtGloss: return t.shirt.gloss;
 			case EAnimatrixSetting::TrouserGloss: return t.trousers.gloss;
@@ -2521,6 +2610,26 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			for (int32 i = 0; i < wellingtonRowCount; i++)
 			{
 				if (wellingtonRows[i]) wellingtonRows[i]->Panel().SetCollapsed(!isWellington);
+			}
+			bool isSwimsuit = t.bodywear.style == EBodywearStyle::VCutSwimsuit;
+			for (int32 i = 0; i < swimsuitRowCount; i++)
+			{
+				if (swimsuitRows[i]) swimsuitRows[i]->Panel().SetCollapsed(!isSwimsuit);
+			}
+			bool isMeshTop = isSwimsuit && t.bodywear.swimsuitMeshTop != ESwimsuitMeshTop::None;
+			for (int32 i = 0; i < meshTopRowCount; i++)
+			{
+				if (meshTopRows[i]) meshTopRows[i]->Panel().SetCollapsed(!isMeshTop);
+			}
+			bool isUnderbustMesh = isSwimsuit && t.bodywear.swimsuitMeshTop == ESwimsuitMeshTop::UnderbustTurtleneck;
+			for (int32 i = 0; i < underbustMeshRowCount; i++)
+			{
+				if (underbustMeshRows[i]) underbustMeshRows[i]->Panel().SetCollapsed(!isUnderbustMesh);
+			}
+			bool isLeotard = t.bodywear.style == EBodywearStyle::Leotard;
+			for (int32 i = 0; i < leotardRowCount; i++)
+			{
+				if (leotardRows[i]) leotardRows[i]->Panel().SetCollapsed(!isLeotard);
 			}
 			EWalkTuning active = ActiveTuning();
 			for (int32 i = 0; i < sliderCount; i++)

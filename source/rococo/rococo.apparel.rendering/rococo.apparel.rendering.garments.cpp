@@ -857,13 +857,14 @@ namespace
 			Graphics::TextureSliceId txColourId = Graphics::TextureSliceId(hasColourTex && !overNudeBodysuit ? 0 : -1);
 			Graphics::TextureSliceId txNormalId = Graphics::TextureSliceId(hasNormalTex && !overNudeBodysuit ? 0 : -1);
 
-			auto toVertex = [txColourId, txNormalId](const CoveredBodyCorner& c)
+			auto toVertex = [txColourId, txNormalId, sheerShader](const CoveredBodyCorner& c)
 			{
 				Graphics::ObjectVertex v;
 				v.position = c.position;
 				v.normal = c.normal;
 				v.uv = c.uv;
 				v.material = Graphics::MaterialVertexData::Untextured(c.colour, c.gloss);
+				if (sheerShader) v.material.colour.alpha = c.colour.alpha;
 				v.material.txColourId = txColourId;
 				v.material.txNormalId = txNormalId;
 				return v;
@@ -1110,13 +1111,14 @@ namespace
 				geometry->WriteNeckTrimSkinnedCorners(neckCorners.data(), neckTrimCornerCount);
 			}
 
-			auto toFabricVertex = [txColourId, txNormalId](const CoveredBodyCorner& c)
+			auto toFabricVertex = [txColourId, txNormalId, sheerShader](const CoveredBodyCorner& c)
 			{
 				Graphics::ObjectVertex v;
 				v.position = c.position;
 				v.normal = c.normal;
 				v.uv = c.uv;
 				v.material = Graphics::MaterialVertexData::Untextured(c.colour, c.gloss);
+				if (sheerShader) v.material.colour.alpha = c.colour.alpha;
 				v.material.txColourId = txColourId;
 				v.material.txNormalId = txNormalId;
 				return v;
@@ -1176,53 +1178,76 @@ namespace
 			}
 		}
 
+		void BuildAppendageOverlayMesh(int32 ai, cstr overlayMeshName)
+		{
+			int32 fabricCount = geometry->AppendageFabricCornerCount(ai);
+			int32 nudeCount = geometry->AppendageBodysuitCornerCount(ai);
+			int32 neckCount = geometry->AppendageNeckTrimCornerCount(ai);
+			if (fabricCount <= 0 && nudeCount <= 0 && neckCount <= 0) return;
+
+			bool hasColourTex = false;
+			bool hasNormalTex = false;
+			bool sheerShader = fabricCount > 0 && QueryTightsShaderSupport(platform, cachedDoll, OUT hasColourTex, OUT hasNormalTex);
+
+			std::vector<CoveredBodyCorner> corners((size_t)(fabricCount + nudeCount + neckCount));
+			if (fabricCount > 0) geometry->WriteAppendageFabricSkinnedCorners(ai, settings, sheerShader, corners.data(), fabricCount);
+			if (nudeCount > 0) geometry->WriteAppendageBodysuitSkinnedCorners(ai, corners.data() + fabricCount, nudeCount);
+			if (neckCount > 0) geometry->WriteAppendageNeckTrimSkinnedCorners(ai, corners.data() + fabricCount + nudeCount, neckCount);
+
+			auto& mb = platform.graphics.meshes;
+			mb.Begin(to_fstring(overlayMeshName));
+			for (size_t i = 0; i + 2 < corners.size(); i += 3)
+			{
+				bool isFabricTri = (int32)i < fabricCount;
+				Graphics::ObjectVertex v[3];
+				Graphics::BoneWeights w[3];
+				for (int k = 0; k < 3; k++)
+				{
+					const auto& c = corners[i + (size_t)k];
+					v[k].position = c.position;
+					v[k].normal = c.normal;
+					v[k].uv = c.uv;
+					v[k].material = Graphics::MaterialVertexData::Untextured(c.colour, c.gloss);
+					if (isFabricTri)
+					{
+						if (sheerShader) v[k].material.colour.alpha = c.colour.alpha;
+						v[k].material.txColourId = Graphics::TextureSliceId(-1);
+						v[k].material.txNormalId = Graphics::TextureSliceId(-1);
+					}
+					for (int b = 0; b < CoveredBodyBoneWeights::MAX_BONES_PER_VERTEX; b++)
+					{
+						w[k].index[b] = c.boneWeights.index[b];
+						w[k].weight[b] = c.boneWeights.weight[b];
+					}
+				}
+				mb.AddTriangle(v[0], v[1], v[2]);
+				mb.AddBoneWeights(w[0], w[1], w[2]);
+			}
+			mb.End(false, false);
+			mb.SetShadowCasting(to_fstring(overlayMeshName), true);
+			mb.SetSpecialAmbientShader(to_fstring(overlayMeshName), "!shaders/compiled/skinned_2bone.ambient.vs"_fstring, "!shaders/compiled/g.object.ps"_fstring, false);
+			mb.SetSpecialSpotlightShader(to_fstring(overlayMeshName), "!shaders/compiled/skinned_2bone.vs"_fstring, "!shaders/compiled/object.ps"_fstring, false);
+
+			cstr appendageName = cachedDoll.appendages[ai].c_str();
+			ApplyBodywearShaderSections(platform, cachedDoll, overlayMeshName, sheerShader, fabricCount, nudeCount, true, neckCount, appendageName);
+		}
+
 		void CreateAppendageOverlays(const DollDresserBinding& binding, const DollApparelSource& input)
 		{
 			if (!geometry->HasNudeBodysuit()) return;
 			for (int32 ai = 0; binding.appendageIds && ai < binding.appendageCount && ai < MAX_DOLL_APPENDAGES; ai++)
 			{
 				if (!input.appendages || ai >= input.appendageCount || !input.appendages[ai]) continue;
+				int32 fabricCount = geometry->AppendageFabricCornerCount(ai);
 				int32 nudeCount = geometry->AppendageBodysuitCornerCount(ai);
 				int32 neckCount = geometry->AppendageNeckTrimCornerCount(ai);
-				if (nudeCount <= 0 && neckCount <= 0) continue;
+				if (fabricCount <= 0 && nudeCount <= 0 && neckCount <= 0) continue;
 
 				auto& overlay = appendageOverlays[ai];
 				overlay.appendageId = binding.appendageIds[ai];
 				Strings::Format(overlay.meshName, "%s.appendage.%d", meshName.c_str(), ai);
 
-				std::vector<CoveredBodyCorner> corners((size_t)(nudeCount + neckCount));
-				if (nudeCount > 0) geometry->WriteAppendageBodysuitSkinnedCorners(ai, corners.data(), nudeCount);
-				if (neckCount > 0) geometry->WriteAppendageNeckTrimSkinnedCorners(ai, corners.data() + nudeCount, neckCount);
-
-				auto& mb = platform.graphics.meshes;
-				mb.Begin(to_fstring(overlay.meshName.c_str()));
-				for (size_t i = 0; i + 2 < corners.size(); i += 3)
-				{
-					Graphics::ObjectVertex v[3];
-					Graphics::BoneWeights w[3];
-					for (int k = 0; k < 3; k++)
-					{
-						const auto& c = corners[i + (size_t)k];
-						v[k].position = c.position;
-						v[k].normal = c.normal;
-						v[k].uv = c.uv;
-						v[k].material = Graphics::MaterialVertexData::Untextured(c.colour, c.gloss);
-						for (int b = 0; b < CoveredBodyBoneWeights::MAX_BONES_PER_VERTEX; b++)
-						{
-							w[k].index[b] = c.boneWeights.index[b];
-							w[k].weight[b] = c.boneWeights.weight[b];
-						}
-					}
-					mb.AddTriangle(v[0], v[1], v[2]);
-					mb.AddBoneWeights(w[0], w[1], w[2]);
-				}
-				mb.End(false, false);
-				mb.SetShadowCasting(to_fstring(overlay.meshName.c_str()), true);
-				mb.SetSpecialAmbientShader(to_fstring(overlay.meshName.c_str()), "!shaders/compiled/skinned_2bone.ambient.vs"_fstring, "!shaders/compiled/g.object.ps"_fstring, false);
-				mb.SetSpecialSpotlightShader(to_fstring(overlay.meshName.c_str()), "!shaders/compiled/skinned_2bone.vs"_fstring, "!shaders/compiled/object.ps"_fstring, false);
-
-				cstr appendageName = cachedDoll.appendages[ai].c_str();
-				ApplyBodywearShaderSections(platform, cachedDoll, overlay.meshName.c_str(), false, 0, nudeCount, true, neckCount, appendageName);
+				BuildAppendageOverlayMesh(ai, overlay.meshName.c_str());
 
 				overlay.entityId = CreateGarmentEntity(platform, "bodywear", overlay.meshName.c_str(), binding);
 				if (auto skeleton = Components::API::ForISkeletonComponent::Add(overlay.entityId))
@@ -1236,7 +1261,7 @@ namespace
 				overlay.covered = CreateDressedCoveredBody(platform, coveredName.c_str());
 				DollDresserBinding appendageBinding = binding;
 				appendageBinding.bodyId = overlay.appendageId;
-				appendageBinding.coveredSubModel = appendageName;
+				appendageBinding.coveredSubModel = cachedDoll.appendages[ai].c_str();
 				int32 coveredCount = 0;
 				const uint8* covered = geometry->CoveredAppendageTriangles(ai, OUT coveredCount);
 				overlay.covered->Sync(appendageBinding, covered, coveredCount);
@@ -1363,6 +1388,15 @@ namespace
 			if (!IsCreated()) return;
 			RebuildMesh();
 			if (auto bwBody = Components::API::ForIBodyComponent::Get(entityId)) bwBody->SetMeshByName(to_fstring(meshName.c_str()));
+			for (int32 ai = 0; ai < MAX_DOLL_APPENDAGES; ai++)
+			{
+				auto& overlay = appendageOverlays[ai];
+				if (overlay.entityId && geometry && geometry->AppendageFabricCornerCount(ai) > 0)
+				{
+					BuildAppendageOverlayMesh(ai, overlay.meshName.c_str());
+					if (auto ovBody = Components::API::ForIBodyComponent::Get(overlay.entityId)) ovBody->SetMeshByName(to_fstring(overlay.meshName.c_str()));
+				}
+			}
 		}
 
 		void SetExcludedNudeTriangles(const uint8* excluded, int32 count) override

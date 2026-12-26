@@ -301,6 +301,9 @@ namespace Rococo::Animatrix
 	using Apparel::ETightsLayer;
 	using Apparel::TightsSettings;
 	using Apparel::EBodywearStyle;
+	using Apparel::ESwimsuitMeshTop;
+	using Apparel::ELeotardSleeve;
+	using Apparel::ELeotardNeckline;
 	using Apparel::EBodywearLayer;
 	using Apparel::BodywearSettings;
 	using Apparel::ESkinLinkDebug;
@@ -474,6 +477,24 @@ namespace Rococo::Animatrix
 		float bodywearBackCurve = 0.25f;
 		bool hasBodywearCupRadius = false;
 		float bodywearCupRadius = 0.35f;
+		bool hasBodywearMeshTop = false;
+		ESwimsuitMeshTop bodywearMeshTop = ESwimsuitMeshTop::None;
+		bool hasBodywearMeshTopSheerness = false;
+		float bodywearMeshTopSheerness = 0.65f;
+		bool hasBodywearMeshTopColour = false;
+		RGBAb bodywearMeshTopColour{ 26, 26, 30, 255 };
+		bool hasBodywearMeshCollarColour = false;
+		RGBAb bodywearMeshCollarColour{ 26, 26, 30, 255 };
+		bool hasBodywearMeshCollarSheerness = false;
+		float bodywearMeshCollarSheerness = 0.0f;
+		bool hasBodywearMeshCollarHeightMm = false;
+		float bodywearMeshCollarHeightMm = 20.0f;
+		bool hasBodywearLeotardSleeve = false;
+		ELeotardSleeve bodywearLeotardSleeve = ELeotardSleeve::Sleeveless;
+		bool hasBodywearLeotardNeckline = false;
+		ELeotardNeckline bodywearLeotardNeckline = ELeotardNeckline::Scoop;
+		bool hasBodywearExtrusionMm = false;
+		float bodywearExtrusionMm = 0.0f;
 	};
 
 	struct AnimatrixConfig
@@ -1473,6 +1494,22 @@ namespace Rococo::Animatrix
 		GarmentLayerCycleBodywearFabric,
 		BodywearStyleVCutBriefs,
 		BodywearStyleVCutSwimsuit,
+		BodywearStyleLeotard,
+		BodywearMeshTopNone,
+		BodywearMeshTopSleeveless,
+		BodywearMeshTopSleeved,
+		BodywearMeshTopUnderbust,
+		BodywearLeotardSleeveSleeveless,
+		BodywearLeotardSleeveCap,
+		BodywearLeotardSleeveShort,
+		BodywearLeotardSleeveLong,
+		BodywearLeotardNecklineScoop,
+		BodywearLeotardNecklineCrew,
+		BodywearLeotardNecklineVNeck,
+		BodywearLeotardNecklineSquare,
+		BodywearLeotardNecklineSweetheart,
+		BodywearLeotardNecklineHalter,
+		BodywearLeotardNecklineTurtleneck,
 		BodywearColourBlack,
 		BodywearColourNavy,
 		BodywearColourRed,
@@ -1526,7 +1563,11 @@ namespace Rococo::Animatrix
 		BodywearBriefHeight = 38,           // 0.45 to 1.15, top edge height from crotch (0) to waist (1) and just above waist
 		BodywearBackCurve = 39,             // 0 to 1, V-cut swimsuit back U-curve scoop depth toward the waist
 		BodywearCupRadius = 40,             // 0.1 to 0.35 m, V-cut swimsuit upper cup arc radius per breast
-		Count = 41
+		BodywearMeshTopSheerness = 41,      // 0 to 1, how sheer the swimsuit turtle-neck mesh top is facing the camera
+		BodywearExtrusionMm = 42,           // 0 to 3 mm, outward extrusion with inward rim for leotard and V-cut briefs
+		BodywearMeshCollarSheerness = 43,   // 0 to 1, how sheer the swimsuit turtleneck collar is facing the camera
+		BodywearMeshCollarHeightMm = 44,    // 10 to 30 mm, vertical height of the upright swimsuit turtleneck collar
+		Count = 45
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range

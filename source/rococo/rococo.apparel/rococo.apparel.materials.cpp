@@ -183,7 +183,47 @@ namespace Rococo::Apparel
 		{
 		case EBodywearStyle::VCutBriefs:   return "V cut briefs";
 		case EBodywearStyle::VCutSwimsuit: return "V cut swimsuit";
+		case EBodywearStyle::Leotard:      return "Leotard";
 		default:                           return "V cut briefs";
+		}
+	}
+
+	cstr SwimsuitMeshTopName(ESwimsuitMeshTop meshTop)
+	{
+		switch (meshTop)
+		{
+		case ESwimsuitMeshTop::None:       return "Off";
+		case ESwimsuitMeshTop::Sleeveless: return "Sleeveless";
+		case ESwimsuitMeshTop::Sleeved:             return "Sleeved";
+		case ESwimsuitMeshTop::UnderbustTurtleneck: return "Underbust";
+		default:                                    return "Off";
+		}
+	}
+
+	cstr LeotardSleeveName(ELeotardSleeve sleeve)
+	{
+		switch (sleeve)
+		{
+		case ELeotardSleeve::Sleeveless: return "Sleeveless";
+		case ELeotardSleeve::Cap:        return "Cap";
+		case ELeotardSleeve::Short:      return "Short";
+		case ELeotardSleeve::Long:       return "Long";
+		default:                         return "Sleeveless";
+		}
+	}
+
+	cstr LeotardNecklineName(ELeotardNeckline neckline)
+	{
+		switch (neckline)
+		{
+		case ELeotardNeckline::Scoop:      return "Scoop";
+		case ELeotardNeckline::Crew:       return "Crew";
+		case ELeotardNeckline::VNeck:      return "V-neck";
+		case ELeotardNeckline::Square:     return "Square";
+		case ELeotardNeckline::Sweetheart: return "Sweetheart";
+		case ELeotardNeckline::Halter:     return "Halter";
+		case ELeotardNeckline::Turtleneck: return "Turtleneck";
+		default:                           return "Scoop";
 		}
 	}
 

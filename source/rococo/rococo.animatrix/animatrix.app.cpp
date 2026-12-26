@@ -674,6 +674,15 @@ namespace
 			if (config.clothing.hasBodywearBriefHeight) bodywear.briefHeight = config.clothing.bodywearBriefHeight;
 			if (config.clothing.hasBodywearBackCurve) bodywear.backCurve = config.clothing.bodywearBackCurve;
 			if (config.clothing.hasBodywearCupRadius) bodywear.cupRadius = clamp(config.clothing.bodywearCupRadius, 0.1f, 0.35f);
+			if (config.clothing.hasBodywearMeshTop) bodywear.swimsuitMeshTop = config.clothing.bodywearMeshTop;
+			if (config.clothing.hasBodywearMeshTopSheerness) bodywear.meshTopSheerness = clamp(config.clothing.bodywearMeshTopSheerness, 0.0f, 1.0f);
+			if (config.clothing.hasBodywearMeshTopColour) bodywear.meshTopColour = config.clothing.bodywearMeshTopColour;
+			if (config.clothing.hasBodywearMeshCollarColour) bodywear.meshCollarColour = config.clothing.bodywearMeshCollarColour;
+			if (config.clothing.hasBodywearMeshCollarSheerness) bodywear.meshCollarSheerness = clamp(config.clothing.bodywearMeshCollarSheerness, 0.0f, 1.0f);
+			if (config.clothing.hasBodywearMeshCollarHeightMm) bodywear.meshCollarHeightMm = clamp(config.clothing.bodywearMeshCollarHeightMm, 10.0f, 30.0f);
+			if (config.clothing.hasBodywearLeotardSleeve) bodywear.leotardSleeve = config.clothing.bodywearLeotardSleeve;
+			if (config.clothing.hasBodywearLeotardNeckline) bodywear.leotardNeckline = config.clothing.bodywearLeotardNeckline;
+			if (config.clothing.hasBodywearExtrusionMm) bodywear.extrusionMm = clamp(config.clothing.bodywearExtrusionMm, 0.0f, 3.0f);
 			stage->SetBodywearSettings(bodywear, false);
 			weaponStage->SetBodywearSettings(bodywear, false);
 			clothStage->SetBodywearSettings(bodywear, false);
@@ -1393,11 +1402,61 @@ namespace
 				break;
 			case EAnimatrixAction::BodywearStyleVCutBriefs:
 			case EAnimatrixAction::BodywearStyleVCutSwimsuit:
+			case EAnimatrixAction::BodywearStyleLeotard:
 				{
 					StageTelemetry t{};
 					stage->GetTelemetry(t);
 					BodywearSettings bw = t.bodywear;
-					bw.style = action == EAnimatrixAction::BodywearStyleVCutSwimsuit ? EBodywearStyle::VCutSwimsuit : EBodywearStyle::VCutBriefs;
+					bw.style = action == EAnimatrixAction::BodywearStyleVCutSwimsuit ? EBodywearStyle::VCutSwimsuit : action == EAnimatrixAction::BodywearStyleLeotard ? EBodywearStyle::Leotard : EBodywearStyle::VCutBriefs;
+					ApplyBodywearSettings(bw, mode != EAnimatrixMode::BodywearDesign);
+				}
+				break;
+			case EAnimatrixAction::BodywearLeotardSleeveSleeveless:
+			case EAnimatrixAction::BodywearLeotardSleeveCap:
+			case EAnimatrixAction::BodywearLeotardSleeveShort:
+			case EAnimatrixAction::BodywearLeotardSleeveLong:
+				{
+					StageTelemetry t{};
+					stage->GetTelemetry(t);
+					BodywearSettings bw = t.bodywear;
+					bw.leotardSleeve = action == EAnimatrixAction::BodywearLeotardSleeveCap ? ELeotardSleeve::Cap : action == EAnimatrixAction::BodywearLeotardSleeveShort ? ELeotardSleeve::Short : action == EAnimatrixAction::BodywearLeotardSleeveLong ? ELeotardSleeve::Long : ELeotardSleeve::Sleeveless;
+					ApplyBodywearSettings(bw, mode != EAnimatrixMode::BodywearDesign);
+				}
+				break;
+			case EAnimatrixAction::BodywearLeotardNecklineScoop:
+			case EAnimatrixAction::BodywearLeotardNecklineCrew:
+			case EAnimatrixAction::BodywearLeotardNecklineVNeck:
+			case EAnimatrixAction::BodywearLeotardNecklineSquare:
+			case EAnimatrixAction::BodywearLeotardNecklineSweetheart:
+			case EAnimatrixAction::BodywearLeotardNecklineHalter:
+			case EAnimatrixAction::BodywearLeotardNecklineTurtleneck:
+				{
+					StageTelemetry t{};
+					stage->GetTelemetry(t);
+					BodywearSettings bw = t.bodywear;
+					bw.leotardNeckline =
+						action == EAnimatrixAction::BodywearLeotardNecklineCrew ? ELeotardNeckline::Crew :
+						action == EAnimatrixAction::BodywearLeotardNecklineVNeck ? ELeotardNeckline::VNeck :
+						action == EAnimatrixAction::BodywearLeotardNecklineSquare ? ELeotardNeckline::Square :
+						action == EAnimatrixAction::BodywearLeotardNecklineSweetheart ? ELeotardNeckline::Sweetheart :
+						action == EAnimatrixAction::BodywearLeotardNecklineHalter ? ELeotardNeckline::Halter :
+						action == EAnimatrixAction::BodywearLeotardNecklineTurtleneck ? ELeotardNeckline::Turtleneck :
+						ELeotardNeckline::Scoop;
+					ApplyBodywearSettings(bw, mode != EAnimatrixMode::BodywearDesign);
+				}
+				break;
+			case EAnimatrixAction::BodywearMeshTopNone:
+			case EAnimatrixAction::BodywearMeshTopSleeveless:
+			case EAnimatrixAction::BodywearMeshTopSleeved:
+			case EAnimatrixAction::BodywearMeshTopUnderbust:
+				{
+					StageTelemetry t{};
+					stage->GetTelemetry(t);
+					BodywearSettings bw = t.bodywear;
+					bw.swimsuitMeshTop = action == EAnimatrixAction::BodywearMeshTopSleeveless ? ESwimsuitMeshTop::Sleeveless
+						: action == EAnimatrixAction::BodywearMeshTopSleeved ? ESwimsuitMeshTop::Sleeved
+						: action == EAnimatrixAction::BodywearMeshTopUnderbust ? ESwimsuitMeshTop::UnderbustTurtleneck
+						: ESwimsuitMeshTop::None;
 					ApplyBodywearSettings(bw, mode != EAnimatrixMode::BodywearDesign);
 				}
 				break;
@@ -2024,6 +2083,24 @@ namespace
 			config.clothing.hasBodywearBackCurve = true;
 			config.clothing.bodywearCupRadius = clamp(bw.cupRadius, 0.1f, 0.35f);
 			config.clothing.hasBodywearCupRadius = true;
+			config.clothing.bodywearMeshTop = bw.swimsuitMeshTop;
+			config.clothing.hasBodywearMeshTop = true;
+			config.clothing.bodywearMeshTopSheerness = clamp(bw.meshTopSheerness, 0.0f, 1.0f);
+			config.clothing.hasBodywearMeshTopSheerness = true;
+			config.clothing.bodywearMeshTopColour = bw.meshTopColour;
+			config.clothing.hasBodywearMeshTopColour = true;
+			config.clothing.bodywearMeshCollarColour = bw.meshCollarColour;
+			config.clothing.hasBodywearMeshCollarColour = true;
+			config.clothing.bodywearMeshCollarSheerness = clamp(bw.meshCollarSheerness, 0.0f, 1.0f);
+			config.clothing.hasBodywearMeshCollarSheerness = true;
+			config.clothing.bodywearMeshCollarHeightMm = clamp(bw.meshCollarHeightMm, 10.0f, 30.0f);
+			config.clothing.hasBodywearMeshCollarHeightMm = true;
+			config.clothing.bodywearLeotardSleeve = bw.leotardSleeve;
+			config.clothing.hasBodywearLeotardSleeve = true;
+			config.clothing.bodywearLeotardNeckline = bw.leotardNeckline;
+			config.clothing.hasBodywearLeotardNeckline = true;
+			config.clothing.bodywearExtrusionMm = clamp(bw.extrusionMm, 0.0f, 3.0f);
+			config.clothing.hasBodywearExtrusionMm = true;
 		}
 
 		void ApplyBodywearPaintAt(Vec2i cursor, bool restoreDefault)
@@ -2064,6 +2141,24 @@ namespace
 		void SetClothingColour(int32 part, RGBAb colour) override
 		{
 			RGBAb rgb(colour.red, colour.green, colour.blue, 255);
+			if (part == 10)
+			{
+				StageTelemetry t{};
+				stage->GetTelemetry(t);
+				BodywearSettings bw = t.bodywear;
+				bw.meshCollarColour = rgb;
+				ApplyBodywearSettings(bw, mode != EAnimatrixMode::BodywearDesign);
+				return;
+			}
+			if (part == 9)
+			{
+				StageTelemetry t{};
+				stage->GetTelemetry(t);
+				BodywearSettings bw = t.bodywear;
+				bw.meshTopColour = rgb;
+				ApplyBodywearSettings(bw, mode != EAnimatrixMode::BodywearDesign);
+				return;
+			}
 			if (part == 8)
 			{
 				StageTelemetry t{};
@@ -2187,6 +2282,10 @@ namespace
 			case EAnimatrixSetting::BodywearBriefHeight:
 			case EAnimatrixSetting::BodywearBackCurve:
 			case EAnimatrixSetting::BodywearCupRadius:
+			case EAnimatrixSetting::BodywearMeshTopSheerness:
+			case EAnimatrixSetting::BodywearExtrusionMm:
+			case EAnimatrixSetting::BodywearMeshCollarSheerness:
+			case EAnimatrixSetting::BodywearMeshCollarHeightMm:
 			{
 				StageTelemetry t{};
 				stage->GetTelemetry(t);
@@ -2197,6 +2296,10 @@ namespace
 				else if (setting == EAnimatrixSetting::BodywearBriefHeight) bw.briefHeight = clamp(value, 0.45f, 1.15f);
 				else if (setting == EAnimatrixSetting::BodywearBackCurve) bw.backCurve = clamp(value, 0.0f, 1.0f);
 				else if (setting == EAnimatrixSetting::BodywearCupRadius) bw.cupRadius = clamp(value, 0.1f, 0.35f);
+				else if (setting == EAnimatrixSetting::BodywearMeshTopSheerness) bw.meshTopSheerness = clamp(value, 0.0f, 1.0f);
+				else if (setting == EAnimatrixSetting::BodywearExtrusionMm) bw.extrusionMm = clamp(value, 0.0f, 3.0f);
+				else if (setting == EAnimatrixSetting::BodywearMeshCollarSheerness) bw.meshCollarSheerness = clamp(value, 0.0f, 1.0f);
+				else if (setting == EAnimatrixSetting::BodywearMeshCollarHeightMm) bw.meshCollarHeightMm = clamp(value, 10.0f, 30.0f);
 				ApplyBodywearSettings(bw, mode != EAnimatrixMode::BodywearDesign);
 				break;
 			}
