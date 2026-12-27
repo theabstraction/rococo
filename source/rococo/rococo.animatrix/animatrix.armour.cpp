@@ -10,6 +10,9 @@
 #include <3D/rococo.material-builder.h>
 #include <rococo.strings.h>
 #include <rococo.dolls.skinning.h>
+#include <rococo.renderer.textures.h>
+#include <RAL/RAL.h>
+#include <rococo.io.h>
 #include <components/rococo.ecs.h>
 #include <components/rococo.components.body.h>
 #include <components/rococo.components.skeleton.h>
@@ -24,7 +27,28 @@ namespace Rococo::Animatrix
 	using namespace Rococo::Dolls::Geometry;
 	using namespace Rococo::Dolls::Skinning;
 
-	namespace
+		// The bits of hair that this headwear covers
+	int32 HairOcclusionFlags(EHeadwearType type)
+	{
+		switch (type)
+		{
+		case EHeadwearType::Bowler:
+		case EHeadwearType::TopHat:
+			return HAIR_OCCLUSION_TOP | HAIR_OCCLUSION_BACK | HAIR_OCCLUSION_SIDES | HAIR_OCCLUSION_FRONT;
+		case EHeadwearType::Armet:
+			return HAIR_OCCLUSION_TOP | HAIR_OCCLUSION_BACK | HAIR_OCCLUSION_SIDES | HAIR_OCCLUSION_FRONT;
+		case EHeadwearType::Bascinet:
+			return HAIR_OCCLUSION_TOP | HAIR_OCCLUSION_BACK | HAIR_OCCLUSION_SIDES;
+		case EHeadwearType::PokeBonnet:
+		case EHeadwearType::SpoonBonnet:
+		case EHeadwearType::CapoteBonnet:
+			return HAIR_OCCLUSION_BACK;
+		default:
+			return HAIR_OCCLUSION_NONE;
+		}
+	}
+
+namespace
 	{
 		constexpr float ARMOUR_PI = 3.14159265358979323846f;
 		constexpr float ARMOUR_TWO_PI = 6.28318530717958647692f;
@@ -1116,6 +1140,288 @@ namespace Rococo::Animatrix
 			}
 		}
 
+		// ---- Hair occluded by headwear ----
+		// Each headwear type flags the bits of hair it covers (HairOcclusionFlags). The hair appendage is then drawn from a copy of its
+		// bind-pose mesh with the covered portions clipped away, so strands that poke through the shell are not drawn, while hair that
+		// hangs below the lower rim of the headwear stays. The doll's own hair mesh is left unchanged.
+
+		struct HairClipVertex
+		{
+			Vec3 position{ 0, 0, 0 };
+			Vec3 normal{ 0, 0, 1 };
+			Vec2 uv{ 0, 0 };
+			Graphics::BoneWeights weights{};
+		};
+
+		HairClipVertex LerpHairVertex(const HairClipVertex& a, const HairClipVertex& b, float t)
+		{
+			HairClipVertex r;
+			r.position = a.position + (b.position - a.position) * t;
+			r.normal = SafeNormalize(a.normal + (b.normal - a.normal) * t, a.normal);
+			r.uv = Vec2{ a.uv.x + (b.uv.x - a.uv.x) * t, a.uv.y + (b.uv.y - a.uv.y) * t };
+			r.weights = a.weights;
+			return r;
+		}
+
+		// Keeps the part of the polygon where dist >= 0. dist is linear in position
+		void ClipHairPolygon(const std::vector<HairClipVertex>& in, std::vector<HairClipVertex>& out, const std::vector<float>& dist)
+		{
+			out.clear();
+			const int32 n = (int32)in.size();
+			if (n < 3 || (int32)dist.size() != n) return;
+			for (int32 i = 0; i < n; i++)
+			{
+				int32 j = (i + 1) % n;
+				float di = dist[(size_t)i];
+				float dj = dist[(size_t)j];
+				bool inI = di >= 0.0f;
+				bool inJ = dj >= 0.0f;
+				if (inI) out.push_back(in[(size_t)i]);
+				if (inI != inJ)
+				{
+					float denom = di - dj;
+					float t = fabsf(denom) > 1.0e-12f ? di / denom : 0.0f;
+					t = clamp(t, 0.0f, 1.0f);
+					out.push_back(LerpHairVertex(in[(size_t)i], in[(size_t)j], t));
+				}
+			}
+			if (out.size() < 3) out.clear();
+		}
+
+		struct HairHeadFrame
+		{
+			Vec3 pivot{ 0, 0, 0 };
+			Vec3 fwd{ 1, 0, 0 };
+			Vec3 left{ 0, 1, 0 };
+			float scale = 1.0f;
+			float vOffset = 0.0f;
+			float cosTilt = 1.0f;
+			float sinTilt = 0.0f;
+
+			void From(const HeadTransform& ht)
+			{
+				pivot = ht.pivot;
+				fwd = ht.fwd;
+				left = ht.left;
+				scale = ht.scale > 1.0e-4f ? ht.scale : 1.0f;
+				vOffset = ht.vOffset;
+				cosTilt = ht.cosTilt;
+				sinTilt = ht.sinTilt;
+			}
+
+			// Headwear local coordinates of a model-space point, before the headwear scale is applied
+			void Local(Vec3 p, OUT float& f, OUT float& l, OUT float& u) const
+			{
+				Vec3 d = p - pivot;
+				float rf = Dot(d, fwd);
+				float sl = Dot(d, left);
+				float ru = d.z - vOffset;
+				float sf = rf * cosTilt - ru * sinTilt;
+				float su = rf * sinTilt + ru * cosTilt;
+				f = sf / scale;
+				l = sl / scale;
+				u = su / scale;
+			}
+		};
+
+		struct HairCover
+		{
+			int32 flags = HAIR_OCCLUSION_NONE;
+			EHeadwearType type = EHeadwearType::None;
+			HairHeadFrame frame;
+			float rimU = 0.0f;
+			float browU = 0.0f;
+			float faceTan = 0.0f;
+			float frontF = 0.01f;
+			float crownTop = 1.0f;
+			float ry0 = 1.0f;
+			float archSin = 0.0f;
+			float archCos = 1.0f;
+
+			bool Active() const { return flags != HAIR_OCCLUSION_NONE && type != EHeadwearType::None; }
+
+		};
+
+		// Plane kinds, positive on the kept side:
+		// 0 u - rim, 1 rim - u, 2 brow - u, 3 u - brow, 4 f - front, 5 front - f,
+		// 6 and 7 the sides of the bascinet face opening, 8 right-lower, 9 not right-lower, 10 left-lower, 11 not left-lower
+		float HairPlaneDistance(const HairCover& cover, int32 kind, Vec3 p)
+		{
+			float f = 0.0f, l = 0.0f, u = 0.0f;
+			cover.frame.Local(p, OUT f, OUT l, OUT u);
+			switch (kind)
+			{
+			case 0: return u - cover.rimU;
+			case 1: return cover.rimU - u;
+			case 2: return cover.browU - u;
+			case 3: return u - cover.browU;
+			case 4: return f - cover.frontF;
+			case 5: return cover.frontF - f;
+			case 6: return f * cover.faceTan - l;
+			case 7: return f * cover.faceTan + l;
+			case 8:
+			case 9:
+			case 10:
+			case 11:
+			{
+				float Y = l / cover.ry0;
+				float Z = (u - 0.01f) / cover.crownTop;
+				float rightLower = cover.archCos * Y - cover.archSin * Z;
+				float leftLower = cover.archCos * (-Y) - cover.archSin * Z;
+				if (kind == 8) return rightLower;
+				if (kind == 9) return -rightLower;
+				if (kind == 10) return leftLower;
+				return -leftLower;
+			}
+			default:
+				return 1.0f;
+			}
+		}
+
+		void BuildUncoveredPieces(const HairCover& cover, std::vector<std::vector<int32>>& pieces)
+		{
+			pieces.clear();
+			if (!cover.Active()) return;
+
+			switch (cover.type)
+			{
+			case EHeadwearType::Bowler:
+			case EHeadwearType::TopHat:
+			case EHeadwearType::Armet:
+				pieces.push_back({ 1 });
+				break;
+			case EHeadwearType::Bascinet:
+				pieces.push_back({ 1 });
+				if ((cover.flags & HAIR_OCCLUSION_FRONT) == 0)
+				{
+					pieces.push_back({ 0, 2, 6, 7 });
+				}
+				if ((cover.flags & HAIR_OCCLUSION_TOP) == 0)
+				{
+					pieces.push_back({ 3 });
+				}
+				break;
+			case EHeadwearType::PokeBonnet:
+			case EHeadwearType::SpoonBonnet:
+			case EHeadwearType::CapoteBonnet:
+				if ((cover.flags & HAIR_OCCLUSION_BACK) == 0) return;
+				pieces.push_back({ 4 });
+				pieces.push_back({ 5, 8 });
+				pieces.push_back({ 5, 10, 9 });
+				break;
+			default:
+				break;
+			}
+		}
+
+		bool HairCoverFromHeadwear(const HeadMetrics& hm, Vec3 fwd, Vec3 left, const HeadwearSettings& hw, OUT HairCover& cover)
+		{
+			cover = HairCover{};
+			cover.type = hw.type;
+			cover.flags = HairOcclusionFlags(hw.type);
+			if (!cover.Active() || !hm.valid) return false;
+
+			HeadTransform ht = MakeHeadTransform(hm, fwd, left, hw);
+			cover.frame.From(ht);
+
+			switch (hw.type)
+			{
+			case EHeadwearType::Bowler:
+			case EHeadwearType::TopHat:
+				cover.rimU = (hm.browZ - hm.center.z) + 0.015f;
+				return true;
+			case EHeadwearType::Armet:
+				cover.rimU = (hm.chinZ - hm.center.z) - 0.025f;
+				return true;
+			case EHeadwearType::Bascinet:
+				cover.rimU = (hm.chinZ - hm.center.z) - 0.020f;
+				cover.browU = (hm.browZ - hm.center.z) + 0.006f;
+				cover.faceTan = tanf(68.0f * (ARMOUR_PI / 180.0f));
+				return true;
+			case EHeadwearType::PokeBonnet:
+			case EHeadwearType::SpoonBonnet:
+			case EHeadwearType::CapoteBonnet:
+			{
+				const float ry0 = hm.ry + hw.clearance + 0.006f;
+				const float crownH = clamp(hw.bonnetCrownHeight, 0.0f, 0.12f);
+				const bool isPoke = hw.type == EHeadwearType::PokeBonnet;
+				const bool isSpoon = hw.type == EHeadwearType::SpoonBonnet;
+				const bool isCapote = hw.type == EHeadwearType::CapoteBonnet;
+				cover.frontF = 0.01f;
+				cover.crownTop = hm.rz + hw.clearance + (isPoke ? crownH * 0.50f : (isSpoon ? crownH * 0.35f : crownH * 0.40f));
+				cover.ry0 = ry0 > 1.0e-4f ? ry0 : 1.0f;
+				if (cover.crownTop < 1.0e-4f) cover.crownTop = 1.0f;
+				float arch = isCapote ? (0.68f * ARMOUR_PI) : (0.60f * ARMOUR_PI);
+				cover.archSin = sinf(arch);
+				cover.archCos = cosf(arch);
+				return true;
+			}
+			default:
+				return false;
+			}
+		}
+		Graphics::BoneWeights ToHairBoneWeights(const SkinWeights4& w)
+		{
+			Graphics::BoneWeights result{};
+			for (int k = 0; k < Graphics::BoneWeights::MAX_BONES_PER_VERTEX; k++)
+			{
+				result.index[k] = (uint16)w.bone[k];
+				result.weight[k] = w.weight[k];
+			}
+			return result;
+		}
+
+		bool HairAssetExists(Platform& platform, cstr pingPath)
+		{
+			if (pingPath == nullptr || *pingPath == 0) return false;
+			try
+			{
+				U8FilePath sysPath;
+				platform.os.installation.ConvertPingPathToSysPath(pingPath, OUT sysPath);
+				return IO::IsFileExistant(sysPath.buf);
+			}
+			catch (IException&)
+			{
+				return false;
+			}
+		}
+
+		void AppendClippedHairTriangle(
+			const HairClipVertex tri[3],
+			const HairCover& cover,
+			const std::vector<std::vector<int32>>& pieces,
+			std::vector<HairClipVertex>& output)
+		{
+			std::vector<HairClipVertex> poly;
+			std::vector<HairClipVertex> clipped;
+			std::vector<float> dist;
+			for (const std::vector<int32>& piece : pieces)
+			{
+				poly.assign(tri, tri + 3);
+				for (int32 kind : piece)
+				{
+					dist.resize(poly.size());
+					for (size_t i = 0; i < poly.size(); i++)
+					{
+						dist[i] = HairPlaneDistance(cover, kind, poly[i].position);
+					}
+					ClipHairPolygon(poly, clipped, dist);
+					poly.swap(clipped);
+					if (poly.size() < 3) break;
+				}
+				if (poly.size() < 3) continue;
+				for (size_t i = 1; i + 1 < poly.size(); i++)
+				{
+					Vec3 e1 = poly[i].position - poly[0].position;
+					Vec3 e2 = poly[i + 1].position - poly[0].position;
+					Vec3 cr = Cross(e1, e2);
+					if (Dot(cr, cr) < 1.0e-16f) continue;
+					output.push_back(poly[0]);
+					output.push_back(poly[i]);
+					output.push_back(poly[i + 1]);
+				}
+			}
+		}
 		// ---- Limb cross-section measurement & elliptical ring armour (Legs & Arms) ----
 
 		struct LimbSlice
@@ -2342,6 +2648,12 @@ namespace Rococo::Animatrix
 			bool hasShieldGrip = false;
 			ShieldGrip shieldGrip;
 			AutoFree<IMailRig> mail;
+			Components::ROID hairEntity;
+			ID_SYS_MESH savedHairMesh;
+			ID_SYS_MESH filteredHairMesh;
+			HString hairMeshName;
+			bool hairFiltered = false;
+			bool hasSavedHairMesh = false;
 
 			ArmourMesh bindMesh;
 			std::vector<Vec3> posedPos;
@@ -2444,6 +2756,213 @@ namespace Rococo::Animatrix
 				posedNrm.resize((size_t)(triCount * 3));
 			}
 
+			void RestoreHairMesh()
+			{
+				if (hairFiltered && hairEntity && platform.world.ECS.IsActive(hairEntity))
+				{
+					auto body = Components::API::ForIBodyComponent::Get(hairEntity);
+					if (body && body->Mesh() == filteredHairMesh && hasSavedHairMesh)
+					{
+						body->SetMesh(savedHairMesh);
+					}
+				}
+				hairFiltered = false;
+				hairEntity = Components::ROID();
+			}
+
+			void ApplyHairOcclusion(const Components::ROID* appendageIds, int32 appendageCount, const DollSettings& doll, const ArmourSettings& settings, const HeadMetrics* hm, Vec3 fwd, Vec3 left)
+			{
+				HairCover cover;
+				bool want = hm && HairCoverFromHeadwear(*hm, fwd, left, settings.headwear, OUT cover);
+				if (!want)
+				{
+					RestoreHairMesh();
+					return;
+				}
+
+				Components::ROID found;
+				const ISubModel* hairSub = nullptr;
+				for (int32 i = 0; appendageIds && i < appendageCount; i++)
+				{
+					if (!appendageIds[i] || !platform.world.ECS.IsActive(appendageIds[i])) continue;
+					auto skel = Components::API::ForISkeletonComponent::Get(appendageIds[i]);
+					auto* sub = skel ? skel->DollSubModel() : nullptr;
+					if (!sub || !sub->Name()) continue;
+					// The doll format names the hair sub model Hair
+					if (Strings::EqI(sub->Name(), "Hair"))
+					{
+						found = appendageIds[i];
+						hairSub = sub;
+						break;
+					}
+				}
+				if (!found || !hairSub || hairSub->GetLODCount() <= 0)
+				{
+					RestoreHairMesh();
+					return;
+				}
+
+				auto body = Components::API::ForIBodyComponent::Get(found);
+				if (!body)
+				{
+					RestoreHairMesh();
+					return;
+				}
+
+				if (hairFiltered && hairEntity == found && body->Mesh() == filteredHairMesh && hasSavedHairMesh)
+				{
+					// keep the saved original
+				}
+				else
+				{
+					savedHairMesh = body->Mesh();
+					hasSavedHairMesh = true;
+				}
+
+				const ILod& lod = hairSub->Lod(0);
+				auto vertices = lod.GetVertexArray();
+
+				cstr helpers = "";
+				for (int32 i = 0; i < doll.skinFoldCount; i++)
+				{
+					if (Strings::EqI(doll.skinFolds[i].subModel.c_str(), hairSub->Name())) helpers = doll.skinFolds[i].helperBones.c_str();
+				}
+				auto bones = hairSub->GetBoneArray();
+				std::vector<int32> foldTargets((size_t)bones.nElements);
+				if (helpers && helpers[0])
+				{
+					(void)MapSkinFolds(bones, helpers, foldTargets.data(), (int32)foldTargets.size());
+				}
+				else
+				{
+					foldTargets.clear();
+				}
+				AutoFree<ISubModelSkin> skin = foldTargets.empty()
+					? BuildSubModelSkin(lod, (int32)bones.nElements, Graphics::BoneMatrices::BONE_MATRIX_CAPACITY)
+					: BuildSubModelSkin(lod, (int32)bones.nElements, Graphics::BoneMatrices::BONE_MATRIX_CAPACITY, { foldTargets.data(), foldTargets.size() });
+				auto weights = skin ? skin->VertexWeights() : ArrayInternal<SkinWeights4>{ nullptr, 0 };
+
+				std::vector<std::vector<int32>> pieces;
+				BuildUncoveredPieces(cover, pieces);
+
+				Strings::Format(hairMeshName, "%s.hair.occluded", ownerName.c_str());
+				auto& mb = platform.graphics.meshes;
+				mb.Begin(to_fstring(hairMeshName.c_str()));
+
+				std::vector<uint32> sectionFirst;
+				std::vector<uint32> sectionCount;
+				uint32 emitted = 0;
+				std::vector<HairClipVertex> clipped;
+
+				for (int32 s = 0; s < lod.GetSectionCount(); s++)
+				{
+					sectionFirst.push_back(emitted);
+					uint32 before = emitted;
+					auto triangles = lod.GetSection(s).GetTriangleArray();
+					for (size_t ti = 0; ti < triangles.nElements; ti++)
+					{
+						Geometry::Triangle t = triangles.data[ti];
+						HairClipVertex tri[3];
+						int32 idx[3] = { (int32)t.A, (int32)t.B, (int32)t.C };
+						for (int k = 0; k < 3; k++)
+						{
+							const Vertex& src = vertices.data[idx[k]];
+							tri[k].position = src.position;
+							tri[k].normal = src.normal;
+							tri[k].uv = src.uv;
+							if (weights.data && idx[k] >= 0 && (size_t)idx[k] < weights.nElements)
+							{
+								tri[k].weights = ToHairBoneWeights(weights.data[idx[k]]);
+							}
+						}
+						clipped.clear();
+						AppendClippedHairTriangle(tri, cover, pieces, clipped);
+						for (size_t c = 0; c + 2 < clipped.size(); c += 3)
+						{
+							Graphics::ObjectVertex ov[3];
+							for (int k = 0; k < 3; k++)
+							{
+								const HairClipVertex& hv = clipped[c + (size_t)k];
+								ov[k].position = hv.position;
+								ov[k].normal = hv.normal;
+								ov[k].uv = hv.uv;
+								ov[k].material = Graphics::MaterialVertexData::Untextured(RGBAb(255, 255, 255, 255), 0.1f);
+							}
+							mb.AddTriangle(ov[0], ov[1], ov[2]);
+							mb.AddBoneWeights(clipped[c].weights, clipped[c + 1].weights, clipped[c + 2].weights);
+							emitted += 3;
+						}
+					}
+					sectionCount.push_back(emitted - before);
+				}
+
+				mb.End(false, false);
+				mb.SetSpecialAmbientShader(to_fstring(hairMeshName.c_str()), "!shaders/compiled/skinned_2bone.ambient.vs"_fstring, "!shaders/compiled/g.object.ps"_fstring, false);
+				mb.SetSpecialSpotlightShader(to_fstring(hairMeshName.c_str()), "!shaders/compiled/skinned_2bone.vs"_fstring, "!shaders/compiled/object.ps"_fstring, false);
+
+				ID_SYS_MESH meshIdLocal;
+				AABB bounds;
+				if (!mb.TryGetByName(hairMeshName.c_str(), OUT meshIdLocal, OUT bounds))
+				{
+					RestoreHairMesh();
+					return;
+				}
+				filteredHairMesh = meshIdLocal;
+
+				int32 nSections = lod.GetSectionCount();
+				std::vector<RAL::RALMeshSection> sections((size_t)nSections);
+				for (int32 s = 0; s < nSections; s++)
+				{
+					sections[(size_t)s].firstVertex = sectionFirst[(size_t)s];
+					sections[(size_t)s].vertexCount = sectionCount[(size_t)s];
+				}
+				auto& renderer = platform.graphics.renderer;
+				for (int32 i = 0; i < doll.sectionCount; i++)
+				{
+					auto& src = doll.sections[i];
+					if (!Strings::EqI(src.subModel.c_str(), hairSub->Name()) || src.index < 0 || src.index >= nSections) continue;
+					RAL::RALMeshSection& section = sections[(size_t)src.index];
+					try
+					{
+						Dolls::Texturing::SectionMaps maps;
+						if (src.colour.length() > 0 && HairAssetExists(platform, src.colour.c_str()))
+						{
+							maps.hasColour = true;
+							maps.alphaClip = src.alphaClip;
+							section.colour = renderer.Textures().LoadDDSTexture(src.colour.c_str());
+							if (src.normal.length() > 0 && HairAssetExists(platform, src.normal.c_str()))
+							{
+								maps.hasNormal = true;
+								section.normal = renderer.Textures().LoadDDSTexture(src.normal.c_str());
+							}
+							if (src.srmf.length() > 0 && HairAssetExists(platform, src.srmf.c_str()))
+							{
+								maps.hasSRMF = true;
+								section.srmf = renderer.Textures().LoadDDSTexture(src.srmf.c_str());
+							}
+							if (src.hairTangent.length() > 0 && HairAssetExists(platform, src.hairTangent.c_str()))
+							{
+								maps.hasHairTangent = true;
+								section.hairTangent = renderer.Textures().LoadDDSTexture(src.hairTangent.c_str());
+							}
+							cstr pixelShader = Dolls::Texturing::GetSectionPixelShader(maps);
+							if (pixelShader) section.psAmbientShader = renderer.Shaders().CreatePixelShader(pixelShader);
+							section.isAlphaClipped = maps.alphaClip;
+						}
+					}
+					catch (IException&)
+					{
+					}
+					section.isTwoSided = src.twoSided;
+					section.isHidden = src.hidden;
+				}
+				renderer.Meshes().SetMeshSections(filteredHairMesh, sections.data(), (uint32)sections.size());
+
+				body->SetMesh(filteredHairMesh);
+				hairEntity = found;
+				hairFiltered = true;
+			}
+
 		public:
 			ArmourRig(Platform& _platform, cstr _ownerName) : platform(_platform), ownerName(_ownerName ? _ownerName : "armour") {}
 
@@ -2481,6 +3000,7 @@ namespace Rococo::Animatrix
 
 			void Destroy() override
 			{
+				RestoreHairMesh();
 				if (mail) mail->Destroy();
 				DeprecateEntity();
 				meshId = ID_SYS_MESH();
@@ -2534,12 +3054,16 @@ namespace Rococo::Animatrix
 
 				bindMesh.Clear();
 
+				HeadMetrics hairHead;
+				bool haveHairHead = false;
 				if (settings.headwear.type != EHeadwearType::None)
 				{
 					HeadMetrics hm;
 					MeasureHead(*bodySubModel, appendages, *pose, doll, fwd, left, OUT hm);
 					if (hm.valid)
 					{
+						hairHead = hm;
+						haveHairHead = true;
 						switch (settings.headwear.type)
 						{
 						case EHeadwearType::Bowler:
@@ -2575,6 +3099,8 @@ namespace Rococo::Animatrix
 				{
 					BuildShield(bindMesh, *bodySubModel, *pose, doll, fwd, left, settings, OUT shieldGrip, OUT hasShieldGrip);
 				}
+
+				ApplyHairOcclusion(appendageIds, appendageCount, doll, settings, haveHairHead ? &hairHead : nullptr, fwd, left);
 
 				UploadBindMesh(bodyId);
 				if (IsCreated())

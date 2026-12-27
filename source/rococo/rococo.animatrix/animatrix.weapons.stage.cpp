@@ -3798,6 +3798,19 @@ namespace
 							? (shoulder + forward * 0.36f - sideAxis * 0.16f + Vec3{ 0.0f, 0.0f, -0.06f })
 							: (shoulder + forward * 0.30f - sideAxis * 0.12f + Vec3{ 0.0f, 0.0f, -0.08f });
 						Vec3 faceOut = isBuckler ? forward : Normalize(forward * 0.90f + sideAxis * 0.44f);
+						if (isBuckler && IsBucklerGuardActive())
+						{
+							// Straight buckler arm: put the wrist past full reach along the same guard line, so the two-bone IK
+							// straightens the arm toward that line and stops a millimetre short of locking the elbow.
+							// armLengths is this model's bind shoulder-to-hand chain, so the reach stays model-agnostic.
+							Vec3 guardOffset = shieldTarget - shoulder;
+							float guardLen = Length(guardOffset);
+							float straightReach = armLengths[i] * 1.08f;
+							if (guardLen > 1.0e-4f && straightReach > guardLen)
+							{
+								shieldTarget = shoulder + guardOffset * (straightReach / guardLen);
+							}
+						}
 						if (IsBucklerGuardActive() && defenceCommand.parryWeight > 0.01f && hasParryLine)
 						{
 							float pw = clamp(defenceCommand.parryWeight, 0.0f, 1.0f);

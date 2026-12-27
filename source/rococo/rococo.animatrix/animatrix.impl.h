@@ -75,6 +75,22 @@ namespace Rococo::Animatrix
 		float radius = 0.012f;
 	};
 
+	// Which bits of the hair a headwear type covers, and so which bits are not rendered.
+	// The hair mesh honours these flags. None leaves every bit of hair drawn.
+	enum EHairOcclusion : int32
+	{
+		HAIR_OCCLUSION_NONE = 0,
+		HAIR_OCCLUSION_TOP = 1 << 0,    // The crown
+		HAIR_OCCLUSION_BACK = 1 << 1,   // The back of the head. A bonnet's rear, down to its lower rim
+		HAIR_OCCLUSION_SIDES = 1 << 2,  // The sides of the head
+		HAIR_OCCLUSION_FRONT = 1 << 3   // The front of the scalp, above the brow or the brim
+	};
+
+	// The bits of hair that this headwear covers. Bowler and top hat: the crown and the upper sides, back and front, above the brim.
+	// Armet: the top, back, sides and front of the scalp, down to its lower rim. Bascinet: the same, except the open face below the brow.
+	// Poke, spoon and capote bonnets: the rear, down to the lower rim of the crown.
+	[[nodiscard]] int32 HairOcclusionFlags(EHeadwearType type);
+
 	ROCOCO_INTERFACE IArmourRig
 	{
 		virtual void Free() = 0;
