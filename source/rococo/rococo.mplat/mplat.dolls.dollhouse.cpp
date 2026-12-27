@@ -2540,11 +2540,15 @@ namespace Rococo::Dolls
 				animation->BindDollMixer(mixer.Detach());
 				hasBoundBodies = true;
 
-				// A body bound again starts without IK. What it follows, or leads, is kept, and the bone maps are made again
+				// A body bound again starts without IK. What it follows, or leads, is kept, and the bone maps are made again.
+				// The walker and the reach refer to the rig, so they are freed before it. Leaving them would make the next SetWalkLegs call Stop on a freed rig
 				IKBody* ik = FindIKBody(entityId);
 				if (ik)
 				{
+					ik->reach = nullptr;
+					ik->walker = nullptr;
 					ik->rig = nullptr;
+					ik->reachTookArm[0] = ik->reachTookArm[1] = false;
 					ik->subModel = &subModel;
 					ik->leaderSubModel = nullptr;
 				}

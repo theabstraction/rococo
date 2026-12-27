@@ -2425,6 +2425,7 @@ namespace
 				dolls.FollowIK(appendageIds[i], bodyId);
 			}
 			ConfigureWalk();
+			StartWalkFromRest();
 
 			if (dresserBodyGiven)
 			{
