@@ -891,7 +891,36 @@ namespace
 			else if (Eq(a.Name(), "ArmourFingerStrapWidth")) { clothing.armour.fingerStrapWidth = clamp(GetFloat(a), 0.003f, 0.016f); clothing.hasArmour = true; }
 			else if (Eq(a.Name(), "ArmourFingerStrapThickness")) { clothing.armour.fingerStrapThickness = clamp(GetFloat(a), 0.001f, 0.006f); clothing.hasArmour = true; }
 			else if (Eq(a.Name(), "ArmourMetalGloss")) { clothing.armour.metalGloss = clamp(GetFloat(a), 0.0f, 1.0f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "HeadwearColour") || Eq(a.Name(), "HeadwearTrimColour") || Eq(a.Name(), "ArmourMetalColour") || Eq(a.Name(), "ArmourStrapColour"))
+			else if (Eq(a.Name(), "ArmourSabatons")) { clothing.armour.showSabatons = GetBool(a); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "ArmourSabatonLameCount")) { clothing.armour.sabatonLameCount = clamp((int32)GetFloat(a), 3, 10); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "ArmourSabatonLameThickness")) { clothing.armour.sabatonLameThickness = clamp(GetFloat(a), 0.002f, 0.008f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "ArmourSabatonCuffHeight")) { clothing.armour.sabatonCuffHeight = clamp(GetFloat(a), 0.08f, 0.24f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "ArmourSabatonToePoint")) { clothing.armour.sabatonToePoint = clamp(GetFloat(a), 0.0f, 0.045f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "ArmourShieldType"))
+			{
+				cstr st = GetString(a);
+				if (Eq(st, "None")) clothing.armour.shieldType = Animatrix::ArmourSettings::EShieldType::None;
+				else if (Eq(st, "Buckler")) clothing.armour.shieldType = Animatrix::ArmourSettings::EShieldType::Buckler;
+				else if (Eq(st, "Heater")) clothing.armour.shieldType = Animatrix::ArmourSettings::EShieldType::Heater;
+				else if (Eq(st, "Kite")) clothing.armour.shieldType = Animatrix::ArmourSettings::EShieldType::Kite;
+				else if (Eq(st, "Round")) clothing.armour.shieldType = Animatrix::ArmourSettings::EShieldType::Round;
+				clothing.hasArmour = true;
+			}
+			else if (Eq(a.Name(), "ArmourShieldScale")) { clothing.armour.shieldScale = clamp(GetFloat(a), 0.6f, 1.6f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "ArmourShieldThickness")) { clothing.armour.shieldThickness = clamp(GetFloat(a), 0.005f, 0.030f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "ArmourShieldCurvature")) { clothing.armour.shieldCurvature = clamp(GetFloat(a), 0.0f, 1.0f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "ArmourShieldBossRadius")) { clothing.armour.shieldBossRadius = clamp(GetFloat(a), 0.025f, 0.140f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "ArmourShieldFaceGloss")) { clothing.armour.shieldFaceGloss = clamp(GetFloat(a), 0.0f, 1.0f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "ArmourMailSize")) { clothing.armour.mailSize = clamp(GetFloat(a), 0.006f, 0.040f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "ArmourMailType"))
+			{
+				cstr mt = GetString(a);
+				if (Eq(mt, "Chainmail")) clothing.armour.mailType = Animatrix::ArmourSettings::EMailType::Chainmail;
+				else if (Eq(mt, "Scale") || Eq(mt, "ScaleMail")) clothing.armour.mailType = Animatrix::ArmourSettings::EMailType::Scale;
+				else clothing.armour.mailType = Animatrix::ArmourSettings::EMailType::None;
+				clothing.hasArmour = true;
+			}
+			else if (Eq(a.Name(), "HeadwearColour") || Eq(a.Name(), "HeadwearTrimColour") || Eq(a.Name(), "ArmourMetalColour") || Eq(a.Name(), "ArmourStrapColour") || Eq(a.Name(), "ArmourShieldFaceColour") || Eq(a.Name(), "ArmourMailColour"))
 			{
 				cstr hex = GetString(a);
 				if (hex[0] == '#') hex++;
@@ -904,7 +933,9 @@ namespace
 				if (Eq(a.Name(), "HeadwearColour")) clothing.armour.headwear.colour = col;
 				else if (Eq(a.Name(), "HeadwearTrimColour")) clothing.armour.headwear.trimColour = col;
 				else if (Eq(a.Name(), "ArmourMetalColour")) clothing.armour.metalColour = col;
-				else clothing.armour.strapColour = col;
+				else if (Eq(a.Name(), "ArmourStrapColour")) clothing.armour.strapColour = col;
+				else if (Eq(a.Name(), "ArmourShieldFaceColour")) clothing.armour.shieldFaceColour = col;
+				else clothing.armour.mailColour = col;
 				clothing.hasArmour = true;
 			}
 			else if (Eq(a.Name(), "BodywearLeotardSleeve"))
@@ -1957,7 +1988,17 @@ namespace Rococo::Animatrix
 	{ "Plate depth", "Thickness of the dorsal gauntlet plate." },
 	{ "Strap width", "Width of the underside finger straps." },
 	{ "Strap depth", "Thickness of the underside finger straps." },
-	{ "Metal gloss", "Specular gloss of the steel armour plates and helms." }
+	{ "Metal gloss", "Specular gloss of the steel armour plates and helms." },
+	{ "Lame count", "Number of overlapping articulated steel lames along the sabaton foot." },
+	{ "Lame depth", "Step-out thickness of each overlapping sabaton lame plate." },
+	{ "Cuff height", "Height of the sabaton ankle cuff rising to meet the greaves." },
+	{ "Toe point", "Forward extension of the forged knight's sabaton toe cap." },
+	{ "Shield scale", "Overall size scale of the held shield." },
+	{ "Shield depth", "Plate thickness of the shield body." },
+	{ "Curvature", "Convex dome curvature across the shield face." },
+	{ "Boss size", "Radius of the raised central metal umbo boss." },
+	{ "Face gloss", "Specular gloss of the heraldic shield face." },
+	{ "Mail size", "Outer diameter of a chainmail ring, or width of a scale, of the mail suit." }
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");
@@ -2513,6 +2554,11 @@ namespace Rococo::Animatrix
 			AppendNumber(b, "ArmourFingerStrapWidth", ar.fingerStrapWidth);
 			AppendNumber(b, "ArmourFingerStrapThickness", ar.fingerStrapThickness);
 			AppendNumber(b, "ArmourMetalGloss", ar.metalGloss);
+			b.AddAtomicAttribute("ArmourSabatons", ar.showSabatons);
+			AppendNumber(b, "ArmourSabatonLameCount", (float)ar.sabatonLameCount);
+			AppendNumber(b, "ArmourSabatonLameThickness", ar.sabatonLameThickness);
+			AppendNumber(b, "ArmourSabatonCuffHeight", ar.sabatonCuffHeight);
+			AppendNumber(b, "ArmourSabatonToePoint", ar.sabatonToePoint);
 			char arHex[16] = { 0 };
 			SafeFormat(arHex, "#%02X%02X%02X", ar.headwear.colour.red, ar.headwear.colour.green, ar.headwear.colour.blue);
 			b.AddStringLiteral("HeadwearColour", arHex);
@@ -2522,6 +2568,34 @@ namespace Rococo::Animatrix
 			b.AddStringLiteral("ArmourMetalColour", arHex);
 			SafeFormat(arHex, "#%02X%02X%02X", ar.strapColour.red, ar.strapColour.green, ar.strapColour.blue);
 			b.AddStringLiteral("ArmourStrapColour", arHex);
+			cstr shName = "None";
+			switch (ar.shieldType)
+			{
+			case Animatrix::ArmourSettings::EShieldType::Buckler: shName = "Buckler"; break;
+			case Animatrix::ArmourSettings::EShieldType::Heater: shName = "Heater"; break;
+			case Animatrix::ArmourSettings::EShieldType::Kite: shName = "Kite"; break;
+			case Animatrix::ArmourSettings::EShieldType::Round: shName = "Round"; break;
+			default: break;
+			}
+			b.AddAtomicAttribute("ArmourShieldType", shName);
+			AppendNumber(b, "ArmourShieldScale", ar.shieldScale);
+			AppendNumber(b, "ArmourShieldThickness", ar.shieldThickness);
+			AppendNumber(b, "ArmourShieldCurvature", ar.shieldCurvature);
+			AppendNumber(b, "ArmourShieldBossRadius", ar.shieldBossRadius);
+			AppendNumber(b, "ArmourShieldFaceGloss", ar.shieldFaceGloss);
+			SafeFormat(arHex, "#%02X%02X%02X", ar.shieldFaceColour.red, ar.shieldFaceColour.green, ar.shieldFaceColour.blue);
+			b.AddStringLiteral("ArmourShieldFaceColour", arHex);
+			cstr mailName = "None";
+			switch (ar.mailType)
+			{
+			case Animatrix::ArmourSettings::EMailType::Chainmail: mailName = "Chainmail"; break;
+			case Animatrix::ArmourSettings::EMailType::Scale: mailName = "Scale"; break;
+			default: break;
+			}
+			b.AddAtomicAttribute("ArmourMailType", mailName);
+			AppendNumber(b, "ArmourMailSize", ar.mailSize);
+			SafeFormat(arHex, "#%02X%02X%02X", ar.mailColour.red, ar.mailColour.green, ar.mailColour.blue);
+			b.AddStringLiteral("ArmourMailColour", arHex);
 		}
 		b.AddAtomicAttribute("BodywearLeotardSleeve", Apparel::LeotardSleeveName(config.clothing.bodywearLeotardSleeve));
 		{

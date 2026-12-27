@@ -155,7 +155,8 @@ namespace Rococo::Apparel
 		Sandal,      // One front strap over the forefoot, leaving the toes and the ankle visible
 		Boot,        // The closed shoe with a shaft rising from the ankle collar up the lower leg, topped by the folded AO rim
 		HeeledShoe,  // Sandal strap over a pitched sole with a tapered flat-bottomed heel block
-		Wellington   // One continuous boot mesh from the sole outline over the foot and up the leg, with separate sole and top rim
+		Wellington,  // One continuous boot mesh from the sole outline over the foot and up the leg, with separate sole and top rim
+		Sabaton      // Knight's armoured shoe based on the Wellington: overlapping articulated metal lames over the foot, forged toe cap and low ankle cuff
 	};
 
 	// The toe-cap geometry algorithm for closed shoes and boots
@@ -184,6 +185,9 @@ namespace Rococo::Apparel
 		float heelSlope = 15.0f;       // Heeled-Shoe: foot slope angle from the heel down to the ball, 5 to 45 degrees
 		bool wellingtonToeCap = false;           // Wellington: extrude a front toe cap with boned seams
 		float wellingtonToeCapThickness = 0.002f; // Wellington toe cap extrusion thickness, 0.001 to 0.003 m (1 to 3 mm)
+		int32 sabatonLameCount = 6;              // Sabaton: number of overlapping articulated metal lames along the foot, 3 to 10
+		float sabatonLameThickness = 0.004f;     // Sabaton: outward step thickness of each overlapping lame plate, 0.002 to 0.008 m
+		float sabatonToePoint = 0.018f;          // Sabaton: forward forged toe-cap extension, 0.0 to 0.045 m
 	};
 
 	struct TrousersSettings

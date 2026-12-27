@@ -1453,6 +1453,8 @@ namespace Rococo::Animatrix
 				Vec3 pB = bodyVerts.data[t.B].position;
 				Vec3 pC = bodyVerts.data[t.C].position;
 				Vec3 fn = Cross(pB - pA, pC - pA);
+				Vec3 origN = bodyVerts.data[t.A].normal + bodyVerts.data[t.B].normal + bodyVerts.data[t.C].normal;
+				if (Dot(fn, origN) < 0.0f) fn = -fn;
 				vNrm[(size_t)bodyToLocal[(size_t)t.A]] += fn;
 				vNrm[(size_t)bodyToLocal[(size_t)t.B]] += fn;
 				vNrm[(size_t)bodyToLocal[(size_t)t.C]] += fn;
@@ -1532,6 +1534,8 @@ namespace Rococo::Animatrix
 					int32 lb = bodyToLocal[(size_t)t.B];
 					int32 lc = bodyToLocal[(size_t)t.C];
 					Vec3 fn = Cross(outerPos[(size_t)lb] - outerPos[(size_t)la], outerPos[(size_t)lc] - outerPos[(size_t)la]);
+					Vec3 origN = bodyVerts.data[t.A].normal + bodyVerts.data[t.B].normal + bodyVerts.data[t.C].normal;
+					if (Dot(fn, origN) < 0.0f) fn = -fn;
 					vNrm[(size_t)la] += fn;
 					vNrm[(size_t)lb] += fn;
 					vNrm[(size_t)lc] += fn;
@@ -1655,9 +1659,20 @@ namespace Rococo::Animatrix
 				isTorsoVert[(size_t)i] = 1;
 			}
 
+			float minTorsoF = 1.0e9f;
+			float maxTorsoF = -1.0e9f;
+			for (int32 i = 0; i < (int32)bodyVerts.nElements; i++)
+			{
+				if (!isTorsoVert[(size_t)i]) continue;
+				float f = Dot(bodyVerts.data[i].position, fwd);
+				minTorsoF = min(minTorsoF, f);
+				maxTorsoF = max(maxTorsoF, f);
+			}
+			float plateSplitF = (maxTorsoF > minTorsoF) ? 0.5f * (minTorsoF + maxTorsoF) : torsoCenterF;
+
 			std::vector<Dolls::Geometry::Triangle> frontTris;
 			std::vector<Dolls::Geometry::Triangle> backTris;
-			const float sideGap = 0.008f;
+			const float sideGap = 0.006f;
 
 			for (int32 s = 0; s < lod.GetSectionCount(); s++)
 			{
@@ -1667,7 +1682,7 @@ namespace Rococo::Animatrix
 					const Dolls::Geometry::Triangle& t = tris.data[ti];
 					if (!isTorsoVert[(size_t)t.A] || !isTorsoVert[(size_t)t.B] || !isTorsoVert[(size_t)t.C]) continue;
 					Vec3 c = (bodyVerts.data[t.A].position + bodyVerts.data[t.B].position + bodyVerts.data[t.C].position) * (1.0f / 3.0f);
-					float fOff = Dot(c, fwd) - torsoCenterF;
+					float fOff = Dot(c, fwd) - plateSplitF;
 					if (fOff >= sideGap) frontTris.push_back(t);
 					else if (fOff <= -sideGap) backTris.push_back(t);
 				}
@@ -1851,7 +1866,10 @@ namespace Rococo::Animatrix
 						Vec3 pA = bodyVerts.data[t.A].position;
 						Vec3 pB = bodyVerts.data[t.B].position;
 						Vec3 pC = bodyVerts.data[t.C].position;
-						Vec3 fn = SafeNormalize(Cross(pB - pA, pC - pA), Vec3{ 0, 0, 1 });
+						Vec3 fn = Cross(pB - pA, pC - pA);
+						Vec3 origN = bodyVerts.data[t.A].normal + bodyVerts.data[t.B].normal + bodyVerts.data[t.C].normal;
+						if (Dot(fn, origN) < 0.0f) fn = -fn;
+						fn = SafeNormalize(fn, SafeNormalize(origN, Vec3{ 0, 0, 1 }));
 						if (Dot(fn, dorsalDir) > 0.12f)
 						{
 							dorsalTris.push_back(t);
@@ -1960,6 +1978,286 @@ namespace Rococo::Animatrix
 			}
 		}
 
+		// ---- Shields (outward-palm grip + upper-arm strap; Buckler, Heater, Kite, Round) ----
+
+		void BuildShield(
+			ArmourMesh& mesh,
+			const ISubModel& bodySubModel,
+			const ISkeletonPose& pose,
+			const DollSettings& doll,
+			Vec3 fwd,
+			Vec3 left,
+			const ArmourSettings& settings)
+		{
+			if (settings.shieldType == ArmourSettings::EShieldType::None) return;
+
+			std::vector<int32> armChain;
+			ParseBoneChain(bodySubModel, doll.leftArm.c_str(), armChain);
+			int32 handSlot = 0;
+			if (armChain.size() < 3)
+			{
+				ParseBoneChain(bodySubModel, doll.rightArm.c_str(), armChain);
+				handSlot = 1;
+			}
+			if (armChain.size() < 3) return;
+
+			int32 upperArmBone = armChain[0];
+			int32 lowerArmBone = armChain[1];
+			int32 handBone = armChain[2];
+
+			Vec3 pUpper = pose.BindOrigin(upperArmBone);
+			Vec3 pElbow = pose.BindOrigin(lowerArmBone);
+			Vec3 pHand = pose.BindOrigin(handBone);
+			Vec3 foreDir = SafeNormalize(pHand - pElbow, left);
+			Vec3 upperDir = SafeNormalize(pElbow - pUpper, left);
+
+			Vec3 outDir = fwd;
+			Vec3 gripAxis = foreDir;
+			Vec3 palmBindPos = pHand + foreDir * 0.055f;
+
+			const WeaponHandSettings& wh = doll.weaponRig.hands[handSlot];
+			if (wh.isDefined)
+			{
+				Matrix4x4 handBind = pose.GetBoneWorld(handBone);
+				Vec3 bindPalmN = SafeNormalize(MatMulDir(handBind, wh.palmNormal), fwd);
+				outDir = bindPalmN;
+				gripAxis = SafeNormalize(foreDir - outDir * Dot(foreDir, outDir), foreDir);
+				Vec3 localPalm = wh.palmCentre + wh.palmNormal * (wh.palmDepth + 0.012f);
+				palmBindPos = MatMulPoint(handBind, localPalm);
+			}
+			else
+			{
+				Vec3 upFallback{ 0, 0, 1 };
+				outDir = SafeNormalize(Cross(foreDir, upFallback), fwd);
+				if (Dot(outDir, fwd) < 0.0f) outDir = -outDir;
+				gripAxis = foreDir;
+			}
+
+			Vec3 acrossAxis = SafeNormalize(Cross(outDir, gripAxis), Vec3{ 0, 0, 1 });
+			gripAxis = SafeNormalize(Cross(acrossAxis, outDir), foreDir);
+
+			const float sc = clamp(settings.shieldScale, 0.6f, 1.6f);
+			const float thick = clamp(settings.shieldThickness, 0.005f, 0.030f);
+			const float curve = clamp(settings.shieldCurvature, 0.0f, 1.0f);
+			const float bossR = clamp(settings.shieldBossRadius, 0.025f, 0.140f) * sc;
+			SkinWeights4 handW = MakeRigidWeight(handBone);
+
+			auto contourPoint = [&](float ang) -> Vec2
+			{
+				float ca = cosf(ang);
+				float sa = sinf(ang);
+				switch (settings.shieldType)
+				{
+				case ArmourSettings::EShieldType::Buckler:
+				{
+					float r = 0.165f * sc;
+					return Vec2{ ca * r, sa * r };
+				}
+				case ArmourSettings::EShieldType::Round:
+				{
+					float r = 0.300f * sc;
+					return Vec2{ ca * r, sa * r };
+				}
+				case ArmourSettings::EShieldType::Heater:
+				{
+					float hw = 0.245f * sc;
+					float hh = 0.340f * sc;
+					float v = sa;
+					float widthScale = v >= 0.0f
+						? (1.0f - 0.12f * v * v)
+						: powf(max(0.0f, 1.0f + v), 0.72f);
+					float topArch = v > 0.55f ? 0.92f + 0.08f * (1.0f - ca * ca) : 1.0f;
+					return Vec2{ ca * hw * widthScale, v * hh * topArch };
+				}
+				case ArmourSettings::EShieldType::Kite:
+				{
+					float hw = 0.220f * sc;
+					float hh = 0.450f * sc;
+					float v = sa;
+					float widthScale = v >= 0.20f
+						? sqrtf(max(0.0f, 1.0f - powf((v - 0.20f) / 0.80f, 2.0f)))
+						: powf(max(0.0f, (v + 1.0f) / 1.20f), 0.88f);
+					return Vec2{ ca * hw * max(widthScale, 0.02f), v * hh };
+				}
+				default:
+					return Vec2{ ca * 0.16f * sc, sa * 0.16f * sc };
+				}
+			};
+
+			const float gripClearance = 0.026f;
+			Vec3 shieldCenter = palmBindPos + outDir * gripClearance;
+			if (settings.shieldType == ArmourSettings::EShieldType::Heater)
+			{
+				shieldCenter -= gripAxis * (0.04f * sc);
+			}
+			else if (settings.shieldType == ArmourSettings::EShieldType::Kite)
+			{
+				shieldCenter -= gripAxis * (0.08f * sc);
+			}
+
+			const int32 rings = 6;
+			const int32 segs = 28;
+			const float domeDepth = (settings.shieldType == ArmourSettings::EShieldType::Buckler ? 0.028f : 0.055f) * sc * (0.25f + 0.75f * curve);
+
+			std::vector<Vec3> innerPts((size_t)((rings + 1) * segs));
+			std::vector<Vec3> outerPts((size_t)((rings + 1) * segs));
+			std::vector<Vec3> norms((size_t)((rings + 1) * segs));
+
+			for (int32 r = 0; r <= rings; r++)
+			{
+				float rf = max(0.04f, (float)r / (float)rings);
+				float dome = domeDepth * (1.0f - rf * rf);
+				for (int32 c = 0; c < segs; c++)
+				{
+					float ang = ARMOUR_TWO_PI * ((float)c / (float)segs);
+					Vec2 cp = contourPoint(ang) * rf;
+					Vec3 pIn = shieldCenter + acrossAxis * cp.x + gripAxis * cp.y + outDir * dome;
+					Vec3 slopeN = SafeNormalize(outDir + (acrossAxis * cp.x + gripAxis * cp.y) * (1.8f * domeDepth / max(sc * 0.25f, 0.05f)), outDir);
+					size_t k = (size_t)(r * segs + c);
+					innerPts[k] = pIn;
+					outerPts[k] = pIn + slopeN * thick;
+					norms[k] = slopeN;
+				}
+			}
+
+			mesh.AddThickGrid(rings + 1, segs, true, innerPts, outerPts, norms, settings.shieldFaceColour, settings.shieldFaceGloss, handW);
+
+			// Raised bevelled metal rim around the perimeter
+			{
+				const float rimThick = thick * 1.35f;
+				std::vector<Vec3> rIn((size_t)(2 * segs));
+				std::vector<Vec3> rOut((size_t)(2 * segs));
+				std::vector<Vec3> rNrm((size_t)(2 * segs));
+				for (int32 r = 0; r < 2; r++)
+				{
+					float rf = r == 0 ? 0.90f : 1.015f;
+					float dome = domeDepth * max(0.0f, 1.0f - rf * rf);
+					for (int32 c = 0; c < segs; c++)
+					{
+						float ang = ARMOUR_TWO_PI * ((float)c / (float)segs);
+						Vec2 cp = contourPoint(ang) * rf;
+						Vec3 pBase = shieldCenter + acrossAxis * cp.x + gripAxis * cp.y + outDir * dome;
+						size_t k = (size_t)(r * segs + c);
+						rIn[k] = pBase - outDir * 0.002f;
+						rOut[k] = pBase + outDir * (rimThick + 0.002f);
+						rNrm[k] = outDir;
+					}
+				}
+				mesh.AddThickGrid(2, segs, true, rIn, rOut, rNrm, settings.metalColour, settings.metalGloss, handW);
+			}
+
+			// Central metal umbo boss on the outer face
+			{
+				float bossDepth = bossR * 0.52f;
+				Vec3 bossCenter = shieldCenter + outDir * (domeDepth + thick * 0.85f);
+				mesh.AddSphericalHull(
+					bossCenter,
+					outDir,
+					acrossAxis,
+					gripAxis,
+					bossDepth,
+					bossR,
+					bossR,
+					ARMOUR_PI * 0.48f,
+					ARMOUR_PI * 0.48f,
+					0.004f,
+					0.004f,
+					settings.metalColour,
+					settings.metalGloss,
+					handW);
+			}
+
+			// Inner hand grip bar (held with outward palm)
+			{
+				std::vector<Vec3> gPath;
+				std::vector<Vec3> gNrm;
+				const int32 gSteps = 8;
+				const float gHalfLen = 0.068f;
+				for (int32 k = 0; k < gSteps; k++)
+				{
+					float u = -1.0f + 2.0f * ((float)k / (float)(gSteps - 1));
+					float arch = (1.0f - u * u) * gripClearance;
+					Vec3 p = shieldCenter + gripAxis * (u * gHalfLen) - outDir * arch;
+					gPath.push_back(p);
+					gNrm.push_back(-outDir);
+				}
+				mesh.AddRibbonStrap(gPath, gNrm, 0.022f, 0.012f, settings.strapColour, 0.25f, handW);
+			}
+
+			// Upper-arm strap wrapping around the upper arm + connecting leather brace strap to the shield
+			{
+				const ILod& lod = bodySubModel.Lod(0);
+				auto bodyVerts = lod.GetVertexArray();
+				Vec3 armMid = pUpper * 0.48f + pElbow * 0.52f;
+				Vec3 uA = SafeNormalize(Cross(upperDir, Vec3{ 0, 0, 1 }), fwd);
+				Vec3 uB = SafeNormalize(Cross(upperDir, uA), Vec3{ 0, 0, 1 });
+				float segLen = max(Length(pElbow - pUpper), 0.16f);
+
+				float rA = 0.048f, rB = 0.048f;
+				int32 hits = 0;
+				float maxA = 0.0f, maxB = 0.0f;
+				for (int32 i = 0; i < (int32)bodyVerts.nElements; i++)
+				{
+					Vec3 rel = bodyVerts.data[i].position - armMid;
+					float along = Dot(rel, upperDir);
+					if (fabsf(along) > segLen * 0.16f) continue;
+					float a = fabsf(Dot(rel, uA));
+					float b = fabsf(Dot(rel, uB));
+					if (a > 0.14f || b > 0.14f) continue;
+					maxA = max(maxA, a);
+					maxB = max(maxB, b);
+					hits++;
+				}
+				if (hits >= 12)
+				{
+					rA = clamp(maxA + 0.005f, 0.036f, 0.105f);
+					rB = clamp(maxB + 0.005f, 0.036f, 0.105f);
+				}
+
+				SkinWeights4 upperW = MakeRigidWeight(upperArmBone);
+				{
+					const int32 strapCols = 20;
+					const float halfBandH = 0.014f;
+					const float bandThick = 0.005f;
+					std::vector<Vec3> sIn((size_t)(2 * strapCols));
+					std::vector<Vec3> sOut((size_t)(2 * strapCols));
+					std::vector<Vec3> sNrm((size_t)(2 * strapCols));
+					for (int32 r = 0; r < 2; r++)
+					{
+						Vec3 cRow = armMid + upperDir * (r == 0 ? -halfBandH : halfBandH);
+						for (int32 c = 0; c < strapCols; c++)
+						{
+							float ang = ARMOUR_TWO_PI * ((float)c / (float)strapCols);
+							float ca = cosf(ang);
+							float sa = sinf(ang);
+							Vec3 radial = uA * (ca * rA) + uB * (sa * rB);
+							Vec3 n = SafeNormalize(uA * (ca / max(rA, 0.01f)) + uB * (sa / max(rB, 0.01f)), uA);
+							size_t k = (size_t)(r * strapCols + c);
+							sIn[k] = cRow + radial;
+							sOut[k] = sIn[k] + n * bandThick;
+							sNrm[k] = n;
+						}
+					}
+					mesh.AddThickGrid(2, strapCols, true, sIn, sOut, sNrm, settings.strapColour, 0.28f, upperW);
+				}
+
+				Vec3 bandAnchor = armMid + outDir * max(rA, rB);
+				Vec3 shieldAnchor = shieldCenter - gripAxis * (0.07f * sc) - outDir * 0.005f;
+				SkinWeights4 braceW = MakeBlendWeight2(upperArmBone, 0.50f, handBone);
+				std::vector<Vec3> bPath;
+				std::vector<Vec3> bNrm;
+				const int32 bSteps = 8;
+				for (int32 k = 0; k < bSteps; k++)
+				{
+					float u = (float)k / (float)(bSteps - 1);
+					Vec3 p = bandAnchor * (1.0f - u) + shieldAnchor * u + outDir * (sinf(u * ARMOUR_PI) * 0.015f);
+					bPath.push_back(p);
+					bNrm.push_back(outDir);
+				}
+				mesh.AddRibbonStrap(bPath, bNrm, 0.020f, 0.004f, settings.strapColour, 0.28f, braceW);
+			}
+		}
+
 		// ---- IArmourRig implementation ----
 
 		class ArmourRig final : public IArmourRig
@@ -1970,6 +2268,7 @@ namespace Rococo::Animatrix
 			Components::ROID entityId;
 			ID_SYS_MESH meshId;
 			bool hasMesh = false;
+			AutoFree<IMailRig> mail;
 
 			ArmourMesh bindMesh;
 			std::vector<Vec3> posedPos;
@@ -1992,7 +2291,11 @@ namespace Rococo::Animatrix
 				int32 triCount = (int32)bindMesh.tris.size();
 				if (triCount <= 0)
 				{
-					Destroy();
+					// Only the mail suit is on, so there is no plate mesh. Keep the mail, which Destroy would remove
+					DeprecateEntity();
+					meshId = ID_SYS_MESH();
+					hasMesh = false;
+					bindMesh.Clear();
 					return;
 				}
 
@@ -2091,8 +2394,14 @@ namespace Rococo::Animatrix
 				return IsCreated() ? entityId : Components::ROID();
 			}
 
+			Components::ROID MailEntityId() const override
+			{
+				return mail ? mail->EntityId() : Components::ROID();
+			}
+
 			void Destroy() override
 			{
+				if (mail) mail->Destroy();
 				DeprecateEntity();
 				meshId = ID_SYS_MESH();
 				hasMesh = false;
@@ -2104,13 +2413,16 @@ namespace Rococo::Animatrix
 				skinMatrices.clear();
 			}
 
-			void Build(Components::ROID bodyId, const Components::ROID* appendageIds, int32 appendageCount, const DollSettings& doll, const ArmourSettings& settings) override
+			void Build(Components::ROID bodyId, const Components::ROID* appendageIds, int32 appendageCount, const DollSettings& doll, const ArmourSettings& settings, bool allowShield = true) override
 			{
 				if (!settings.AnyEnabled() || !bodyId)
 				{
 					Destroy();
 					return;
 				}
+
+				if (!mail) mail = CreateMailRig(platform, ownerName.c_str());
+				mail->Build(bodyId, doll, settings);
 
 				auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
 				auto* bodySubModel = skeleton ? skeleton->DollSubModel() : nullptr;
@@ -2175,6 +2487,10 @@ namespace Rococo::Animatrix
 				BuildLegArmour(bindMesh, *bodySubModel, *pose, foldTargets, doll, fwd, settings);
 				BuildArmArmour(bindMesh, *bodySubModel, *pose, foldTargets, doll, fwd, settings);
 				BuildGauntlets(bindMesh, *bodySubModel, *pose, foldTargets, doll, fwd, settings);
+				if (allowShield)
+				{
+					BuildShield(bindMesh, *bodySubModel, *pose, doll, fwd, left, settings);
+				}
 
 				UploadBindMesh(bodyId);
 				if (IsCreated())
@@ -2185,6 +2501,7 @@ namespace Rococo::Animatrix
 
 			void Update(Components::ROID bodyId) override
 			{
+				if (mail) mail->Update(bodyId);
 				if (!IsCreated() || !bodyId) return;
 				FollowDollModel(bodyId, entityId);
 

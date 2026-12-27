@@ -2180,8 +2180,18 @@ namespace Rococo::Apparel
 			}
 		}
 
-		// Builds a Wellington as one continuous closed-loop surface from the sole outline over the toe cap, vamp, instep and heel,
-		// transitioning C1-smoothly at the ankle into a leg-fitted tapered shaft, topped by the folded AO rim (BuildBootTopRim)
+		static bool IsWellingtonLike(EShoeUpperStyle style)
+		{
+			return style == EShoeUpperStyle::Wellington || style == EShoeUpperStyle::Sabaton;
+		}
+
+		static bool IsBoningRiser(uint8 g)
+		{
+			return g >= 2 && g < 64;
+		}
+
+		// Builds a Wellington (or knight's plate Sabaton derived from the Wellington) as one continuous closed-loop surface
+		// from the sole outline over the toe cap, vamp, instep and heel, transitioning C1-smoothly at the ankle into a leg-fitted shaft
 		void BuildWellington(int32 side)
 		{
 			const FootGeometry& foot = feet[side];
@@ -2578,6 +2588,35 @@ namespace Rococo::Apparel
 			applyFootClearance(WELLINGTON_FOOT_CLEARANCE, true);
 			applyFootClearance(0.003f, false);
 
+			const bool isSabaton = settings.upperStyle == EShoeUpperStyle::Sabaton;
+			if (isSabaton)
+			{
+				// Forged knight's sabaton toe point & subtle central dorsal keel along the forefoot
+				const float toeExt = clamp(settings.sabatonToePoint, 0.0f, 0.045f);
+				float footHalfW = 0.045f;
+				for (size_t k = 0; k < n; k++) footHalfW = max(footHalfW, fabsf(soleLoop[k].y - centre.y));
+				for (int32 r = 0; r <= FOOT_RINGS; r++)
+				{
+					float rFrac = (float)r / (float)FOOT_RINGS;
+					float ringW = max(0.0f, 1.0f - rFrac * 1.15f);
+					for (size_t k = 0; k < n; k++)
+					{
+						size_t idx = (size_t)r * n + k;
+						float xFrac = clamp((ringsFrame[idx].x - 0.58f * length) / max(0.42f * length, 0.02f), 0.0f, 1.0f);
+						float yNorm = clamp(fabsf(ringsFrame[idx].y - centre.y) / max(footHalfW, 0.02f), 0.0f, 1.0f);
+						float centerPeak = powf(max(0.0f, 1.0f - yNorm), 1.8f);
+						if (xFrac > 0.0f && toeExt > 0.0f)
+						{
+							ringsFrame[idx].x += toeExt * xFrac * xFrac * centerPeak * (0.35f + 0.65f * ringW);
+						}
+						if (r >= 2 && ringsFrame[idx].x > 0.30f * length)
+						{
+							ringsFrame[idx].z += 0.0035f * centerPeak * sinf(rFrac * 3.14159265f);
+						}
+					}
+				}
+			}
+
 			// Convert all rings to bind model space and emit one continuous UPPER_OUTER mesh from sole rim to top opening
 			std::vector<Vec3> ringsWorld((size_t)(totalRings + 1) * n, Vec3{ 0, 0, 0 });
 			for (size_t idx = 0; idx < ringsFrame.size(); idx++)
@@ -2591,6 +2630,180 @@ namespace Rococo::Apparel
 			std::vector<uint8> colInCap(n, 0);
 			std::vector<Vec3> ringsCapWorld;
 			bool hasToeCap = false;
+			if (isSabaton)
+			{
+				// Knight's sabaton: overlapping articulated steel lames along the foot + forged toe cap + low ankle cuff meeting the greaves
+				const int32 lameCount = clamp(settings.sabatonLameCount, 3, 10);
+				const float lameThick = clamp(settings.sabatonLameThickness, 0.002f, 0.008f);
+
+				// Compute smooth outward normals over all rings
+				std::vector<Vec3> sabNrm((size_t)(totalRings + 1) * n, Vec3{ 0, 0, 0 });
+				for (int32 r = 0; r < totalRings; r++)
+				{
+					for (size_t k = 0; k < n; k++)
+					{
+						size_t m = (k + 1) % n;
+						const Vec3& qa = ringsWorld[(size_t)r * n + k];
+						const Vec3& qb = ringsWorld[(size_t)r * n + m];
+						const Vec3& qc = ringsWorld[(size_t)(r + 1) * n + m];
+						const Vec3& qd = ringsWorld[(size_t)(r + 1) * n + k];
+						Vec3 qn = Cross(qb - qa, qc - qa) + Cross(qc - qa, qd - qa);
+						Vec3 qUnit = NormalizeOr(qn, foot.up, 0.0f);
+						bool flipQ = false;
+						if (fabsf(Dot(qUnit, foot.up)) > 0.5f)
+						{
+							flipQ = Dot(qn, foot.up) < 0.0f;
+						}
+						else
+						{
+							Vec3 qMid = (qa + qb + qc + qd) * 0.25f;
+							Vec3 qOut = qMid - foot.FromFrame(centre.x, centre.y, qMid.z);
+							qOut = qOut - foot.up * Dot(qOut, foot.up);
+							flipQ = Dot(qn, qOut) < 0.0f;
+						}
+						if (flipQ) qn = -qn;
+						sabNrm[(size_t)r * n + k] = sabNrm[(size_t)r * n + k] + qn;
+						sabNrm[(size_t)r * n + m] = sabNrm[(size_t)r * n + m] + qn;
+						sabNrm[(size_t)(r + 1) * n + m] = sabNrm[(size_t)(r + 1) * n + m] + qn;
+						sabNrm[(size_t)(r + 1) * n + k] = sabNrm[(size_t)(r + 1) * n + k] + qn;
+					}
+				}
+				for (int32 r = 0; r <= totalRings; r++)
+				{
+					for (size_t k = 0; k < n; k++)
+					{
+						size_t idx = (size_t)r * n + k;
+						Vec3 fallbackOut = foot.forward * colDir[k].x + foot.lateral * colDir[k].y;
+						Vec3 vn = NormalizeOr(sabNrm[idx], fallbackOut, 0.0f);
+						if (r == 0)
+						{
+							Vec3 horizN = vn - foot.up * Dot(vn, foot.up);
+							vn = NormalizeOr(horizN, fallbackOut, 0.0f);
+						}
+						sabNrm[idx] = vn;
+					}
+				}
+
+				// Classify each foot quad (r, k) into: 0 = heel/ankle cuff, 1..lameCount = articulated lames along the instep/vamp, lameCount+1 = forged toe cap
+				const float xHeelCut = 0.24f * length;
+				const float xToeCut = 0.80f * length;
+				const float xSpan = max(xToeCut - xHeelCut, 0.04f);
+
+				auto quadBand = [&](int32 r, size_t k) -> int32
+				{
+					if (r >= FOOT_RINGS) return 0;
+					size_t m = (k + 1) % n;
+					float qx = 0.25f * (ringsFrame[(size_t)r * n + k].x + ringsFrame[(size_t)r * n + m].x +
+						ringsFrame[(size_t)(r + 1) * n + m].x + ringsFrame[(size_t)(r + 1) * n + k].x);
+					if (qx >= xToeCut) return lameCount + 1;
+					if (qx <= xHeelCut) return 0;
+					int32 b = (int32)floorf(((qx - xHeelCut) / xSpan) * (float)lameCount);
+					return 1 + clamp(b, 0, lameCount - 1);
+				};
+
+				auto lamePoint = [&](int32 r, size_t k, int32 band) -> Vec3
+				{
+					size_t idx = (size_t)r * n + k;
+					if (band == 0)
+					{
+						return ringsWorld[idx] + sabNrm[idx] * (0.35f * lameThick);
+					}
+					if (band == lameCount + 1)
+					{
+						return ringsWorld[idx] + sabNrm[idx] * (1.15f * lameThick);
+					}
+					float b0 = xHeelCut + xSpan * ((float)(band - 1) / (float)lameCount);
+					float b1 = xHeelCut + xSpan * ((float)band / (float)lameCount);
+					// Overlap profile: tucked at the rear (ankle) edge, stepping proud at the forward overlapping lip
+					float u = clamp((ringsFrame[idx].x - b0) / max(b1 - b0, 0.005f), 0.0f, 1.0f);
+					float lift = (0.35f + 0.75f * u) * lameThick;
+					return ringsWorld[idx] + sabNrm[idx] * lift;
+				};
+
+				std::vector<int32> bandGrid((size_t)totalRings * n, 0);
+				for (int32 r = 0; r < totalRings; r++)
+				{
+					for (size_t k = 0; k < n; k++)
+					{
+						bandGrid[(size_t)r * n + k] = quadBand(r, k);
+					}
+				}
+
+				for (int32 r = 0; r < totalRings; r++)
+				{
+					if (r == FOOT_RINGS) bootShaftStartCorner[side] = bindCorners.size();
+					for (size_t k = 0; k < n; k++)
+					{
+						size_t m = (k + 1) % n;
+						int32 band = bandGrid[(size_t)r * n + k];
+						Vec3 a = lamePoint(r, k, band);
+						Vec3 b = lamePoint(r, m, band);
+						Vec3 c = lamePoint(r + 1, m, band);
+						Vec3 d = lamePoint(r + 1, k, band);
+						AddUpperQuad(a, b, c, d, side, UPPER_OUTER);
+						if (band > 0) SetLastQuadBoning((uint8)(64 + band));
+						TagLastQuad(side, r, (int32)k);
+					}
+				}
+				bootShaftEndCorner[side] = bindCorners.size();
+
+				// Watertight boned-seam riser steps between adjacent bands and bottom lip at the sole rim
+				for (int32 r = 0; r < totalRings; r++)
+				{
+					for (size_t k = 0; k < n; k++)
+					{
+						size_t m = (k + 1) % n;
+						int32 band = bandGrid[(size_t)r * n + k];
+						// Bottom lip closing the underside at r = 0
+						if (r == 0)
+						{
+							Vec3 a = ringsWorld[k];
+							Vec3 b = ringsWorld[m];
+							Vec3 c = lamePoint(0, m, band);
+							Vec3 d = lamePoint(0, k, band);
+							Vec3 refDown = -foot.up;
+							AddUpperQuad(a, b, c, d, side, UPPER_OUTER);
+							SetLastQuadBoning(5, &refDown);
+							TagLastQuad(side, 0, (int32)k);
+						}
+						// Vertical ring boundary riser if band changes between r and r+1
+						if (r + 1 < totalRings)
+						{
+							int32 nextBand = bandGrid[(size_t)(r + 1) * n + k];
+							if (nextBand != band)
+							{
+								Vec3 a = lamePoint(r + 1, k, band);
+								Vec3 b = lamePoint(r + 1, m, band);
+								Vec3 c = lamePoint(r + 1, m, nextBand);
+								Vec3 d = lamePoint(r + 1, k, nextBand);
+								Vec3 refOut = (band > nextBand) ? -foot.forward : foot.forward;
+								AddUpperQuad(a, b, c, d, side, UPPER_OUTER);
+								SetLastQuadBoning(6, &refOut);
+								TagLastQuad(side, r, (int32)k);
+							}
+						}
+						// Column boundary riser if band changes between k and m
+						int32 rightBand = bandGrid[(size_t)r * n + m];
+						if (rightBand != band)
+						{
+							Vec3 a = lamePoint(r, m, band);
+							Vec3 b = lamePoint(r + 1, m, band);
+							Vec3 c = lamePoint(r + 1, m, rightBand);
+							Vec3 d = lamePoint(r, m, rightBand);
+							Vec3 refOut = (band > rightBand) ? foot.forward : -foot.forward;
+							AddUpperQuad(a, b, c, d, side, UPPER_OUTER);
+							SetLastQuadBoning(7, &refOut);
+							TagLastQuad(side, r, (int32)k);
+						}
+					}
+				}
+
+				std::vector<Vec3> topRim(n);
+				for (size_t k = 0; k < n; k++) topRim[k] = lamePoint(totalRings, k, 0);
+				BuildBootTopRim(foot, topRim.data(), n, centre, side);
+				return;
+			}
+
 			if (settings.wellingtonToeCap && toeCapRings >= 2)
 			{
 				const float toeCapXCut = 0.70f * length;
@@ -4606,9 +4819,9 @@ namespace Rococo::Apparel
 				BuildSandalStrap(side);
 				return;
 			}
-			if (settings.upperStyle == EShoeUpperStyle::Wellington)
+			if (IsWellingtonLike(settings.upperStyle))
 			{
-				collarLoop[side].clear();   // No ankle collar on a Wellington; skinning blends across wellingtonAnkleZ instead
+				collarLoop[side].clear();   // No ankle collar on a Wellington/Sabaton; skinning blends across wellingtonAnkleZ instead
 				BuildWellington(side);
 				return;
 			}
@@ -5212,7 +5425,7 @@ namespace Rococo::Apparel
 				if (IsSoleGroup(grp)) continue;
 				Vec3 fn = faceN[tri];
 				bool flip = false;
-				if (grp == UPPER_BEAD || cornerBoningGroup[tri] >= 2)
+				if (grp == UPPER_BEAD || IsBoningRiser(cornerBoningGroup[tri]))
 				{
 					Vec3 outward = beadRefs[tri] + beadRefs[tri + 1] + beadRefs[tri + 2];
 					flip = Dot(fn, outward) < 0;
@@ -5228,7 +5441,7 @@ namespace Rococo::Apparel
 					if (q.x < 0.02f) outward = outward - f.forward * (0.02f - q.x);
 					flip = Dot(fn, outward) < 0;
 				}
-				else if (grp == UPPER_OUTER && (settings.upperStyle == EShoeUpperStyle::Boot || settings.upperStyle == EShoeUpperStyle::Wellington))
+				else if (grp == UPPER_OUTER && (settings.upperStyle == EShoeUpperStyle::Boot || IsWellingtonLike(settings.upperStyle)))
 				{
 					int32 sd = cornerFoot[tri] == 1 ? 1 : 0;
 					const FootGeometry& f = feet[sd];
@@ -5245,7 +5458,7 @@ namespace Rococo::Apparel
 						// minimum length (3.2e-4), so the unit normal fell back to f.up and every side triangle was treated as a top face and
 						// turned by the sign of its z alone: side triangles that lean down were flipped inward, leaving inward and split normals
 						// along the sides of the heel and ankle. Accept any non zero cross for the Wellington; the Boot keeps its test
-						Vec3 unitN = NormalizeOr(fn, f.up, settings.upperStyle == EShoeUpperStyle::Wellington ? 0.0f : NORMALIZE_MIN_LENGTH);
+						Vec3 unitN = NormalizeOr(fn, f.up, IsWellingtonLike(settings.upperStyle) ? 0.0f : NORMALIZE_MIN_LENGTH);
 						if (fabsf(Dot(unitN, f.up)) > 0.5f)
 						{
 							flip = Dot(fn, f.up) < 0;
@@ -5416,7 +5629,7 @@ namespace Rococo::Apparel
 					if (foot.footBone < 0 || foot.outline.size() < 3) continue;
 					Vec2 f = foot.ToFrame(q);
 					if (f.x < -0.06f || f.x > foot.Length() + 0.06f || fabsf(f.y) > 0.12f) continue;
-					float reach = (settings.upperStyle == EShoeUpperStyle::Boot || settings.upperStyle == EShoeUpperStyle::Wellington) ? max(0.25f, settings.bootHeight + 0.08f) : 0.25f;
+					float reach = (settings.upperStyle == EShoeUpperStyle::Boot || IsWellingtonLike(settings.upperStyle)) ? max(0.25f, settings.bootHeight + 0.08f) : 0.25f;
 					if (q.z > foot.lowestZ + reach) continue;
 					nearFoot[side].push_back((int32)v);
 				}
@@ -5445,7 +5658,7 @@ namespace Rococo::Apparel
 						}
 					}
 				}
-				else if (settings.upperStyle == EShoeUpperStyle::Wellington)
+				else if (IsWellingtonLike(settings.upperStyle))
 				{
 					// The Wellington top rim and shaft follow the nearby leg skin, blending smoothly across the ankle so ankle flexion deforms cleanly
 					int32 sd = cornerFoot[c] == 1 ? 1 : 0;
@@ -6054,12 +6267,12 @@ namespace Rococo::Apparel
 				case UPPER_OUTER:
 				case UPPER_WALL:
 				{
-					if (s.group == UPPER_OUTER && 3 * t + 2 < cornerBoningGroup.size() && cornerBoningGroup[3 * t] >= 2)
+					if (s.group == UPPER_OUTER && 3 * t + 2 < cornerBoningGroup.size() && IsBoningRiser(cornerBoningGroup[3 * t]))
 					{
 						want[t] = beadRefs[3 * t] + beadRefs[3 * t + 1] + beadRefs[3 * t + 2];
 						break;
 					}
-					if (s.group == UPPER_OUTER && (settings.upperStyle == EShoeUpperStyle::Boot || settings.upperStyle == EShoeUpperStyle::Wellington) && IsBootShaftCorner(3 * t, s.side))
+					if (s.group == UPPER_OUTER && (settings.upperStyle == EShoeUpperStyle::Boot || IsWellingtonLike(settings.upperStyle)) && IsBootShaftCorner(3 * t, s.side))
 					{
 						Vec3 outward = s.c - f.FromFrame(collarCentre[s.side].x, collarCentre[s.side].y, s.c.z);
 						want[t] = outward - f.up * Dot(outward, f.up);
@@ -6069,7 +6282,7 @@ namespace Rococo::Apparel
 					int32 u = nearestOf(t, INNER_BIT, 0.0f);
 					if (u >= 0 && Length(s.c - info[(size_t)u].c) < 0.006f && fabsf(Dot(s.front, NormalizeOr(s.c - info[(size_t)u].c, s.front))) > 0.5f) want[t] = s.c - info[(size_t)u].c;
 					else if (fabsf(Dot(s.front, f.up)) > 0.5f) want[t] = f.up;
-					else if (settings.upperStyle == EShoeUpperStyle::Boot || settings.upperStyle == EShoeUpperStyle::Wellington)
+					else if (settings.upperStyle == EShoeUpperStyle::Boot || IsWellingtonLike(settings.upperStyle))
 					{
 						Vec3 outward = s.c - f.FromFrame(collarCentre[s.side].x, collarCentre[s.side].y, s.c.z);
 						want[t] = outward - f.up * Dot(outward, f.up);
@@ -6270,6 +6483,9 @@ namespace Rococo::Apparel
 			settings.toeCapArch = clamp(settings.toeCapArch, TOE_CAP_ARCH_MIN, TOE_CAP_ARCH_MAX);
 			settings.heelSlope = clamp(settings.heelSlope, HEEL_SLOPE_MIN, HEEL_SLOPE_MAX);
 			settings.wellingtonToeCapThickness = clamp(settings.wellingtonToeCapThickness, 0.001f, 0.003f);
+			settings.sabatonLameCount = clamp(settings.sabatonLameCount, 3, 10);
+			settings.sabatonLameThickness = clamp(settings.sabatonLameThickness, 0.002f, 0.008f);
+			settings.sabatonToePoint = clamp(settings.sabatonToePoint, 0.0f, 0.045f);
 
 			auto* subModel = doll.body;
 			if (!subModel)
@@ -6612,7 +6828,7 @@ namespace Rococo::Apparel
 			int32 triangleCount = 0;
 			for (int32 s = 0; s < lod.GetSectionCount(); s++) triangleCount += (int32)lod.GetSection(s).GetTriangleArray().nElements;
 			hiddenFootTriangles.assign((size_t)triangleCount, 0);
-			const bool boot = settings.upperStyle == EShoeUpperStyle::Boot || settings.upperStyle == EShoeUpperStyle::Wellington;
+			const bool boot = settings.upperStyle == EShoeUpperStyle::Boot || IsWellingtonLike(settings.upperStyle);
 			if (settings.upperStyle != EShoeUpperStyle::Shoe && settings.upperStyle != EShoeUpperStyle::OpenToe && !boot) return;
 
 			auto bones = subModel.GetBoneArray();

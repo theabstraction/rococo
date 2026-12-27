@@ -311,6 +311,12 @@ namespace
 		}
 
 		void SetGenericTextureArray(ID_TEXTURE) override {}
+
+		ID_TEXTURE RegisterGenericTextureArray(cstr, Textures::IMipMappedTextureArray&) override { return ID_TEXTURE(); }
+
+		void WriteRGBATextureArrayTopLevel(Textures::IMipMappedTextureArray&, uint32, const RGBAb*) override {}
+
+		void UnregisterGenericTextureArray(ID_TEXTURE) override {}
 		void ShowTextureVenue(IMathsVisitor&) override {}
 
 		int64 Size() const override

@@ -1811,9 +1811,13 @@ namespace
 				{
 					sb.AddDynamicObject(trousers->LinkDebugEntityId());
 				}
-				if (armour && armour->EntityId())
+				if (armour && (armour->EntityId() || armour->MailEntityId()))
 				{
-					sb.AddStatics(armour->EntityId());
+					if (armour->EntityId()) sb.AddStatics(armour->EntityId());
+					if (armour->MailEntityId())
+					{
+						sb.AddStatics(armour->MailEntityId());
+					}
 				}
 			}
 			isLinkDebugInScene = IsShirtCreated() && (bool)shirt->LinkDebugEntityId();

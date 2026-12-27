@@ -71,9 +71,10 @@ namespace
 		return fabsf(a.soleHeight - b.soleHeight) <= 1.0e-5f && fabsf(a.toeRise - b.toeRise) <= 1.0e-5f && fabsf(a.heelElevation - b.heelElevation) <= 1.0e-5f &&
 			a.upperStyle == b.upperStyle && a.toeCapMode == b.toeCapMode && fabsf(a.collarHeight - b.collarHeight) <= 1.0e-5f &&
 			fabsf(a.toeCapArch - b.toeCapArch) <= 1.0e-5f && a.matchFootTop == b.matchFootTop &&
-			!((a.upperStyle == EShoeUpperStyle::Boot || a.upperStyle == EShoeUpperStyle::Wellington) && fabsf(a.bootHeight - b.bootHeight) > 1.0e-5f) &&
+			!((a.upperStyle == EShoeUpperStyle::Boot || a.upperStyle == EShoeUpperStyle::Wellington || a.upperStyle == EShoeUpperStyle::Sabaton) && fabsf(a.bootHeight - b.bootHeight) > 1.0e-5f) &&
 			!(a.upperStyle == EShoeUpperStyle::HeeledShoe && fabsf(a.heelSlope - b.heelSlope) > 1.0e-5f) &&
-			!(a.upperStyle == EShoeUpperStyle::Wellington && (a.wellingtonToeCap != b.wellingtonToeCap || (a.wellingtonToeCap && fabsf(a.wellingtonToeCapThickness - b.wellingtonToeCapThickness) > 1.0e-5f)));
+			!(a.upperStyle == EShoeUpperStyle::Wellington && (a.wellingtonToeCap != b.wellingtonToeCap || (a.wellingtonToeCap && fabsf(a.wellingtonToeCapThickness - b.wellingtonToeCapThickness) > 1.0e-5f))) &&
+			!(a.upperStyle == EShoeUpperStyle::Sabaton && (a.sabatonLameCount != b.sabatonLameCount || fabsf(a.sabatonLameThickness - b.sabatonLameThickness) > 1.0e-5f || fabsf(a.sabatonToePoint - b.sabatonToePoint) > 1.0e-5f));
 	}
 
 	bool SameMatrix(const Matrix4x4& a, const Matrix4x4& b)

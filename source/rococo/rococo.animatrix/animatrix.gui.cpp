@@ -328,6 +328,15 @@ namespace
 		case EAnimatrixAction::ToggleArmourCouter: return t.armour.showCouter;
 		case EAnimatrixAction::ToggleArmourVambrace: return t.armour.showVambrace;
 		case EAnimatrixAction::ToggleArmourGauntlets: return t.armour.showGauntlets;
+		case EAnimatrixAction::ToggleArmourSabatons: return t.armour.showSabatons;
+		case EAnimatrixAction::ShieldNone: return t.armour.shieldType == ArmourSettings::EShieldType::None;
+		case EAnimatrixAction::ShieldBuckler: return t.armour.shieldType == ArmourSettings::EShieldType::Buckler;
+		case EAnimatrixAction::ShieldHeater: return t.armour.shieldType == ArmourSettings::EShieldType::Heater;
+		case EAnimatrixAction::ShieldKite: return t.armour.shieldType == ArmourSettings::EShieldType::Kite;
+		case EAnimatrixAction::ShieldRound: return t.armour.shieldType == ArmourSettings::EShieldType::Round;
+		case EAnimatrixAction::MailNone: return t.armour.mailType == ArmourSettings::EMailType::None;
+		case EAnimatrixAction::MailChainmail: return t.armour.mailType == ArmourSettings::EMailType::Chainmail;
+		case EAnimatrixAction::MailScale: return t.armour.mailType == ArmourSettings::EMailType::Scale;
 		case EAnimatrixAction::BodywearLeotardSleeveSleeveless: return t.bodywear.leotardSleeve == ELeotardSleeve::Sleeveless;
 		case EAnimatrixAction::BodywearLeotardSleeveCap: return t.bodywear.leotardSleeve == ELeotardSleeve::Cap;
 		case EAnimatrixAction::BodywearLeotardSleeveShort: return t.bodywear.leotardSleeve == ELeotardSleeve::Short;
@@ -448,6 +457,15 @@ namespace
 		case EAnimatrixAction::ToggleArmourCouter:
 		case EAnimatrixAction::ToggleArmourVambrace:
 		case EAnimatrixAction::ToggleArmourGauntlets:
+		case EAnimatrixAction::ToggleArmourSabatons:
+		case EAnimatrixAction::ShieldNone:
+		case EAnimatrixAction::ShieldBuckler:
+		case EAnimatrixAction::ShieldHeater:
+		case EAnimatrixAction::ShieldKite:
+		case EAnimatrixAction::ShieldRound:
+		case EAnimatrixAction::MailNone:
+		case EAnimatrixAction::MailChainmail:
+		case EAnimatrixAction::MailScale:
 		case EAnimatrixAction::BodywearLeotardSleeveSleeveless:
 		case EAnimatrixAction::BodywearLeotardSleeveCap:
 		case EAnimatrixAction::BodywearLeotardSleeveShort:
@@ -876,11 +894,11 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			EClothingGroup group = EClothingGroup::None;
 			bool isExpanded = false;
 		};
-		enum { MAX_CLOTHING_SECTIONS = 24 };
+		enum { MAX_CLOTHING_SECTIONS = 28 };
 		ClothingSection clothingSections[MAX_CLOTHING_SECTIONS];
 		int32 clothingSectionCount = 0;
 
-		enum { CLOTHING_COLOUR_COUNT = 23 }; // 0..18 clothing, 19 headwear, 20 headwear trim, 21 armour metal, 22 armour straps
+		enum { CLOTHING_COLOUR_COUNT = 25 }; // 0..18 clothing, 19 headwear, 20 headwear trim, 21 armour metal, 22 armour straps, 23 shield face, 24 mail
 		IGRWidgetText* tightsPaintText = nullptr;
 		HString tightsPaintLine;
 		IGRWidgetText* bodywearPaintText = nullptr;
@@ -1300,6 +1318,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			ShowColour(20, t.armour.headwear.trimColour);
 			ShowColour(21, t.armour.metalColour);
 			ShowColour(22, t.armour.strapColour);
+			ShowColour(23, t.armour.shieldFaceColour);
+			ShowColour(24, t.armour.mailColour);
 		}
 
 		SliderRow* AddSliderRow(cstr name, double minValue, double maxValue, double quantum, double toSetting, cstr format)
@@ -1698,6 +1718,13 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddSlider("Plate depth", EAnimatrixSetting::ArmourLegThickness, 1.0, 12.0, 0.5, 0.001, "%.1f mm");
 			AddSlider("Poleyn dome", EAnimatrixSetting::ArmourPoleynRadius, 4.0, 45.0, 1.0, 0.001, "%.0f mm");
 
+			BeginClothingSection("Sabatons", false);
+			AddButtonRow("Sabatons", ERowKind::Toggle, { ButtonSpec{ "Sabatons", EAnimatrixAction::ToggleArmourSabatons } });
+			AddSlider("Lame count", EAnimatrixSetting::ArmourSabatonLameCount, 3.0, 10.0, 1.0, 1.0, "%.0f");
+			AddSlider("Lame depth", EAnimatrixSetting::ArmourSabatonLameThickness, 2.0, 8.0, 0.5, 0.001, "%.1f mm");
+			AddSlider("Cuff height", EAnimatrixSetting::ArmourSabatonCuffHeight, 80.0, 220.0, 5.0, 0.001, "%.0f mm");
+			AddSlider("Toe point", EAnimatrixSetting::ArmourSabatonToePoint, 0.0, 45.0, 1.0, 0.001, "%.0f mm");
+
 			BeginClothingSection("Arm Armour", false);
 			AddButtonRow("Arm plate", ERowKind::Toggle, { ButtonSpec{ "Rerebrace", EAnimatrixAction::ToggleArmourRerebrace }, ButtonSpec{ "Couter", EAnimatrixAction::ToggleArmourCouter }, ButtonSpec{ "Vambrace", EAnimatrixAction::ToggleArmourVambrace } });
 			AddSlider("Rings", EAnimatrixSetting::ArmourArmRingCount, 3.0, 12.0, 1.0, 1.0, "%.0f");
@@ -1711,6 +1738,30 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddSlider("Plate depth", EAnimatrixSetting::ArmourGauntletThickness, 1.0, 8.0, 0.5, 0.001, "%.1f mm");
 			AddSlider("Strap width", EAnimatrixSetting::ArmourFingerStrapWidth, 3.0, 16.0, 0.5, 0.001, "%.1f mm");
 			AddSlider("Strap depth", EAnimatrixSetting::ArmourFingerStrapThickness, 1.0, 6.0, 0.5, 0.001, "%.1f mm");
+
+			BeginClothingSection("Chainmail", false);
+			AddComboRow("Type", {
+				ButtonSpec{ "None", EAnimatrixAction::MailNone },
+				ButtonSpec{ "Chainmail", EAnimatrixAction::MailChainmail },
+				ButtonSpec{ "Scale mail", EAnimatrixAction::MailScale }
+			});
+			AddSlider("Size", EAnimatrixSetting::ArmourMailSize, 6.0, 40.0, 1.0, 0.001, "%.0f mm");
+			AddColourRow("Mail colour", 24, nullptr, EAnimatrixAction::None);
+
+			BeginClothingSection("Shields", false);
+			AddComboRow("Type", {
+				ButtonSpec{ "None", EAnimatrixAction::ShieldNone },
+				ButtonSpec{ "Buckler", EAnimatrixAction::ShieldBuckler },
+				ButtonSpec{ "Heater", EAnimatrixAction::ShieldHeater },
+				ButtonSpec{ "Kite", EAnimatrixAction::ShieldKite },
+				ButtonSpec{ "Round", EAnimatrixAction::ShieldRound }
+			});
+			AddSlider("Scale", EAnimatrixSetting::ArmourShieldScale, 0.60, 1.60, 0.05, 1.0, "%.2f");
+			AddSlider("Thickness", EAnimatrixSetting::ArmourShieldThickness, 5.0, 30.0, 1.0, 0.001, "%.0f mm");
+			AddSlider("Curvature", EAnimatrixSetting::ArmourShieldCurvature, 0.0, 1.0, 0.05, 1.0, "%.2f");
+			AddSlider("Boss size", EAnimatrixSetting::ArmourShieldBossRadius, 25.0, 140.0, 5.0, 0.001, "%.0f mm");
+			AddSlider("Face gloss", EAnimatrixSetting::ArmourShieldFaceGloss, 0.0, 1.0, 0.01, 1.0, "%.2f");
+			AddColourRow("Shield face", 23, nullptr, EAnimatrixAction::None);
 			EndClothingGroup();
 
 			buildingClothingGroup = EClothingGroup::None;
@@ -2937,6 +2988,16 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixSetting::ArmourFingerStrapWidth: return t.armour.fingerStrapWidth;
 			case EAnimatrixSetting::ArmourFingerStrapThickness: return t.armour.fingerStrapThickness;
 			case EAnimatrixSetting::ArmourMetalGloss: return t.armour.metalGloss;
+			case EAnimatrixSetting::ArmourSabatonLameCount: return (float)t.armour.sabatonLameCount;
+			case EAnimatrixSetting::ArmourSabatonLameThickness: return t.armour.sabatonLameThickness;
+			case EAnimatrixSetting::ArmourSabatonCuffHeight: return t.armour.sabatonCuffHeight;
+			case EAnimatrixSetting::ArmourSabatonToePoint: return t.armour.sabatonToePoint;
+			case EAnimatrixSetting::ArmourShieldScale: return t.armour.shieldScale;
+			case EAnimatrixSetting::ArmourShieldThickness: return t.armour.shieldThickness;
+			case EAnimatrixSetting::ArmourShieldCurvature: return t.armour.shieldCurvature;
+			case EAnimatrixSetting::ArmourShieldBossRadius: return t.armour.shieldBossRadius;
+			case EAnimatrixSetting::ArmourShieldFaceGloss: return t.armour.shieldFaceGloss;
+			case EAnimatrixSetting::ArmourMailSize: return t.armour.mailSize;
 			case EAnimatrixSetting::ShoeFootBend: return shoeDesignShown.footBendDegrees;
 			case EAnimatrixSetting::ShirtGloss: return t.shirt.gloss;
 			case EAnimatrixSetting::TrouserGloss: return t.trousers.gloss;

@@ -62,12 +62,27 @@ namespace Rococo::Animatrix
 		virtual void Free() = 0;
 		[[nodiscard]] virtual bool IsCreated() const = 0;
 		[[nodiscard]] virtual Components::ROID EntityId() const = 0;
+		// The chainmail or scale mail suit, a separate mesh drawn with the mail sprite shader
+		[[nodiscard]] virtual Components::ROID MailEntityId() const = 0;
 		virtual void Destroy() = 0;
-		virtual void Build(Components::ROID bodyId, const Components::ROID* appendageIds, int32 appendageCount, const DollSettings& doll, const ArmourSettings& settings) = 0;
+		virtual void Build(Components::ROID bodyId, const Components::ROID* appendageIds, int32 appendageCount, const DollSettings& doll, const ArmourSettings& settings, bool allowShield = true) = 0;
 		virtual void Update(Components::ROID bodyId) = 0;
 	};
 
 	[[nodiscard]] IArmourRig* CreateArmourRig(Platform& platform, cstr ownerName);
+
+	// ---- animatrix.chainmail.cpp: chainmail and scale mail point sprite suits skinned to the doll's live pose ----
+
+	ROCOCO_INTERFACE IMailRig
+	{
+		virtual void Free() = 0;
+		[[nodiscard]] virtual Components::ROID EntityId() const = 0;
+		virtual void Destroy() = 0;
+		virtual void Build(Components::ROID bodyId, const DollSettings& doll, const ArmourSettings& settings) = 0;
+		virtual void Update(Components::ROID bodyId) = 0;
+	};
+
+	[[nodiscard]] IMailRig* CreateMailRig(Platform& platform, cstr ownerName);
 	// ---- animatrix.soles.cpp ----
 
 	// Gives a garment entity drawn in the doll's model space (the skinned shirt, the skinned trousers and their debug draws) the doll's model matrix and scale as they are now,

@@ -402,6 +402,42 @@ struct MipMappedTextureArray : Textures::IMipMappedTextureArraySupervisor
 		if (tb.texture) activeDC->UpdateSubresource(tb.texture, subresourceIndex, &box, alphaTexels, levelSpan * sizeof(uint8), srcDepth);
 	}
 
+	// The shader view of the whole array, made on first use, for binding it as a generic texture array
+	ID3D11ShaderResourceView* ShaderView()
+	{
+		if (!tb.shaderView && tb.texture)
+		{
+			D3D11_SHADER_RESOURCE_VIEW_DESC desc = {};
+			desc.Format = format;
+			desc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
+			desc.Texture2DArray.MostDetailedMip = 0;
+			desc.Texture2DArray.MipLevels = (UINT)-1;
+			desc.Texture2DArray.FirstArraySlice = 0;
+			desc.Texture2DArray.ArraySize = numberOfElements;
+			VALIDATEDX11(device.CreateShaderResourceView(tb.texture, &desc, &tb.shaderView));
+		}
+		return tb.shaderView;
+	}
+
+	// Writes the largest mip level, D3D slice 0, of one element. WriteSubImage numbers levels from the smallest, and cannot address the largest
+	void WriteTopLevel(uint32 index, const RGBAb* pixels)
+	{
+		if (!tb.texture || !activeDC)
+		{
+			Throw(0, "%s: no texture or no active DC", __ROCOCO_FUNCTION__);
+		}
+		if (index >= numberOfElements)
+		{
+			Throw(0, "%s: index %u >= numberOfElements %u", __ROCOCO_FUNCTION__, index, numberOfElements);
+		}
+		if (format != DXGI_FORMAT_R8G8B8A8_UNORM)
+		{
+			Throw(0, "%s: format is not RGBA", __ROCOCO_FUNCTION__);
+		}
+		UINT subresourceIndex = D3D11CalcSubresource(0, (UINT)index, tb.desc.MipLevels);
+		activeDC->UpdateSubresource(tb.texture, subresourceIndex, nullptr, pixels, span * sizeof(RGBAb), span * span * sizeof(RGBAb));
+	}
+
 	void Free() override
 	{
 		delete this;
@@ -963,6 +999,57 @@ struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 		{
 			ID3D11ShaderResourceView* gtaViews[1] = { i->second->View() };
 			dc.PSSetShaderResources(TXUNIT_GENERIC_TXARRAY, 1, gtaViews);
+		}
+		else
+		{
+			auto r = registeredRGBAArrays.find(id);
+			if (r != registeredRGBAArrays.end() && r->second)
+			{
+				ID3D11ShaderResourceView* gtaViews[1] = { r->second->ShaderView() };
+				dc.PSSetShaderResources(TXUNIT_GENERIC_TXARRAY, 1, gtaViews);
+			}
+		}
+	}
+
+	// Registered RGBA arrays, see RegisterGenericTextureArray. The arrays belong to their callers
+	stringmap<ID_TEXTURE> nameToRegisteredRGBAId;
+	std::unordered_map<ID_TEXTURE, MipMappedTextureArray*, ID_TEXTURE> registeredRGBAArrays;
+	uint64 nextRegisteredRGBAId = 1;
+
+	ID_TEXTURE RegisterGenericTextureArray(cstr uniqueName, Textures::IMipMappedTextureArray& array) override
+	{
+		auto existing = nameToRegisteredRGBAId.find(uniqueName);
+		if (existing != nameToRegisteredRGBAId.end())
+		{
+			registeredRGBAArrays[existing->second] = static_cast<MipMappedTextureArray*>(&array);
+			return existing->second;
+		}
+		// The top bit marks generic arrays, the next bit marks registered RGBA arrays, so the ids never meet those of LoadAlphaTextureArray
+		auto id = ID_TEXTURE{ (size_t)(nextRegisteredRGBAId++) | 0xC000000000000000LL };
+		nameToRegisteredRGBAId[uniqueName] = id;
+		registeredRGBAArrays[id] = static_cast<MipMappedTextureArray*>(&array);
+		return id;
+	}
+
+	void WriteRGBATextureArrayTopLevel(Textures::IMipMappedTextureArray& array, uint32 index, const RGBAb* pixels) override
+	{
+		static_cast<MipMappedTextureArray*>(&array)->WriteTopLevel(index, pixels);
+	}
+
+	void UnregisterGenericTextureArray(ID_TEXTURE id) override
+	{
+		auto i = registeredRGBAArrays.find(id);
+		if (i != registeredRGBAArrays.end())
+		{
+			registeredRGBAArrays.erase(i);
+		}
+		for (auto n = nameToRegisteredRGBAId.begin(); n != nameToRegisteredRGBAId.end(); ++n)
+		{
+			if (n->second == id)
+			{
+				nameToRegisteredRGBAId.erase(n);
+				break;
+			}
 		}
 	}
 

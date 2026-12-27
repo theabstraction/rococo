@@ -614,14 +614,45 @@ namespace
 			FollowDollModel(bodyId, shirt->LinkDebugEntityId());
 			FollowDollModel(bodyId, shirt->DiagOverlayEntityId());
 			FollowDollModel(bodyId, trousers->LinkDebugEntityId());
-			if (!host && armour) armour->Update(bodyId);
+			if (!host && armour)
+			{
+				bool wantShield = ShouldShowShield();
+				if (wantShield != lastShieldAllowed)
+				{
+					RebuildArmour();
+					RebuildSceneList();
+				}
+				armour->Update(bodyId);
+			}
+		}
+
+		bool lastShieldAllowed = true;
+
+		bool ShouldShowShield() const
+		{
+			if (host || armourSettings.shieldType == ArmourSettings::EShieldType::None) return false;
+			auto* w = HeldWeapon();
+			if (dummyMode == ESparringMode::Opponent)
+			{
+				return w != nullptr && w->gripCount == 1;
+			}
+			return !w || w->gripCount <= 1;
+		}
+
+		bool IsBucklerGuardActive() const
+		{
+			auto* w = HeldWeapon();
+			return !host && dummyMode == ESparringMode::Opponent &&
+				armourSettings.shieldType == ArmourSettings::EShieldType::Buckler &&
+				w != nullptr && w->gripCount == 1;
 		}
 
 		void RebuildArmour()
 		{
 			if (host) return;
 			if (!armour) armour = CreateArmourRig(platform, "animatrix.weapons");
-			if (isActive && hasDoll && bodyId) armour->Build(bodyId, appendageIds, appendageEntityCount, config.doll, armourSettings);
+			lastShieldAllowed = ShouldShowShield();
+			if (isActive && hasDoll && bodyId) armour->Build(bodyId, appendageIds, appendageEntityCount, config.doll, armourSettings, lastShieldAllowed);
 			else armour->Destroy();
 		}
 
@@ -1354,9 +1385,13 @@ namespace
 				{
 					sb.AddDynamicObject(trousers->LinkDebugEntityId());
 				}
-				if (!host && armour && armour->EntityId())
+				if (!host && armour && (armour->EntityId() || armour->MailEntityId()))
 				{
-					sb.AddStatics(armour->EntityId());
+					if (armour->EntityId()) sb.AddStatics(armour->EntityId());
+					if (armour->MailEntityId())
+					{
+						sb.AddStatics(armour->MailEntityId());
+					}
 				}
 			}
 			if (weaponId && Weapon()) sb.AddDynamicObject(weaponId);
@@ -2056,6 +2091,11 @@ namespace
 					weaponPose.rotation = InterpolateRotations(weaponPose.rotation, guardPose.rotation, k);
 				}
 
+				if (IsBucklerGuardActive())
+				{
+					// Classic sword-and-buckler ward: sword drawn back behind the prominent forward buckler
+					weaponPose.hold = weaponPose.hold + Vec3{ -0.14f, -0.07f, 0.04f };
+				}
 				// The parry blended over the guard: her weapon goes out to meet the line of the strike, and back
 				guardedPose = weaponPose;
 				float w = defenceCommand.parryWeight;
@@ -2776,6 +2816,29 @@ namespace
 			if (!target || !approach || profileCount <= 0) return false;
 			Combat::VulnerableSpot spot;
 			attackSpot = gazeSpot;
+			if (IsBucklerGuardActive() && exchangeCommand.isRiposte && hasParryLine)
+			{
+				// After the buckler pushes the strike aside, riposte toward an unexpected opposite height/flank
+				float parryMidZ = 0.5f * (parryLineA.z + parryLineB.z);
+				float bestScore = -1.0e9f;
+				Combat::TargetSpotIndex bestIdx = Combat::TargetSpotIndex::Invalid();
+				bool foundBest = false;
+				for (int32 si = 0; si < target->SpotCount(); si++)
+				{
+					Combat::TargetSpotIndex cand{ si };
+					Combat::VulnerableSpot cs;
+					if (!target->TryGetSpot(cand, OUT cs)) continue;
+					float verticalSurprise = fabsf(cs.worldPosition.z - parryMidZ);
+					float candScore = verticalSurprise + 0.15f * Random::NextFloat(attackRng, 0.0f, 1.0f);
+					if (candScore > bestScore)
+					{
+						bestScore = candScore;
+						bestIdx = cand;
+						foundBest = true;
+					}
+				}
+				if (foundBest) attackSpot = bestIdx;
+			}
 			if (!target->TryGetSpot(attackSpot, OUT spot))
 			{
 				attackSpot = Combat::PickSpot(*target, Random::NextFloat(attackRng, 0.0f, 1.0f), Combat::AnySpots());
@@ -3393,12 +3456,35 @@ namespace
 				else
 				{
 					isOnGrip[i] = false;
-					Vec3 rest = h.isDefined ? h.rest : Vec3{ 0.05f, i == 0 ? 0.2f : -0.2f, 0.95f };
-					rest.z += WornHeelBodyRise() - stance.crouch;
-					if (isAI) rest = rest + footPose.bodyShift;
-					Vec3 elbowPole = (shoulder + rest) * 0.5f + sideAxis * 0.3f - forward * 0.2f;
-					rig->Limbs().SetLimbTarget(arm, rest, elbowPole, 0.6f);
-					rig->Limbs().SetLimbEndOrientation(arm, forward, sideAxis * -1.0f, 0.0f);
+					if (ShouldShowShield() && i == 0)
+					{
+						const bool isBuckler = armourSettings.shieldType == ArmourSettings::EShieldType::Buckler;
+						Vec3 shieldTarget = isBuckler
+							? (shoulder + forward * 0.44f - sideAxis * 0.08f + Vec3{ 0.0f, 0.0f, -0.04f })
+							: (shoulder + forward * 0.30f + sideAxis * 0.06f + Vec3{ 0.0f, 0.0f, -0.08f });
+						Vec3 palmOut = isBuckler ? forward : Normalize(forward * 0.85f + sideAxis * 0.52f);
+						if (IsBucklerGuardActive() && defenceCommand.parryWeight > 0.01f && hasParryLine)
+						{
+							float pw = clamp(defenceCommand.parryWeight, 0.0f, 1.0f);
+							Vec3 strikeMid = (parryLineA + parryLineB) * 0.5f;
+							Vec3 pushTarget = strikeMid - sideAxis * (0.18f * pw) + forward * 0.06f;
+							shieldTarget = Lerp(shieldTarget, pushTarget, pw);
+							palmOut = Normalize(forward * 0.80f - sideAxis * (0.55f * pw));
+						}
+						shieldTarget = PushOutOfTrunk(shieldTarget, 0.05f);
+						Vec3 elbowPole = (shoulder + shieldTarget) * 0.5f + sideAxis * 0.25f + Vec3{ 0.0f, 0.0f, -0.18f };
+						rig->Limbs().SetLimbTarget(arm, shieldTarget, elbowPole, 1.0f);
+						rig->Limbs().SetLimbEndOrientation(arm, Vec3{ 0.0f, 0.0f, 1.0f }, palmOut, 1.0f);
+					}
+					else
+					{
+						Vec3 rest = h.isDefined ? h.rest : Vec3{ 0.05f, i == 0 ? 0.2f : -0.2f, 0.95f };
+						rest.z += WornHeelBodyRise() - stance.crouch;
+						if (isAI) rest = rest + footPose.bodyShift;
+						Vec3 elbowPole = (shoulder + rest) * 0.5f + sideAxis * 0.3f - forward * 0.2f;
+						rig->Limbs().SetLimbTarget(arm, rest, elbowPole, 0.6f);
+						rig->Limbs().SetLimbEndOrientation(arm, forward, sideAxis * -1.0f, 0.0f);
+					}
 				}
 			}
 

@@ -1532,6 +1532,15 @@ namespace
 			case EAnimatrixAction::ToggleArmourCouter:
 			case EAnimatrixAction::ToggleArmourVambrace:
 			case EAnimatrixAction::ToggleArmourGauntlets:
+			case EAnimatrixAction::ToggleArmourSabatons:
+			case EAnimatrixAction::ShieldNone:
+			case EAnimatrixAction::ShieldBuckler:
+			case EAnimatrixAction::ShieldHeater:
+			case EAnimatrixAction::ShieldKite:
+			case EAnimatrixAction::ShieldRound:
+			case EAnimatrixAction::MailNone:
+			case EAnimatrixAction::MailChainmail:
+			case EAnimatrixAction::MailScale:
 				{
 					StageTelemetry t{};
 					stage->GetTelemetry(t);
@@ -1555,6 +1564,15 @@ namespace
 					case EAnimatrixAction::ToggleArmourCouter: ar.showCouter = !ar.showCouter; break;
 					case EAnimatrixAction::ToggleArmourVambrace: ar.showVambrace = !ar.showVambrace; break;
 					case EAnimatrixAction::ToggleArmourGauntlets: ar.showGauntlets = !ar.showGauntlets; break;
+					case EAnimatrixAction::ToggleArmourSabatons: ar.showSabatons = !ar.showSabatons; break;
+					case EAnimatrixAction::ShieldNone: ar.shieldType = ArmourSettings::EShieldType::None; break;
+					case EAnimatrixAction::ShieldBuckler: ar.shieldType = ArmourSettings::EShieldType::Buckler; break;
+					case EAnimatrixAction::ShieldHeater: ar.shieldType = ArmourSettings::EShieldType::Heater; break;
+					case EAnimatrixAction::ShieldKite: ar.shieldType = ArmourSettings::EShieldType::Kite; break;
+					case EAnimatrixAction::ShieldRound: ar.shieldType = ArmourSettings::EShieldType::Round; break;
+					case EAnimatrixAction::MailNone: ar.mailType = ArmourSettings::EMailType::None; break;
+					case EAnimatrixAction::MailChainmail: ar.mailType = ArmourSettings::EMailType::Chainmail; break;
+					case EAnimatrixAction::MailScale: ar.mailType = ArmourSettings::EMailType::Scale; break;
 					default: break;
 					}
 					ApplyArmourSettings(ar);
@@ -1596,6 +1614,13 @@ namespace
 			break;
 			case EAnimatrixAction::FootwearNone:
 			{
+				if (hasSavedFootwearBeforeSabaton)
+				{
+					hasSavedFootwearBeforeSabaton = false;
+					ArmourSettings ar = config.clothing.armour;
+					ar.showSabatons = false;
+					ApplyArmourSettings(ar);
+				}
 				stage->SetShowSoles(false);
 				weaponStage->SetShowSoles(false);
 				clothStage->SetShowSoles(false);
@@ -1609,6 +1634,13 @@ namespace
 			case EAnimatrixAction::FootwearHeeledShoe:
 			case EAnimatrixAction::FootwearWellington:
 			{
+				if (hasSavedFootwearBeforeSabaton)
+				{
+					hasSavedFootwearBeforeSabaton = false;
+					ArmourSettings ar = config.clothing.armour;
+					ar.showSabatons = false;
+					ApplyArmourSettings(ar);
+				}
 				StageTelemetry t{};
 				stage->GetTelemetry(t);
 				ShoeSettings s = t.soles;
@@ -2256,6 +2288,10 @@ namespace
 			config.clothing.hasModelMorphArmSize = true;
 		}
 
+		bool hasSavedFootwearBeforeSabaton = false;
+		bool savedShowSolesBeforeSabaton = false;
+		ShoeSettings savedSolesBeforeSabaton{};
+
 		void ApplyArmourSettings(const ArmourSettings& ar)
 		{
 			stage->SetArmourSettings(ar);
@@ -2263,6 +2299,48 @@ namespace
 			clothStage->SetArmourSettings(ar);
 			config.clothing.armour = ar;
 			config.clothing.hasArmour = true;
+
+			if (ar.showSabatons)
+			{
+				if (!hasSavedFootwearBeforeSabaton)
+				{
+					StageTelemetry cur{};
+					stage->GetTelemetry(cur);
+					savedShowSolesBeforeSabaton = cur.showSoles;
+					savedSolesBeforeSabaton = cur.soles;
+					hasSavedFootwearBeforeSabaton = true;
+				}
+				ShoeSettings sab = savedSolesBeforeSabaton;
+				sab.upperStyle = EShoeUpperStyle::Sabaton;
+				sab.upperColour = ar.metalColour;
+				sab.upperGloss = clamp(ar.metalGloss, 0.0f, 1.0f);
+				sab.colour = RGBAb(
+					(uint8)clamp((int32)(ar.metalColour.red * 0.36f + 0.5f), 0, 255),
+					(uint8)clamp((int32)(ar.metalColour.green * 0.36f + 0.5f), 0, 255),
+					(uint8)clamp((int32)(ar.metalColour.blue * 0.36f + 0.5f), 0, 255),
+					255);
+				sab.soleGloss = clamp(ar.metalGloss * 0.45f, 0.0f, 1.0f);
+				sab.bootHeight = clamp(ar.sabatonCuffHeight, 0.08f, 0.24f);
+				sab.sabatonLameCount = clamp(ar.sabatonLameCount, 3, 10);
+				sab.sabatonLameThickness = clamp(ar.sabatonLameThickness, 0.002f, 0.008f);
+				sab.sabatonToePoint = clamp(ar.sabatonToePoint, 0.0f, 0.045f);
+				stage->SetSolesSettings(sab);
+				weaponStage->SetSolesSettings(sab);
+				clothStage->SetSolesSettings(sab);
+				stage->SetShowSoles(true);
+				weaponStage->SetShowSoles(true);
+				clothStage->SetShowSoles(true);
+			}
+			else if (hasSavedFootwearBeforeSabaton)
+			{
+				stage->SetSolesSettings(savedSolesBeforeSabaton);
+				weaponStage->SetSolesSettings(savedSolesBeforeSabaton);
+				clothStage->SetSolesSettings(savedSolesBeforeSabaton);
+				stage->SetShowSoles(savedShowSolesBeforeSabaton);
+				weaponStage->SetShowSoles(savedShowSolesBeforeSabaton);
+				clothStage->SetShowSoles(savedShowSolesBeforeSabaton);
+				hasSavedFootwearBeforeSabaton = false;
+			}
 		}
 
 		void ApplyBodywearSettings(const BodywearSettings& bw, bool showIfOff)
@@ -2343,7 +2421,7 @@ namespace
 		void SetClothingColour(int32 part, RGBAb colour) override
 		{
 			RGBAb rgb(colour.red, colour.green, colour.blue, 255);
-			if (part >= 19 && part <= 22)
+			if (part >= 19 && part <= 24)
 			{
 				StageTelemetry t{};
 				stage->GetTelemetry(t);
@@ -2351,7 +2429,9 @@ namespace
 				if (part == 19) ar.headwear.colour = rgb;
 				else if (part == 20) ar.headwear.trimColour = rgb;
 				else if (part == 21) ar.metalColour = rgb;
-				else ar.strapColour = rgb;
+				else if (part == 22) ar.strapColour = rgb;
+				else if (part == 23) ar.shieldFaceColour = rgb;
+				else ar.mailColour = rgb;
 				ApplyArmourSettings(ar);
 				return;
 			}
@@ -2579,6 +2659,16 @@ namespace
 			case EAnimatrixSetting::ArmourFingerStrapWidth:
 			case EAnimatrixSetting::ArmourFingerStrapThickness:
 			case EAnimatrixSetting::ArmourMetalGloss:
+			case EAnimatrixSetting::ArmourSabatonLameCount:
+			case EAnimatrixSetting::ArmourSabatonLameThickness:
+			case EAnimatrixSetting::ArmourSabatonCuffHeight:
+			case EAnimatrixSetting::ArmourSabatonToePoint:
+			case EAnimatrixSetting::ArmourShieldScale:
+			case EAnimatrixSetting::ArmourShieldThickness:
+			case EAnimatrixSetting::ArmourShieldCurvature:
+			case EAnimatrixSetting::ArmourShieldBossRadius:
+			case EAnimatrixSetting::ArmourShieldFaceGloss:
+			case EAnimatrixSetting::ArmourMailSize:
 			{
 				StageTelemetry t{};
 				stage->GetTelemetry(t);
@@ -2626,6 +2716,16 @@ namespace
 				case EAnimatrixSetting::ArmourFingerStrapWidth: ar.fingerStrapWidth = clamp(value, 0.003f, 0.016f); break;
 				case EAnimatrixSetting::ArmourFingerStrapThickness: ar.fingerStrapThickness = clamp(value, 0.001f, 0.006f); break;
 				case EAnimatrixSetting::ArmourMetalGloss: ar.metalGloss = clamp(value, 0.0f, 1.0f); break;
+				case EAnimatrixSetting::ArmourSabatonLameCount: ar.sabatonLameCount = clamp((int32)(value + 0.5f), 3, 10); break;
+				case EAnimatrixSetting::ArmourSabatonLameThickness: ar.sabatonLameThickness = clamp(value, 0.002f, 0.008f); break;
+				case EAnimatrixSetting::ArmourSabatonCuffHeight: ar.sabatonCuffHeight = clamp(value, 0.08f, 0.24f); break;
+				case EAnimatrixSetting::ArmourSabatonToePoint: ar.sabatonToePoint = clamp(value, 0.0f, 0.045f); break;
+				case EAnimatrixSetting::ArmourShieldScale: ar.shieldScale = clamp(value, 0.6f, 1.6f); break;
+				case EAnimatrixSetting::ArmourShieldThickness: ar.shieldThickness = clamp(value, 0.005f, 0.030f); break;
+				case EAnimatrixSetting::ArmourShieldCurvature: ar.shieldCurvature = clamp(value, 0.0f, 1.0f); break;
+				case EAnimatrixSetting::ArmourShieldBossRadius: ar.shieldBossRadius = clamp(value, 0.025f, 0.140f); break;
+				case EAnimatrixSetting::ArmourShieldFaceGloss: ar.shieldFaceGloss = clamp(value, 0.0f, 1.0f); break;
+				case EAnimatrixSetting::ArmourMailSize: ar.mailSize = clamp(value, 0.006f, 0.040f); break;
 				default: break;
 				}
 				ApplyArmourSettings(ar);

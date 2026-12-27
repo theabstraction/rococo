@@ -240,6 +240,7 @@
   <ItemGroup>
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.app.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.apparel.input.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.chainmail.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.armour.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.cloth.stage.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.config.cpp" />

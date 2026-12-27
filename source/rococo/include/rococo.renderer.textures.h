@@ -113,5 +113,15 @@ namespace Rococo::Graphics
 		virtual bool DecompressTiff(Imaging::IImageLoadEvents& loadEvents, const unsigned char* sourceBuffer, size_t dataLengthBytes) const = 0;
 
 		virtual Textures::IMipMappedTextureArraySupervisor* DefineRGBATextureArray(uint32 numberOfElements, uint32 span, TextureArrayCreationFlags flags) = 0;
+
+		// Registers an RGBA texture array made by DefineRGBATextureArray, so that SetGenericTextureArray can bind it to the generic texture array slot (t6), which a mesh pixel shader can sample.
+		// The caller keeps ownership of the array and must unregister it before freeing it. Registering a name again gives the id it already has
+		virtual ID_TEXTURE RegisterGenericTextureArray(cstr uniqueName, Textures::IMipMappedTextureArray& array) = 0;
+
+		// Writes the full size top mip level of one element of an RGBA texture array made by DefineRGBATextureArray. pixels holds span x span texels
+		virtual void WriteRGBATextureArrayTopLevel(Textures::IMipMappedTextureArray& array, uint32 index, const RGBAb* pixels) = 0;
+
+		// Removes a registration made by RegisterGenericTextureArray. The array itself is not freed
+		virtual void UnregisterGenericTextureArray(ID_TEXTURE id) = 0;
 	};
 }

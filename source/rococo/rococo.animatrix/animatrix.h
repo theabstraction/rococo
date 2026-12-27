@@ -513,6 +513,38 @@ namespace Rococo::Animatrix
 		float gauntletThickness = 0.0025f;
 		float fingerStrapWidth = 0.007f;
 		float fingerStrapThickness = 0.002f;
+		// Sabatons (knights' armoured shoes built on the Wellington model)
+		bool showSabatons = false;
+		int32 sabatonLameCount = 6;
+		float sabatonLameThickness = 0.004f;
+		float sabatonCuffHeight = 0.115f;
+		float sabatonToePoint = 0.018f;
+		// Shields (held with outward palm on grip + upper-arm strap)
+		enum class EShieldType : int32
+		{
+			None = 0,
+			Buckler,
+			Heater,
+			Kite,
+			Round
+		};
+		EShieldType shieldType = EShieldType::None;
+		// Chainmail and scale mail: point sprite suits on the body surface
+		enum class EMailType : int32
+		{
+			None = 0,
+			Chainmail,
+			Scale
+		};
+		EMailType mailType = EMailType::None;
+		float mailSize = 0.014f;      // Outer diameter of a ring, or width of a scale
+		RGBAb mailColour{ 176, 180, 188, 255 };
+		float shieldScale = 1.0f;
+		float shieldThickness = 0.012f;
+		float shieldCurvature = 0.25f;
+		float shieldBossRadius = 0.065f;
+		RGBAb shieldFaceColour{ 148, 38, 42, 255 };
+		float shieldFaceGloss = 0.35f;
 		// Shared metal and strap appearance
 		RGBAb metalColour{ 186, 192, 202, 255 };
 		RGBAb strapColour{ 92, 58, 36, 255 };
@@ -520,7 +552,7 @@ namespace Rococo::Animatrix
 
 		[[nodiscard]] bool AnyEnabled() const
 		{
-			return headwear.type != EHeadwearType::None || showCuirass || showCuisse || showPoleyn || showGreave || showRerebrace || showCouter || showVambrace || showGauntlets;
+			return headwear.type != EHeadwearType::None || showCuirass || showCuisse || showPoleyn || showGreave || showRerebrace || showCouter || showVambrace || showGauntlets || showSabatons || shieldType != EShieldType::None || mailType != EMailType::None;
 		}
 	};
 	struct ClothingGlossSettings
@@ -1673,7 +1705,16 @@ namespace Rococo::Animatrix
 		ToggleArmourRerebrace,
 		ToggleArmourCouter,
 		ToggleArmourVambrace,
-		ToggleArmourGauntlets
+		ToggleArmourGauntlets,
+		ToggleArmourSabatons,
+		ShieldNone,
+		ShieldBuckler,
+		ShieldHeater,
+		ShieldKite,
+		ShieldRound,
+		MailNone,
+		MailChainmail,
+		MailScale
 	};
 
 	// The values the panel's sliders set
@@ -1772,7 +1813,17 @@ namespace Rococo::Animatrix
 		ArmourFingerStrapWidth = 90,
 		ArmourFingerStrapThickness = 91,
 		ArmourMetalGloss = 92,
-		Count = 93
+		ArmourSabatonLameCount = 93,
+		ArmourSabatonLameThickness = 94,
+		ArmourSabatonCuffHeight = 95,
+		ArmourSabatonToePoint = 96,
+		ArmourShieldScale = 97,
+		ArmourShieldThickness = 98,
+		ArmourShieldCurvature = 99,
+		ArmourShieldBossRadius = 100,
+		ArmourShieldFaceGloss = 101,
+		ArmourMailSize = 102,
+		Count = 103
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range
