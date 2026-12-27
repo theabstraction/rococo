@@ -154,6 +154,41 @@ namespace Rococo::Dolls
 				delete this;
 			}
 
+			// A copy of this doll as it was before any morph: the unmorphed snapshot if a morph has been applied, otherwise the doll as it is now.
+			// The bone names are kept by the copy's own bone name maps, so the copy does not depend on this doll
+			IDollModelSupervisor* CloneUnmorphed(IdDollModel cloneId, cstr cloneName) override
+			{
+				AutoFree<DollModel> clone = new DollModel(cloneId);
+				clone->name = cloneName;
+				clone->subModels.clear();
+				clone->subModels.resize(subModels.size());
+
+				for (size_t s = 0; s < subModels.size(); s++)
+				{
+					const SubModel& src = subModels[s];
+					SubModel& dest = clone->subModels[s];
+					dest.name = src.name;
+
+					const std::vector<Bone>& bones = hasMorphSnapshot ? morphSnapshot[s].bones : src.bones;
+					dest.bones.resize(bones.size());
+					for (size_t b = 0; b < bones.size(); b++)
+					{
+						auto entry = dest.boneNameToIndex.insert(bones[b].boneName, (int32) b);
+						dest.bones[b] = bones[b];
+						dest.bones[b].boneName = entry.first->first;
+					}
+
+					dest.lods.resize(src.lods.size());
+					for (size_t l = 0; l < src.lods.size(); l++)
+					{
+						dest.lods[l].sections = src.lods[l].sections;
+						dest.lods[l].vertices = hasMorphSnapshot ? morphSnapshot[s].lodVertices[l] : src.lods[l].vertices;
+					}
+				}
+
+				return clone.Detach();
+			}
+
 			int32 SubModelCount() const override
 			{
 				return (int32) subModels.size();
@@ -427,8 +462,14 @@ namespace Rococo::Dolls
 				float nipBelow = clamp(morph.waistNipBelow, 0.02f, 0.30f);
 				float uFrac = clamp(morph.upperLegLengthen, 0.0f, 0.50f);
 				float lFrac = clamp(morph.lowerLegLengthen, 0.0f, 0.50f);
+				float bulk = clamp(morph.bulk, 0.75f, 2.0f);
+				float torsoLength = clamp(morph.torsoLength, 0.75f, 1.25f);
+				float armSize = clamp(morph.armSize, 0.75f, 3.0f);
+				bool doBulk = fabsf(bulk - 1.0f) > 1.0e-5f;
+				bool doTorso = fabsf(torsoLength - 1.0f) > 1.0e-5f;
+				bool doArmSize = fabsf(armSize - 1.0f) > 1.0e-5f;
 
-				if (nipFrac <= 1.0e-5f && uFrac <= 1.0e-5f && lFrac <= 1.0e-5f)
+				if (nipFrac <= 1.0e-5f && uFrac <= 1.0e-5f && lFrac <= 1.0e-5f && !doBulk && !doTorso && !doArmSize)
 				{
 					return;
 				}
@@ -564,6 +605,101 @@ namespace Rococo::Dolls
 					}
 				}
 
+				// The pelvis height is the base of the torso: torso length keeps everything at or below it, the legs and the feet, where it is
+				float pelvisZ = bodyPelvisBone >= 0 ? bodyOrigOrigin[(size_t)bodyPelvisBone].z : 0.0f;
+				if (bodyPelvisBone < 0 && (hasLeg[0] || hasLeg[1]))
+				{
+					pelvisZ = hasLeg[0] && hasLeg[1] ? 0.5f * (hipPos[0].z + hipPos[1].z) : (hasLeg[0] ? hipPos[0].z : hipPos[1].z);
+				}
+
+				float shoulderZSum = 0.0f;
+				int32 shoulderCount = 0;
+				bool hasArm[2] = { false, false };
+				Vec3 shoulderPos[2] = { Vec3{ 0, 0, 0 }, Vec3{ 0, 0, 0 } };
+				Vec3 elbowPos[2] = { Vec3{ 0, 0, 0 }, Vec3{ 0, 0, 0 } };
+				Vec3 wristPos[2] = { Vec3{ 0, 0, 0 }, Vec3{ 0, 0, 0 } };
+				Vec3 dirArmUpper[2] = { Vec3{ 0, 0, -1 }, Vec3{ 0, 0, -1 } };
+				Vec3 dirArmLower[2] = { Vec3{ 0, 0, -1 }, Vec3{ 0, 0, -1 } };
+				float lenArmUpper[2] = { 0.25f, 0.25f };
+				float lenArmLower[2] = { 0.25f, 0.25f };
+				for (int side = 0; side < 2; side++)
+				{
+					if (armChain[side].empty()) continue;
+					shoulderZSum += bodyOrigOrigin[(size_t)armChain[side][0]].z;
+					shoulderCount++;
+					if (armChain[side].size() >= 3)
+					{
+						Vec3 sp = bodyOrigOrigin[(size_t)armChain[side][0]];
+						Vec3 ep = bodyOrigOrigin[(size_t)armChain[side][1]];
+						Vec3 wp = bodyOrigOrigin[(size_t)armChain[side][2]];
+						float lu = Length(ep - sp);
+						float ll = Length(wp - ep);
+						if (lu > 0.05f && ll > 0.05f)
+						{
+							hasArm[side] = true;
+							shoulderPos[side] = sp;
+							elbowPos[side] = ep;
+							wristPos[side] = wp;
+							lenArmUpper[side] = lu;
+							lenArmLower[side] = ll;
+							dirArmUpper[side] = (ep - sp) * (1.0f / lu);
+							dirArmLower[side] = (wp - ep) * (1.0f / ll);
+						}
+					}
+				}
+				float shoulderZ = shoulderCount > 0 ? shoulderZSum / (float)shoulderCount : pelvisZ + 0.45f;
+
+				// The head chain: its first bone is the base of the neck and its last is the head. Without one, the head is the highest bone of the
+				// body that is not in an arm or a leg, and the base of the neck is its highest ancestor whose parent is no higher than the shoulders
+				std::vector<int32> headChain;
+				ParseBoneChain(bodySm, landmarks.headChain, headChain);
+				int32 headBone = -1;
+				int32 neckBaseBone = -1;
+				if (headChain.size() >= 2)
+				{
+					neckBaseBone = headChain.front();
+					headBone = headChain.back();
+				}
+				else if (nBodyBones > 0)
+				{
+					float bestZ = -1.0e9f;
+					for (size_t i = 0; i < nBodyBones; i++)
+					{
+						if (bodyArmMask[i] || bodyLegMask[0][i] || bodyLegMask[1][i]) continue;
+						if (bodyOrigOrigin[i].z > bestZ)
+						{
+							bestZ = bodyOrigOrigin[i].z;
+							headBone = (int32)i;
+						}
+					}
+					if (headBone >= 0)
+					{
+						neckBaseBone = headBone;
+						for (int32 guard = 0; guard < 64; guard++)
+						{
+							int32 parent = bodyOrigBones[(size_t)neckBaseBone].parentBoneId;
+							if (parent < 0 || (size_t)parent >= nBodyBones || parent == neckBaseBone) break;
+							if (bodyOrigOrigin[(size_t)parent].z <= shoulderZ) break;
+							neckBaseBone = parent;
+						}
+					}
+				}
+				bool hasHead = headBone >= 0 && neckBaseBone >= 0;
+				float neckBaseZ = hasHead ? bodyOrigOrigin[(size_t)neckBaseBone].z : 0.0f;
+				float headZ = hasHead ? bodyOrigOrigin[(size_t)headBone].z : 0.0f;
+
+				std::vector<uint8> bodyHeadMask(nBodyBones, 0);
+				std::vector<uint8> bodyNeckMask(nBodyBones, 0);
+				if (hasHead)
+				{
+					MarkSubtree(bodyOrigBones, headBone, bodyHeadMask);
+					MarkSubtree(bodyOrigBones, neckBaseBone, bodyNeckMask);
+					for (size_t i = 0; i < nBodyBones; i++)
+					{
+						if (bodyHeadMask[i]) bodyNeckMask[i] = 0;
+					}
+				}
+
 				auto evalLegStretch = [&](cr_vec3 origP, int side) -> Vec3
 				{
 					if (!hasLeg[side]) return Vec3{ 0, 0, 0 };
@@ -572,41 +708,230 @@ namespace Rococo::Dolls
 					return dUpper[side] * tu + dLower[side] * tl;
 				};
 
+				// Bulk across the neck: the full factor at the base of the neck, 1 (unscaled) at the head bone and above
+				auto neckBulk = [&](float z) -> float
+				{
+					if (!hasHead || headZ - neckBaseZ < 1.0e-4f) return bulk;
+					float t = SmoothStep01((z - neckBaseZ) / (headZ - neckBaseZ));
+					return bulk + (1.0f - bulk) * t;
+				};
+
+				// How far torso length raises a point of the torso at height z: nothing at or below the pelvis, growing linearly above it
+				auto torsoRise = [&](float z) -> float
+				{
+					return max(0.0f, z - pelvisZ) * (torsoLength - 1.0f);
+				};
+
+				// The head is not stretched: it rises rigidly by the rise of the head bone, or of the base of the neck if there is no head bone
+				float headRise = hasHead ? torsoRise(headZ) : torsoRise(neckBaseZ);
+
+				// Torso length of one arm, along its bones: the shoulder rises with the torso, the upper arm and the forearm lengthen by the factor,
+				// and the hand moves rigidly with the wrist. upperShare, foreShare and handShare are the shares of the arm weight on each part
+				auto armTorsoDelta = [&](cr_vec3 origP, int side, float upperShare, float foreShare, float handShare) -> Vec3
+				{
+					if (!hasArm[side]) return Vec3{ 0, 0, torsoRise(shoulderZ) };
+					float shareSum = upperShare + foreShare + handShare;
+					if (shareSum > 1.0e-5f)
+					{
+						upperShare /= shareSum;
+						foreShare /= shareSum;
+						handShare /= shareSum;
+					}
+					else
+					{
+						// No part weights: the part follows from the position along the arm
+						float alongUpper = Dot(origP - shoulderPos[side], dirArmUpper[side]);
+						float alongLower = Dot(origP - elbowPos[side], dirArmLower[side]);
+						upperShare = alongUpper < lenArmUpper[side] ? 1.0f : 0.0f;
+						foreShare = (upperShare == 0.0f && alongLower < lenArmLower[side]) ? 1.0f : 0.0f;
+						handShare = (upperShare == 0.0f && foreShare == 0.0f) ? 1.0f : 0.0f;
+					}
+					float tu = clamp(Dot(origP - shoulderPos[side], dirArmUpper[side]) / lenArmUpper[side], 0.0f, 1.0f);
+					float tl = clamp(Dot(origP - elbowPos[side], dirArmLower[side]) / lenArmLower[side], 0.0f, 1.0f);
+					Vec3 stretchUpper = dirArmUpper[side] * ((torsoLength - 1.0f) * lenArmUpper[side]);
+					Vec3 stretchLower = dirArmLower[side] * ((torsoLength - 1.0f) * lenArmLower[side]);
+					Vec3 delta = stretchUpper * tu * upperShare + (stretchUpper + stretchLower * tl) * foreShare + (stretchUpper + stretchLower) * handShare;
+					delta.z += torsoRise(shoulderPos[side].z);
+					return delta;
+				};
+
+				// Shoulder vertical band for arm size: lower shoulder line to upper shoulder line, derived model-agnostically from the skeleton.
+				// Upper shoulder height is the base of the neck (where the trapezius meets the neck); lower shoulder height is the first ancestor
+				// of the arm root bone that lies strictly below the shoulder joint (the upper-chest spine bone at the armpit line).
+				float shoulderUpperZ = (hasHead && neckBaseZ > shoulderZ + 0.02f)
+					? neckBaseZ
+					: shoulderZ + max(0.05f, 0.16f * max(0.25f, shoulderZ - pelvisZ));
+				float shoulderLowerZSum = 0.0f;
+				int32 shoulderLowerCount = 0;
+				for (int side = 0; side < 2; side++)
+				{
+					if (armChain[side].empty()) continue;
+					int32 b = armChain[side][0];
+					for (int32 guard = 0; guard < 16; guard++)
+					{
+						int32 parent = bodyOrigBones[(size_t)b].parentBoneId;
+						if (parent < 0 || (size_t)parent >= nBodyBones || parent == b) break;
+						b = parent;
+						if (bodyOrigOrigin[(size_t)b].z < shoulderZ - 0.01f)
+						{
+							shoulderLowerZSum += bodyOrigOrigin[(size_t)b].z;
+							shoulderLowerCount++;
+							break;
+						}
+					}
+				}
+				float upperHalfSpan = max(0.03f, shoulderUpperZ - shoulderZ);
+				float lowerHalfSpan = shoulderLowerCount > 0
+					? clamp(shoulderZ - (shoulderLowerZSum / (float)shoulderLowerCount), 0.03f, 0.15f)
+					: upperHalfSpan;
+				float shoulderLowerZ = shoulderZ - lowerHalfSpan;
+				float shoulderSpan = max(0.02f, shoulderUpperZ - shoulderLowerZ);
+
+				// Vertical rise from scaling the lower-to-upper shoulder band by armSize upwards: 0 at/below lower shoulders,
+				// C1 SmoothStep blend across [shoulderLowerZ, shoulderUpperZ], and rigid +shoulderSpan*(armSize - 1) above upper shoulders (neck and head)
+				auto shoulderBandRise = [&](float z) -> float
+				{
+					if (z <= shoulderLowerZ) return 0.0f;
+					float t = SmoothStep01((z - shoulderLowerZ) / shoulderSpan);
+					return shoulderSpan * (armSize - 1.0f) * t;
+				};
+
+				// Arm width scaling perpendicular to the upper arm, forearm and wrist axes (zero change along the arm bones, so arm length is preserved).
+				// Hands match the forearm width at the wrist and taper gently across the palm/fingers so the wrist stays joined without distorting the hand.
+				auto armWidthDelta = [&](cr_vec3 origP, int side, float upperShare, float foreShare, float handShare) -> Vec3
+				{
+					if (!hasArm[side]) return Vec3{ 0, 0, 0 };
+					float shareSum = upperShare + foreShare + handShare;
+					if (shareSum > 1.0e-5f)
+					{
+						upperShare /= shareSum;
+						foreShare /= shareSum;
+						handShare /= shareSum;
+					}
+					else
+					{
+						float alongUpper = Dot(origP - shoulderPos[side], dirArmUpper[side]);
+						float alongLower = Dot(origP - elbowPos[side], dirArmLower[side]);
+						upperShare = alongUpper < lenArmUpper[side] ? 1.0f : 0.0f;
+						foreShare = (upperShare == 0.0f && alongLower < lenArmLower[side]) ? 1.0f : 0.0f;
+						handShare = (upperShare == 0.0f && foreShare == 0.0f) ? 1.0f : 0.0f;
+					}
+					Vec3 vU = origP - shoulderPos[side];
+					Vec3 perpU = vU - dirArmUpper[side] * Dot(vU, dirArmUpper[side]);
+					Vec3 vL = origP - elbowPos[side];
+					Vec3 perpL = vL - dirArmLower[side] * Dot(vL, dirArmLower[side]);
+					Vec3 vH = origP - wristPos[side];
+					float alongH = Dot(vH, dirArmLower[side]);
+					Vec3 perpH = vH - dirArmLower[side] * alongH;
+					float handT = SmoothStep01(alongH / 0.10f);
+					float handFactor = (armSize - 1.0f) * (1.0f - 0.5f * handT);
+					return perpU * ((armSize - 1.0f) * upperShare)
+						+ perpL * ((armSize - 1.0f) * foreShare)
+						+ perpH * (handFactor * handShare);
+				};
+
 				// 1. Morph vertices of every submodel
 				for (size_t s = 0; s < subModels.size(); s++)
 				{
 					SubModel& sm = subModels[s];
 					bool isBody = (s == bodySubIdx);
+					const auto& smBones = morphSnapshot[s].bones;
+					size_t nSmBones = smBones.size();
+
+					// Bone names are the same in every sub model, but their indices are not, so the regions are found again for this sub model
+					std::vector<uint8> armMask[2], armUpperMask[2], armForeMask[2], armHandMask[2], legMask[2], headMask, neckMask;
+					for (int side = 0; side < 2; side++)
+					{
+						armMask[side].assign(nSmBones, 0);
+						armUpperMask[side].assign(nSmBones, 0);
+						armForeMask[side].assign(nSmBones, 0);
+						armHandMask[side].assign(nSmBones, 0);
+						legMask[side].assign(nSmBones, 0);
+						std::vector<int32> chain;
+						ParseBoneChain(sm, side == 0 ? landmarks.leftArm : landmarks.rightArm, chain);
+						if (!chain.empty())
+						{
+							MarkSubtree(smBones, chain[0], armMask[side]);
+							armUpperMask[side] = armMask[side];
+							if (chain.size() >= 2)
+							{
+								MarkSubtree(smBones, chain[1], armForeMask[side]);
+								for (size_t i = 0; i < nSmBones; i++) if (armForeMask[side][i]) armUpperMask[side][i] = 0;
+							}
+							if (chain.size() >= 3)
+							{
+								MarkSubtree(smBones, chain[2], armHandMask[side]);
+								for (size_t i = 0; i < nSmBones; i++) if (armHandMask[side][i]) armForeMask[side][i] = 0;
+							}
+						}
+						chain.clear();
+						ParseBoneChain(sm, side == 0 ? landmarks.leftLeg : landmarks.rightLeg, chain);
+						if (!chain.empty()) MarkSubtree(smBones, chain[0], legMask[side]);
+					}
+					headMask.assign(nSmBones, 0);
+					neckMask.assign(nSmBones, 0);
+					if (hasHead)
+					{
+						int32 smHead = sm.GetBoneIndex(bodyOrigBones[(size_t)headBone].boneName);
+						int32 smNeck = sm.GetBoneIndex(bodyOrigBones[(size_t)neckBaseBone].boneName);
+						if (smHead >= 0) MarkSubtree(smBones, smHead, headMask);
+						if (smNeck >= 0)
+						{
+							MarkSubtree(smBones, smNeck, neckMask);
+							for (size_t i = 0; i < nSmBones; i++) if (headMask[i]) neckMask[i] = 0;
+						}
+					}
+
 					for (size_t l = 0; l < sm.lods.size(); l++)
 					{
 						LOD& lod = sm.lods[l];
 						const auto& origVerts = morphSnapshot[s].lodVertices[l];
-						if (isBody)
+						bool changed = false;
+						for (size_t vi = 0; vi < lod.vertices.size(); vi++)
 						{
-							for (size_t vi = 0; vi < lod.vertices.size(); vi++)
+							const Vec3& origP = origVerts[vi].position;
+							Vec3 p = origP;
+
+							float totalW = 0.0f;
+							float armW = 0.0f;
+							float armSideW[2] = { 0.0f, 0.0f };
+							float armUpperW[2] = { 0.0f, 0.0f };
+							float armForeW[2] = { 0.0f, 0.0f };
+							float armHandW[2] = { 0.0f, 0.0f };
+							float legW[2] = { 0.0f, 0.0f };
+							float headW = 0.0f;
+							float neckW = 0.0f;
+							for (int k = 0; k < Vertex::MAX_INFLUENCES; k++)
 							{
-								const Vec3& origP = origVerts[vi].position;
-								Vec3 p = origP;
-
-								float totalW = 0.0f;
-								float armW = 0.0f;
-								float legW[2] = { 0.0f, 0.0f };
-								for (int k = 0; k < Vertex::MAX_INFLUENCES; k++)
+								int32 w = origVerts[vi].influences[k].weight;
+								if (w <= 0) continue;
+								int32 bi = origVerts[vi].influences[k].boneId;
+								float fw = (float)w;
+								totalW += fw;
+								if (bi >= 0 && (size_t)bi < nSmBones)
 								{
-									int32 w = origVerts[vi].influences[k].weight;
-									if (w <= 0) continue;
-									int32 bi = origVerts[vi].influences[k].boneId;
-									float fw = (float)w;
-									totalW += fw;
-									if (bi >= 0 && (size_t)bi < nBodyBones)
+									size_t b = (size_t)bi;
+									for (int side = 0; side < 2; side++)
 									{
-										if (bodyArmMask[(size_t)bi]) armW += fw;
-										if (bodyLegMask[0][(size_t)bi]) legW[0] += fw;
-										if (bodyLegMask[1][(size_t)bi]) legW[1] += fw;
+										if (armMask[side][b]) { armW += fw; armSideW[side] += fw; }
+										if (armUpperMask[side][b]) armUpperW[side] += fw;
+										if (armForeMask[side][b]) armForeW[side] += fw;
+										if (armHandMask[side][b]) armHandW[side] += fw;
+										if (legMask[side][b]) legW[side] += fw;
 									}
+									if (headMask[b]) headW += fw;
+									if (neckMask[b]) neckW += fw;
 								}
-								float nonArmFrac = totalW > 0.0f ? clamp(1.0f - (armW / totalW), 0.0f, 1.0f) : 1.0f;
+							}
+							float invW = totalW > 0.0f ? 1.0f / totalW : 0.0f;
+							float nonArmFrac = totalW > 0.0f ? clamp(1.0f - (armW / totalW), 0.0f, 1.0f) : 1.0f;
+							float armFrac[2] = { armSideW[0] * invW, armSideW[1] * invW };
+							float legFrac = (legW[0] + legW[1]) * invW;
+							float headFrac = headW * invW;
+							float neckFrac = neckW * invW;
 
+							if (isBody)
+							{
 								// Waist nip: smooth C1 blend from 0 at [waistH - nipBelow, waistH + nipAbove] to nipFrac at waistH
 								if (nipFrac > 1.0e-5f && nonArmFrac > 1.0e-4f)
 								{
@@ -636,24 +961,92 @@ namespace Rococo::Dolls
 									if (!hasLeg[side]) side = 1 - side;
 									Vec3 legDelta = evalLegStretch(origP, side) * nonArmFrac;
 									p = p + legDelta + Vec3{ 0.0f, 0.0f, liftZ };
+									changed = true;
 								}
-
-								lod.vertices[vi].position = p;
+								if (nipFrac > 1.0e-5f) changed = true;
 							}
-							RecomputeSmoothNormals(lod, origVerts);
-						}
-						else if (doLegs && liftZ > 1.0e-6f)
-						{
-							for (size_t vi = 0; vi < lod.vertices.size(); vi++)
+							else if (doLegs && liftZ > 1.0e-6f)
 							{
-								lod.vertices[vi].position.z += liftZ;
+								// The Face and the Hair ride up with the body when the legs lengthen
+								p.z += liftZ;
 							}
+
+							// Arm size: widens the arms perpendicular to their bones (not length) and scales the lower-to-upper shoulder band vertically upward
+							if (doArmSize)
+							{
+								float bodyFrac = clamp(1.0f - armFrac[0] - armFrac[1] - legFrac, 0.0f, 1.0f);
+								float dz = shoulderBandRise(origP.z) * bodyFrac;
+								Vec3 armDelta{ 0, 0, 0 };
+								for (int side = 0; side < 2; side++)
+								{
+									if (armFrac[side] > 1.0e-5f)
+									{
+										Vec3 d = armWidthDelta(origP, side, armUpperW[side], armForeW[side], armHandW[side]);
+										d.z += shoulderBandRise(hasArm[side] ? shoulderPos[side].z : shoulderZ);
+										armDelta = armDelta + d * armFrac[side];
+									}
+								}
+								p = p + armDelta;
+								p.z += dz;
+								changed = true;
+							}
+
+							// Bulk: girth in X and Y about the torso axis, full on the body, blended across the neck, none on the head
+							if (doBulk)
+							{
+								float factor = bulk * (1.0f - headFrac - neckFrac) + neckBulk(origP.z) * neckFrac + 1.0f * headFrac;
+								if (!hasHead && origP.z > shoulderZ)
+								{
+									// No head could be found: fade the bulk out above the shoulders instead
+									factor = bulk + (1.0f - bulk) * SmoothStep01((origP.z - shoulderZ) / 0.12f);
+								}
+								p.x = torsoAxis.x + (p.x - torsoAxis.x) * factor;
+								p.y = torsoAxis.y + (p.y - torsoAxis.y) * factor;
+								changed = true;
+							}
+
+							// Torso length: the torso above the pelvis lengthens vertically, the head rises rigidly, the arms lengthen along their bones,
+							// and the legs keep their length, so with the feet planted the upper body rises (or drops, below 1)
+							if (doTorso)
+							{
+								float bodyFrac = clamp(1.0f - armFrac[0] - armFrac[1] - legFrac, 0.0f, 1.0f);
+								float rise = torsoRise(origP.z);
+								if (hasHead && headFrac + neckFrac > 0.0f)
+								{
+									float headShare = headFrac / (headFrac + neckFrac);
+									rise = rise * (1.0f - headShare) + headRise * headShare;
+								}
+								else if (!hasHead && origP.z > shoulderZ)
+								{
+									float headShare = SmoothStep01((origP.z - shoulderZ) / 0.12f);
+									rise = rise * (1.0f - headShare) + torsoRise(shoulderZ + 0.12f) * headShare;
+								}
+								float dz = rise * bodyFrac;
+								Vec3 armDelta{ 0, 0, 0 };
+								for (int side = 0; side < 2; side++)
+								{
+									if (armFrac[side] > 1.0e-5f)
+									{
+										armDelta = armDelta + armTorsoDelta(origP, side, armUpperW[side], armForeW[side], armHandW[side]) * armFrac[side];
+									}
+								}
+								p = p + armDelta;
+								p.z += dz;
+								changed = true;
+							}
+
+							lod.vertices[vi].position = p;
+						}
+						if (changed && (doBulk || doTorso || doArmSize || isBody))
+						{
+							RecomputeSmoothNormals(lod, origVerts);
 						}
 					}
 				}
 
-				// 2. Update bind-pose bone translations ONLY for leg lengthening (and pelvis floor lift); waist nip leaves all bones untouched
-				if (doLegs)
+				// 2. Update bind-pose bone translations for leg lengthening (and pelvis floor lift), arm size, bulk and torso length, so the skeleton follows the skin;
+				// the waist nip alone leaves all bones untouched
+				if (doLegs || doBulk || doTorso || doArmSize)
 				{
 					for (size_t s = 0; s < subModels.size(); s++)
 					{
@@ -689,6 +1082,7 @@ namespace Rococo::Dolls
 						ParseBoneChain(sm, landmarks.rightLeg, smLeg[1]);
 
 						std::vector<uint8> smHipMask[2], smKneeMask[2], smAnkleMask[2];
+						std::vector<uint8> smArmMask[2], smArmForeMask[2], smArmHandMask[2];
 						for (int side = 0; side < 2; side++)
 						{
 							smHipMask[side].assign(nb, 0);
@@ -700,13 +1094,34 @@ namespace Rococo::Dolls
 								MarkSubtree(origBones, smLeg[side][1], smKneeMask[side]);
 								MarkSubtree(origBones, smLeg[side][2], smAnkleMask[side]);
 							}
+							smArmMask[side].assign(nb, 0);
+							smArmForeMask[side].assign(nb, 0);
+							smArmHandMask[side].assign(nb, 0);
+							std::vector<int32> chain;
+							ParseBoneChain(sm, side == 0 ? landmarks.leftArm : landmarks.rightArm, chain);
+							if (!chain.empty()) MarkSubtree(origBones, chain[0], smArmMask[side]);
+							if (chain.size() >= 2) MarkSubtree(origBones, chain[1], smArmForeMask[side]);
+							if (chain.size() >= 3) MarkSubtree(origBones, chain[2], smArmHandMask[side]);
+						}
+
+						std::vector<uint8> smHeadMask(nb, 0), smNeckMask(nb, 0);
+						if (hasHead)
+						{
+							int32 smHead = sm.GetBoneIndex(bodyOrigBones[(size_t)headBone].boneName);
+							int32 smNeck = sm.GetBoneIndex(bodyOrigBones[(size_t)neckBaseBone].boneName);
+							if (smHead >= 0) MarkSubtree(origBones, smHead, smHeadMask);
+							if (smNeck >= 0)
+							{
+								MarkSubtree(origBones, smNeck, smNeckMask);
+								for (size_t i = 0; i < nb; i++) if (smHeadMask[i]) smNeckMask[i] = 0;
+							}
 						}
 
 						std::vector<Matrix4x4> newWorld(nb, Matrix4x4::Identity());
 						for (size_t i = 0; i < nb; i++)
 						{
 							Vec3 delta{ 0, 0, 0 };
-							if (pelvisMask[i])
+							if (doLegs && pelvisMask[i])
 							{
 								delta = Vec3{ 0.0f, 0.0f, liftZ };
 								for (int side = 0; side < 2; side++)
@@ -730,7 +1145,55 @@ namespace Rococo::Dolls
 								}
 							}
 
-							Vec3 newOrigin = origOrig[i] + delta;
+							Vec3 moved = origOrig[i] + delta;
+							bool isLeg = smHipMask[0][i] || smHipMask[1][i];
+							int armSide = smArmMask[0][i] ? 0 : (smArmMask[1][i] ? 1 : -1);
+
+							if (doArmSize)
+							{
+								if (armSide >= 0)
+								{
+									float upperShare = smArmForeMask[armSide][i] ? 0.0f : 1.0f;
+									float foreShare = (smArmForeMask[armSide][i] && !smArmHandMask[armSide][i]) ? 1.0f : 0.0f;
+									float handShare = smArmHandMask[armSide][i] ? 1.0f : 0.0f;
+									Vec3 d = armWidthDelta(origOrig[i], armSide, upperShare, foreShare, handShare);
+									d.z += shoulderBandRise(hasArm[armSide] ? shoulderPos[armSide].z : shoulderZ);
+									moved = moved + d;
+								}
+								else if (!isLeg)
+								{
+									moved.z += shoulderBandRise(origOrig[i].z);
+								}
+							}
+
+							if (doBulk)
+							{
+								float factor = bulk;
+								if (smHeadMask[i]) factor = 1.0f;
+								else if (smNeckMask[i]) factor = neckBulk(origOrig[i].z);
+								else if (!hasHead && origOrig[i].z > shoulderZ) factor = bulk + (1.0f - bulk) * SmoothStep01((origOrig[i].z - shoulderZ) / 0.12f);
+								moved.x = torsoAxis.x + (moved.x - torsoAxis.x) * factor;
+								moved.y = torsoAxis.y + (moved.y - torsoAxis.y) * factor;
+							}
+
+							if (doTorso)
+							{
+								if (armSide >= 0)
+								{
+									float upperShare = smArmForeMask[armSide][i] ? 0.0f : 1.0f;
+									float foreShare = (smArmForeMask[armSide][i] && !smArmHandMask[armSide][i]) ? 1.0f : 0.0f;
+									float handShare = smArmHandMask[armSide][i] ? 1.0f : 0.0f;
+									moved = moved + armTorsoDelta(origOrig[i], armSide, upperShare, foreShare, handShare);
+								}
+								else if (!isLeg)
+								{
+									if (smHeadMask[i]) moved.z += headRise;
+									else if (!hasHead && origOrig[i].z > shoulderZ) moved.z += torsoRise(shoulderZ + 0.12f) * SmoothStep01((origOrig[i].z - shoulderZ) / 0.12f) + torsoRise(origOrig[i].z) * (1.0f - SmoothStep01((origOrig[i].z - shoulderZ) / 0.12f));
+									else moved.z += torsoRise(origOrig[i].z);
+								}
+							}
+
+							Vec3 newOrigin = moved;
 							int32 p = origBones[i].parentBoneId;
 							if (p >= 0 && (size_t)p < i)
 							{
@@ -1759,6 +2222,52 @@ namespace Rococo::Dolls
 				try
 				{
 					AutoFree<IDollModelSupervisor> doll = CreateFilteredDoll(*source, IdDollModel((int32)(dollModels.size() + 1)), i.first->first, spec);
+					i.first->second = doll;
+					onLoad(*doll);
+					dollModels.push_back(doll);
+					doll.Detach();
+				}
+				catch (...)
+				{
+					nameToDollModel.erase(i.first);
+					throw;
+				}
+
+				return *i.first->second;
+			}
+
+			IDollModel& CloneUnmorphedDoll(IdDollModel sourceId, cstr cloneName, Rococo::Function<void(const IDollModel&)> onLoad) override
+			{
+				if (cloneName == nullptr || *cloneName == 0)
+				{
+					Throw(0, "%s: blank cloneName supplied", __FUNCTION__);
+				}
+
+				IDollModel* source = Find(sourceId);
+				if (!source)
+				{
+					Throw(0, "%s(%s): invalid source doll id %d", __FUNCTION__, cloneName, sourceId.value);
+				}
+
+				auto i = nameToDollModel.insert(cloneName, nullptr);
+				if (!i.second)
+				{
+					return *i.first->second;
+				}
+
+				try
+				{
+					IDollModelSupervisor* sourceSupervisor = nullptr;
+					for (auto* d : dollModels)
+					{
+						if (d == source) sourceSupervisor = d;
+					}
+					if (!sourceSupervisor)
+					{
+						Throw(0, "%s(%s): the source doll is not held by the loader", __FUNCTION__, cloneName);
+					}
+
+					AutoFree<IDollModelSupervisor> doll = sourceSupervisor->CloneUnmorphed(IdDollModel((int32)(dollModels.size() + 1)), i.first->first);
 					i.first->second = doll;
 					onLoad(*doll);
 					dollModels.push_back(doll);

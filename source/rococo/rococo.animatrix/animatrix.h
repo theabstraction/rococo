@@ -506,6 +506,12 @@ namespace Rococo::Animatrix
 		float modelMorphUpperLeg = 0.0f;
 		bool hasModelMorphLowerLeg = false;
 		float modelMorphLowerLeg = 0.0f;
+		bool hasModelMorphBulk = false;
+		float modelMorphBulk = 1.0f;
+		bool hasModelMorphTorsoLength = false;
+		float modelMorphTorsoLength = 1.0f;
+		bool hasModelMorphArmSize = false;
+		float modelMorphArmSize = 1.0f;
 	};
 
 	struct AnimatrixConfig
@@ -951,6 +957,9 @@ namespace Rococo::Animatrix
 		virtual void MoveFreeCamera(float forward, float right, float up, float metresPerSecond, float realSeconds) = 0;
 
 		virtual void OnDollMorphed() = 0;
+		// The Opponent mode: gives the morph settings to one fighter, hers (toOpponent false) or the opponent's (true), which then keeps them while the Opponent mode lasts.
+		// Both fighters start unmorphed when the Opponent mode is entered. Does nothing outside the Opponent mode
+		virtual void AssignMorph(bool toOpponent, const DollMorphSettings& morph) = 0;
 		virtual void GetTelemetry(WeaponTelemetry& telemetry) const = 0;
 		virtual void Free() = 0;
 	};
@@ -1350,6 +1359,8 @@ namespace Rococo::Animatrix
 		DummyModeOpponent, // or an opponent, a second doll
 		OpponentWeaponNext,     // The Opponent mode: the opponent's next weapon, apart from hers
 		OpponentWeaponPrevious,
+		AssignMorphToMain,      // The Opponent mode: gives the morph settings of the sliders to her, the main fighter
+		AssignMorphToOpponent,  // The Opponent mode: gives the morph settings of the sliders to the opponent
 		ToggleKill,        // Kills her, a ragdoll that drops its weapon, or brings her back to life in her guard
 		WeaponCameraFollow, // The Camera choice of the Weapons mode: the combat camera that frames the fighters,
 		WeaponCameraFree,   // or the free camera, moved with W A S D and Up and Down and looked about by dragging
@@ -1439,6 +1450,14 @@ namespace Rococo::Animatrix
 		ShoeUpperBoot,
 		ShoeUpperHeeledShoe,
 		ShoeUpperWellington,
+		FootwearNone,         // Clothing tab footwear selector: None disables footwear, each style enables footwear with that upper
+		FootwearSolesOnly,
+		FootwearShoe,
+		FootwearOpenToe,
+		FootwearSandal,
+		FootwearBoot,
+		FootwearHeeledShoe,
+		FootwearWellington,
 		ShoeToeCapQuartic,    // Toe-cap geometry algorithms for closed shoes and boots
 		ShoeToeCapConcentric,
 		ShoeMatchFootTop,     // Shape the toe cap of a closed shoe or boot from the top of the foot mesh over the toes
@@ -1596,7 +1615,10 @@ namespace Rococo::Animatrix
 		ModelMorphWaistBelow = 46,          // 0.02 to 0.30 m, distance below the waist line where the waist nip blend begins
 		ModelMorphUpperLeg = 47,            // 0 to 0.5, fractional lengthening of the upper legs (hip to knee)
 		ModelMorphLowerLeg = 48,            // 0 to 0.5, fractional lengthening of the lower legs (knee to ankle)
-		Count = 49
+		ModelMorphBulk = 49,                // 0.75 to 2.0, body girth factor in X and Y, not the head
+		ModelMorphTorsoLength = 50,         // 0.75 to 1.25, torso and arm length factor, not the legs or the head
+		ModelMorphArmSize = 51,             // 0.75 to 3.0, arm cross-section width factor (not length) and lower-to-upper shoulder vertical scale
+		Count = 52
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range

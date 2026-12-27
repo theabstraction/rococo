@@ -110,7 +110,9 @@ namespace Rococo::Dolls
 	};
 
 	// Reversible bind-pose body morph: waist nip (0/10/20/30% with smooth upper/lower transition distances)
-	// and upper/lower leg lengthening (0% to 50% each), with smooth normal recomputation and consistent leg-bone bind translation.
+	// and upper/lower leg lengthening (0% to 50% each), bulk (body girth in X and Y, 0.75 to 2.0), torso length (torso and arms, 0.75 to 1.25),
+	// and arm size (arm cross-section width and lower-to-upper shoulder vertical band, 0.75 to 3.0),
+	// with smooth normal recomputation and consistent bone bind translations. Bulk, torso length and arm size leave the head unscaled.
 	struct DollMorphSettings
 	{
 		int32 waistNipPercent = 0;     // 0, 10, 20, or 30 (% horizontal radius reduction at the waist line)
@@ -118,6 +120,9 @@ namespace Rococo::Dolls
 		float waistNipBelow = 0.12f;   // Metres below the waist line where the nip lerp begins (0.02 to 0.30 m)
 		float upperLegLengthen = 0.0f; // 0.0 to 0.50 (0% to 50% hip-to-knee lengthening)
 		float lowerLegLengthen = 0.0f; // 0.0 to 50% (0.0 to 0.50 knee-to-ankle lengthening)
+		float bulk = 1.0f;             // 0.75 to 2.0: multiplies body girth in X and Y about the torso axis, blended to 1 across the neck so the head is not scaled
+		float torsoLength = 1.0f;      // 0.75 to 1.25: lengthens the torso above the pelvis, and the arms along their bones, but not the legs or the head
+		float armSize = 1.0f;          // 0.75 to 3.0: widens the arms perpendicular to their bones (not length), and scales the lower-to-upper shoulder band vertically upward
 	};
 
 	// Model-agnostic anatomical landmarks for ApplyDollMorph, taken from the doll's configuration and capsules
@@ -130,6 +135,7 @@ namespace Rococo::Dolls
 		cstr rightLeg = "";
 		cstr leftArm = "";
 		cstr rightArm = "";
+		cstr headChain = "";           // The chain from the base of the neck to the head, root first, such as "neck_01 neck_02 head", or blank to find it from the skeleton
 		float waistHeight = 0.0f;
 		Vec3 torsoAxis{ 0, 0, 0 };
 		bool hasTorsoMeasurement = false;
@@ -139,6 +145,8 @@ namespace Rococo::Dolls
 	{
 		virtual void Free() = 0;
 		virtual void ApplyMorph(const DollMorphLandmarks& landmarks, const DollMorphSettings& morph) { UNUSED(landmarks); UNUSED(morph); }
+		// A new doll that copies this one as it was before any morph, with the given id and name. The caller keeps it. Throws for a doll that cannot be copied
+		virtual IDollModelSupervisor* CloneUnmorphed(IdDollModel cloneId, cstr cloneName) { UNUSED(cloneId); UNUSED(cloneName); Throw(0, "This doll cannot be copied"); }
 	};
 
 	// How LoadFromPingPath obtained an asset. See the loaders below.
@@ -212,6 +220,11 @@ namespace Rococo::Dolls
 
 		// Applies a reversible bind-pose morph to the loaded doll model (always computed from its unmorphed snapshot).
 		virtual void ApplyDollMorph(IdDollModel id, const DollMorphLandmarks& landmarks, const DollMorphSettings& morph) = 0;
+
+		// Copies the doll with the source id as it was before any morph, and keeps the copy under cloneName, which has to differ from the names of the other dolls.
+		// If a doll already has the clone name it is returned and onLoad is not called. onLoad is called once for a new copy, before it is kept, and if it throws then nothing is kept.
+		// The copy has no source file and no binary cache. Throws if the source id is invalid or the source cannot be copied
+		virtual IDollModel& CloneUnmorphedDoll(IdDollModel sourceId, cstr cloneName, Rococo::Function<void(const IDollModel&)> onLoad) = 0;
 	};
 
 	ROCOCO_INTERFACE IDollLoaderSupervisor : IDollLoader

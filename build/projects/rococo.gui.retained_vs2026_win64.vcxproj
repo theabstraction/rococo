@@ -246,6 +246,7 @@
     <ClCompile Include="..\..\source\rococo\rococo.gui.retained\gr.module-allocator.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.button.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.carousel.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.combobox.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.collapser.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.colour-picker.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.control-prompt.cpp" />

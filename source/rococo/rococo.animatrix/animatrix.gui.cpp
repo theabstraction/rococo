@@ -337,6 +337,14 @@ namespace
 		case EAnimatrixAction::ShoeUpperBoot: return t.soles.upperStyle == EShoeUpperStyle::Boot;
 		case EAnimatrixAction::ShoeUpperHeeledShoe: return t.soles.upperStyle == EShoeUpperStyle::HeeledShoe;
 		case EAnimatrixAction::ShoeUpperWellington: return t.soles.upperStyle == EShoeUpperStyle::Wellington;
+		case EAnimatrixAction::FootwearNone: return !t.showSoles;
+		case EAnimatrixAction::FootwearSolesOnly: return t.showSoles && t.soles.upperStyle == EShoeUpperStyle::None;
+		case EAnimatrixAction::FootwearShoe: return t.showSoles && t.soles.upperStyle == EShoeUpperStyle::Shoe;
+		case EAnimatrixAction::FootwearOpenToe: return t.showSoles && t.soles.upperStyle == EShoeUpperStyle::OpenToe;
+		case EAnimatrixAction::FootwearSandal: return t.showSoles && t.soles.upperStyle == EShoeUpperStyle::Sandal;
+		case EAnimatrixAction::FootwearBoot: return t.showSoles && t.soles.upperStyle == EShoeUpperStyle::Boot;
+		case EAnimatrixAction::FootwearHeeledShoe: return t.showSoles && t.soles.upperStyle == EShoeUpperStyle::HeeledShoe;
+		case EAnimatrixAction::FootwearWellington: return t.showSoles && t.soles.upperStyle == EShoeUpperStyle::Wellington;
 		case EAnimatrixAction::ShoeToeCapQuartic: return t.soles.toeCapMode == EShoeToeCapMode::Quartic;
 		case EAnimatrixAction::ShoeToeCapConcentric: return t.soles.toeCapMode == EShoeToeCapMode::Concentric;
 		case EAnimatrixAction::ShoeMatchFootTop: return t.soles.matchFootTop;
@@ -432,6 +440,14 @@ namespace
 		case EAnimatrixAction::ShoeUpperBoot:
 		case EAnimatrixAction::ShoeUpperHeeledShoe:
 		case EAnimatrixAction::ShoeUpperWellington:
+		case EAnimatrixAction::FootwearNone:
+		case EAnimatrixAction::FootwearSolesOnly:
+		case EAnimatrixAction::FootwearShoe:
+		case EAnimatrixAction::FootwearOpenToe:
+		case EAnimatrixAction::FootwearSandal:
+		case EAnimatrixAction::FootwearBoot:
+		case EAnimatrixAction::FootwearHeeledShoe:
+		case EAnimatrixAction::FootwearWellington:
 		case EAnimatrixAction::ShoeToeCapQuartic:
 		case EAnimatrixAction::ShoeToeCapConcentric:
 		case EAnimatrixAction::ShoeMatchFootTop:
@@ -658,7 +674,7 @@ namespace
 		}
 	};
 
-class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEvent>, public IGRColourPickerEvents
+class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEvent>, public IEventCallback<GRComboBoxEvent>, public IGRColourPickerEvents
 	{
 		Platform& platform;
 		bool areToolIconsLoaded = false;
@@ -680,6 +696,17 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		IGRWidgetButton* buttons[MAX_BUTTONS] = { nullptr };
 		EAnimatrixAction buttonActions[MAX_BUTTONS] = { EAnimatrixAction::None };
 		int32 buttonCount = 0;
+
+		// The drop-down combo boxes that replaced the rows of radio buttons, other than the tab buttons, and the action of each item
+		enum { MAX_COMBOS = 96, MAX_COMBO_ITEMS = 12 };
+		struct ComboRow
+		{
+			IGRWidgetComboBox* combo = nullptr;
+			EAnimatrixAction actions[MAX_COMBO_ITEMS] = { EAnimatrixAction::None };
+			int32 count = 0;
+		};
+		ComboRow combos[MAX_COMBOS];
+		int32 comboCount = 0;
 
 		SliderRow sliders[MAX_SLIDERS];
 		int32 sliderCount = 0;
@@ -707,6 +734,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		enum { WEAPON_LINES = 17 };
 		IGRWidgetText* weaponTexts[WEAPON_LINES] = { nullptr };
 		IGRWidgetDivision* opponentWeaponRow = nullptr; // Shown in the Opponent mode only
+		IGRWidgetDivision* assignMorphRows[2] = { nullptr, nullptr }; // The Assign morph buttons of the main fighter and of the opponent, shown in the Opponent mode only
 		IGRWidgetButton* killButton = nullptr;          // Kill, or Revive while she is dead
 		bool isKillTitleRevive = false;
 		HString weaponLines[WEAPON_LINES];
@@ -1036,6 +1064,28 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			}
 		}
 
+		// A row whose choices are a drop-down combo box, in place of a row of radio buttons. Each item carries the action its radio button had
+		template<int32 N> void AddComboRow(cstr name, const ButtonSpec (&specs)[N])
+		{
+			static_assert(N <= MAX_COMBO_ITEMS, "Too many items for a combo box row");
+			auto& valueCell = AddRow(name, ERowKind::Choice);
+			auto& combo = CreateComboBox(valueCell.Widget());
+			combo.Panel().SetExpandToParentHorizontally().SetExpandToParentVertically();
+			combo.SetFont(fontId);
+			combo.Subscribe(*this);
+			if (comboCount < MAX_COMBOS)
+			{
+				auto& row = combos[comboCount++];
+				row.combo = &combo;
+				row.count = N;
+				for (int32 i = 0; i < N; i++)
+				{
+					row.actions[i] = specs[i].action;
+					combo.AddItem(specs[i].title, (int64)specs[i].action);
+				}
+			}
+		}
+
 		// A row of the clothing panel: a name, the colour picker of a part, and optionally a button such as Match
 		void AddColourRow(cstr name, int32 part, cstr buttonTitle, EAnimatrixAction buttonAction)
 		{
@@ -1301,7 +1351,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			// The Locomotion mode, whatever its tab, so the gait, the slow motion and the see through body are at hand while the sliders of the walk are tried. Hidden in the Face mode
 			AddButtonRow("Play", ERowKind::Toggle, { ButtonSpec{ "Pause", EAnimatrixAction::PauseResume }, ButtonSpec{ "Step .", EAnimatrixAction::SingleStep }, ButtonSpec{ "Bones B", EAnimatrixAction::ToggleBones } });
 			locomotionRows[locomotionRowCount++] = lastRow;
-			AddButtonRow("Gait", ERowKind::Choice, { ButtonSpec{ "Idle", EAnimatrixAction::SpeedIdle }, ButtonSpec{ "Walk", EAnimatrixAction::SpeedWalk }, ButtonSpec{ "Jog", EAnimatrixAction::SpeedJog }, ButtonSpec{ "Run", EAnimatrixAction::SpeedRun }, ButtonSpec{ "Sprint", EAnimatrixAction::SpeedSprint } });
+			AddComboRow("Gait", { ButtonSpec{ "Idle", EAnimatrixAction::SpeedIdle }, ButtonSpec{ "Walk", EAnimatrixAction::SpeedWalk }, ButtonSpec{ "Jog", EAnimatrixAction::SpeedJog }, ButtonSpec{ "Run", EAnimatrixAction::SpeedRun }, ButtonSpec{ "Sprint", EAnimatrixAction::SpeedSprint } });
 			locomotionRows[locomotionRowCount++] = lastRow;
 			AddSlider("Speed", EAnimatrixSetting::Speed, 0.0, 6.0, 0.1, 1.0, "%.1f m/s");
 			locomotionRows[locomotionRowCount++] = lastRow;
@@ -1333,7 +1383,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddButtonRow("Preset", ERowKind::Choice, { ButtonSpec{ "< Prev", EAnimatrixAction::PresetPrevious }, ButtonSpec{ "Next >", EAnimatrixAction::PresetNext }, ButtonSpec{ "Reload", EAnimatrixAction::ReloadConfig }, ButtonSpec{ "Save", EAnimatrixAction::SaveConfig } });
 
 			AddHeader("Playback");
-			AddButtonRow("Time presets", ERowKind::Choice, { ButtonSpec{ "0.1x", EAnimatrixAction::TimeScale_0_1 }, ButtonSpec{ "0.25x", EAnimatrixAction::TimeScale_0_25 }, ButtonSpec{ "0.5x", EAnimatrixAction::TimeScale_0_5 }, ButtonSpec{ "1x", EAnimatrixAction::TimeScale_1 } });
+			AddComboRow("Time presets", { ButtonSpec{ "0.1x", EAnimatrixAction::TimeScale_0_1 }, ButtonSpec{ "0.25x", EAnimatrixAction::TimeScale_0_25 }, ButtonSpec{ "0.5x", EAnimatrixAction::TimeScale_0_5 }, ButtonSpec{ "1x", EAnimatrixAction::TimeScale_1 } });
 			AddButtonRow("Walk", ERowKind::Choice, { ButtonSpec{ "Restart", EAnimatrixAction::RestartWalk }, ButtonSpec{ "Turn", EAnimatrixAction::TurnAround }, ButtonSpec{ "Steps", EAnimatrixAction::ToggleSteps } });
 
 			AddHeader("Telemetry");
@@ -1404,12 +1454,12 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			if (clothOnlyRowCount < MAX_CLOTH_ONLY_ROWS) clothOnlyRows[clothOnlyRowCount++] = lastRow;
 			AddButtonRow("Presets", ERowKind::Choice, { ButtonSpec{ "Tee", EAnimatrixAction::ShirtPresetTee }, ButtonSpec{ "Crop", EAnimatrixAction::ShirtPresetCrop }, ButtonSpec{ "Long slv", EAnimatrixAction::ShirtPresetLongSleeve }, ButtonSpec{ "Fitted", EAnimatrixAction::ShirtPresetFitted }, ButtonSpec{ "Loose", EAnimatrixAction::ShirtPresetLoose } });
 
-			AddButtonRow("Weave", ERowKind::Choice, { ButtonSpec{ "Plain", EAnimatrixAction::ShirtWeavePlain }, ButtonSpec{ "Twill", EAnimatrixAction::ShirtWeaveTwill }, ButtonSpec{ "Herring", EAnimatrixAction::ShirtWeaveHerringbone }, ButtonSpec{ "Basket", EAnimatrixAction::ShirtWeaveBasket } });
-			AddButtonRow("Collar", ERowKind::Choice, { ButtonSpec{ "None", EAnimatrixAction::ShirtCollarNone }, ButtonSpec{ "Collar", EAnimatrixAction::ShirtCollarCollar }, ButtonSpec{ "Lapel", EAnimatrixAction::ShirtCollarLapel } });
-			AddButtonRow("Boning", ERowKind::Choice, { ButtonSpec{ "None", EAnimatrixAction::ShirtBoningNone }, ButtonSpec{ "Seams", EAnimatrixAction::ShirtBoningSeams }, ButtonSpec{ "Vert", EAnimatrixAction::ShirtBoningVertical }, ButtonSpec{ "Horiz", EAnimatrixAction::ShirtBoningHorizontal }, ButtonSpec{ "Chev", EAnimatrixAction::ShirtBoningChevron }, ButtonSpec{ "Diam", EAnimatrixAction::ShirtBoningDiamond } });
-			AddButtonRow("Tuck", ERowKind::Choice, { ButtonSpec{ "Untucked", EAnimatrixAction::ShirtTuckUntucked }, ButtonSpec{ "Tucked", EAnimatrixAction::ShirtTuckTucked } });
-			AddButtonRow("Mesh pts", ERowKind::Choice, { ButtonSpec{ "10k", EAnimatrixAction::ShirtMesh10k }, ButtonSpec{ "20k", EAnimatrixAction::ShirtMesh20k }, ButtonSpec{ "40k", EAnimatrixAction::ShirtMesh40k }, ButtonSpec{ "80k", EAnimatrixAction::ShirtMesh80k } });
-			AddButtonRow("Dense", ERowKind::Choice, { ButtonSpec{ "160k", EAnimatrixAction::ShirtMesh160k }, ButtonSpec{ "320k", EAnimatrixAction::ShirtMesh320k }, ButtonSpec{ "640k", EAnimatrixAction::ShirtMesh640k } });
+			AddComboRow("Weave", { ButtonSpec{ "Plain", EAnimatrixAction::ShirtWeavePlain }, ButtonSpec{ "Twill", EAnimatrixAction::ShirtWeaveTwill }, ButtonSpec{ "Herring", EAnimatrixAction::ShirtWeaveHerringbone }, ButtonSpec{ "Basket", EAnimatrixAction::ShirtWeaveBasket } });
+			AddComboRow("Collar", { ButtonSpec{ "None", EAnimatrixAction::ShirtCollarNone }, ButtonSpec{ "Collar", EAnimatrixAction::ShirtCollarCollar }, ButtonSpec{ "Lapel", EAnimatrixAction::ShirtCollarLapel } });
+			AddComboRow("Boning", { ButtonSpec{ "None", EAnimatrixAction::ShirtBoningNone }, ButtonSpec{ "Seams", EAnimatrixAction::ShirtBoningSeams }, ButtonSpec{ "Vert", EAnimatrixAction::ShirtBoningVertical }, ButtonSpec{ "Horiz", EAnimatrixAction::ShirtBoningHorizontal }, ButtonSpec{ "Chev", EAnimatrixAction::ShirtBoningChevron }, ButtonSpec{ "Diam", EAnimatrixAction::ShirtBoningDiamond } });
+			AddComboRow("Tuck", { ButtonSpec{ "Untucked", EAnimatrixAction::ShirtTuckUntucked }, ButtonSpec{ "Tucked", EAnimatrixAction::ShirtTuckTucked } });
+			AddComboRow("Mesh pts", { ButtonSpec{ "10k", EAnimatrixAction::ShirtMesh10k }, ButtonSpec{ "20k", EAnimatrixAction::ShirtMesh20k }, ButtonSpec{ "40k", EAnimatrixAction::ShirtMesh40k }, ButtonSpec{ "80k", EAnimatrixAction::ShirtMesh80k } });
+			AddComboRow("Dense", { ButtonSpec{ "160k", EAnimatrixAction::ShirtMesh160k }, ButtonSpec{ "320k", EAnimatrixAction::ShirtMesh320k }, ButtonSpec{ "640k", EAnimatrixAction::ShirtMesh640k } });
 
 			BeginClothingSection("Colours", false);
 			AddColourRow("Body", 0, nullptr, EAnimatrixAction::None);
@@ -1429,13 +1479,13 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			BeginClothingSection("Trousers", false);
 			AddButtonRow("Trousers", ERowKind::Toggle, { ButtonSpec{ "Trousers", EAnimatrixAction::ToggleStageTrousers }, ButtonSpec{ "Tr. links", EAnimatrixAction::CycleTrouserSkinLinks } });
 			trouserRows[trouserRowCount++] = lastRow;
-			AddButtonRow("Length", ERowKind::Choice, { ButtonSpec{ "Shorts", EAnimatrixAction::TrouserLengthShorts }, ButtonSpec{ "Knee", EAnimatrixAction::TrouserLengthKnee }, ButtonSpec{ "Capri", EAnimatrixAction::TrouserLengthCapri }, ButtonSpec{ "Full", EAnimatrixAction::TrouserLengthFull } });
+			AddComboRow("Length", { ButtonSpec{ "Shorts", EAnimatrixAction::TrouserLengthShorts }, ButtonSpec{ "Knee", EAnimatrixAction::TrouserLengthKnee }, ButtonSpec{ "Capri", EAnimatrixAction::TrouserLengthCapri }, ButtonSpec{ "Full", EAnimatrixAction::TrouserLengthFull } });
 			trouserRows[trouserRowCount++] = lastRow;
-			AddButtonRow("Fit", ERowKind::Choice, { ButtonSpec{ "Loose", EAnimatrixAction::TrouserFitLoose }, ButtonSpec{ "Regular", EAnimatrixAction::TrouserFitRegular }, ButtonSpec{ "Fitted", EAnimatrixAction::TrouserFitFitted } });
+			AddComboRow("Fit", { ButtonSpec{ "Loose", EAnimatrixAction::TrouserFitLoose }, ButtonSpec{ "Regular", EAnimatrixAction::TrouserFitRegular }, ButtonSpec{ "Fitted", EAnimatrixAction::TrouserFitFitted } });
 			trouserRows[trouserRowCount++] = lastRow;
 			AddColourRow("Colour", 3, nullptr, EAnimatrixAction::None);
 			trouserRows[trouserRowCount++] = lastRow;
-			AddButtonRow("Tr. weave", ERowKind::Choice, { ButtonSpec{ "Plain", EAnimatrixAction::TrouserWeavePlain }, ButtonSpec{ "Twill", EAnimatrixAction::TrouserWeaveTwill }, ButtonSpec{ "Herring", EAnimatrixAction::TrouserWeaveHerringbone }, ButtonSpec{ "Basket", EAnimatrixAction::TrouserWeaveBasket } });
+			AddComboRow("Tr. weave", { ButtonSpec{ "Plain", EAnimatrixAction::TrouserWeavePlain }, ButtonSpec{ "Twill", EAnimatrixAction::TrouserWeaveTwill }, ButtonSpec{ "Herring", EAnimatrixAction::TrouserWeaveHerringbone }, ButtonSpec{ "Basket", EAnimatrixAction::TrouserWeaveBasket } });
 			trouserRows[trouserRowCount++] = lastRow;
 			AddButtonRow("Boning", ERowKind::Toggle, { ButtonSpec{ "Seams", EAnimatrixAction::TrouserBoningSeams }, ButtonSpec{ "Pockets", EAnimatrixAction::TrouserBoningPockets } });
 			trouserRows[trouserRowCount++] = lastRow;
@@ -1453,13 +1503,22 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddBodywearGenerationControls(12, 15, 17);
 
 			buildingClothingGroup = EClothingGroup::Shoes;
-			BeginClothingSection("Soles", false);
-			AddButtonRow("Soles", ERowKind::Toggle, { ButtonSpec{ "Soles", EAnimatrixAction::ToggleStageSoles } });
-			AddShoeGenerationControls(4, 5);
+			BeginClothingSection("Footwear", false);
+			AddComboRow("Footwear", {
+				ButtonSpec{ "None", EAnimatrixAction::FootwearNone },
+				ButtonSpec{ "Soles only", EAnimatrixAction::FootwearSolesOnly },
+				ButtonSpec{ "Shoe", EAnimatrixAction::FootwearShoe },
+				ButtonSpec{ "Open-toe", EAnimatrixAction::FootwearOpenToe },
+				ButtonSpec{ "Sandal", EAnimatrixAction::FootwearSandal },
+				ButtonSpec{ "Boot", EAnimatrixAction::FootwearBoot },
+				ButtonSpec{ "Wellington", EAnimatrixAction::FootwearWellington },
+				ButtonSpec{ "Heeled-Shoe", EAnimatrixAction::FootwearHeeledShoe }
+			});
+			AddShoeGenerationControls(4, 5, false);
 
 			buildingClothingGroup = EClothingGroup::None;
 			BeginClothingSection("Model morph", false);
-			AddButtonRow("Waist nip", ERowKind::Choice, {
+			AddComboRow("Waist nip", {
 				ButtonSpec{ "0%", EAnimatrixAction::ModelMorphWaistNip0 },
 				ButtonSpec{ "10%", EAnimatrixAction::ModelMorphWaistNip10 },
 				ButtonSpec{ "20%", EAnimatrixAction::ModelMorphWaistNip20 },
@@ -1469,6 +1528,9 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddSlider("Nip below", EAnimatrixSetting::ModelMorphWaistBelow, 0.02, 0.30, 0.01, 1.0, "%.2f m");
 			AddSlider("Upper leg", EAnimatrixSetting::ModelMorphUpperLeg, 0.0, 50.0, 1.0, 0.01, "+%.0f%%");
 			AddSlider("Lower leg", EAnimatrixSetting::ModelMorphLowerLeg, 0.0, 50.0, 1.0, 0.01, "+%.0f%%");
+			AddSlider("Bulk", EAnimatrixSetting::ModelMorphBulk, 0.75, 2.0, 0.01, 1.0, "x%.2f");
+			AddSlider("Torso length", EAnimatrixSetting::ModelMorphTorsoLength, 0.75, 1.25, 0.01, 1.0, "x%.2f");
+			AddSlider("Arm size", EAnimatrixSetting::ModelMorphArmSize, 0.75, 3.0, 0.01, 1.0, "x%.2f");
 			EndClothingSection();
 			AddSlider("Cloth gloss", EAnimatrixSetting::ClothGloss, 0.0, 1.0, 0.01, 1.0, "%.2f");
 			if (clothOnlyRowCount < MAX_CLOTH_ONLY_ROWS) clothOnlyRows[clothOnlyRowCount++] = lastRow;
@@ -1479,16 +1541,9 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 
 		void AddTightsGenerationControls(int32 colourPart)
 		{
-			AddButtonRow("Preset", ERowKind::Choice, {
-				ButtonSpec{ "Black", EAnimatrixAction::TightsColourBlack },
-				ButtonSpec{ "Navy", EAnimatrixAction::TightsColourNavy },
-				ButtonSpec{ "Red", EAnimatrixAction::TightsColourRed },
-				ButtonSpec{ "White", EAnimatrixAction::TightsColourWhite }
-			});
-			AddButtonRow("More", ERowKind::Choice, {
-				ButtonSpec{ "Blue", EAnimatrixAction::TightsColourBlue },
-				ButtonSpec{ "Green", EAnimatrixAction::TightsColourGreen },
-				ButtonSpec{ "Gold", EAnimatrixAction::TightsColourGold }
+			AddComboRow("Preset", {
+				ButtonSpec{ "Black", EAnimatrixAction::TightsColourBlack }, ButtonSpec{ "Navy", EAnimatrixAction::TightsColourNavy }, ButtonSpec{ "Red", EAnimatrixAction::TightsColourRed }, ButtonSpec{ "White", EAnimatrixAction::TightsColourWhite },
+				ButtonSpec{ "Blue", EAnimatrixAction::TightsColourBlue }, ButtonSpec{ "Green", EAnimatrixAction::TightsColourGreen }, ButtonSpec{ "Gold", EAnimatrixAction::TightsColourGold }
 			});
 			AddColourRow("Tights colour", colourPart, nullptr, EAnimatrixAction::None);
 			AddSlider("Sheerness", EAnimatrixSetting::TightsSheerness, 0.0, 100.0, 1.0, 0.01, "%.0f%%");
@@ -1499,21 +1554,14 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 
 		void AddBodywearGenerationControls(int32 colourPart, int32 meshColourPart, int32 collarColourPart)
 		{
-			AddButtonRow("Style", ERowKind::Choice, {
+			AddComboRow("Style", {
 				ButtonSpec{ "V cut briefs", EAnimatrixAction::BodywearStyleVCutBriefs },
 				ButtonSpec{ "V cut swimsuit", EAnimatrixAction::BodywearStyleVCutSwimsuit },
 				ButtonSpec{ "Leotard", EAnimatrixAction::BodywearStyleLeotard }
 			});
-			AddButtonRow("Preset", ERowKind::Choice, {
-				ButtonSpec{ "Black", EAnimatrixAction::BodywearColourBlack },
-				ButtonSpec{ "Navy", EAnimatrixAction::BodywearColourNavy },
-				ButtonSpec{ "Red", EAnimatrixAction::BodywearColourRed },
-				ButtonSpec{ "White", EAnimatrixAction::BodywearColourWhite }
-			});
-			AddButtonRow("More", ERowKind::Choice, {
-				ButtonSpec{ "Blue", EAnimatrixAction::BodywearColourBlue },
-				ButtonSpec{ "Green", EAnimatrixAction::BodywearColourGreen },
-				ButtonSpec{ "Gold", EAnimatrixAction::BodywearColourGold }
+			AddComboRow("Preset", {
+				ButtonSpec{ "Black", EAnimatrixAction::BodywearColourBlack }, ButtonSpec{ "Navy", EAnimatrixAction::BodywearColourNavy }, ButtonSpec{ "Red", EAnimatrixAction::BodywearColourRed }, ButtonSpec{ "White", EAnimatrixAction::BodywearColourWhite },
+				ButtonSpec{ "Blue", EAnimatrixAction::BodywearColourBlue }, ButtonSpec{ "Green", EAnimatrixAction::BodywearColourGreen }, ButtonSpec{ "Gold", EAnimatrixAction::BodywearColourGold }
 			});
 			AddColourRow("Colour", colourPart, nullptr, EAnimatrixAction::None);
 			AddSlider("Sheerness", EAnimatrixSetting::BodywearSheerness, 0.0, 100.0, 1.0, 0.01, "%.0f%%");
@@ -1525,7 +1573,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			if (swimsuitRowCount < MAX_SWIMSUIT_ROWS) swimsuitRows[swimsuitRowCount++] = lastRow;
 			AddSlider("Cup radius", EAnimatrixSetting::BodywearCupRadius, 0.1, 0.35, 0.01, 1.0, "%.2f m");
 			if (swimsuitRowCount < MAX_SWIMSUIT_ROWS) swimsuitRows[swimsuitRowCount++] = lastRow;
-			AddButtonRow("Mesh top", ERowKind::Choice, {
+			AddComboRow("Mesh top", {
 				ButtonSpec{ "Off", EAnimatrixAction::BodywearMeshTopNone },
 				ButtonSpec{ "Sleeveless", EAnimatrixAction::BodywearMeshTopSleeveless },
 				ButtonSpec{ "Sleeved", EAnimatrixAction::BodywearMeshTopSleeved },
@@ -1542,44 +1590,41 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			if (meshTopRowCount < MAX_MESH_TOP_ROWS) meshTopRows[meshTopRowCount++] = lastRow;
 			AddSlider("Collar height", EAnimatrixSetting::BodywearMeshCollarHeightMm, 10.0, 30.0, 1.0, 1.0, "%.0f mm");
 			if (meshTopRowCount < MAX_MESH_TOP_ROWS) meshTopRows[meshTopRowCount++] = lastRow;
-			AddButtonRow("Sleeves", ERowKind::Choice, {
+			AddComboRow("Sleeves", {
 				ButtonSpec{ "Sleeveless", EAnimatrixAction::BodywearLeotardSleeveSleeveless },
 				ButtonSpec{ "Cap", EAnimatrixAction::BodywearLeotardSleeveCap },
 				ButtonSpec{ "Short", EAnimatrixAction::BodywearLeotardSleeveShort },
 				ButtonSpec{ "Long", EAnimatrixAction::BodywearLeotardSleeveLong }
 			});
 			if (leotardRowCount < MAX_LEOTARD_ROWS) leotardRows[leotardRowCount++] = lastRow;
-			AddButtonRow("Neckline", ERowKind::Choice, {
-				ButtonSpec{ "Scoop", EAnimatrixAction::BodywearLeotardNecklineScoop },
-				ButtonSpec{ "Crew", EAnimatrixAction::BodywearLeotardNecklineCrew },
-				ButtonSpec{ "V-neck", EAnimatrixAction::BodywearLeotardNecklineVNeck },
-				ButtonSpec{ "Square", EAnimatrixAction::BodywearLeotardNecklineSquare }
-			});
-			if (leotardRowCount < MAX_LEOTARD_ROWS) leotardRows[leotardRowCount++] = lastRow;
-			AddButtonRow("", ERowKind::Choice, {
-				ButtonSpec{ "Sweetheart", EAnimatrixAction::BodywearLeotardNecklineSweetheart },
-				ButtonSpec{ "Halter", EAnimatrixAction::BodywearLeotardNecklineHalter },
-				ButtonSpec{ "Turtleneck", EAnimatrixAction::BodywearLeotardNecklineTurtleneck }
+			AddComboRow("Neckline", {
+				ButtonSpec{ "Scoop", EAnimatrixAction::BodywearLeotardNecklineScoop }, ButtonSpec{ "Crew", EAnimatrixAction::BodywearLeotardNecklineCrew }, ButtonSpec{ "V-neck", EAnimatrixAction::BodywearLeotardNecklineVNeck }, ButtonSpec{ "Square", EAnimatrixAction::BodywearLeotardNecklineSquare },
+				ButtonSpec{ "Sweetheart", EAnimatrixAction::BodywearLeotardNecklineSweetheart }, ButtonSpec{ "Halter", EAnimatrixAction::BodywearLeotardNecklineHalter }, ButtonSpec{ "Turtleneck", EAnimatrixAction::BodywearLeotardNecklineTurtleneck }
 			});
 			if (leotardRowCount < MAX_LEOTARD_ROWS) leotardRows[leotardRowCount++] = lastRow;
 		}
 
-		void AddShoeGenerationControls(int32 soleColourPart, int32 upperColourPart)
+		void AddShoeGenerationControls(int32 soleColourPart, int32 upperColourPart, bool includeUpperCombo = true)
 		{
 			AddSlider("Sole height", EAnimatrixSetting::SoleHeight, 0.005, 0.05, 0.001, 1.0, "%.3f m");
 			AddSlider("Toe rise", EAnimatrixSetting::SoleToeRise, 0.0, 0.03, 0.001, 1.0, "%.3f m");
 			AddSlider("Heel elevation", EAnimatrixSetting::SoleHeelElevation, 0.0, 0.03, 0.001, 1.0, "%.3f m");
 			AddColourRow("Sole colour", soleColourPart, nullptr, EAnimatrixAction::None);
 			AddSlider("Sole gloss", EAnimatrixSetting::SoleGloss, 0.0, 1.0, 0.01, 1.0, "%.2f");
-			AddButtonRow("Upper", ERowKind::Choice, { ButtonSpec{ "None", EAnimatrixAction::ShoeUpperNone }, ButtonSpec{ "Shoe", EAnimatrixAction::ShoeUpperShoe }, ButtonSpec{ "Open", EAnimatrixAction::ShoeUpperOpenToe }, ButtonSpec{ "Sandal", EAnimatrixAction::ShoeUpperSandal } });
-			AddButtonRow("", ERowKind::Choice, { ButtonSpec{ "Boot", EAnimatrixAction::ShoeUpperBoot }, ButtonSpec{ "Wellington", EAnimatrixAction::ShoeUpperWellington }, ButtonSpec{ "Heeled-Shoe", EAnimatrixAction::ShoeUpperHeeledShoe } });
+			if (includeUpperCombo)
+			{
+				AddComboRow("Upper", {
+					ButtonSpec{ "None", EAnimatrixAction::ShoeUpperNone }, ButtonSpec{ "Shoe", EAnimatrixAction::ShoeUpperShoe }, ButtonSpec{ "Open", EAnimatrixAction::ShoeUpperOpenToe }, ButtonSpec{ "Sandal", EAnimatrixAction::ShoeUpperSandal },
+					ButtonSpec{ "Boot", EAnimatrixAction::ShoeUpperBoot }, ButtonSpec{ "Wellington", EAnimatrixAction::ShoeUpperWellington }, ButtonSpec{ "Heeled-Shoe", EAnimatrixAction::ShoeUpperHeeledShoe }
+				});
+			}
 			AddSlider("Heel slope", EAnimatrixSetting::ShoeHeelSlope, 5.0, 45.0, 1.0, 1.0, "%.0f deg");
 			if (heelSlopeRowCount < MAX_HEEL_SLOPE_ROWS) heelSlopeRows[heelSlopeRowCount++] = lastRow;
 			AddButtonRow("Well. cap", ERowKind::Toggle, { ButtonSpec{ "Toe cap", EAnimatrixAction::ShoeWellingtonToeCap } });
 			if (wellingtonRowCount < MAX_WELLINGTON_ROWS) wellingtonRows[wellingtonRowCount++] = lastRow;
 			AddSlider("Toe cap depth", EAnimatrixSetting::ShoeWellingtonToeCapThickness, 1.0, 3.0, 0.1, 0.001, "%.1f mm");
 			if (wellingtonRowCount < MAX_WELLINGTON_ROWS) wellingtonRows[wellingtonRowCount++] = lastRow;
-			AddButtonRow("Toe cap", ERowKind::Choice, { ButtonSpec{ "Quartic", EAnimatrixAction::ShoeToeCapQuartic }, ButtonSpec{ "Concentric", EAnimatrixAction::ShoeToeCapConcentric } });
+			AddComboRow("Toe cap", { ButtonSpec{ "Quartic", EAnimatrixAction::ShoeToeCapQuartic }, ButtonSpec{ "Concentric", EAnimatrixAction::ShoeToeCapConcentric } });
 			AddSlider("Toe cap arch", EAnimatrixSetting::ShoeToeCapArch, -0.02, 0.06, 0.001, 1.0, "%.3f m");
 			AddButtonRow("Foot top", ERowKind::Toggle, { ButtonSpec{ "Match foot top", EAnimatrixAction::ShoeMatchFootTop } });
 			AddSlider("Collar height", EAnimatrixSetting::ShoeCollarHeight, 0.02, 0.12, 0.001, 1.0, "%.3f m");
@@ -1623,7 +1668,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			weaponTexts[2] = &AddReadOnly("Cut");
 			AddSlider("Swing speed", EAnimatrixSetting::SwingSpeed, 0.1, 2.0, 0.05, 1.0, "x%.2f");
 			AddButtonRow("View", ERowKind::Toggle, { ButtonSpec{ "Volumes", EAnimatrixAction::ToggleWeaponVolumes }, ButtonSpec{ "Reset view", EAnimatrixAction::WeaponViewReset } });
-			AddButtonRow("Camera", ERowKind::Choice, { ButtonSpec{ "Follow", EAnimatrixAction::WeaponCameraFollow }, ButtonSpec{ "Free", EAnimatrixAction::WeaponCameraFree } });
+			AddComboRow("Camera", { ButtonSpec{ "Follow", EAnimatrixAction::WeaponCameraFollow }, ButtonSpec{ "Free", EAnimatrixAction::WeaponCameraFree } });
 			AddButtonRow("Clothing", ERowKind::Toggle, { ButtonSpec{ "Tights", EAnimatrixAction::ToggleStageTights }, ButtonSpec{ "Bodywear", EAnimatrixAction::ToggleStageBodywear } });
 			AddButtonRow("Fighter", ERowKind::Toggle, { ButtonSpec{ "AI", EAnimatrixAction::ToggleWeaponAI }, ButtonSpec{ "Kill", EAnimatrixAction::ToggleKill } });
 			killButton = buttonCount > 0 && buttonActions[buttonCount - 1] == EAnimatrixAction::ToggleKill ? buttons[buttonCount - 1] : nullptr;
@@ -1646,10 +1691,16 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 
 			// What she fights, three ways: nothing, the attack dummy, or an opponent, a second doll that fights her. How far it stands, whether the dummy bobs and turns, and what the AI attacks and her eyes are on
 			AddHeader("Attack dummy");
-			AddButtonRow("Dummy", ERowKind::Choice, { ButtonSpec{ "None", EAnimatrixAction::DummyModeNone }, ButtonSpec{ "Dummy", EAnimatrixAction::DummyModeDummy }, ButtonSpec{ "Opponent", EAnimatrixAction::DummyModeOpponent } });
+			AddComboRow("Dummy", { ButtonSpec{ "None", EAnimatrixAction::DummyModeNone }, ButtonSpec{ "Dummy", EAnimatrixAction::DummyModeDummy }, ButtonSpec{ "Opponent", EAnimatrixAction::DummyModeOpponent } });
 			AddButtonRow("Opp weapon", ERowKind::Choice, { ButtonSpec{ "< Prev", EAnimatrixAction::OpponentWeaponPrevious }, ButtonSpec{ "Next >", EAnimatrixAction::OpponentWeaponNext } });
 			opponentWeaponRow = lastRow;
 			opponentWeaponRow->Panel().SetCollapsed(true);
+			AddButtonRow("Main morph", ERowKind::Choice, { ButtonSpec{ "Assign morph", EAnimatrixAction::AssignMorphToMain } });
+			assignMorphRows[0] = lastRow;
+			assignMorphRows[0]->Panel().SetCollapsed(true);
+			AddButtonRow("Opp morph", ERowKind::Choice, { ButtonSpec{ "Assign morph", EAnimatrixAction::AssignMorphToOpponent } });
+			assignMorphRows[1] = lastRow;
+			assignMorphRows[1]->Panel().SetCollapsed(true);
 			AddSlider("Dummy distance", EAnimatrixSetting::DummyDistance, 0.8, 4.5, 0.05, 2.6, "%.2f m");
 			AddSlider("Aggression", EAnimatrixSetting::Aggression, 0.0, 1.0, 0.05, 0.5, "%.2f");
 			AddButtonRow("Dummy motion", ERowKind::Toggle, { ButtonSpec{ "Moving", EAnimatrixAction::ToggleDummyMotion } });
@@ -1772,6 +1823,10 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			// The opponent's weapon row shows in the Opponent mode only, and Kill reads Revive while she is dead
 			bool isOpponentMode = info.dummyMode == ESparringMode::Opponent;
 			if (opponentWeaponRow && opponentWeaponRow->Panel().IsCollapsed() == isOpponentMode) opponentWeaponRow->Panel().SetCollapsed(!isOpponentMode);
+			for (int32 i = 0; i < 2; i++)
+			{
+				if (assignMorphRows[i] && assignMorphRows[i]->Panel().IsCollapsed() == isOpponentMode) assignMorphRows[i]->Panel().SetCollapsed(!isOpponentMode);
+			}
 			if (killButton && isKillTitleRevive != info.isDead)
 			{
 				killButton->SetTitle(info.isDead ? "Revive" : "Kill");
@@ -1841,7 +1896,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddButtonRow("Camera", ERowKind::Choice, { ButtonSpec{ "Reset view", EAnimatrixAction::ShoeViewReset } });
 
 			AddHeader("Lower Leg");
-			AddButtonRow("Leg view", ERowKind::Choice, {
+			AddComboRow("Leg view", {
 				ButtonSpec{ "Opaque", EAnimatrixAction::ShoeLegOpaque },
 				ButtonSpec{ "Trans", EAnimatrixAction::ShoeLegTranslucent },
 				ButtonSpec{ "Tr+Wire", EAnimatrixAction::ShoeLegTranslucentWire },
@@ -1886,7 +1941,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				ButtonSpec{ "Paint", EAnimatrixAction::PainterModePaint },
 				ButtonSpec{ "Clear", EAnimatrixAction::PainterClearAll }
 			});
-			AddButtonRow("Fill", ERowKind::Choice, {
+			AddComboRow("Fill", {
 				ButtonSpec{ "Tri", EAnimatrixAction::PainterFillTriangle },
 				ButtonSpec{ "Quad", EAnimatrixAction::PainterFillQuad },
 				ButtonSpec{ "Ring", EAnimatrixAction::PainterFillRing },
@@ -1976,7 +2031,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddButtonRow("Camera", ERowKind::Choice, { ButtonSpec{ "Reset view", EAnimatrixAction::GarmentViewReset } });
 
 			AddHeader("Doll Body");
-			AddButtonRow("Body view", ERowKind::Choice, {
+			AddComboRow("Body view", {
 				ButtonSpec{ "Opaque", EAnimatrixAction::GarmentBodyOpaque },
 				ButtonSpec{ "Trans", EAnimatrixAction::GarmentBodyTranslucent },
 				ButtonSpec{ "Tr+Wire", EAnimatrixAction::GarmentBodyTranslucentWire },
@@ -2041,7 +2096,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 					ButtonSpec{ "Paint", EAnimatrixAction::PainterModePaint },
 					ButtonSpec{ "Clear", EAnimatrixAction::PainterClearAll }
 				});
-				AddButtonRow("Fill", ERowKind::Choice, {
+				AddComboRow("Fill", {
 					ButtonSpec{ "Tri", EAnimatrixAction::PainterFillTriangle },
 					ButtonSpec{ "Quad", EAnimatrixAction::PainterFillQuad },
 					ButtonSpec{ "Ring", EAnimatrixAction::PainterFillRing },
@@ -2062,7 +2117,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 					ButtonSpec{ "Paint", EAnimatrixAction::PainterModePaint },
 					ButtonSpec{ "Clear", EAnimatrixAction::PainterClearAll }
 				});
-				AddButtonRow("Fill", ERowKind::Choice, {
+				AddComboRow("Fill", {
 					ButtonSpec{ "Tri", EAnimatrixAction::PainterFillTriangle },
 					ButtonSpec{ "Quad", EAnimatrixAction::PainterFillQuad },
 					ButtonSpec{ "Ring", EAnimatrixAction::PainterFillRing },
@@ -2086,7 +2141,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			if (hasShirt)
 			{
 				AddHeader("Shirt Boning");
-				AddButtonRow("Pattern", ERowKind::Choice, {
+				AddComboRow("Pattern", {
 					ButtonSpec{ "None", EAnimatrixAction::ShirtBoningNone },
 					ButtonSpec{ "Seams", EAnimatrixAction::ShirtBoningSeams },
 					ButtonSpec{ "Vert", EAnimatrixAction::ShirtBoningVertical },
@@ -2441,6 +2496,12 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			actions.Execute((EAnimatrixAction)meta.intData);
 		}
 
+		// An item chosen in a combo box does what its radio button did
+		void OnEvent(GRComboBoxEvent& ev) override
+		{
+			actions.Execute((EAnimatrixAction)ev.id);
+		}
+
 		// The slider, of a tuning or of the top bar, whose row is under the point, on the tab on show, or -1
 		int32 SliderAt(Vec2i p) const
 		{
@@ -2635,6 +2696,9 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixSetting::ModelMorphWaistBelow: return clamp(t.modelMorph.waistNipBelow, 0.02f, 0.30f);
 			case EAnimatrixSetting::ModelMorphUpperLeg: return clamp(t.modelMorph.upperLegLengthen, 0.0f, 0.5f);
 			case EAnimatrixSetting::ModelMorphLowerLeg: return clamp(t.modelMorph.lowerLegLengthen, 0.0f, 0.5f);
+			case EAnimatrixSetting::ModelMorphBulk: return clamp(t.modelMorph.bulk, 0.75f, 2.0f);
+			case EAnimatrixSetting::ModelMorphTorsoLength: return clamp(t.modelMorph.torsoLength, 0.75f, 1.25f);
+			case EAnimatrixSetting::ModelMorphArmSize: return clamp(t.modelMorph.armSize, 0.75f, 3.0f);
 			case EAnimatrixSetting::ShoeFootBend: return shoeDesignShown.footBendDegrees;
 			case EAnimatrixSetting::ShirtGloss: return t.shirt.gloss;
 			case EAnimatrixSetting::TrouserGloss: return t.trousers.gloss;
@@ -2696,7 +2760,10 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 					row.setting == EAnimatrixSetting::ModelMorphWaistAbove ||
 					row.setting == EAnimatrixSetting::ModelMorphWaistBelow ||
 					row.setting == EAnimatrixSetting::ModelMorphUpperLeg ||
-					row.setting == EAnimatrixSetting::ModelMorphLowerLeg);
+					row.setting == EAnimatrixSetting::ModelMorphLowerLeg ||
+					row.setting == EAnimatrixSetting::ModelMorphBulk ||
+					row.setting == EAnimatrixSetting::ModelMorphTorsoLength ||
+					row.setting == EAnimatrixSetting::ModelMorphArmSize);
 				if (isShirtGeometry && draggedSlider == i)
 				{
 					// Defer cloth re-drape until mouse release so dragging stays smooth while showing the live readout
@@ -2992,9 +3059,78 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				}
 			}
 
+			// Each combo box shows the item whose radio button would be pressed. None, such as a custom colour, leaves the field blank
+			for (int32 i = 0; i < comboCount; i++)
+			{
+				auto& row = combos[i];
+				if (!row.combo) continue;
+				int32 selected = -1;
+				for (int32 k = 0; k < row.count; k++)
+				{
+					if (IsComboItemSelected(row.actions[k], t))
+					{
+						selected = k;
+						break;
+					}
+				}
+				if (!row.combo->IsDropDownOpen() && row.combo->Selection() != selected)
+				{
+					row.combo->SetSelection(selected);
+				}
+			}
+
 			UpdateSliders(t, walk);
 			UpdateColourPickers(t);
 			UpdateHint();
+		}
+
+		// Whether the item of a combo box is the choice the stage, or the design screen, has now: as its radio button was shown pressed
+		bool IsComboItemSelected(EAnimatrixAction action, const StageTelemetry& t) const
+		{
+			switch (action)
+			{
+			case EAnimatrixAction::ShoeLegOpaque: return shoeDesignShown.legMode == Apparel::ELegDisplayMode::Opaque;
+			case EAnimatrixAction::ShoeLegTranslucent: return shoeDesignShown.legMode == Apparel::ELegDisplayMode::Translucent;
+			case EAnimatrixAction::ShoeLegTranslucentWire: return shoeDesignShown.legMode == Apparel::ELegDisplayMode::TranslucentWire;
+			case EAnimatrixAction::ShoeLegWireframe: return shoeDesignShown.legMode == Apparel::ELegDisplayMode::Wireframe;
+			case EAnimatrixAction::ShoeLegHidden: return shoeDesignShown.legMode == Apparel::ELegDisplayMode::Hidden;
+			case EAnimatrixAction::PainterFillTriangle:
+			case EAnimatrixAction::PainterFillQuad:
+			case EAnimatrixAction::PainterFillRing:
+			case EAnimatrixAction::PainterFillColumn:
+				{
+					Apparel::EShoePaintFillMode fill = shoeDesignShown.paintFillMode;
+					if (mode != EAnimatrixMode::ShoeDesign)
+					{
+						int32 gk = mode == EAnimatrixMode::BodywearDesign ? (int32)Apparel::EGarmentStudioKind::Bodywear : (int32)Apparel::EGarmentStudioKind::Tights;
+						fill = garmentDesignShown[gk].paintFillMode;
+					}
+					if (action == EAnimatrixAction::PainterFillQuad) return fill == Apparel::EShoePaintFillMode::Quad;
+					if (action == EAnimatrixAction::PainterFillRing) return fill == Apparel::EShoePaintFillMode::Ring;
+					if (action == EAnimatrixAction::PainterFillColumn) return fill == Apparel::EShoePaintFillMode::Column;
+					return fill == Apparel::EShoePaintFillMode::Triangle;
+				}
+			case EAnimatrixAction::GarmentBodyOpaque:
+			case EAnimatrixAction::GarmentBodyTranslucent:
+			case EAnimatrixAction::GarmentBodyTranslucentWire:
+			case EAnimatrixAction::GarmentBodyWireframe:
+			case EAnimatrixAction::GarmentBodyHidden:
+				{
+					int32 gk = mode == EAnimatrixMode::TrousersDesign ? 1 : mode == EAnimatrixMode::OutfitDesign ? 2 : mode == EAnimatrixMode::TightsDesign ? 3 : mode == EAnimatrixMode::BodywearDesign ? 4 : 0;
+					Apparel::ELegDisplayMode bodyMode = garmentDesignShown[gk].bodyMode;
+					if (action == EAnimatrixAction::GarmentBodyTranslucent) return bodyMode == Apparel::ELegDisplayMode::Translucent;
+					if (action == EAnimatrixAction::GarmentBodyTranslucentWire) return bodyMode == Apparel::ELegDisplayMode::TranslucentWire;
+					if (action == EAnimatrixAction::GarmentBodyWireframe) return bodyMode == Apparel::ELegDisplayMode::Wireframe;
+					if (action == EAnimatrixAction::GarmentBodyHidden) return bodyMode == Apparel::ELegDisplayMode::Hidden;
+					return bodyMode == Apparel::ELegDisplayMode::Opaque;
+				}
+			case EAnimatrixAction::WeaponCameraFollow: return !weaponShown.isFreeCamera;
+			case EAnimatrixAction::WeaponCameraFree: return weaponShown.isFreeCamera;
+			case EAnimatrixAction::DummyModeNone: return weaponShown.dummyMode == ESparringMode::None;
+			case EAnimatrixAction::DummyModeDummy: return weaponShown.dummyMode == ESparringMode::Dummy;
+			case EAnimatrixAction::DummyModeOpponent: return weaponShown.dummyMode == ESparringMode::Opponent;
+			default: return IsPressed(action, t);
+			}
 		}
 
 		void SetPanelCollapsed(bool isCollapsed) override

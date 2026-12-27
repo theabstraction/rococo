@@ -40,6 +40,11 @@ namespace Rococo::Dolls
 
 		// Applies a reversible bind-pose morph to the loaded doll model and uploads updated positions and normals to its GPU meshes
 		virtual void ApplyDollMorph(IdDollModel id, const DollMorphLandmarks& landmarks, const DollMorphSettings& morph) = 0;
+
+		// Copies the doll with the source id as it was before any morph, gives the copy renderer meshes of its own, named from cloneName, and copies the source's section looks
+		// (textures, hair shading, hidden and two sided sections) onto them, so the copy is drawn as the source is. If a doll already has the clone name it is returned as it is.
+		// The copy can then be morphed apart from the source, for a second doll of the same model with a morph of its own. Throws if the source id is invalid
+		virtual IdDollModel CloneUnmorphedDoll(IdDollModel sourceId, const fstring& cloneName) = 0;
 	};
 
 	// The doll house keeps what is shared by every doll body: the doll models' renderer meshes, the animation loader and the portfolio library.

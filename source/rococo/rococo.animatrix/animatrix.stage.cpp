@@ -2403,6 +2403,7 @@ namespace
 			landmarks.rightLeg = to_fstring(doll.rightLeg);
 			landmarks.leftArm = to_fstring(doll.leftArm);
 			landmarks.rightArm = to_fstring(doll.rightArm);
+			landmarks.headChain = doll.gaze.isDefined ? doll.gaze.headChain.c_str() : "";
 			platform.world.dollHouseSupervisor.ApplyDollMorph(dollModelId, landmarks, modelMorph);
 		}
 

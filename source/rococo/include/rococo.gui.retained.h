@@ -42,6 +42,7 @@ namespace Rococo::Gui
 	DECLARE_ROCOCO_INTERFACE IGRWidgetViewport;
 	DECLARE_ROCOCO_INTERFACE IGRPanelWatcher;
 	DECLARE_ROCOCO_INTERFACE IGRWidgetScrollableMenu;
+	DECLARE_ROCOCO_INTERFACE IGRWidgetComboBox;
 	DECLARE_ROCOCO_INTERFACE IGRWidgetButton;
 	DECLARE_ROCOCO_INTERFACE IGRWidgetManager;
 	DECLARE_ROCOCO_INTERFACE IGRWidgetSupervisor;
@@ -1160,6 +1161,33 @@ namespace Rococo::Gui
 		virtual void Unsubscribe(IEventCallback<ButtonEvent>& eventHandler) = 0;
 	};
 
+	// A drop-down combo box that looks like a Win32 combo box: a field showing the selected item, an arrow button on its right, and a dropped list of the items.
+	// It is drawn by the GR, not a Win32 control. Choosing an item tells the subscribers, with the index and the id given to AddItem
+	struct GRComboBoxEvent
+	{
+		IGRWidgetComboBox* combo = nullptr;
+		int32 index = -1;
+		int64 id = 0;
+	};
+
+	ROCOCO_INTERFACE IGRWidgetComboBox : IGRBase
+	{
+		ROCOCO_GUI_RETAINED_API static cstr InterfaceId();
+
+		virtual void AddItem(cstr caption, int64 id) = 0;
+		[[nodiscard]] virtual int32 ItemCount() const = 0;
+		[[nodiscard]] virtual int64 ItemId(int32 index) const = 0;
+		[[nodiscard]] virtual int32 Selection() const = 0;
+		virtual void SetSelection(int32 index) = 0; // Without telling the subscribers. -1 for none
+		virtual void SetFont(GRFontId fontId) = 0;
+		virtual void Subscribe(IEventCallback<GRComboBoxEvent>& eventHandler) = 0;
+		virtual void Unsubscribe(IEventCallback<GRComboBoxEvent>& eventHandler) = 0;
+		[[nodiscard]] virtual bool IsDropDownOpen() const = 0;
+		virtual void CloseDropDown() = 0;
+		[[nodiscard]] virtual IGRPanel& Panel() = 0;
+		[[nodiscard]] virtual IGRWidget& Widget() = 0;
+	};
+
 	ROCOCO_INTERFACE IGRWidgetCarousel : IGRBase
 	{
 		ROCOCO_GUI_RETAINED_API static cstr InterfaceId();
@@ -2099,6 +2127,7 @@ namespace Rococo::Gui
 	ROCOCO_GUI_RETAINED_API IGRWidgetVerticalList& CreateVerticalList(IGRWidget& parent, bool enforcePositiveChildHeights = true);
 	ROCOCO_GUI_RETAINED_API IGRWidgetMenuBar& CreateMenuBar(IGRWidget& parent);
 	ROCOCO_GUI_RETAINED_API IGRWidgetButton& CreateMenuButton(IGRWidget& parent, bool forSubmenu = false);
+	ROCOCO_GUI_RETAINED_API IGRWidgetComboBox& CreateComboBox(IGRWidget& parent);
 	ROCOCO_GUI_RETAINED_API IGRWidgetCarousel& CreateCarousel(IGRWidget& parent, cstr leftImageRaised, cstr rightImageRaised, cstr leftImagePressed, cstr rightImagePressed);
 	ROCOCO_GUI_RETAINED_API IGRWidgetRadioButtons& CreateRadioButtonsManager(IGRWidget& parent);
 	ROCOCO_GUI_RETAINED_API IGRWidgetScrollableMenu& CreateScrollableMenu(IGRWidget& parent);

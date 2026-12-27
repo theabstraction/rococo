@@ -695,7 +695,10 @@ namespace
 			if (config.clothing.hasModelMorphWaistBelow) morph.waistNipBelow = clamp(config.clothing.modelMorphWaistBelow, 0.02f, 0.30f);
 			if (config.clothing.hasModelMorphUpperLeg) morph.upperLegLengthen = clamp(config.clothing.modelMorphUpperLeg, 0.0f, 0.5f);
 			if (config.clothing.hasModelMorphLowerLeg) morph.lowerLegLengthen = clamp(config.clothing.modelMorphLowerLeg, 0.0f, 0.5f);
-			if (config.clothing.hasModelMorphWaistNipPercent || config.clothing.hasModelMorphWaistAbove || config.clothing.hasModelMorphWaistBelow || config.clothing.hasModelMorphUpperLeg || config.clothing.hasModelMorphLowerLeg)
+			if (config.clothing.hasModelMorphBulk) morph.bulk = clamp(config.clothing.modelMorphBulk, 0.75f, 2.0f);
+			if (config.clothing.hasModelMorphTorsoLength) morph.torsoLength = clamp(config.clothing.modelMorphTorsoLength, 0.75f, 1.25f);
+			if (config.clothing.hasModelMorphArmSize) morph.armSize = clamp(config.clothing.modelMorphArmSize, 0.75f, 3.0f);
+			if (config.clothing.hasModelMorphWaistNipPercent || config.clothing.hasModelMorphWaistAbove || config.clothing.hasModelMorphWaistBelow || config.clothing.hasModelMorphUpperLeg || config.clothing.hasModelMorphLowerLeg || config.clothing.hasModelMorphBulk || config.clothing.hasModelMorphTorsoLength || config.clothing.hasModelMorphArmSize)
 			{
 				ApplyModelMorph(morph);
 			}
@@ -1542,6 +1545,43 @@ namespace
 				shoeStage->SetSolesSettings(s);
 			}
 			break;
+			case EAnimatrixAction::FootwearNone:
+			{
+				stage->SetShowSoles(false);
+				weaponStage->SetShowSoles(false);
+				clothStage->SetShowSoles(false);
+			}
+			break;
+			case EAnimatrixAction::FootwearSolesOnly:
+			case EAnimatrixAction::FootwearShoe:
+			case EAnimatrixAction::FootwearOpenToe:
+			case EAnimatrixAction::FootwearSandal:
+			case EAnimatrixAction::FootwearBoot:
+			case EAnimatrixAction::FootwearHeeledShoe:
+			case EAnimatrixAction::FootwearWellington:
+			{
+				StageTelemetry t{};
+				stage->GetTelemetry(t);
+				ShoeSettings s = t.soles;
+				s.upperStyle = action == EAnimatrixAction::FootwearSolesOnly ? EShoeUpperStyle::None
+					: action == EAnimatrixAction::FootwearShoe ? EShoeUpperStyle::Shoe
+					: action == EAnimatrixAction::FootwearOpenToe ? EShoeUpperStyle::OpenToe
+					: action == EAnimatrixAction::FootwearBoot ? EShoeUpperStyle::Boot
+					: action == EAnimatrixAction::FootwearHeeledShoe ? EShoeUpperStyle::HeeledShoe
+					: action == EAnimatrixAction::FootwearWellington ? EShoeUpperStyle::Wellington
+					: EShoeUpperStyle::Sandal;
+				stage->SetSolesSettings(s);
+				weaponStage->SetSolesSettings(s);
+				clothStage->SetSolesSettings(s);
+				shoeStage->SetSolesSettings(s);
+				if (!t.showSoles)
+				{
+					stage->SetShowSoles(true);
+					weaponStage->SetShowSoles(true);
+					clothStage->SetShowSoles(true);
+				}
+			}
+			break;
 			case EAnimatrixAction::ShoeToeCapQuartic:
 			case EAnimatrixAction::ShoeToeCapConcentric:
 			{
@@ -1851,6 +1891,23 @@ namespace
 			case EAnimatrixAction::DummyModeOpponent: weaponStage->SetDummyMode(ESparringMode::Opponent); break;
 			case EAnimatrixAction::OpponentWeaponNext: weaponStage->CycleOpponentWeapon(1); break;
 			case EAnimatrixAction::OpponentWeaponPrevious: weaponStage->CycleOpponentWeapon(-1); break;
+			case EAnimatrixAction::AssignMorphToMain:
+			case EAnimatrixAction::AssignMorphToOpponent:
+			{
+				StageTelemetry t{};
+				stage->GetTelemetry(t);
+				DollMorphSettings morph = t.modelMorph;
+				morph.waistNipPercent = clamp(morph.waistNipPercent, 0, 30);
+				morph.waistNipAbove = clamp(morph.waistNipAbove, 0.02f, 0.30f);
+				morph.waistNipBelow = clamp(morph.waistNipBelow, 0.02f, 0.30f);
+				morph.upperLegLengthen = clamp(morph.upperLegLengthen, 0.0f, 0.5f);
+				morph.lowerLegLengthen = clamp(morph.lowerLegLengthen, 0.0f, 0.5f);
+				morph.bulk = clamp(morph.bulk, 0.75f, 2.0f);
+				morph.torsoLength = clamp(morph.torsoLength, 0.75f, 1.25f);
+				morph.armSize = clamp(morph.armSize, 0.75f, 3.0f);
+				weaponStage->AssignMorph(action == EAnimatrixAction::AssignMorphToOpponent, morph);
+				break;
+			}
 			case EAnimatrixAction::ToggleKill: weaponStage->ToggleKill(); break;
 			case EAnimatrixAction::FaceUndo: if (faceStudio->Sculpt()) faceStudio->Sculpt()->Undo(); break;
 			case EAnimatrixAction::FaceReset: if (faceStudio->Sculpt()) faceStudio->Sculpt()->Reset(); break;
@@ -2119,6 +2176,9 @@ namespace
 			clamped.waistNipBelow = clamp(morph.waistNipBelow, 0.02f, 0.30f);
 			clamped.upperLegLengthen = clamp(morph.upperLegLengthen, 0.0f, 0.5f);
 			clamped.lowerLegLengthen = clamp(morph.lowerLegLengthen, 0.0f, 0.5f);
+			clamped.bulk = clamp(morph.bulk, 0.75f, 2.0f);
+			clamped.torsoLength = clamp(morph.torsoLength, 0.75f, 1.25f);
+			clamped.armSize = clamp(morph.armSize, 0.75f, 3.0f);
 
 			stage->SetModelMorph(clamped);
 			weaponStage->OnDollMorphed();
@@ -2139,6 +2199,12 @@ namespace
 			config.clothing.hasModelMorphUpperLeg = true;
 			config.clothing.modelMorphLowerLeg = clamped.lowerLegLengthen;
 			config.clothing.hasModelMorphLowerLeg = true;
+			config.clothing.modelMorphBulk = clamped.bulk;
+			config.clothing.hasModelMorphBulk = true;
+			config.clothing.modelMorphTorsoLength = clamped.torsoLength;
+			config.clothing.hasModelMorphTorsoLength = true;
+			config.clothing.modelMorphArmSize = clamped.armSize;
+			config.clothing.hasModelMorphArmSize = true;
 		}
 
 		void ApplyBodywearSettings(const BodywearSettings& bw, bool showIfOff)
@@ -2385,6 +2451,9 @@ namespace
 			case EAnimatrixSetting::ModelMorphWaistBelow:
 			case EAnimatrixSetting::ModelMorphUpperLeg:
 			case EAnimatrixSetting::ModelMorphLowerLeg:
+			case EAnimatrixSetting::ModelMorphBulk:
+			case EAnimatrixSetting::ModelMorphTorsoLength:
+			case EAnimatrixSetting::ModelMorphArmSize:
 			{
 				StageTelemetry t{};
 				stage->GetTelemetry(t);
@@ -2393,6 +2462,9 @@ namespace
 				else if (setting == EAnimatrixSetting::ModelMorphWaistBelow) morph.waistNipBelow = clamp(value, 0.02f, 0.30f);
 				else if (setting == EAnimatrixSetting::ModelMorphUpperLeg) morph.upperLegLengthen = clamp(value, 0.0f, 0.5f);
 				else if (setting == EAnimatrixSetting::ModelMorphLowerLeg) morph.lowerLegLengthen = clamp(value, 0.0f, 0.5f);
+				else if (setting == EAnimatrixSetting::ModelMorphBulk) morph.bulk = clamp(value, 0.75f, 2.0f);
+				else if (setting == EAnimatrixSetting::ModelMorphTorsoLength) morph.torsoLength = clamp(value, 0.75f, 1.25f);
+				else if (setting == EAnimatrixSetting::ModelMorphArmSize) morph.armSize = clamp(value, 0.75f, 3.0f);
 				ApplyModelMorph(morph);
 				break;
 			}

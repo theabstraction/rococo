@@ -7,6 +7,7 @@
 #include "animatrix.impl.h"
 #include <rococo.apparel.rendering.h>
 #include <rococo.mplat.h>
+#include <rococo.mplat.dolls.h>
 #include <rococo.renderer.h>
 #include <3D/rococo.material-builder.h>
 #include <rococo.strings.h>
@@ -390,6 +391,13 @@ namespace
 		cstr volumesMesh = VOLUMES_MESH;
 		AutoFree<WeaponStage> opponent;
 		int32 opponentWeaponIndex = -1;       // The opponent's weapon of the weapons file, chosen apart from hers by the panel and kept when the scene is made again. Below 0 is hers
+
+		// The Opponent mode gives each fighter a copy of the doll model, made unmorphed, with meshes of its own, so the two can hold different morphs and the shared model keeps the morph of the sliders.
+		// Each copy starts unmorphed when the Opponent mode is entered, and takes the morph settings of the sliders when its Assign morph button is pressed. Kept on the host stage
+		IdDollModel boundModelId = IdDollModel();             // The doll model this fighter's bodies are bound to and drawn from: the shared model, or its own copy in the Opponent mode
+		DollMorphSettings assignedMorph[2];   // [0] hers, [1] the opponent's: the morph settings assigned to each fighter
+		bool hasAssignedMorph[2] = { false, false };
+		bool morphCloneReady[2] = { false, false }; // The copy of each fighter has been made, and its skin folded as the shared model's was
 
 		// Kill and revive: the ragdoll of her doll (Ragdoll::IDollRagdoll, from the bones of the doll file), and her weapon dropped from her hands, a rod of two particles (Maths::Physics)
 		AutoFree<Ragdoll::IDollRagdoll> ragdoll;
@@ -974,6 +982,12 @@ namespace
 			try
 			{
 				IdDollModel modelId = dolls.LoadDoll(to_fstring(doll.path));
+				if (UsesOwnMorphModel())
+				{
+					modelId = PrepareMorphClone(modelId);
+					ApplyMorphToModel(modelId, AssignedMorph());
+				}
+				boundModelId = modelId;
 				Matrix4x4 model = Maths::GetHeadingMatrix(doll.modelForward, Degrees{ 0 }, Vec3{ 0, 0, 0 });
 
 				HString meshName;
@@ -4352,13 +4366,74 @@ namespace
 			if (geometryChanged || !wasCreated) RebuildSceneList();
 		}
 
-		void OnDollMorphed() override
+		// The Opponent mode: this fighter, the opponent or the host's own, is drawn from a copy of the doll model with a morph of its own
+		bool UsesOwnMorphModel() const
 		{
-			if (opponent) opponent->OnDollMorphed();
+			return host != nullptr || dummyMode == ESparringMode::Opponent;
+		}
+
+		WeaponStage& HostStage()
+		{
+			return host ? *host : *this;
+		}
+
+		int32 PartyIndex() const
+		{
+			return host ? 1 : 0;
+		}
+
+		// The morph this fighter shows in the Opponent mode: the one assigned to it, or none
+		DollMorphSettings AssignedMorph()
+		{
+			auto& h = HostStage();
+			int32 party = PartyIndex();
+			return h.hasAssignedMorph[party] ? h.assignedMorph[party] : DollMorphSettings();
+		}
+
+		void ApplyMorphToModel(IdDollModel modelId, const DollMorphSettings& morph)
+		{
+			auto& doll = config.doll;
+			Dolls::DollMorphLandmarks landmarks{};
+			landmarks.bodySubModel = to_fstring(doll.body);
+			landmarks.modelForward = doll.modelForward;
+			landmarks.pelvisBone = to_fstring(doll.pelvis);
+			landmarks.leftLeg = to_fstring(doll.leftLeg);
+			landmarks.rightLeg = to_fstring(doll.rightLeg);
+			landmarks.leftArm = to_fstring(doll.leftArm);
+			landmarks.rightArm = to_fstring(doll.rightArm);
+			landmarks.headChain = doll.gaze.isDefined ? doll.gaze.headChain.c_str() : "";
+			platform.world.dollHouseSupervisor.ApplyDollMorph(modelId, landmarks, morph);
+		}
+
+		// The copy of the shared model this fighter is drawn from in the Opponent mode, made the first time and then kept.
+		// Its skin is folded as the track's stage folded the shared model's, before any body is bound to it
+		IdDollModel PrepareMorphClone(IdDollModel sharedId)
+		{
+			auto& dolls = platform.world.dollHouse;
+			auto& doll = config.doll;
+			int32 party = PartyIndex();
+			cstr cloneName = party == 0 ? "animatrix.opponent.main" : "animatrix.opponent.fighter";
+			IdDollModel cloneId = platform.world.dollHouseSupervisor.CloneUnmorphedDoll(sharedId, to_fstring(cloneName));
+
+			auto& h = HostStage();
+			if (!h.morphCloneReady[party])
+			{
+				for (int32 i = 0; i < doll.skinFoldCount; i++)
+				{
+					auto& f = doll.skinFolds[i];
+					dolls.FoldSkinWeights(cloneId, to_fstring(f.subModel), to_fstring(f.helperBones));
+				}
+				h.morphCloneReady[party] = true;
+			}
+			return cloneId;
+		}
+
+		// Binds this fighter's bodies to the doll model it is drawn from again, so their poses take its bind pose as it is now, and makes her clothes again from it
+		void RebindDollModel(IdDollModel modelId)
+		{
 			if (!isActive || !hasDoll || !bodyId) return;
 			auto& doll = config.doll;
 			auto& dolls = platform.world.dollHouse;
-			IdDollModel modelId = dolls.LoadDoll(to_fstring(doll.path));
 			dolls.BindSkinnedBody(bodyId, modelId, to_fstring(doll.body));
 			for (int32 i = 0; i < appendageEntityCount && i < doll.appendageCount; i++)
 			{
@@ -4373,6 +4448,48 @@ namespace
 				RebuildSceneList();
 			}
 		}
+
+		// Gives this fighter, in the Opponent mode, the morph settings, which it keeps while the Opponent mode lasts
+		void ApplyAssignedMorph(const DollMorphSettings& morph)
+		{
+			if (!UsesOwnMorphModel() || !boundModelId) return;
+			auto& h = HostStage();
+			int32 party = PartyIndex();
+			h.assignedMorph[party] = morph;
+			h.hasAssignedMorph[party] = true;
+			ApplyMorphToModel(boundModelId, morph);
+			RebindDollModel(boundModelId);
+		}
+
+		void AssignMorph(bool toOpponent, const DollMorphSettings& morph) override
+		{
+			if (host || dummyMode != ESparringMode::Opponent) return;
+			if (toOpponent)
+			{
+				if (opponent) opponent->ApplyAssignedMorph(morph);
+				else
+				{
+					assignedMorph[1] = morph;
+					hasAssignedMorph[1] = true;
+				}
+			}
+			else
+			{
+				ApplyAssignedMorph(morph);
+			}
+		}
+
+		void OnDollMorphed() override
+		{
+			// In the Opponent mode each fighter keeps the morph assigned to it: moving the sliders changes the settings, not the fighters
+			if (UsesOwnMorphModel()) return;
+			if (opponent) opponent->OnDollMorphed();
+			if (!isActive || !hasDoll || !bodyId) return;
+			IdDollModel modelId = platform.world.dollHouse.LoadDoll(to_fstring(config.doll.path));
+			boundModelId = modelId;
+			RebindDollModel(modelId);
+		}
+
 
 		void SetAIMode(bool isOn) override
 		{
@@ -4403,6 +4520,12 @@ namespace
 				// Two dolls that fight each other: her AI goes on with the opponent's, so they fight at once. The panel's AI turns hers off again
 				isAIMode = true;
 				EnsureFighter();
+			}
+
+			if (isChange)
+			{
+				// Entering or leaving the Opponent mode: both fighters start unmorphed the next time it is entered
+				hasAssignedMorph[0] = hasAssignedMorph[1] = false;
 			}
 
 			if (isChange && isActive)

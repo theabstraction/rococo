@@ -812,6 +812,21 @@ namespace
 				clothing.modelMorphLowerLeg = clamp(GetFloat(a), 0.0f, 0.5f);
 				clothing.hasModelMorphLowerLeg = true;
 			}
+			else if (Eq(a.Name(), "ModelMorphBulk"))
+			{
+				clothing.modelMorphBulk = clamp(GetFloat(a), 0.75f, 2.0f);
+				clothing.hasModelMorphBulk = true;
+			}
+			else if (Eq(a.Name(), "ModelMorphTorsoLength"))
+			{
+				clothing.modelMorphTorsoLength = clamp(GetFloat(a), 0.75f, 1.25f);
+				clothing.hasModelMorphTorsoLength = true;
+			}
+			else if (Eq(a.Name(), "ModelMorphArmSize"))
+			{
+				clothing.modelMorphArmSize = clamp(GetFloat(a), 0.75f, 3.0f);
+				clothing.hasModelMorphArmSize = true;
+			}
 			else if (Eq(a.Name(), "BodywearLeotardSleeve"))
 			{
 				cstr sl = GetString(a);
@@ -1818,7 +1833,10 @@ namespace Rococo::Animatrix
 	{ "Nip above", "Distance above the waist line where the smooth waist nip blend begins, in metres (0.02 to 0.30 m)." },
 	{ "Nip below", "Distance below the waist line where the smooth waist nip blend begins, in metres (0.02 to 0.30 m)." },
 	{ "Upper leg", "Lengthens both upper legs along hip-to-knee by 0% to 50%, lifting the pelvis so feet stay on the floor." },
-	{ "Lower leg", "Lengthens both lower legs along knee-to-ankle by 0% to 50%, lifting the pelvis so feet stay on the floor." }
+	{ "Lower leg", "Lengthens both lower legs along knee-to-ankle by 0% to 50%, lifting the pelvis so feet stay on the floor." },
+	{ "Bulk", "Multiplies body girth in width and depth by 0.75 to 2.0, blending across the neck so the head keeps its size." },
+	{ "Torso length", "Lengthens the torso above the pelvis, and the arms along their bones, by 0.75 to 1.25. The legs and the head keep their length, and the feet stay planted." },
+	{ "Arm size", "Scales arm width perpendicular to the arm bones (not length) by 0.75 to 3.0, and scales the lower-to-upper shoulder band vertically upward by the same ratio." }
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");
@@ -2306,6 +2324,9 @@ namespace Rococo::Animatrix
 		AppendNumber(b, "ModelMorphWaistBelow", clamp(config.clothing.modelMorphWaistBelow, 0.02f, 0.30f));
 		AppendNumber(b, "ModelMorphUpperLeg", clamp(config.clothing.modelMorphUpperLeg, 0.0f, 0.5f));
 		AppendNumber(b, "ModelMorphLowerLeg", clamp(config.clothing.modelMorphLowerLeg, 0.0f, 0.5f));
+		AppendNumber(b, "ModelMorphBulk", clamp(config.clothing.modelMorphBulk, 0.75f, 2.0f));
+		AppendNumber(b, "ModelMorphTorsoLength", clamp(config.clothing.modelMorphTorsoLength, 0.75f, 1.25f));
+		AppendNumber(b, "ModelMorphArmSize", clamp(config.clothing.modelMorphArmSize, 0.75f, 3.0f));
 		b.AddAtomicAttribute("BodywearLeotardSleeve", Apparel::LeotardSleeveName(config.clothing.bodywearLeotardSleeve));
 		{
 			cstr nlName = "Scoop";

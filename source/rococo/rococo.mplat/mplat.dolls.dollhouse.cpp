@@ -3354,6 +3354,43 @@ namespace Rococo::Dolls
 				}
 			}
 
+			IdDollModel CloneUnmorphedDoll(IdDollModel sourceId, const fstring& cloneName) override
+			{
+				IDollModel* existing = cloneName.length > 0 ? dollLoader.Find(cloneName) : nullptr;
+				if (existing)
+				{
+					return existing->Id();
+				}
+
+				// The clone has no file, so the name is used as it is, as for a derived doll
+				auto& doll = dollLoader.CloneUnmorphedDoll(sourceId, cloneName, [this](const IDollModel& model)
+					{
+						MapToRenderer(model);
+					}
+				);
+
+				IDollModel* source = dollLoader.Find(sourceId);
+				for (int32 subModelIndex = 0; source && subModelIndex < source->SubModelCount(); subModelIndex++)
+				{
+					auto i = sectionLooks.find(SkinKey(sourceId.value, subModelIndex));
+					if (i == sectionLooks.end()) continue;
+
+					const Geometry::ISubModel& srcSubModel = source->GetSubModel(subModelIndex);
+					int32 cloneIndex = -1;
+					for (int32 k = 0; k < doll.SubModelCount(); k++)
+					{
+						if (Eq(doll.GetSubModel(k).Name(), srcSubModel.Name())) cloneIndex = k;
+					}
+					if (cloneIndex < 0) continue;
+
+					std::vector<SectionLook> looks = i->second;
+					sectionLooks[SkinKey(doll.Id().value, cloneIndex)] = looks;
+					ApplySectionLooks(doll.Id(), doll.GetSubModel(cloneIndex), cloneIndex, doll.Name());
+				}
+
+				return doll.Id();
+			}
+
 			void ApplyDollMorph(IdDollModel id, const DollMorphLandmarks& landmarks, const DollMorphSettings& morph) override
 			{
 				dollLoader.ApplyDollMorph(id, landmarks, morph);
