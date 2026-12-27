@@ -1517,7 +1517,8 @@ namespace
 			}
 		}
 
-		// Measures the unmodified bind-pose body skin mesh (body + eligible skin appendages, excluding hair/overlays/apparel) once per doll load
+		// Measures the bind-pose body skin mesh (body + eligible skin appendages, excluding hair/overlays/apparel) as the doll model holds it now,
+		// so a model morph that is applied is included. Called when the doll loads and again after each model morph
 		void ComputeModelMetrics()
 		{
 			hasModelMetrics = false;
@@ -2426,6 +2427,9 @@ namespace
 			}
 			ConfigureWalk();
 			StartWalkFromRest();
+
+			// The morph changed the bind-pose skin, so the height and weight shown are measured again from it
+			ComputeModelMetrics();
 
 			if (dresserBodyGiven)
 			{
