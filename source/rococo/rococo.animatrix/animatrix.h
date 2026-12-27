@@ -249,6 +249,7 @@ namespace Rococo::Animatrix
 
 	using Dolls::Weapons::EWeaponMaterial;
 	using Dolls::Weapons::ESwingPhase;
+	using Dolls::Weapons::EUnarmedMove;
 	using Dolls::Weapons::EGripThumb;
 	using Dolls::Weapons::WeaponGrip;
 	using Dolls::Weapons::WeaponSettings;

@@ -1265,6 +1265,7 @@ namespace
 			else if (Eq(name, "GripRadius")) w.gripRadius = max(0.0f, GetFloat(a));
 			else if (Eq(name, "Mass")) w.mass = max(0.0f, GetFloat(a));
 			else if (Eq(name, "BalanceAlong")) w.balanceAlong = GetFloat(a);
+			else if (Eq(name, "Unarmed")) w.isUnarmed = GetBool(a);
 			else if (Eq(name, "LeftThumb")) w.thumbs[(int32)Animatrix::EWeaponHand::Left] = (Animatrix::EGripThumb)ParseNamed(a, thumbNames, "thumb");
 			else if (Eq(name, "RightThumb")) w.thumbs[(int32)Animatrix::EWeaponHand::Right] = (Animatrix::EGripThumb)ParseNamed(a, thumbNames, "thumb");
 			else if (Eq(name, "LeftGrip") || Eq(name, "RightGrip"))
@@ -1280,7 +1281,20 @@ namespace
 			else ThrowUnknown(d, a);
 		}
 
-		if (w.name.length() == 0 || !(w.length > 0) || !(w.radius > 0) || w.gripCount == 0)
+		if (w.isUnarmed)
+		{
+			if (w.name.length() == 0)
+			{
+				ThrowSex(d.S(), "An unarmed (Weapon ...) needs a Name");
+			}
+			if (w.gripCount > 0)
+			{
+				ThrowSex(d.S(), "(Weapon %s ...) is Unarmed and cannot have grips", w.name.c_str());
+			}
+			w.length = 0;
+			w.radius = 0;
+		}
+		else if (w.name.length() == 0 || !(w.length > 0) || !(w.radius > 0) || w.gripCount == 0)
 		{
 			ThrowSex(d.S(), "(Weapon ...) needs a Name, a Length and a Radius above 0, and a (LeftGrip <metres>) or (RightGrip <metres>) or both");
 		}
@@ -1724,6 +1738,8 @@ namespace
 		}
 	}
 
+	const cstr unarmedMoveNames[] = { "None", "StraightJab", "Uppercut", "LowKick", "RoundhouseKick", "HighKick" };
+
 	void ParseSwing(const ISEXMLDirective& d, Animatrix::WeaponsSettings& ws)
 	{
 		if (ws.swingCount >= Animatrix::MAX_SWINGS)
@@ -1748,6 +1764,8 @@ namespace
 			else if (Eq(name, "Kind")) sw.kind = (Combat::EAttackKind)ParseNamed(a, attackKindNames, "attack kind");
 			else if (Eq(name, "Targets")) sw.targets = GetSpotSet(a);
 			else if (Eq(name, "Reach")) sw.reach = max(0.0f, GetFloat(a));
+			else if (Eq(name, "UnarmedMove")) sw.unarmedMove = (Animatrix::EUnarmedMove)ParseNamed(a, unarmedMoveNames, "unarmed move");
+			else if (Eq(name, "Frequency")) sw.frequency = clamp(GetFloat(a), 0.0f, 1.0f);
 			else ThrowUnknown(d, a);
 		}
 

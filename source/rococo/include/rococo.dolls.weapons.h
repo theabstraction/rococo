@@ -142,6 +142,7 @@ namespace Rococo::Dolls::Weapons
 		EGripThumb thumbs[2] = { EGripThumb::Point, EGripThumb::Point }; // Indexed by EWeaponHand
 		WeaponGrip grips[2];
 		int32 gripCount = 0;
+		bool isUnarmed = false;   // Unarmed combat: no held weapon or shield, kickboxing attacks
 	};
 
 	// How she stands in guard, for a guard that leads with her left foot. A guard that leads with the right foot is the mirror image, left for right
@@ -177,6 +178,17 @@ namespace Rococo::Dolls::Weapons
 		bool hasLean = false;
 	};
 
+	// Unarmed kickboxing attack type for a swing of an unarmed weapon
+	enum class EUnarmedMove : int32
+	{
+		None = 0,
+		StraightJab,
+		Uppercut,
+		LowKick,
+		RoundhouseKick,
+		HighKick
+	};
+
 	// A key of a swing: the weapon at a time, seconds from the start of the swing proper (after the approach to the From guard), and the phase the swing is in up to it
 	struct SwingKey
 	{
@@ -202,6 +214,8 @@ namespace Rococo::Dolls::Weapons
 		Dolls::Combat::EAttackKind kind = Dolls::Combat::EAttackKind::Cut; // (Kind Cut|Thrust): how it strikes, for the AI's choice of attack
 		Dolls::Combat::VulnerableSpotSet targets; // (Targets "Head Throat ..."): the spots of a target it is meant for. None is any
 		float reach = 0;          // (Reach ...): how far ahead of her its striking point gets, standing, metres. 0 measures it from the Strike keys
+		EUnarmedMove unarmedMove = EUnarmedMove::None; // For an unarmed weapon: which kickboxing move drives the limbs
+		float frequency = 1.0f;   // Relative AI selection frequency (0..1; below 1 makes a move occasional, such as a high kick)
 		SwingKey keys[MAX_SWING_KEYS];
 		int32 keyCount = 0;
 	};

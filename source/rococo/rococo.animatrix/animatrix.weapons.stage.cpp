@@ -248,10 +248,38 @@ namespace
 
 		// Bones of her body's pose, from the names of the doll file
 		int32 handBones[2] = { -1, -1 };
+		int32 elbowBones[2] = { -1, -1 };
 		int32 shoulderBones[2] = { -1, -1 };
+		int32 hipBones[2] = { -1, -1 };
+		int32 kneeBones[2] = { -1, -1 };
 		int32 footBones[2] = { -1, -1 };
+		float armLengths[2] = { 0.58f, 0.58f };    // Bind-pose shoulder-to-hand chain length, metres
+		float legLengths[2] = { 0.85f, 0.85f };    // Bind-pose hip-to-ankle chain length, metres
 		float footBallForward[2] = { 0.0f, 0.0f }; // Horizontal distance from ankle to ball bone along forward, bind pose, metres
 		float footAnkleZ[2] = { 0.0f, 0.0f };      // Bind-pose ankle height above floor, metres
+		Matrix4x4 lastModel = Matrix4x4::Identity();
+
+		struct UnarmedStrikeState
+		{
+			bool isActive = false;
+			EUnarmedMove move = EUnarmedMove::None;
+			int32 punchArm = -1;
+			float punchWeight = 0.0f;
+			Vec3 punchTarget{ 0, 0, 0 };
+			int32 kickLeg = -1;
+			int32 supportLeg = -1;
+			float kickWeight = 0.0f;
+			Vec3 kickTarget{ 0, 0, 0 };
+			float supportFootPivotDeg = 0.0f;
+			float hipYawDeg = 0.0f;
+			float pelvisShiftY = 0.0f;
+			float crouchDelta = 0.0f;
+			float spineTwistDeg = 0.0f;
+			float spineLeanDeg = 0.0f;
+			float spineRollLeftDeg = 0.0f;
+			float rearArmCounter = 0.0f;
+		};
+		UnarmedStrikeState unarmedState;
 		struct CapsuleBones { int32 from = -1; int32 to = -1; };
 		CapsuleBones capsuleBones[MAX_BODY_CAPSULES];
 
@@ -516,12 +544,19 @@ namespace
 
 		mutable WeaponSettings slidWeapon;
 
-		// The weapon as it is held now: when a swing has slid it forward through her hands, its forward grip is further back along it by the slide
+		bool IsUnarmed() const
+		{
+			auto* weapon = Weapon();
+			return weapon != nullptr && weapon->isUnarmed;
+		}
+
+		// The weapon as it is held now: when a swing has slid it forward through her hands, its forward grip is further back along it by the slide. Null when unarmed
 		const WeaponSettings* HeldWeapon() const
 		{
 			auto* weapon = Weapon();
+			if (!weapon || weapon->isUnarmed) return nullptr;
 			float total = slide + gripSlide;
-			if (!weapon || weapon->gripCount < 2) return weapon;
+			if (weapon->gripCount < 2) return weapon;
 			// Always the copy, even with no slide, so a caller's pointer to it follows later changes of the slide
 			slidWeapon = *weapon;
 			int32 front = slidWeapon.grips[0].along >= slidWeapon.grips[1].along ? 0 : 1;
@@ -630,7 +665,7 @@ namespace
 
 		bool ShouldShowShield() const
 		{
-			if (host || armourSettings.shieldType == ArmourSettings::EShieldType::None) return false;
+			if (host || armourSettings.shieldType == ArmourSettings::EShieldType::None || IsUnarmed()) return false;
 			auto* w = HeldWeapon();
 			if (dummyMode == ESparringMode::Opponent)
 			{
@@ -976,7 +1011,7 @@ namespace
 			profileCount = 0;
 			auto* weapon = Weapon();
 			if (!weapon) return;
-			float holdAlong = WeaponHoldAlong(*weapon);
+			float holdAlong = weapon->isUnarmed ? 0.0f : WeaponHoldAlong(*weapon);
 			float crouch = Weapons().stance.crouch;
 			for (int32 i = 0; i < swingCount && profileCount < MAX_SWINGS; i++)
 			{
@@ -985,7 +1020,7 @@ namespace
 				p.id = i;
 				p.kind = sw.kind;
 				p.targets = sw.targets;
-				float strikeAlong = sw.kind == Combat::EAttackKind::Thrust ? weapon->length : holdAlong + 0.75f * (weapon->length - holdAlong);
+				float strikeAlong = weapon->isUnarmed ? 0.0f : (sw.kind == Combat::EAttackKind::Thrust ? weapon->length : holdAlong + 0.75f * (weapon->length - holdAlong));
 
 				Vec3 best{ 0, 0, 1.2f };
 				float bestTime = 0.5f * sw.duration;
@@ -1408,7 +1443,7 @@ namespace
 					}
 				}
 			}
-			if (weaponId && Weapon()) sb.AddDynamicObject(weaponId);
+			if (weaponId && HeldWeapon()) sb.AddDynamicObject(weaponId);
 			if (showVolumes && volumesId) sb.AddDynamicObject(volumesId);
 		}
 
@@ -1584,27 +1619,52 @@ namespace
 
 			cstr arms[2] = { doll.leftArm.c_str(), doll.rightArm.c_str() };
 			cstr legs[2] = { doll.leftLeg.c_str(), doll.rightLeg.c_str() };
+			auto parseChainFirstTwo = [&](cstr chainText, int32& firstIdx, int32& secondIdx)
+			{
+				firstIdx = -1;
+				secondIdx = -1;
+				cstr p = chainText;
+				for (int32 token = 0; token < 2; token++)
+				{
+					while (*p == ' ' || *p == ',') p++;
+					if (!*p) break;
+					char tok[128] = { 0 };
+					size_t n = 0;
+					while (p[n] && p[n] != ' ' && p[n] != ',' && n < sizeof(tok) - 1) { tok[n] = p[n]; n++; }
+					int32 idx = FindBoneIndex(bones, tok);
+					if (token == 0) firstIdx = idx;
+					else secondIdx = idx;
+					p += n;
+				}
+			};
+
 			for (int32 i = 0; i < 2; i++)
 			{
 				HString hand = LastBoneOf(arms[i]);
 				handBones[i] = FindBoneIndex(bones, hand.c_str());
-				shoulderBones[i] = -1;
-				// The shoulder is the first bone of the arm chain
-				cstr p = arms[i];
-				while (*p == ' ' || *p == ',') p++;
-				char first[128] = { 0 };
-				size_t n = 0;
-				while (p[n] && p[n] != ' ' && p[n] != ',' && n < sizeof(first) - 1) { first[n] = p[n]; n++; }
-				shoulderBones[i] = FindBoneIndex(bones, first);
+				parseChainFirstTwo(arms[i], shoulderBones[i], elbowBones[i]);
 
 				HString foot = LastBoneOf(legs[i]);
 				footBones[i] = FindBoneIndex(bones, foot.c_str());
+				parseChainFirstTwo(legs[i], hipBones[i], kneeBones[i]);
+				armLengths[i] = 0.58f;
+				legLengths[i] = 0.85f;
 				footBallForward[i] = 0.0f;
 				footAnkleZ[i] = 0.0f;
 				// ConfigureRig runs before hasDoll becomes true, so read the skeleton component directly rather than through BodyPose()
 				auto bodySkeleton = API::ForISkeletonComponent::Get(bodyId);
 				if (auto* bodyPose = bodySkeleton ? bodySkeleton->DollPose() : nullptr; bodyPose && footBones[i] >= 0 && footBones[i] < bodyPose->BoneCount())
 				{
+					if (shoulderBones[i] >= 0 && elbowBones[i] >= 0 && handBones[i] >= 0 && shoulderBones[i] < bodyPose->BoneCount() && elbowBones[i] < bodyPose->BoneCount() && handBones[i] < bodyPose->BoneCount())
+					{
+						float len = Length(bodyPose->BindOrigin(elbowBones[i]) - bodyPose->BindOrigin(shoulderBones[i])) + Length(bodyPose->BindOrigin(handBones[i]) - bodyPose->BindOrigin(elbowBones[i]));
+						if (len > 0.15f) armLengths[i] = len;
+					}
+					if (hipBones[i] >= 0 && kneeBones[i] >= 0 && hipBones[i] < bodyPose->BoneCount() && kneeBones[i] < bodyPose->BoneCount())
+					{
+						float len = Length(bodyPose->BindOrigin(kneeBones[i]) - bodyPose->BindOrigin(hipBones[i])) + Length(bodyPose->BindOrigin(footBones[i]) - bodyPose->BindOrigin(kneeBones[i]));
+						if (len > 0.25f) legLengths[i] = len;
+					}
 					Vec3 ankleBind = bodyPose->BindOrigin(footBones[i]);
 					footAnkleZ[i] = max(0.0f, ankleBind.z);
 					float furthest = 0.0f;
@@ -2038,13 +2098,16 @@ namespace
 				hasGuardPose = TryGetGuardPose(*guard, target.crouch, guardPose);
 				if (hasGuardPose && IsBucklerGuardActive())
 				{
-					// Sword-and-buckler guard: sword hand drawn back beside the same-side kidney with blade pointed downward
+					// Sword-and-buckler guard: sword hand drawn back beside the same-side kidney, blade pointed forward and 10 degrees below horizontal
 					auto* w = HeldWeapon();
 					float sideSign = (w && w->gripCount == 1 && w->grips[0].hand == EWeaponHand::Left) ? 1.0f : -1.0f;
 					Vec3 kidneyHold{ -0.08f, sideSign * 0.24f, 1.04f - target.crouch };
-					Vec3 bladeDown{ -0.25f, sideSign * 0.18f, -0.95f };
-					Vec3 edgeForward{ 1.0f, 0.0f, 0.0f };
-					hasGuardPose = TryMakeWeaponPose(kidneyHold, bladeDown, edgeForward, guardPose);
+					// Facing space: x ahead towards the opponent, z up. The blade runs straight ahead, dipped 10 degrees
+					Radians bladeDip = Degrees{ -10.0f };
+					Vec3 bladeForward{ Cos(bladeDip), 0.0f, Sin(bladeDip) };
+					// The edges stay in the vertical plane, so the flats face to the sides as they did with the edge forward and the blade down
+					Vec3 edgeUp{ 0.0f, 0.0f, 1.0f };
+					hasGuardPose = TryMakeWeaponPose(kidneyHold, bladeForward, edgeUp, guardPose);
 				}
 			}
 
@@ -2572,6 +2635,44 @@ namespace
 			}
 		}
 
+		// Closes both hands into kickboxing fists using the doll's configured finger and thumb chains
+		void SolveUnarmedFists(Skinning::ISkeletonPose& pose, cr_m4x4 /*model*/)
+		{
+			constexpr float FIST_CORE_RADIUS = 0.013f;
+			for (int32 i = 0; i < 2; i++)
+			{
+				auto& hr = handRigs[i];
+				if (!hr.isBuilt || handBones[i] < 0) continue;
+				Matrix4x4 handWorld = pose.GetBoneWorld(handBones[i]);
+				Vec3 localGrip = hr.gripOrigin + hr.palmNormal * FIST_CORE_RADIUS + hr.gripDirection * hr.gripHalfWidth;
+				Vec3 gripPoint{ 0, 0, 0 };
+				TransformPosition(handWorld, localGrip, gripPoint);
+				Vec3 gripAxis{ 0, 0, 0 };
+				TransformDirection(handWorld, hr.gripDirection, gripAxis);
+				if (!TryNormalize(gripAxis, gripAxis)) continue;
+
+				auto& h = config.doll.weaponRig.hands[i];
+				for (int32 f = 0; f < hr.fingerCount; f++)
+				{
+					CloseChain(pose, hr.fingers[f], h.fingerFlex, h.fingerRadius, gripPoint, gripAxis, FIST_CORE_RADIUS, false);
+				}
+				if (hr.hasThumb)
+				{
+					OpposeThumb(pose, hr.thumb, h.thumbOpposition, gripPoint, gripAxis);
+					CloseChain(pose, hr.thumb, h.thumbFlex, h.fingerRadius, gripPoint, gripAxis, FIST_CORE_RADIUS, true);
+				}
+			}
+		}
+
+		void ClearGrips()
+		{
+			for (int32 i = 0; i < 2; i++)
+			{
+				rig->Limbs().SetLimbEndOffset(ArmOf((EWeaponHand)i), Vec3{ 0, 0, 0 });
+			}
+			isGripSet = true;
+		}
+
 		cstr ArmOf(EWeaponHand hand) const
 		{
 			return hand == EWeaponHand::Left ? config.doll.leftArm.c_str() : config.doll.rightArm.c_str();
@@ -2914,7 +3015,37 @@ namespace
 			auto sense = ApproachSenseOf(spot.worldPosition);
 			float distance = Combat::GetDistanceAlongFacing(sense.base, spot.worldPosition, sense.facing);
 			bool ignoredEffective = false; // Whether it suits the spot; the closest alternative is used when none does
-			int32 k = Combat::ChooseAttackForSpot(attackProfiles, profileCount, candidate, spot.spot, spot.worldPosition.z, distance, Random::NextFloat(attackRng, 0.0f, 1.0f), Weapons().exchange.heightTolerance, Weapons().attack.balance, OUT ignoredEffective);
+			int32 filteredCandidate = candidate;
+			if (filteredCandidate >= 0 && filteredCandidate < profileCount)
+			{
+				float freq = Weapons().swings[swingIndices[attackProfiles[filteredCandidate].id]].frequency;
+				if (freq < 0.999f && Random::NextFloat(attackRng, 0.0f, 1.0f) > freq) filteredCandidate = -1;
+			}
+			int32 k = Combat::ChooseAttackForSpot(attackProfiles, profileCount, filteredCandidate, spot.spot, spot.worldPosition.z, distance, Random::NextFloat(attackRng, 0.0f, 1.0f), Weapons().exchange.heightTolerance, Weapons().attack.balance, OUT ignoredEffective);
+			if (k >= 0)
+			{
+				float freq = Weapons().swings[swingIndices[attackProfiles[k].id]].frequency;
+				if (freq < 0.999f && Random::NextFloat(attackRng, 0.0f, 1.0f) > freq)
+				{
+					Combat::AttackProfile common[MAX_SWINGS];
+					int32 commonMap[MAX_SWINGS] = { 0 };
+					int32 commonCount = 0;
+					for (int32 pi = 0; pi < profileCount; pi++)
+					{
+						if (Weapons().swings[swingIndices[attackProfiles[pi].id]].frequency >= 0.999f)
+						{
+							common[commonCount] = attackProfiles[pi];
+							commonMap[commonCount] = pi;
+							commonCount++;
+						}
+					}
+					if (commonCount > 0)
+					{
+						int32 ck = Combat::ChooseAttackForSpot(common, commonCount, -1, spot.spot, spot.worldPosition.z, distance, Random::NextFloat(attackRng, 0.0f, 1.0f), Weapons().exchange.heightTolerance, Weapons().attack.balance, OUT ignoredEffective);
+						if (ck >= 0) k = commonMap[ck];
+					}
+				}
+			}
 			if (k < 0)
 			{
 				attackSpot = Combat::TargetSpotIndex::Invalid();
@@ -3093,7 +3224,8 @@ namespace
 			// She may close on the dummy, or the other fighter where it is now, up to her stand off, and go back as far as the floor allows
 			float maxTravel = Weapons().footwork.maxTravel;
 			float post = 0;
-			float ahead = TryGetTargetPost(OUT post) ? max(0.0f, post - Weapons().attack.minStandOff) : maxTravel;
+			float standOff = IsUnarmed() ? min(Weapons().attack.minStandOff, 0.68f) : Weapons().attack.minStandOff;
+			float ahead = TryGetTargetPost(OUT post) ? max(0.0f, post - standOff) : maxTravel;
 			footwork->SetTravelLimits(-maxTravel, ahead);
 			bool hasTarget = Target() != nullptr;
 
@@ -3397,6 +3529,106 @@ namespace
 			return 0.5f * (HeelAnkleRise(0, heelRad) + HeelAnkleRise(1, heelRad));
 		}
 
+		// Computes limb targets and body mechanics for an active unarmed kickboxing move
+		UnarmedStrikeState ComputeUnarmedStrikeState(cr_vec3 carry, cr_vec3 aim) const
+		{
+			UnarmedStrikeState s;
+			if (!IsUnarmed() || !isSwinging) return s;
+			auto* sw = Swing();
+			if (!sw || sw->unarmedMove == EUnarmedMove::None) return s;
+
+			float dur = max(0.05f, sw->duration);
+			float rec = max(0.05f, sw->recovery);
+			float u = 0.0f;
+			float tNorm = clamp(swingSeconds / dur, 0.0f, 1.0f);
+			if (swingSeconds <= dur)
+			{
+				u = Maths::SmoothStep01(tNorm / 0.25f);
+			}
+			else
+			{
+				float r = clamp((swingSeconds - dur) / rec, 0.0f, 1.0f);
+				u = 1.0f - Maths::SmoothStep01(r);
+			}
+			float strikePeak = swingSeconds <= dur ? sinf(tNorm * 3.14159265f) : 0.0f;
+
+			bool isLeftLead = stance.lead == EWeaponHand::Left;
+			float leadSign = isLeftLead ? 1.0f : -1.0f;
+			int32 leadIdx = isLeftLead ? 0 : 1;
+			int32 rearIdx = 1 - leadIdx;
+
+			Vec3 target = weaponPose.hold + carry + aim;
+			if (!isLeftLead) target.y = -target.y;
+
+			s.isActive = true;
+			s.move = sw->unarmedMove;
+			switch (sw->unarmedMove)
+			{
+			case EUnarmedMove::StraightJab:
+				s.punchArm = leadIdx;
+				s.punchWeight = u;
+				s.punchTarget = target;
+				s.spineTwistDeg = -18.0f * leadSign * strikePeak;
+				s.spineLeanDeg = 5.0f * strikePeak;
+				break;
+			case EUnarmedMove::Uppercut:
+				s.punchArm = rearIdx;
+				s.punchWeight = u;
+				s.punchTarget = target;
+				if (swingSeconds <= dur && tNorm < 0.45f)
+				{
+					s.crouchDelta = 0.07f * sinf((tNorm / 0.45f) * 3.14159265f);
+				}
+				else
+				{
+					s.crouchDelta = -0.03f * strikePeak;
+				}
+				s.hipYawDeg = 22.0f * leadSign * strikePeak;
+				s.spineTwistDeg = 20.0f * leadSign * strikePeak;
+				s.spineLeanDeg = -4.0f * strikePeak;
+				break;
+			case EUnarmedMove::LowKick:
+				s.kickLeg = rearIdx;
+				s.supportLeg = leadIdx;
+				s.kickWeight = u;
+				s.kickTarget = target;
+				s.supportFootPivotDeg = 35.0f * leadSign * u;
+				s.hipYawDeg = 30.0f * leadSign * u;
+				s.pelvisShiftY = 0.06f * leadSign * u;
+				s.spineRollLeftDeg = 8.0f * leadSign * u;
+				s.rearArmCounter = u;
+				break;
+			case EUnarmedMove::RoundhouseKick:
+				s.kickLeg = rearIdx;
+				s.supportLeg = leadIdx;
+				s.kickWeight = u;
+				s.kickTarget = target;
+				s.supportFootPivotDeg = 55.0f * leadSign * u;
+				s.hipYawDeg = 48.0f * leadSign * u;
+				s.pelvisShiftY = 0.09f * leadSign * u;
+				s.spineRollLeftDeg = 18.0f * leadSign * u;
+				s.spineLeanDeg = -4.0f * u;
+				s.rearArmCounter = u;
+				break;
+			case EUnarmedMove::HighKick:
+				s.kickLeg = rearIdx;
+				s.supportLeg = leadIdx;
+				s.kickWeight = u;
+				s.kickTarget = target;
+				s.supportFootPivotDeg = 65.0f * leadSign * u;
+				s.hipYawDeg = 58.0f * leadSign * u;
+				s.pelvisShiftY = 0.11f * leadSign * u;
+				s.spineRollLeftDeg = 26.0f * leadSign * u;
+				s.spineLeanDeg = -8.0f * u;
+				s.rearArmCounter = u;
+				break;
+			default:
+				s.isActive = false;
+				break;
+			}
+			return s;
+		}
+
 		// Poses her legs, spine and arms for the weapon frame, and solves the rig. A preview does not advance the easing of the rig
 		void PoseBody(float dt, cr_m4x4 model, bool preview)
 		{
@@ -3418,6 +3650,10 @@ namespace
 				bool isLead = (i == 0) == isLeftLead;
 				Vec3 foot = isLead ? stance.leadFoot : stance.rearFoot;
 				Degrees footYaw = isLead ? stance.leadFootYaw : stance.rearFootYaw;
+				if (unarmedState.isActive && unarmedState.supportLeg == i)
+				{
+					footYaw = Degrees{ footYaw.degrees + unarmedState.supportFootPivotDeg };
+				}
 				Matrix4x4 bindFoot = pose->GetBindWorld(footBones[i]);
 				Vec3 ankle{ foot.x + lunge, foot.y, bindFoot.GetPosition().z };
 				if (isAI)
@@ -3429,6 +3665,31 @@ namespace
 					ankle.y += shift.y + outward * footPose.spread;
 					ankle.z += shift.z + (isHeeled ? 0.0f : footPose.heelLift);
 				}
+				bool isKickingLeg = unarmedState.isActive && unarmedState.kickLeg == i && unarmedState.kickWeight > 1.0e-4f;
+				float localFootPitch = footPitch;
+				Vec3 pole{ 0, 0, 0 };
+				if (isKickingLeg)
+				{
+					float kw = unarmedState.kickWeight;
+					Vec3 hipPos = (model * pose->GetBoneWorld(hipBones[i] >= 0 ? hipBones[i] : footBones[i])).GetPosition();
+					Vec3 kickAnkle = Lerp(ankle, unarmedState.kickTarget, kw);
+					Vec3 fromHip = kickAnkle - hipPos;
+					float dist = Length(fromHip);
+					float maxReach = legLengths[i] * 0.96f;
+					if (dist > maxReach && dist > 1.0e-4f)
+					{
+						kickAnkle = hipPos + fromHip * (maxReach / dist);
+					}
+					kickAnkle.z = max(kickAnkle.z, bindFoot.GetPosition().z);
+					ankle = kickAnkle;
+					float kickSideSign = i == 0 ? 1.0f : -1.0f;
+					footYaw = Degrees{ footYaw.degrees - kickSideSign * 55.0f * kw };
+					localFootPitch = max(localFootPitch, 0.55f * kw);
+					Vec3 aheadKick{ Cos(Radians(footYaw)), Sin(Radians(footYaw)), 0 };
+					Vec3 stancePole = ankle + Vec3{ 0, 0, 0.45f } + aheadKick * stance.kneePole;
+					Vec3 roundPole = (hipPos + ankle) * 0.5f + Vec3{ 0.18f, kickSideSign * 0.42f, 0.24f };
+					pole = Lerp(stancePole, roundPole, kw);
+				}
 				if (!preview)
 				{
 					feetAnkles[i] = ankle;
@@ -3438,14 +3699,17 @@ namespace
 				Matrix4x4 footTurn = Maths::GetHeadingMatrix(doll.modelForward, footYaw, Vec3{ 0, 0, 0 });
 				Vec3 ahead{ Cos(Radians(footYaw)), Sin(Radians(footYaw)), 0 };
 				Vec3 across{ -ahead.y, ahead.x, 0 };
-				if (isHeeled)
+				if (isHeeled && !isKickingLeg)
 				{
-					float forwardShift = HeelAnkleForwardShift(i, footPitch);
+					float forwardShift = HeelAnkleForwardShift(i, localFootPitch);
 					ankle.x += ahead.x * forwardShift;
 					ankle.y += ahead.y * forwardShift;
-					ankle.z += HeelAnkleRise(i, footPitch);
+					ankle.z += HeelAnkleRise(i, localFootPitch);
 				}
-				Vec3 pole = ankle + Vec3{ 0, 0, 0.45f } + ahead * stance.kneePole;
+				if (!isKickingLeg)
+				{
+					pole = ankle + Vec3{ 0, 0, 0.45f } + ahead * stance.kneePole;
+				}
 				rig->Limbs().SetLimbTarget(legs[i], ankle, pole, 1.0f);
 
 				Matrix4x4 endFrame = rig->Limbs().LimbEndFrame(legs[i]);
@@ -3457,11 +3721,11 @@ namespace
 				Vec3 palm{ 0, 0, 0 };
 				TransformDirection(footTurn, bindFingers, fingers);
 				TransformDirection(footTurn, bindPalm, palm);
-				if (footPitch > 1.0e-4f)
+				if (localFootPitch > 1.0e-4f)
 				{
-					// Heels up or heeled shoes: the foot pitches toes down about the line across it
-					fingers = Maths::Kinematics::RotatePointAboutAxis(fingers, Vec3{ 0, 0, 0 }, across, footPitch);
-					palm = Maths::Kinematics::RotatePointAboutAxis(palm, Vec3{ 0, 0, 0 }, across, footPitch);
+					// Heels up, heeled shoes, or extended kick toes: the foot pitches toes down about the line across it
+					fingers = Maths::Kinematics::RotatePointAboutAxis(fingers, Vec3{ 0, 0, 0 }, across, localFootPitch);
+					palm = Maths::Kinematics::RotatePointAboutAxis(palm, Vec3{ 0, 0, 0 }, across, localFootPitch);
 				}
 				rig->Limbs().SetLimbEndOrientation(legs[i], fingers, palm, 1.0f);
 				rig->Feet().SetFootBallTurn(legs[i], across, isHeeled ? Degrees(Radians{ -heelRad }) : Degrees{ 0 });
@@ -3469,20 +3733,24 @@ namespace
 
 			// The counter turn of her hips is taken back out of her spine, so her lower body turns against the swing and her chest keeps its line
 			Degrees counter = Radians{ counterTurn };
-			rig->Spine().SetBodyTwist(Degrees{ stance.twist.degrees - stance.hipYaw.degrees * 0.5f - counter.degrees });
+			rig->Spine().SetBodyTwist(Degrees{ stance.twist.degrees - stance.hipYaw.degrees * 0.5f - counter.degrees + unarmedState.spineTwistDeg });
 			if (isAI)
 			{
-				rig->Spine().SetBodyLean(Degrees{ stance.lean.degrees + footPose.leanForward.degrees }, footPose.rollLeft);
+				rig->Spine().SetBodyLean(Degrees{ stance.lean.degrees + footPose.leanForward.degrees + unarmedState.spineLeanDeg }, Degrees{ footPose.rollLeft.degrees + unarmedState.spineRollLeftDeg });
 			}
 			else
 			{
-				rig->Spine().SetBodyLean(stance.lean, Degrees{ 0 });
+				rig->Spine().SetBodyLean(Degrees{ stance.lean.degrees + unarmedState.spineLeanDeg }, Degrees{ unarmedState.spineRollLeftDeg });
 			}
 
-			// The arms: each gripping hand to its grip, the free hand to its rest
+			// The arms: each gripping hand to its grip, the free hand to its rest (or kickboxing guard/punches when unarmed)
 			gripsHeld = 0;
 			if (!areHandFramesBuilt) BuildHandFrames(*pose);
-			if (weapon && !isGripSet) SetGrips(*weapon);
+			if (!isGripSet)
+			{
+				if (weapon) SetGrips(*weapon);
+				else ClearGrips();
+			}
 
 						Vec3 forward{ 1, 0, 0 };
 			for (int32 i = 0; i < 2; i++)
@@ -3540,6 +3808,52 @@ namespace
 						rig->Limbs().SetLimbTarget(arm, shieldTarget, elbowPole, 1.0f);
 						rig->Limbs().SetLimbEndOrientation(arm, fingersDir, -faceOut, 1.0f);
 					}
+					else if (IsUnarmed())
+					{
+						bool isLeadArm = (i == 0) == isLeftLead;
+						float sideSign = i == 0 ? 1.0f : -1.0f;
+						Vec3 guardTarget = isLeadArm
+							? (shoulder + forward * 0.34f + sideAxis * 0.02f + Vec3{ 0.0f, 0.0f, -0.02f })
+							: (shoulder + forward * 0.24f - sideAxis * 0.05f + Vec3{ 0.0f, 0.0f, -0.01f });
+						if (!isLeadArm && unarmedState.rearArmCounter > 1.0e-4f)
+						{
+							guardTarget = guardTarget + sideAxis * (0.14f * unarmedState.rearArmCounter) + Vec3{ -0.06f * unarmedState.rearArmCounter, 0.0f, -0.16f * unarmedState.rearArmCounter };
+						}
+
+						Vec3 handTarget = guardTarget;
+						Vec3 handFingers = Normalize(Vec3{ 0.25f, -sideSign * 0.25f, 0.94f });
+						Vec3 handPalm = Normalize(Vec3{ -0.35f, -sideSign * 0.92f, 0.15f });
+						Vec3 elbowPole = (shoulder + handTarget) * 0.5f + sideAxis * 0.16f + Vec3{ 0.0f, 0.0f, -0.28f };
+
+						if (unarmedState.isActive && unarmedState.punchArm == i && unarmedState.punchWeight > 1.0e-4f)
+						{
+							float pw = unarmedState.punchWeight;
+							handTarget = Lerp(guardTarget, unarmedState.punchTarget, pw);
+							Vec3 fromShoulder = handTarget - shoulder;
+							float dist = Length(fromShoulder);
+							float maxReach = armLengths[i] * 0.96f;
+							if (dist > maxReach && dist > 1.0e-4f)
+							{
+								handTarget = shoulder + fromShoulder * (maxReach / dist);
+							}
+							if (unarmedState.move == EUnarmedMove::Uppercut)
+							{
+								handFingers = Normalize(Lerp(handFingers, Normalize(Vec3{ 0.55f, 0.0f, 0.83f }), pw));
+								handPalm = Normalize(Lerp(handPalm, Normalize(Vec3{ -0.83f, 0.0f, 0.55f }), pw));
+								elbowPole = (shoulder + handTarget) * 0.5f + forward * 0.10f + Vec3{ 0.0f, 0.0f, -0.35f };
+							}
+							else
+							{
+								handFingers = Normalize(Lerp(handFingers, forward, pw));
+								handPalm = Normalize(Lerp(handPalm, Vec3{ 0.0f, 0.0f, -1.0f }, pw));
+								elbowPole = (shoulder + handTarget) * 0.5f + sideAxis * 0.18f + Vec3{ 0.0f, 0.0f, -0.16f };
+							}
+						}
+
+						handTarget = PushOutOfTrunk(handTarget, 0.04f);
+						rig->Limbs().SetLimbTarget(arm, handTarget, elbowPole, 1.0f);
+						rig->Limbs().SetLimbEndOrientation(arm, handFingers, handPalm, 1.0f);
+					}
 					else
 					{
 						Vec3 rest = h.isDefined ? h.rest : Vec3{ 0.05f, i == 0 ? 0.2f : -0.2f, 0.95f };
@@ -3569,14 +3883,16 @@ namespace
 			// The AI mode carries her body and the weapon's intention by the footwork, turns her hips against the swing and shifts her pelvis over her feet
 			Vec3 carry = IsAIOn() ? footPose.bodyShift : Vec3{ 0, 0, 0 };
 			carry.z += WornHeelBodyRise();
+			Vec3 aim = isAttacking && isAttackLaunched ? aimShift * swingExtension : Vec3{ 0, 0, 0 };
+			unarmedState = ComputeUnarmedStrikeState(carry, aim);
 			Degrees counter = Radians{ counterTurn };
-			Degrees hipYaw{ stance.hipYaw.degrees + counter.degrees };
-			Matrix4x4 model = Maths::GetHeadingMatrix(doll.modelForward, hipYaw, Vec3{ lunge + carry.x + balanceShift.x, carry.y + balanceShift.y, -stance.crouch + carry.z });
+			Degrees hipYaw{ stance.hipYaw.degrees + counter.degrees + unarmedState.hipYawDeg };
+			Matrix4x4 model = Maths::GetHeadingMatrix(doll.modelForward, hipYaw, Vec3{ lunge + carry.x + balanceShift.x, carry.y + balanceShift.y + unarmedState.pelvisShiftY, -stance.crouch - unarmedState.crouchDelta + carry.z });
+			lastModel = model;
 
 			// The capsules of the body as it is posed for this frame's target weapon, not of the last frame's result: the body is posed once to the
 			// target, without advancing the rig's easing, and its capsules taken, so the collision solve starts from the same state every frame and settles the same way
 			// An AI attack aims its strike at the live spot, by as much as the swing is extended
-			Vec3 aim = isAttacking && isAttackLaunched ? aimShift * swingExtension : Vec3{ 0, 0, 0 };
 			weaponFrame = Matrix4x4::Translate(carry + aim) * WeaponPoseMatrix(weaponPose);
 			pose->ClearIKCorrections();
 			PoseBody(0.0f, model, true);
@@ -3641,6 +3957,7 @@ namespace
 			PoseBody(dt, model, false);
 			areFeetKnown = true;
 			SolveGrasps(*pose, model, weapon);
+			if (!weapon && IsUnarmed()) SolveUnarmedFists(*pose, model);
 			UpdateBalance(dt, model);
 
 			if (eyeAppendage == -1) AimEyes(*pose, model, dt);
@@ -3995,11 +4312,41 @@ namespace
 			return host ? *host : *this;
 		}
 
-		// The rod of her weapon in the world, as posed this frame: butt to point and its radius. False if she has no weapon
+		// The rod of her weapon in the world, as posed this frame: butt to point and its radius. When unarmed and swinging, returns the striking forearm/fist or shin/foot segment
 		bool TryGetWorldRod(OUT Vec3& a, OUT Vec3& b, OUT float& radius) const
 		{
+			if (!hasDoll) return false;
 			auto* weapon = HeldWeapon();
-			if (!weapon || !hasDoll) return false;
+			if (!weapon)
+			{
+				if (!IsUnarmed() || !unarmedState.isActive) return false;
+				auto* pose = BodyPose();
+				if (!pose) return false;
+				int32 fromBone = -1;
+				int32 toBone = -1;
+				float ext = 0.0f;
+				if (unarmedState.punchArm >= 0 && unarmedState.punchArm < 2)
+				{
+					fromBone = elbowBones[unarmedState.punchArm];
+					toBone = handBones[unarmedState.punchArm];
+					ext = 0.06f;
+					radius = 0.065f;
+				}
+				else if (unarmedState.kickLeg >= 0 && unarmedState.kickLeg < 2)
+				{
+					fromBone = kneeBones[unarmedState.kickLeg];
+					toBone = footBones[unarmedState.kickLeg];
+					ext = 0.10f;
+					radius = 0.075f;
+				}
+				if (fromBone < 0 || toBone < 0 || fromBone >= pose->BoneCount() || toBone >= pose->BoneCount()) return false;
+				Matrix4x4 bodyToWorld = placement * lastModel;
+				a = (bodyToWorld * pose->GetBoneWorld(fromBone)).GetPosition();
+				b = (bodyToWorld * pose->GetBoneWorld(toBone)).GetPosition();
+				Vec3 dir{ 0, 0, 0 };
+				if (TryNormalize(b - a, OUT dir, 1.0e-4f)) b = b + dir * ext;
+				return true;
+			}
 			WeaponSegment segments[3];
 			int32 n = GetWeaponSegments(*weapon, placement * weaponFrame, segments, 3);
 			for (int32 i = 0; i < n; i++)
@@ -4316,6 +4663,7 @@ namespace
 			isStrikeResolved = false;
 			isGuardTransition = false;
 			ChooseWeapon(index);
+			if (isActive) Root().RebuildSceneList();
 			isSnapped = false;
 		}
 

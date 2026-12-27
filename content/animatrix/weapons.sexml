@@ -21,6 +21,9 @@
 // A two handed sword, five feet, with a one foot crosspiece and a pommel
 (Weapon (Name TwoHandSword) (Material Steel) (Length 1.524) (Radius 0.013) (TipRadius 0.003) (CrossAlong 0.3) (CrossLength 0.3048) (CrossRadius 0.01) (PommelRadius 0.026) (HandleLength 0.3) (GripRadius 0.015) (LeftGrip 0.07) (RightGrip 0.22) (Mass 1.6) (BalanceAlong 0.40))
 
+// Unarmed kickboxing: no held weapon or shield, hands up in a boxing guard, punches and kicks
+(Weapon (Name Unarmed) (Unarmed true))
+
 (Stance (#Vec3 LeadFoot 0.22 0.15 0) (#Vec3 RearFoot -0.24 -0.17 0) (LeadFootYaw 10) (RearFootYaw -35) (Lead Left) (Crouch 0.06) (HipYaw -20) (Twist 10) (Lean 4) (KneePole 0.5))
 
 // ---- HEMA, the German longsword ----
@@ -48,6 +51,9 @@
 (Guard (Name LowGuard) (#List Weapons Staff) (#Vec3 Hold 0.08 -0.16 1.00) (#Vec3 Point 0.95 0.27 -0.14) (#Vec3 Edge 0 0 -1))
 (Guard (Name MiddleWard) (#List Weapons Staff) (#Vec3 Hold 0.19 -0.16 1.15) (#Vec3 Point 0.98 0.20 0.03) (#Vec3 Edge 0 0 -1))
 (Guard (Name HighGuard) (#List Weapons Staff) (#Vec3 Hold 0.316 -0.025 1.435) (#Vec3 Point 0.552 0.784 -0.285) (#Vec3 Edge 0 0 -1))
+
+// ---- Unarmed kickboxing ----
+(Guard (Name KickboxingGuard) (#List Weapons Unarmed) (#Vec3 Hold 0.30 0.08 1.38) (#Vec3 Point 1 0 0) (#Vec3 Edge 0 0 1) (Lead Left) (Crouch 0.07) (Twist 12) (Lean 6))
 
 // ---- HEMA cuts ----
 // The cut from above, from the roof down the middle
@@ -134,6 +140,42 @@
 	(Key (Time 0.10) (Phase WindUp) (#Vec3 Hold 0.30 -0.10 0.98) (#Vec3 Point 1 0.12 -0.2) (#Vec3 Edge 0 0 -1))
 	(Key (Time 0.32) (Phase Strike) (#Vec3 Hold 0.91 0.01 0.98) (#Vec3 Point 1 0.04 -0.40) (#Vec3 Edge 0 0 -1))
 )
+// ---- Unarmed kickboxing moves ----
+// Straight lead jab to the head, throat or upper chest
+(Swing (Name StraightJab) (#List Weapons Unarmed) (From KickboxingGuard) (To KickboxingGuard) (Approach 0.0) (Duration 0.36) (Recovery 0.28) (Lunge 0.14) (Kind Thrust) (Targets "Head Throat Chest") (Reach 0.78) (UnarmedMove StraightJab) :
+	(Key (Time 0.08) (Phase WindUp) (#Vec3 Hold 0.26 0.12 1.38) (#Vec3 Point 1 0 0) (#Vec3 Edge 0 0 -1))
+	(Key (Time 0.20) (Phase Strike) (#Vec3 Hold 0.78 0.04 1.44) (#Vec3 Point 1 0 0) (#Vec3 Edge 0 0 -1))
+	(Key (Time 0.30) (Phase FollowThrough) (#Vec3 Hold 0.58 0.08 1.41) (#Vec3 Point 1 0 0) (#Vec3 Edge 0 0 -1))
+)
+
+// Rear-hand uppercut driving up under the chin or into the body
+(Swing (Name Uppercut) (#List Weapons Unarmed) (From KickboxingGuard) (To KickboxingGuard) (Approach 0.0) (Duration 0.46) (Recovery 0.34) (Lunge 0.12) (Kind Cut) (Targets "Head Throat Chest Abdomen") (Reach 0.64) (UnarmedMove Uppercut) :
+	(Key (Time 0.14) (Phase WindUp) (#Vec3 Hold 0.18 -0.22 0.96) (#Vec3 Point 1 0 -0.2) (#Vec3 Edge 0 0 1))
+	(Key (Time 0.28) (Phase Strike) (#Vec3 Hold 0.62 -0.02 1.44) (#Vec3 Point 0.5 0 0.85) (#Vec3 Edge 0 0 1))
+	(Key (Time 0.40) (Phase FollowThrough) (#Vec3 Hold 0.52 0.06 1.54) (#Vec3 Point 0.3 0 0.95) (#Vec3 Edge 0 0 1))
+)
+
+// Low kick with the rear leg into the opponent's legs
+(Swing (Name LowKick) (#List Weapons Unarmed) (From KickboxingGuard) (To KickboxingGuard) (Approach 0.0) (Duration 0.48) (Recovery 0.34) (Lunge 0.08) (Kind Cut) (Targets "LeftLeg RightLeg Groin") (Reach 0.94) (UnarmedMove LowKick) :
+	(Key (Time 0.14) (Phase WindUp) (#Vec3 Hold 0.12 -0.34 0.46) (#Vec3 Point 0.6 -0.8 0) (#Vec3 Edge 0 0 1))
+	(Key (Time 0.28) (Phase Strike) (#Vec3 Hold 0.86 0.10 0.48) (#Vec3 Point 0.9 0.4 0) (#Vec3 Edge 0 0 1))
+	(Key (Time 0.40) (Phase FollowThrough) (#Vec3 Hold 0.74 0.22 0.42) (#Vec3 Point 0.7 0.7 0) (#Vec3 Edge 0 0 1))
+)
+
+// Roundhouse kick with the rear leg across the torso
+(Swing (Name RoundhouseKick) (#List Weapons Unarmed) (From KickboxingGuard) (To KickboxingGuard) (Approach 0.0) (Duration 0.54) (Recovery 0.38) (Lunge 0.10) (Kind Cut) (Targets "Chest Abdomen LeftShoulder RightShoulder") (Reach 1.02) (UnarmedMove RoundhouseKick) :
+	(Key (Time 0.16) (Phase WindUp) (#Vec3 Hold 0.16 -0.44 0.88) (#Vec3 Point 0.5 -0.8 0.2) (#Vec3 Edge 0 0 1))
+	(Key (Time 0.32) (Phase Strike) (#Vec3 Hold 0.94 0.12 1.04) (#Vec3 Point 0.9 0.4 0.1) (#Vec3 Edge 0 0 1))
+	(Key (Time 0.46) (Phase FollowThrough) (#Vec3 Hold 0.76 0.28 0.96) (#Vec3 Point 0.6 0.8 0) (#Vec3 Edge 0 0 1))
+)
+
+// Occasional high kick with the rear leg to head height
+(Swing (Name HighKick) (#List Weapons Unarmed) (From KickboxingGuard) (To KickboxingGuard) (Approach 0.0) (Duration 0.60) (Recovery 0.42) (Lunge 0.08) (Kind Cut) (Targets "Head Throat") (Reach 0.98) (UnarmedMove HighKick) (Frequency 0.22) :
+	(Key (Time 0.18) (Phase WindUp) (#Vec3 Hold 0.14 -0.46 1.08) (#Vec3 Point 0.4 -0.7 0.5) (#Vec3 Edge 0 0 1))
+	(Key (Time 0.36) (Phase Strike) (#Vec3 Hold 0.88 0.14 1.50) (#Vec3 Point 0.8 0.3 0.5) (#Vec3 Edge 0 0 1))
+	(Key (Time 0.50) (Phase FollowThrough) (#Vec3 Hold 0.68 0.26 1.38) (#Vec3 Point 0.5 0.7 0.4) (#Vec3 Edge 0 0 1))
+)
+
 (Arena (CameraDistance 3.0) (CameraHeight 1.1) (CameraYaw 50) (CameraPitch 8) (FloorSize 8) (Clearance 0.02) (SolverIterations 8) (HandClearance 0.1) (CameraFollowHz 0.8))
 
 // ---- The AI mode (the AI toggle of the Weapons panel): she moves her feet like a boxer, bobs and weaves, and picks guards and swings herself ----
