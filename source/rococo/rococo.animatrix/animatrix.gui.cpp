@@ -1746,6 +1746,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				ButtonSpec{ "Scale mail", EAnimatrixAction::MailScale }
 			});
 			AddSlider("Size", EAnimatrixSetting::ArmourMailSize, 6.0, 40.0, 1.0, 0.001, "%.0f mm");
+			AddSlider("Density", EAnimatrixSetting::ArmourMailDensity, 0.40, 2.50, 0.05, 1.0, "%.2f");
 			AddColourRow("Mail colour", 24, nullptr, EAnimatrixAction::None);
 
 			BeginClothingSection("Shields", false);
@@ -2998,6 +2999,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixSetting::ArmourShieldBossRadius: return t.armour.shieldBossRadius;
 			case EAnimatrixSetting::ArmourShieldFaceGloss: return t.armour.shieldFaceGloss;
 			case EAnimatrixSetting::ArmourMailSize: return t.armour.mailSize;
+			case EAnimatrixSetting::ArmourMailDensity: return t.armour.mailDensity;
 			case EAnimatrixSetting::ShoeFootBend: return shoeDesignShown.footBendDegrees;
 			case EAnimatrixSetting::ShirtGloss: return t.shirt.gloss;
 			case EAnimatrixSetting::TrouserGloss: return t.trousers.gloss;

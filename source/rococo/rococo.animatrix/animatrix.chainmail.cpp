@@ -60,6 +60,47 @@ namespace Rococo::Animatrix
 			return (uint8)clamp((int32)(x * 255.0f + 0.5f), 0, 255);
 		}
 
+		void ParseMailBoneChain(const ISubModel& subModel, cstr chainText, std::vector<int32>& outChain)
+		{
+			outChain.clear();
+			if (!chainText || !*chainText) return;
+			const char* p = chainText;
+			while (*p)
+			{
+				while (*p == ' ' || *p == '\t' || *p == ',' || *p == ';') p++;
+				if (!*p) break;
+				const char* start = p;
+				while (*p && *p != ' ' && *p != '\t' && *p != ',' && *p != ';') p++;
+				char token[128] = { 0 };
+				size_t len = min((size_t)(p - start), sizeof(token) - 1);
+				memcpy(token, start, len);
+				token[len] = 0;
+				int32 idx = subModel.GetBoneIndex(token);
+				if (idx >= 0) outChain.push_back(idx);
+			}
+		}
+
+		void MarkMailBoneSubtree(const ArrayInternal<Bone>& bones, int32 rootBone, uint8 sideTag, std::vector<uint8>& boneSide)
+		{
+			if (rootBone < 0 || rootBone >= (int32)bones.nElements) return;
+			boneSide[(size_t)rootBone] = sideTag;
+			bool changed = true;
+			while (changed)
+			{
+				changed = false;
+				for (int32 i = 0; i < (int32)bones.nElements; i++)
+				{
+					if (boneSide[(size_t)i] == sideTag) continue;
+					int32 parent = bones.data[i].parentBoneId;
+					if (parent >= 0 && parent < (int32)bones.nElements && boneSide[(size_t)parent] == sideTag)
+					{
+						boneSide[(size_t)i] = sideTag;
+						changed = true;
+					}
+				}
+			}
+		}
+
 		// A ring: a torus lying in the tangent plane, major radius 0.60, tube radius 0.15, so its outer radius is 0.75 of the sprite half extent
 		float RingSDF(Vec3 p)
 		{
@@ -335,7 +376,7 @@ namespace Rococo::Animatrix
 				return out;
 			}
 
-			void PlaceSprites(const ISubModel& body, const DollSettings& doll, const ArmourSettings& settings)
+			void PlaceSprites(const ISubModel& body, const DollSettings& doll, const ArmourSettings& settings, const MailFootwearClip& footwearClip)
 			{
 				verts.clear();
 				indices.clear();
@@ -349,7 +390,9 @@ namespace Rococo::Animatrix
 				// The ring's outer radius is 0.75 of the sprite half extent, the scale's half width 0.62
 				float quadHalf = isScale ? size * 0.5f / 0.62f : size * 0.5f / 0.75f;
 				// Neighbours are closer than a diameter, so neighbouring sprites overlap and the rings appear to cross
-				float spacing = isScale ? size * 0.50f : size * 0.52f;
+				float density = clamp(settings.mailDensity, 0.4f, 2.5f);
+				float baseSpacing = isScale ? size * 0.50f : size * 0.52f;
+				float spacing = max(baseSpacing / density, 0.002f);
 
 				Vec3 fwd = MailNormalize(doll.modelForward, Vec3{ 1, 0, 0 });
 				Vec3 up{ 0, 0, 1 };
@@ -383,6 +426,58 @@ namespace Rococo::Animatrix
 				for (int32 i = 0; i < (int32)bodyVerts.nElements; i++)
 				{
 					vw[(size_t)i] = SelectTopInfluences(bodyVerts.data[i].influences, Vertex::MAX_INFLUENCES, foldArr);
+				}
+
+				// Model-agnostic Wellington clip: skip leg/foot sprites below each Wellington's top rim
+				std::vector<uint8> legBoneSide;
+				bool hasClipZ[2] = { false, false };
+				float clipZ[2] = { 0.0f, 0.0f };
+				if (footwearClip.clipWellington)
+				{
+					auto bones = body.GetBoneArray();
+					legBoneSide.assign(bones.nElements, 0);
+					cstr legChains[2] = { doll.leftLeg.c_str(), doll.rightLeg.c_str() };
+					for (int32 side = 0; side < 2; side++)
+					{
+						std::vector<int32> chain;
+						ParseMailBoneChain(body, legChains[side], chain);
+						if (chain.empty()) continue;
+						int32 rootBone = chain.size() >= 2 ? chain[chain.size() - 2] : chain[0];
+						MarkMailBoneSubtree(bones, rootBone, (uint8)(side + 1), legBoneSide);
+						if (footwearClip.bootOpenings[side].active)
+						{
+							clipZ[side] = footwearClip.bootOpenings[side].shoulderTopZ;
+							hasClipZ[side] = true;
+						}
+						else
+						{
+							float minLegZ = 1.0e9f;
+							bool foundLegVert = false;
+							for (int32 vIdx = 0; vIdx < (int32)bodyVerts.nElements; vIdx++)
+							{
+								const SkinWeights4& sw = vw[(size_t)vIdx];
+								int32 sideW = 0;
+								for (int32 k = 0; k < 4; k++)
+								{
+									int32 b = sw.bone[k];
+									if (b >= 0 && (size_t)b < legBoneSide.size() && legBoneSide[(size_t)b] == (uint8)(side + 1))
+									{
+										sideW += (int32)sw.weight[k];
+									}
+								}
+								if (sideW >= 32768)
+								{
+									minLegZ = min(minLegZ, bodyVerts.data[vIdx].position.z);
+									foundLegVert = true;
+								}
+							}
+							if (foundLegVert)
+							{
+								clipZ[side] = minLegZ + footwearClip.heelElevation + max(0.08f, footwearClip.bootHeight) + 0.0025f;
+								hasClipZ[side] = true;
+							}
+						}
+					}
 				}
 
 				// Spatial hash to drop samples that land on the same spot from neighbouring triangles
@@ -424,6 +519,23 @@ namespace Rococo::Animatrix
 								float wc = (float)j / (float)div;
 								float wa = 1.0f - wb - wc;
 								Vec3 p = va.position * wa + vb.position * wb + vc.position * wc;
+								SkinWeights4 w = BlendWeights(vw[(size_t)t.A], vw[(size_t)t.B], vw[(size_t)t.C], wa, wb, wc);
+								if (footwearClip.clipWellington && !legBoneSide.empty())
+								{
+									int32 wL = 0;
+									int32 wR = 0;
+									for (int32 k = 0; k < 4; k++)
+									{
+										int32 b = w.bone[k];
+										if (b >= 0 && (size_t)b < legBoneSide.size())
+										{
+											if (legBoneSide[(size_t)b] == 1) wL += (int32)w.weight[k];
+											else if (legBoneSide[(size_t)b] == 2) wR += (int32)w.weight[k];
+										}
+									}
+									int32 sampleLeg = (wL > wR && wL >= 16384) ? 0 : (wR > wL && wR >= 16384) ? 1 : -1;
+									if (sampleLeg >= 0 && hasClipZ[sampleLeg] && p.z < clipZ[sampleLeg]) continue;
+								}
 
 								int32 gx = (int32)floorf(p.x / cell);
 								int32 gy = (int32)floorf(p.y / cell);
@@ -462,8 +574,6 @@ namespace Rococo::Animatrix
 									lift += ((gx + gy + gz) & 1) ? 0.0012f : 0.0f;
 								}
 								Vec3 centre = p + nrm * lift;
-
-								SkinWeights4 w = BlendWeights(vw[(size_t)t.A], vw[(size_t)t.B], vw[(size_t)t.C], wa, wb, wc);
 
 								Vec3 c0 = centre - tx * quadHalf - ty * quadHalf;
 								Vec3 c1 = centre + tx * quadHalf - ty * quadHalf;
@@ -601,7 +711,7 @@ namespace Rococo::Animatrix
 				indices.clear();
 			}
 
-			void Build(Components::ROID bodyId, const DollSettings& doll, const ArmourSettings& settings) override
+			void Build(Components::ROID bodyId, const DollSettings& doll, const ArmourSettings& settings, const MailFootwearClip& footwearClip = MailFootwearClip{}) override
 			{
 				if (settings.mailType == ArmourSettings::EMailType::None || !bodyId)
 				{
@@ -617,7 +727,7 @@ namespace Rococo::Animatrix
 				}
 				try
 				{
-					PlaceSprites(*bodySubModel, doll, settings);
+					PlaceSprites(*bodySubModel, doll, settings, footwearClip);
 					Upload(bodyId, settings);
 					if (EntityId()) Update(bodyId);
 				}

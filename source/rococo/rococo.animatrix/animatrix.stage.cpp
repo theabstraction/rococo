@@ -1236,10 +1236,23 @@ namespace
 			if (armour) armour->Update(bodyId);
 		}
 
+		MailFootwearClip MakeMailFootwearClip() const
+		{
+			MailFootwearClip clip;
+			if (showSoles && solesSettings.upperStyle == Apparel::EShoeUpperStyle::Wellington)
+			{
+				clip.clipWellington = true;
+				clip.bootHeight = solesSettings.bootHeight;
+				clip.heelElevation = solesSettings.heelElevation;
+				if (dresser) dresser->GetBootOpenings(OUT clip.bootOpenings[0], OUT clip.bootOpenings[1]);
+			}
+			return clip;
+		}
+
 		void RebuildArmour()
 		{
 			if (!armour) armour = CreateArmourRig(platform, "animatrix.stage");
-			if (hasDoll && bodyId) armour->Build(bodyId, appendageIds, appendageEntityCount, config.doll, armourSettings);
+			if (hasDoll && bodyId) armour->Build(bodyId, appendageIds, appendageEntityCount, config.doll, armourSettings, true, MakeMailFootwearClip());
 			else armour->Destroy();
 		}
 
@@ -1865,8 +1878,8 @@ namespace
 			ApplyIKFloor();
 			CreateDoll();
 			GiveDollToDresser();
-			RebuildArmour();
 			UpdateDresser();
+			RebuildArmour();
 			ChooseBones();
 			areBonesDrawn = false;
 			isGuideDrawn = false;
@@ -2081,16 +2094,26 @@ namespace
 		void SetShowSoles(bool isShown) override
 		{
 			if (showSoles == isShown) return;
+			bool wasWellington = showSoles && solesSettings.upperStyle == Apparel::EShoeUpperStyle::Wellington;
 			showSoles = isShown;
+			bool isWellington = showSoles && solesSettings.upperStyle == Apparel::EShoeUpperStyle::Wellington;
 			UpdateDresser();
+			if (wasWellington != isWellington && armourSettings.mailType != ArmourSettings::EMailType::None) RebuildArmour();
 			RebuildSceneList();
 		}
 
 		void SetSolesSettings(const ShoeSettings& settings) override
 		{
 			// The doll dresser decides from the settings whether the soles are made again or only given their new appearance
+			bool wasWellington = showSoles && solesSettings.upperStyle == Apparel::EShoeUpperStyle::Wellington;
+			float oldBootHeight = solesSettings.bootHeight;
+			float oldHeelElevation = solesSettings.heelElevation;
 			solesSettings = settings;
+			bool isWellington = showSoles && solesSettings.upperStyle == Apparel::EShoeUpperStyle::Wellington;
+			bool mailClipChanged = (wasWellington != isWellington) ||
+				(isWellington && (fabsf(solesSettings.bootHeight - oldBootHeight) > 1.0e-5f || fabsf(solesSettings.heelElevation - oldHeelElevation) > 1.0e-5f));
 			UpdateDresser();
+			if (mailClipChanged && armourSettings.mailType != ArmourSettings::EMailType::None) RebuildArmour();
 			RebuildSceneList();
 		}
 

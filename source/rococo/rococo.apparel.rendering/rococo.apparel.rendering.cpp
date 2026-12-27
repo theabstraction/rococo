@@ -215,29 +215,6 @@ namespace
 				bodywear->SetAppearance(outfit.bodywear, tightsWanted);
 			}
 
-			if (!tightsWanted)
-			{
-				if (tights->IsCreated()) tights->Destroy();
-			}
-			else if (all || !tights->IsCreated() || bodywearCoverageChanged || !SameTightsShape(outfit.tights, builtOutfit.tights))
-			{
-				int32 bwExclCount = 0;
-				const uint8* bwExcl = (bodywearWanted && bodywear->IsCreated()) ? bodywear->FullyCoveredBodyTriangles(OUT bwExclCount) : nullptr;
-				bool nudeBodysuit = bodywearWanted && bodywear->IsCreated() && outfit.bodywear.style != EBodywearStyle::VCutBriefs;
-				tights->Create(Binding(), outfit.tights, bwExcl, bwExclCount, nudeBodysuit);
-			}
-			else if (!SameSettings(outfit.tights, builtOutfit.tights))
-			{
-				tights->SetAppearance(outfit.tights);
-			}
-
-			if (bodywearWanted && bodywear->IsCreated())
-			{
-				int32 tightsExclCount = 0;
-				const uint8* tightsExcl = (tightsWanted && tights->IsCreated()) ? tights->CoveredBodyTriangles(OUT tightsExclCount) : nullptr;
-				bodywear->SetExcludedNudeTriangles(tightsExcl, tightsExclCount);
-			}
-
 			bool solesWanted = outfit.isSolesShown;
 			if (!solesWanted)
 			{
@@ -250,6 +227,35 @@ namespace
 			else if (!SameSettings(outfit.soles, builtOutfit.soles))
 			{
 				soles->SetAppearance(outfit.soles);
+			}
+
+			bool wellingtonNow = solesWanted && outfit.soles.upperStyle == EShoeUpperStyle::Wellington;
+			bool wellingtonBefore = builtOutfit.isSolesShown && builtOutfit.soles.upperStyle == EShoeUpperStyle::Wellington;
+			bool wellingtonCoverageChanged = (wellingtonNow != wellingtonBefore) || (wellingtonNow && !SameSolesShape(outfit.soles, builtOutfit.soles));
+
+			if (!tightsWanted)
+			{
+				if (tights->IsCreated()) tights->Destroy();
+			}
+			else if (all || !tights->IsCreated() || bodywearCoverageChanged || wellingtonCoverageChanged || !SameTightsShape(outfit.tights, builtOutfit.tights))
+			{
+				int32 bwExclCount = 0;
+				const uint8* bwExcl = (bodywearWanted && bodywear->IsCreated()) ? bodywear->FullyCoveredBodyTriangles(OUT bwExclCount) : nullptr;
+				int32 footExclCount = 0;
+				const uint8* footExcl = (wellingtonNow && soles->IsCreated()) ? soles->CoveredFootTriangles(OUT footExclCount) : nullptr;
+				bool nudeBodysuit = bodywearWanted && bodywear->IsCreated() && outfit.bodywear.style != EBodywearStyle::VCutBriefs;
+				tights->Create(Binding(), outfit.tights, bwExcl, bwExclCount, nudeBodysuit, footExcl, footExclCount);
+			}
+			else if (!SameSettings(outfit.tights, builtOutfit.tights))
+			{
+				tights->SetAppearance(outfit.tights);
+			}
+
+			if (bodywearWanted && bodywear->IsCreated())
+			{
+				int32 tightsExclCount = 0;
+				const uint8* tightsExcl = (tightsWanted && tights->IsCreated()) ? tights->CoveredBodyTriangles(OUT tightsExclCount) : nullptr;
+				bodywear->SetExcludedNudeTriangles(tightsExcl, tightsExclCount);
 			}
 
 			if (trousers->IsCreated())
@@ -746,6 +752,19 @@ namespace
 			if (!IsLiveShirt()) return false;
 			clothShirt->InspectGeometry(lambda);
 			return true;
+		}
+
+		void GetBootOpenings(OUT BootOpening& leftBoot, OUT BootOpening& rightBoot) const override
+		{
+			if (outfit.isSolesShown && soles && soles->IsCreated())
+			{
+				soles->GetBootOpenings(OUT leftBoot, OUT rightBoot);
+			}
+			else
+			{
+				leftBoot = BootOpening{};
+				rightBoot = BootOpening{};
+			}
 		}
 
 		void UpdateSkinnedShirtSkinLinks() override

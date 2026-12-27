@@ -158,7 +158,7 @@ namespace Rococo::Apparel
 		[[nodiscard]] virtual ITightsGeometry* Geometry() = 0;
 		virtual void InspectGeometry(Rococo::Function<void(const ITightsGeometry&)> lambda) const = 0;
 		[[nodiscard]] virtual const uint8* CoveredBodyTriangles(OUT int32& count) const = 0;
-		virtual void Create(const DollDresserBinding& binding, const TightsSettings& settings, const uint8* excludedBodyTriangles = nullptr, int32 excludedCount = 0, bool nudeBodysuit = false) = 0;
+		virtual void Create(const DollDresserBinding& binding, const TightsSettings& settings, const uint8* excludedBodyTriangles = nullptr, int32 excludedCount = 0, bool nudeBodysuit = false, const uint8* hiddenFootTriangles = nullptr, int32 hiddenFootCount = 0) = 0;
 		virtual void SetAppearance(const TightsSettings& settings) = 0;
 		virtual void SetPaintedTriangles(const TriangleColourOverride* overrides, int32 count) = 0;
 		virtual void Update(Components::ROID bodyId) = 0;

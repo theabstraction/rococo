@@ -946,7 +946,7 @@ namespace Rococo::Apparel
 	ROCOCO_INTERFACE ITightsGeometry
 	{
 		[[nodiscard]] virtual bool IsBuilt() const = 0;
-		virtual void Build(const DollApparelSource& doll, cstr foldHelpers, uint32 bonePaletteCapacity, const TightsSettings& settings, const uint8* excludedBodyTriangles = nullptr, int32 excludedCount = 0) = 0;
+		virtual void Build(const DollApparelSource& doll, cstr foldHelpers, uint32 bonePaletteCapacity, const TightsSettings& settings, const uint8* excludedBodyTriangles = nullptr, int32 excludedCount = 0, const uint8* hiddenFootTriangles = nullptr, int32 hiddenFootCount = 0) = 0;
 		[[nodiscard]] virtual const uint8* CoveredBodyTriangles(OUT int32& count) const = 0;
 		virtual void Pose(Dolls::Skinning::ISkeletonPose& pose) = 0;
 		[[nodiscard]] virtual int32 TriangleCount() const = 0;

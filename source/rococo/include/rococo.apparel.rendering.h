@@ -178,6 +178,9 @@ namespace Rococo::Apparel
 		virtual bool InspectBodywear(Rococo::Function<void(const IBodywearGeometry&)> lambda) const = 0;
 		virtual bool InspectClothShirt(Rococo::Function<void(const IClothShirtGeometry&)> lambda) const = 0;
 
+		// Bind-pose top openings of the left (0) and right (1) boot shafts when boots or Wellingtons are built. Inactive otherwise
+		virtual void GetBootOpenings(OUT BootOpening& leftBoot, OUT BootOpening& rightBoot) const = 0;
+
 		// Skins the body vertices from the doll's current pose for the skinned shirt's or trousers' skin link debug draw. Does nothing when that garment is not made
 		virtual void UpdateSkinnedShirtSkinLinks() = 0;
 		virtual void UpdateTrousersSkinLinks() = 0;

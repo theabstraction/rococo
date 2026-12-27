@@ -912,6 +912,7 @@ namespace
 			else if (Eq(a.Name(), "ArmourShieldBossRadius")) { clothing.armour.shieldBossRadius = clamp(GetFloat(a), 0.025f, 0.140f); clothing.hasArmour = true; }
 			else if (Eq(a.Name(), "ArmourShieldFaceGloss")) { clothing.armour.shieldFaceGloss = clamp(GetFloat(a), 0.0f, 1.0f); clothing.hasArmour = true; }
 			else if (Eq(a.Name(), "ArmourMailSize")) { clothing.armour.mailSize = clamp(GetFloat(a), 0.006f, 0.040f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "ArmourMailDensity")) { clothing.armour.mailDensity = clamp(GetFloat(a), 0.4f, 2.5f); clothing.hasArmour = true; }
 			else if (Eq(a.Name(), "ArmourMailType"))
 			{
 				cstr mt = GetString(a);
@@ -1998,7 +1999,8 @@ namespace Rococo::Animatrix
 	{ "Curvature", "Convex dome curvature across the shield face." },
 	{ "Boss size", "Radius of the raised central metal umbo boss." },
 	{ "Face gloss", "Specular gloss of the heraldic shield face." },
-	{ "Mail size", "Outer diameter of a chainmail ring, or width of a scale, of the mail suit." }
+	{ "Mail size", "Outer diameter of a chainmail ring, or width of a scale, of the mail suit." },
+	{ "Mail density", "Ring or scale packing density. Higher values pack centres closer without changing ring size." }
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");
@@ -2594,6 +2596,7 @@ namespace Rococo::Animatrix
 			}
 			b.AddAtomicAttribute("ArmourMailType", mailName);
 			AppendNumber(b, "ArmourMailSize", ar.mailSize);
+			AppendNumber(b, "ArmourMailDensity", ar.mailDensity);
 			SafeFormat(arHex, "#%02X%02X%02X", ar.mailColour.red, ar.mailColour.green, ar.mailColour.blue);
 			b.AddStringLiteral("ArmourMailColour", arHex);
 		}

@@ -2669,6 +2669,7 @@ namespace
 			case EAnimatrixSetting::ArmourShieldBossRadius:
 			case EAnimatrixSetting::ArmourShieldFaceGloss:
 			case EAnimatrixSetting::ArmourMailSize:
+			case EAnimatrixSetting::ArmourMailDensity:
 			{
 				StageTelemetry t{};
 				stage->GetTelemetry(t);
@@ -2726,6 +2727,7 @@ namespace
 				case EAnimatrixSetting::ArmourShieldBossRadius: ar.shieldBossRadius = clamp(value, 0.025f, 0.140f); break;
 				case EAnimatrixSetting::ArmourShieldFaceGloss: ar.shieldFaceGloss = clamp(value, 0.0f, 1.0f); break;
 				case EAnimatrixSetting::ArmourMailSize: ar.mailSize = clamp(value, 0.006f, 0.040f); break;
+				case EAnimatrixSetting::ArmourMailDensity: ar.mailDensity = clamp(value, 0.4f, 2.5f); break;
 				default: break;
 				}
 				ApplyArmourSettings(ar);

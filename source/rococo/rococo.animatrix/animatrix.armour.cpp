@@ -1314,7 +1314,7 @@ namespace Rococo::Animatrix
 					float rx = ks.rA + settings.legClearance + settings.poleynRadius;
 					float ry = ks.rB + settings.legClearance + settings.poleynRadius * 0.75f;
 					float rz = max(ks.rA, ks.rB) + settings.legClearance + settings.poleynRadius * 0.85f;
-					SkinWeights4 kw = MakeBlendWeight2(hipBone, 0.45f, kneeBone);
+					SkinWeights4 kw = MakeRigidWeight(kneeBone);
 					mesh.AddSphericalHull(
 						ks.center, kneeFwd, sideDir, upDir,
 						rx, ry, rz,
@@ -1389,7 +1389,7 @@ namespace Rococo::Animatrix
 					float rx = es.rA + settings.armClearance + settings.couterRadius;
 					float ry = es.rB + settings.armClearance + settings.couterRadius * 0.75f;
 					float rz = max(es.rA, es.rB) + settings.armClearance + settings.couterRadius * 0.85f;
-					SkinWeights4 ew = MakeBlendWeight2(upperBone, 0.45f, lowerBone);
+					SkinWeights4 ew = MakeRigidWeight(lowerBone);
 					mesh.AddSphericalHull(
 						es.center, couterFwd, sideDir, upDir,
 						rx, ry, rz,
@@ -1415,7 +1415,7 @@ namespace Rococo::Animatrix
 			ArmourMesh& mesh,
 			const ArrayInternal<Vertex>& bodyVerts,
 			const std::vector<Dolls::Geometry::Triangle>& selectedTris,
-			const std::vector<int32>& foldTargets,
+			int32 rigidBone,
 			float clearance,
 			float thickness,
 			int32 smoothPasses,
@@ -1445,7 +1445,7 @@ namespace Rococo::Animatrix
 			std::vector<Vec3> innerPos((size_t)nLocal);
 			std::vector<Vec3> outerPos((size_t)nLocal);
 			std::vector<Vec3> vNrm((size_t)nLocal, Vec3{ 0, 0, 0 });
-			std::vector<SkinWeights4> vWeights((size_t)nLocal);
+			const SkinWeights4 rigidWeight = MakeRigidWeight(rigidBone);
 
 			for (const Dolls::Geometry::Triangle& t : selectedTris)
 			{
@@ -1460,7 +1460,6 @@ namespace Rococo::Animatrix
 				vNrm[(size_t)bodyToLocal[(size_t)t.C]] += fn;
 			}
 
-			ArrayInternal<int32> foldArr{ foldTargets.data(), foldTargets.size() };
 			for (int32 i = 0; i < nLocal; i++)
 			{
 				const Vertex& bv = bodyVerts.data[localToBody[(size_t)i]];
@@ -1468,7 +1467,6 @@ namespace Rococo::Animatrix
 				vNrm[(size_t)i] = n;
 				innerPos[(size_t)i] = bv.position + n * clearance;
 				outerPos[(size_t)i] = bv.position + n * (clearance + thickness);
-				vWeights[(size_t)i] = SelectTopInfluences(bv.influences, Vertex::MAX_INFLUENCES, foldArr);
 			}
 
 			std::unordered_map<uint64, int32> edgeCount;
@@ -1553,8 +1551,8 @@ namespace Rococo::Animatrix
 			std::vector<int32> inVertIdx((size_t)nLocal);
 			for (int32 i = 0; i < nLocal; i++)
 			{
-				outVertIdx[(size_t)i] = mesh.AddVert(outerPos[(size_t)i], vNrm[(size_t)i], outerColour, gloss, vWeights[(size_t)i]);
-				inVertIdx[(size_t)i] = mesh.AddVert(innerPos[(size_t)i], -vNrm[(size_t)i], innerColour, gloss * 0.4f, vWeights[(size_t)i]);
+				outVertIdx[(size_t)i] = mesh.AddVert(outerPos[(size_t)i], vNrm[(size_t)i], outerColour, gloss, rigidWeight);
+				inVertIdx[(size_t)i] = mesh.AddVert(innerPos[(size_t)i], -vNrm[(size_t)i], innerColour, gloss * 0.4f, rigidWeight);
 			}
 
 			for (const Dolls::Geometry::Triangle& t : selectedTris)
@@ -1577,10 +1575,10 @@ namespace Rococo::Animatrix
 				Vec3 pInB = innerPos[(size_t)lb];
 				Vec3 pInA = innerPos[(size_t)la];
 				Vec3 rn = SafeNormalize(Cross(pOutB - pOutA, pInB - pOutA), vNrm[(size_t)la]);
-				int32 r0 = mesh.AddVert(pOutA, rn, rimColour, gloss * 0.85f, vWeights[(size_t)la]);
-				int32 r1 = mesh.AddVert(pOutB, rn, rimColour, gloss * 0.85f, vWeights[(size_t)lb]);
-				int32 r2 = mesh.AddVert(pInB, rn, rimColour, gloss * 0.85f, vWeights[(size_t)lb]);
-				int32 r3 = mesh.AddVert(pInA, rn, rimColour, gloss * 0.85f, vWeights[(size_t)la]);
+				int32 r0 = mesh.AddVert(pOutA, rn, rimColour, gloss * 0.85f, rigidWeight);
+				int32 r1 = mesh.AddVert(pOutB, rn, rimColour, gloss * 0.85f, rigidWeight);
+				int32 r2 = mesh.AddVert(pInB, rn, rimColour, gloss * 0.85f, rigidWeight);
+				int32 r3 = mesh.AddVert(pInA, rn, rimColour, gloss * 0.85f, rigidWeight);
 				mesh.AddQuad(r0, r1, r2, r3);
 			}
 		}
@@ -1688,13 +1686,13 @@ namespace Rococo::Animatrix
 				}
 			}
 
-			BuildExtrudedSubmesh(mesh, bodyVerts, frontTris, foldTargets, settings.cuirassClearance, settings.cuirassThickness, 2, settings.metalColour, settings.metalGloss);
-			BuildExtrudedSubmesh(mesh, bodyVerts, backTris, foldTargets, settings.cuirassClearance, settings.cuirassThickness, 2, settings.metalColour, settings.metalGloss);
+			int32 cuirassBone = spineChain[spineChain.size() / 2];
+			BuildExtrudedSubmesh(mesh, bodyVerts, frontTris, cuirassBone, settings.cuirassClearance, settings.cuirassThickness, 2, settings.metalColour, settings.metalGloss);
+			BuildExtrudedSubmesh(mesh, bodyVerts, backTris, cuirassBone, settings.cuirassClearance, settings.cuirassThickness, 2, settings.metalColour, settings.metalGloss);
 
 			if (settings.showShoulderStraps)
 			{
-				int32 upperSpine = spineChain.back();
-				SkinWeights4 strapW = MakeRigidWeight(upperSpine);
+				SkinWeights4 strapW = MakeRigidWeight(cuirassBone);
 				float strapLift = settings.cuirassClearance + settings.cuirassThickness + 0.003f;
 
 				for (int32 side = -1; side <= 1; side += 2)
@@ -1756,8 +1754,7 @@ namespace Rococo::Animatrix
 				}
 
 				float sideStrapZ = zMin + 0.35f * (zMax - zMin);
-				int32 midSpine = spineChain[spineChain.size() / 2];
-				SkinWeights4 sideW = MakeRigidWeight(midSpine);
+				SkinWeights4 sideW = MakeRigidWeight(cuirassBone);
 				for (int32 side = -1; side <= 1; side += 2)
 				{
 					float s = (float)side;
@@ -1877,7 +1874,7 @@ namespace Rococo::Animatrix
 					}
 				}
 
-				BuildExtrudedSubmesh(mesh, bodyVerts, dorsalTris, foldTargets, settings.gauntletClearance, settings.gauntletThickness, 0, settings.metalColour, settings.metalGloss);
+				BuildExtrudedSubmesh(mesh, bodyVerts, dorsalTris, handBone, settings.gauntletClearance, settings.gauntletThickness, 0, settings.metalColour, settings.metalGloss);
 
 				std::vector<std::vector<int32>> fingerChains;
 				if (wh)
@@ -1908,14 +1905,30 @@ namespace Rococo::Animatrix
 						palmar = SafeNormalize(palmar, palmNormalWorld);
 						Vec3 lateral = SafeNormalize(Cross(fAxis, palmar), Vec3{ 1, 0, 0 });
 
+						int32 foldedBone = (b0 >= 0 && b0 < (int32)foldTargets.size()) ? foldTargets[(size_t)b0] : handBone;
+						int32 foldedChild = (b1 >= 0 && b1 < (int32)foldTargets.size()) ? foldTargets[(size_t)b1] : foldedBone;
+						float segLen = Length(p1 - p0);
+						float halfBand = min(0.008f, max(0.004f, segLen * 0.35f));
+
 						float fRad = defaultFingerR;
 						float maxR = 0.0f;
 						int32 hits = 0;
 						for (int32 vi = 0; vi < (int32)bodyVerts.nElements; vi++)
 						{
 							if (!isHandVert[(size_t)vi]) continue;
-							Vec3 d = bodyVerts.data[vi].position - mid;
-							if (fabsf(Dot(d, fAxis)) > 0.008f) continue;
+							const Vertex& bv = bodyVerts.data[vi];
+							Vec3 d = bv.position - mid;
+							if (fabsf(Dot(d, fAxis)) > halfBand) continue;
+							SkinWeights4 sw = SelectTopInfluences(bv.influences, Vertex::MAX_INFLUENCES, foldArr);
+							int32 fingerW = 0;
+							for (int32 k = 0; k < 4; k++)
+							{
+								if (sw.bone[k] == foldedBone || sw.bone[k] == foldedChild)
+								{
+									fingerW += sw.weight[k];
+								}
+							}
+							if (fingerW < 32768) continue;
 							float rp = Dot(d, palmar);
 							float rl = Dot(d, lateral);
 							float r2 = rp * rp + rl * rl;
@@ -1925,10 +1938,9 @@ namespace Rococo::Animatrix
 								hits++;
 							}
 						}
-						if (hits >= 4) fRad = clamp(maxR, 0.005f, 0.025f);
+						if (hits >= 4) fRad = clamp(maxR, 0.005f, 0.020f);
 
-						float strapR = fRad + settings.gauntletClearance + 0.0005f;
-						int32 foldedBone = (b0 >= 0 && b0 < (int32)foldTargets.size()) ? foldTargets[(size_t)b0] : handBone;
+						float strapR = fRad + 0.0008f;
 						SkinWeights4 fw = MakeRigidWeight(foldedBone);
 
 						const int32 arcSteps = 9;
@@ -2018,7 +2030,7 @@ namespace Rococo::Animatrix
 			const WeaponHandSettings& wh = doll.weaponRig.hands[handSlot];
 			if (wh.isDefined)
 			{
-				Matrix4x4 handBind = pose.GetBoneWorld(handBone);
+				Matrix4x4 handBind = pose.GetBindWorld(handBone);
 				Vec3 bindPalmN = SafeNormalize(MatMulDir(handBind, wh.palmNormal), fwd);
 				outDir = bindPalmN;
 				gripAxis = SafeNormalize(foreDir - outDir * Dot(foreDir, outDir), foreDir);
@@ -2413,7 +2425,7 @@ namespace Rococo::Animatrix
 				skinMatrices.clear();
 			}
 
-			void Build(Components::ROID bodyId, const Components::ROID* appendageIds, int32 appendageCount, const DollSettings& doll, const ArmourSettings& settings, bool allowShield = true) override
+			void Build(Components::ROID bodyId, const Components::ROID* appendageIds, int32 appendageCount, const DollSettings& doll, const ArmourSettings& settings, bool allowShield = true, const MailFootwearClip& footwearClip = MailFootwearClip{}) override
 			{
 				if (!settings.AnyEnabled() || !bodyId)
 				{
@@ -2422,7 +2434,7 @@ namespace Rococo::Animatrix
 				}
 
 				if (!mail) mail = CreateMailRig(platform, ownerName.c_str());
-				mail->Build(bodyId, doll, settings);
+				mail->Build(bodyId, doll, settings, footwearClip);
 
 				auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
 				auto* bodySubModel = skeleton ? skeleton->DollSubModel() : nullptr;

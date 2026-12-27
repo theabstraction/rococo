@@ -202,7 +202,7 @@ namespace Rococo::Apparel
 			posedUVs.clear();
 		}
 
-		void Build(const DollApparelSource& doll, cstr foldHelpers, uint32 bonePaletteCapacity, const TightsSettings& settings, const uint8* excludedBodyTriangles, int32 excludedCount) override
+		void Build(const DollApparelSource& doll, cstr foldHelpers, uint32 bonePaletteCapacity, const TightsSettings& settings, const uint8* excludedBodyTriangles, int32 excludedCount, const uint8* hiddenFootTriangles, int32 hiddenFootCount) override
 		{
 			Clear();
 			if (!doll.body)
@@ -409,6 +409,7 @@ namespace Rococo::Apparel
 						keptTri[t] = 1;
 					}
 					if ((int32)t < excludedCount && excludedBodyTriangles[t] != 0) continue;
+					if (hiddenFootTriangles && (int32)t < hiddenFootCount && hiddenFootTriangles[t] != 0) continue;
 
 					struct FlatCorner
 					{
@@ -504,6 +505,7 @@ namespace Rococo::Apparel
 				if (h > upperCutoffH) continue;
 
 				coveredBodyTriangles[t] = 1;
+				if (hiddenFootTriangles && (int32)t < hiddenFootCount && hiddenFootTriangles[t] != 0) continue;
 				keptTri[t] = 1;
 
 				// The bottom of the waistband is a level plane at bandBottomH. A kept triangle that crosses it is split there: the part above is

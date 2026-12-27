@@ -57,6 +57,15 @@ namespace Rococo::Animatrix
 
 	// ---- animatrix.armour.cpp: procedural headwear and plate armour skinned to the doll's live pose ----
 
+	// Narrow footwear clip info for chainmail/scale mail: hides leg/foot mail below the Wellington top rim
+	struct MailFootwearClip
+	{
+		bool clipWellington = false;
+		float bootHeight = 0.25f;
+		float heelElevation = 0.0f;
+		Apparel::BootOpening bootOpenings[2];
+	};
+
 	ROCOCO_INTERFACE IArmourRig
 	{
 		virtual void Free() = 0;
@@ -65,7 +74,7 @@ namespace Rococo::Animatrix
 		// The chainmail or scale mail suit, a separate mesh drawn with the mail sprite shader
 		[[nodiscard]] virtual Components::ROID MailEntityId() const = 0;
 		virtual void Destroy() = 0;
-		virtual void Build(Components::ROID bodyId, const Components::ROID* appendageIds, int32 appendageCount, const DollSettings& doll, const ArmourSettings& settings, bool allowShield = true) = 0;
+		virtual void Build(Components::ROID bodyId, const Components::ROID* appendageIds, int32 appendageCount, const DollSettings& doll, const ArmourSettings& settings, bool allowShield = true, const MailFootwearClip& footwearClip = MailFootwearClip{}) = 0;
 		virtual void Update(Components::ROID bodyId) = 0;
 	};
 
@@ -78,7 +87,7 @@ namespace Rococo::Animatrix
 		virtual void Free() = 0;
 		[[nodiscard]] virtual Components::ROID EntityId() const = 0;
 		virtual void Destroy() = 0;
-		virtual void Build(Components::ROID bodyId, const DollSettings& doll, const ArmourSettings& settings) = 0;
+		virtual void Build(Components::ROID bodyId, const DollSettings& doll, const ArmourSettings& settings, const MailFootwearClip& footwearClip = MailFootwearClip{}) = 0;
 		virtual void Update(Components::ROID bodyId) = 0;
 	};
 

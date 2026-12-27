@@ -939,7 +939,7 @@ namespace
 			if (geometry) geometry->Clear();
 		}
 
-		void Create(const DollDresserBinding& binding, const TightsSettings& tightsSettings, const uint8* excludedBodyTriangles, int32 excludedCount, bool nudeBodysuit) override
+		void Create(const DollDresserBinding& binding, const TightsSettings& tightsSettings, const uint8* excludedBodyTriangles, int32 excludedCount, bool nudeBodysuit, const uint8* hiddenFootTriangles, int32 hiddenFootCount) override
 		{
 			Destroy();
 			if (!binding.bodyId || !binding.doll)
@@ -969,7 +969,7 @@ namespace
 
 			try
 			{
-				geometry->Build(input, helpers, Graphics::BoneMatrices::BONE_MATRIX_CAPACITY, tightsSettings, excludedBodyTriangles, excludedCount);
+				geometry->Build(input, helpers, Graphics::BoneMatrices::BONE_MATRIX_CAPACITY, tightsSettings, excludedBodyTriangles, excludedCount, hiddenFootTriangles, hiddenFootCount);
 				RebuildMesh();
 				entityId = CreateGarmentEntity(platform, "tights", meshName.c_str(), binding);
 				if (auto tightsSkeleton = Components::API::ForISkeletonComponent::Add(entityId))

@@ -538,6 +538,7 @@ namespace Rococo::Animatrix
 		};
 		EMailType mailType = EMailType::None;
 		float mailSize = 0.014f;      // Outer diameter of a ring, or width of a scale
+		float mailDensity = 1.0f;     // Ring/scale centre density multiplier (1.0 = default spacing; higher = closer centres)
 		RGBAb mailColour{ 176, 180, 188, 255 };
 		float shieldScale = 1.0f;
 		float shieldThickness = 0.012f;
@@ -1823,7 +1824,8 @@ namespace Rococo::Animatrix
 		ArmourShieldBossRadius = 100,
 		ArmourShieldFaceGloss = 101,
 		ArmourMailSize = 102,
-		Count = 103
+		ArmourMailDensity = 103,
+		Count = 104
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range
