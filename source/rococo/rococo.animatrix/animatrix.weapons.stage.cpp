@@ -2101,7 +2101,12 @@ namespace
 					// Sword-and-buckler guard: sword hand drawn back beside the same-side kidney, blade pointed forward and 10 degrees below horizontal
 					auto* w = HeldWeapon();
 					float sideSign = (w && w->gripCount == 1 && w->grips[0].hand == EWeaponHand::Left) ? 1.0f : -1.0f;
-					Vec3 kidneyHold{ -0.08f, sideSign * 0.24f, 1.04f - target.crouch };
+					// Lower the hold by the buckler radius plus a 3.5 cm gap, so the blade, still dipped 10 degrees, passes under the lower rim.
+					// The blade of the forward guard crosses the disc near its centre, about one radius above that rim. The radius is 0.165 m at shield scale 1.
+					float shieldScale = clamp(armourSettings.shieldScale, 0.6f, 1.6f);
+					float bucklerRadius = 0.165f * shieldScale;
+					float belowRim = bucklerRadius + 0.035f;
+					Vec3 kidneyHold{ -0.08f, sideSign * 0.24f, 1.04f - belowRim - target.crouch };
 					// Facing space: x ahead towards the opponent, z up. The blade runs straight ahead, dipped 10 degrees
 					Radians bladeDip = Degrees{ -10.0f };
 					Vec3 bladeForward{ Cos(bladeDip), 0.0f, Sin(bladeDip) };
