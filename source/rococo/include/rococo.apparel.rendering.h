@@ -165,6 +165,8 @@ namespace Rococo::Apparel
 		[[nodiscard]] virtual Components::ROID ShirtEntityId() const = 0;
 		[[nodiscard]] virtual Components::ROID TrousersEntityId() const = 0;
 		[[nodiscard]] virtual Components::ROID SolesEntityId() const = 0;
+		// True when the current soles entity (e.g. sabatons) is GPU-skinned with the body's shared bone palette and belongs in scene dynamics
+		[[nodiscard]] virtual bool IsSolesGpuSkinned() const = 0;
 		[[nodiscard]] virtual Components::ROID TightsEntityId() const = 0;
 		[[nodiscard]] virtual Components::ROID BodywearEntityId() const = 0;
 		// The bodywear entity and the nude bodysuit overlays that follow skin appendages

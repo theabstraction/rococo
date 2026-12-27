@@ -374,6 +374,7 @@ namespace Rococo::Apparel
 		static constexpr int32 SHOE_INFLUENCES = 4;
 		std::vector<int32> cornerBones;
 		std::vector<float> cornerWeights;
+		std::vector<CoveredBodyBoneWeights> cornerPaletteWeights;
 
 		bool IsBuilt() const override { return isBuilt; }
 		float SoleLift() const override { return isBuilt ? lift : 0.0f; }
@@ -546,6 +547,178 @@ namespace Rococo::Apparel
 				}
 				sink.AddTriangle(c[0], c[1], c[2]);
 			}
+		}
+
+		int32 DrawCornerCount() const override
+		{
+			return isBuilt ? (int32)(2 * bindCorners.size()) : 0;
+		}
+
+		void BuildGpuSkinWeights(const Dolls::Geometry::ISubModel& bodySubModel, cstr foldHelpers, uint32 bonePaletteCapacity) override
+		{
+			cornerPaletteWeights.clear();
+			if (!isBuilt || bindCorners.empty()) return;
+
+			auto bones = bodySubModel.GetBoneArray();
+			int32 boneCount = (int32)bones.nElements;
+			if (bodySubModel.GetLODCount() <= 0 || boneCount <= 0)
+			{
+				Throw(0, "IShoeGeometry::BuildGpuSkinWeights: the body sub-model %s has no LOD 0 or no bones", bodySubModel.Name());
+			}
+
+			std::vector<int32> foldTargets((size_t)boneCount, 0);
+			AutoFree<Dolls::Skinning::ISubModelSkin> skin;
+			try
+			{
+				(void)Dolls::Skinning::MapSkinFolds(bones, foldHelpers ? foldHelpers : "", foldTargets.data(), boneCount);
+				skin = Dolls::Skinning::BuildSubModelSkin(bodySubModel.Lod(0), boneCount, bonePaletteCapacity, { foldTargets.data(), foldTargets.size() });
+			}
+			catch (IException& ex)
+			{
+				Throw(ex.ErrorCode(), "IShoeGeometry::BuildGpuSkinWeights: skin of body %s could not be built: %s", bodySubModel.Name(), ex.Message());
+			}
+
+			auto pb = skin->PaletteBones();
+			std::vector<int32> boneToPalette((size_t)boneCount, -1);
+			for (size_t p = 0; p < pb.nElements; p++)
+			{
+				int32 b = pb.data[p];
+				if (b >= 0 && b < boneCount) boneToPalette[(size_t)b] = (int32)p;
+			}
+
+			auto resolvePaletteIndex = [&](int32 b) -> int32
+			{
+				if (b < 0 || b >= boneCount) return -1;
+				int32 fb = foldTargets[(size_t)b];
+				if (fb >= 0 && fb < boneCount && boneToPalette[(size_t)fb] >= 0) return boneToPalette[(size_t)fb];
+				int32 cur = (fb >= 0 && fb < boneCount) ? fb : b;
+				for (int32 guard = 0; guard < boneCount && cur >= 0 && cur < boneCount; guard++)
+				{
+					if (boneToPalette[(size_t)cur] >= 0) return boneToPalette[(size_t)cur];
+					int32 parent = bones.data[cur].parentBoneId;
+					if (parent == cur) break;
+					cur = parent;
+				}
+				return -1;
+			};
+
+			int32 footPalette[2] = { 0, 0 };
+			for (int32 side = 0; side < 2; side++)
+			{
+				int32 p = resolvePaletteIndex(feet[side].footBone);
+				footPalette[side] = p >= 0 ? p : 0;
+			}
+
+			size_t n = bindCorners.size();
+			bool hasSkinned = cornerBones.size() == n * SHOE_INFLUENCES && cornerWeights.size() == cornerBones.size();
+			cornerPaletteWeights.resize(n);
+
+			for (size_t i = 0; i < n; i++)
+			{
+				int32 palIdx[SHOE_INFLUENCES] = { 0, 0, 0, 0 };
+				float palW[SHOE_INFLUENCES] = { 0.0f, 0.0f, 0.0f, 0.0f };
+				int32 used = 0;
+				float sw = 0.0f;
+
+				if (hasSkinned && cornerUpper[i] != 0)
+				{
+					for (int32 k = 0; k < SHOE_INFLUENCES; k++)
+					{
+						float w = cornerWeights[i * SHOE_INFLUENCES + (size_t)k];
+						int32 b = cornerBones[i * SHOE_INFLUENCES + (size_t)k];
+						if (w <= 0.0f || b < 0 || b >= boneCount) continue;
+						int32 p = resolvePaletteIndex(b);
+						if (p < 0) continue;
+						bool merged = false;
+						for (int32 m = 0; m < used; m++)
+						{
+							if (palIdx[m] == p)
+							{
+								palW[m] += w;
+								merged = true;
+								break;
+							}
+						}
+						if (!merged && used < SHOE_INFLUENCES)
+						{
+							palIdx[used] = p;
+							palW[used] = w;
+							used++;
+						}
+						sw += w;
+					}
+				}
+
+				CoveredBodyBoneWeights out;
+				if (sw <= 0.5f || used <= 0)
+				{
+					out.index[0] = (uint16)footPalette[cornerFoot[i] == 1 ? 1 : 0];
+					out.weight[0] = 65535;
+				}
+				else
+				{
+					float invSum = 1.0f / sw;
+					int32 sumU16 = 0;
+					int32 bestSlot = 0;
+					for (int32 m = 0; m < used; m++)
+					{
+						int32 q = clamp((int32)(palW[m] * invSum * 65535.0f + 0.5f), 0, 65535);
+						out.index[m] = (uint16)palIdx[m];
+						out.weight[m] = (uint16)q;
+						sumU16 += q;
+						if (palW[m] > palW[bestSlot]) bestSlot = m;
+					}
+					int32 diff = 65535 - sumU16;
+					out.weight[bestSlot] = (uint16)clamp((int32)out.weight[bestSlot] + diff, 0, 65535);
+				}
+				cornerPaletteWeights[i] = out;
+			}
+		}
+
+		int32 WriteSkinnedDrawCorners(const ShoeSettings& shoeSettings, OUT CoveredBodyCorner* corners, int32 capacity) const override
+		{
+			if (!isBuilt || bindCorners.empty()) return 0;
+			size_t n = bindCorners.size();
+			int32 needed = (int32)(2 * n);
+			if (!corners || capacity < needed)
+			{
+				Throw(0, "IShoeGeometry::WriteSkinnedDrawCorners: buffer capacity %d is smaller than required %d corners", capacity, needed);
+			}
+			if (cornerPaletteWeights.size() != n)
+			{
+				Throw(0, "IShoeGeometry::WriteSkinnedDrawCorners: GPU skin weights have not been built. Call BuildGpuSkinWeights first");
+			}
+
+			int32 nSingleTris = (int32)(n / 3);
+			int32 outIdx = 0;
+			for (int32 pass = 0; pass < 2; pass++)
+			{
+				for (size_t i = 0; i + 2 < n; i += 3)
+				{
+					bool isPainted = false;
+					RGBAb paintedCol{ 255, 255, 255, 255 };
+					if (!paintedTriangles.empty() && nSingleTris > 0)
+					{
+						int32 triIdx = (int32)(i / 3);
+						auto it = paintedTriangles.find(triIdx);
+						if (it != paintedTriangles.end()) { isPainted = true; paintedCol = it->second; }
+					}
+					const int32 order[3] = { 0, pass == 0 ? 1 : 2, pass == 0 ? 2 : 1 };
+					for (int32 j = 0; j < 3; j++)
+					{
+						size_t k = i + (size_t)order[j];
+						float ao = k < cornerAO.size() ? cornerAO[k] : 1.0f;
+						CoveredBodyCorner& dst = corners[outIdx++];
+						dst.position = bindCorners[k];
+						dst.normal = pass == 0 ? bindNormals[k] : -bindNormals[k];
+						dst.uv = cornerUVs[k];
+						dst.colour = isPainted ? ApplyShoeAO(paintedCol, ao) : ShoeCornerColour(shoeSettings, cornerUpper[k] != 0, ao);
+						dst.gloss = k < cornerGloss.size() ? cornerGloss[k] : 0.0f;
+						dst.boneWeights = cornerPaletteWeights[k];
+					}
+				}
+			}
+			return outIdx;
 		}
 
 		static constexpr float HEEL_SLOPE_MIN = 5.0f;
@@ -7369,6 +7542,7 @@ namespace Rococo::Apparel
 			posedNormals.clear();
 			cornerBones.clear();
 			cornerWeights.clear();
+			cornerPaletteWeights.clear();
 			lift = 0;
 		}
 

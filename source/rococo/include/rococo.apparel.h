@@ -437,6 +437,8 @@ namespace Rococo::Apparel
 		float outerRadius[SAMPLE_COUNT] = { 0 }; // Bind-pose outer shaft radius at rimZ at angle k * 2*pi / SAMPLE_COUNT around +X/+Y
 	};
 
+	struct CoveredBodyCorner;
+
 	// Shoe soles, shoes, sandals and boots fitted to the doll's own feet, built from the bind-pose foot geometry with the rim tesselator, and attached to the foot bones
 	ROCOCO_INTERFACE IShoeGeometry
 	{
@@ -468,6 +470,12 @@ namespace Rococo::Apparel
 		[[nodiscard]] virtual const float* CornerAO() const = 0;
 		// The finished draw corners, each with the colour of its sole or upper, darkened by its AO, and its gloss, for the caller to copy into its renderer mesh. See IApparelDrawSink
 		virtual void WriteDrawCorners(const ShoeSettings& settings, IApparelDrawSink& sink) const = 0;
+		// Maps the built shoe's 4-bone skin influences into the body sub-model's folded GPU bone palette (built with foldHelpers and bonePaletteCapacity)
+		virtual void BuildGpuSkinWeights(const Dolls::Geometry::ISubModel& bodySubModel, cstr foldHelpers, uint32 bonePaletteCapacity) = 0;
+		// Total two-sided draw corners (0 while not built)
+		[[nodiscard]] virtual int32 DrawCornerCount() const = 0;
+		// Writes bind-pose GPU-skinned draw corners (both sides, front then back, matching WriteDrawCorners). Requires BuildGpuSkinWeights first
+		virtual int32 WriteSkinnedDrawCorners(const ShoeSettings& settings, OUT CoveredBodyCorner* corners, int32 capacity) const = 0;
 		// The body triangles, LOD 0 in the order the renderer mesh bakes them, of the feet hidden below the entrance of a closed shoe or open-toe shoe. All 0 for soles only and sandals
 		[[nodiscard]] virtual const uint8* CoveredFootTriangles(OUT int32& count) const = 0;
 		// Per-layer and total triangle, vertex and winding diagnostics, plus foot centres and lengths in bind model space

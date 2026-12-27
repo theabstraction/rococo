@@ -649,29 +649,73 @@ namespace
 		ShoeSettings settings;
 		AutoFree<IShoeGeometry> geometry = CreateShoeGeometry();
 
+		bool UseGpuSkinning() const { return settings.upperStyle == EShoeUpperStyle::Sabaton; }
+
 		void RebuildMesh()
 		{
 			if (!geometry || !geometry->IsBuilt())
 			{
 				Throw(0, "The soles mesh %s cannot be rebuilt: the soles have not been built", meshName.c_str());
 			}
-			const Vec3* pos = nullptr;
-			const Vec3* nrm = nullptr;
-			int32 count = 0;
-			geometry->GetDrawMesh(pos, nrm, count);
-			if (count <= 0 || !pos || !nrm)
-			{
-				Throw(0, "The soles mesh %s cannot be rebuilt: the built soles have no draw corners", meshName.c_str());
-			}
-
-			// The sole and upper colours, the AO rim and each corner's gloss are rococo.apparel's rules: it gives the finished draw corners with their materials
 			auto& mb = platform.graphics.meshes;
-			mb.Begin(to_fstring(meshName.c_str()));
-			// Both sides, as the trousers are drawn, so the sole is seen whichever way the rim winds its triangles. The draw mesh already holds both sides, front then back
-			MeshBuilderDrawSink sink(mb, Graphics::MaterialVertexData());
-			geometry->WriteDrawCorners(settings, sink);
-			mb.End(true, false);
-			mb.SetShadowCasting(to_fstring(meshName.c_str()), true);
+			if (UseGpuSkinning())
+			{
+				int32 cornerCount = geometry->DrawCornerCount();
+				if (cornerCount <= 0)
+				{
+					Throw(0, "The soles mesh %s cannot be rebuilt: the built soles have no draw corners", meshName.c_str());
+				}
+				std::vector<CoveredBodyCorner> corners((size_t)cornerCount);
+				int32 written = geometry->WriteSkinnedDrawCorners(settings, corners.data(), cornerCount);
+				auto toVertex = [](const CoveredBodyCorner& c)
+				{
+					Graphics::ObjectVertex v;
+					v.position = c.position;
+					v.normal = c.normal;
+					v.uv = c.uv;
+					v.material = Graphics::MaterialVertexData::Untextured(c.colour, c.gloss);
+					return v;
+				};
+				auto toBoneWeights = [](const CoveredBodyBoneWeights& w)
+				{
+					Graphics::BoneWeights result;
+					for (int k = 0; k < CoveredBodyBoneWeights::MAX_BONES_PER_VERTEX; k++)
+					{
+						result.index[k] = w.index[k];
+						result.weight[k] = w.weight[k];
+					}
+					return result;
+				};
+				mb.Begin(to_fstring(meshName.c_str()));
+				for (int32 i = 0; i + 2 < written; i += 3)
+				{
+					mb.AddTriangle(toVertex(corners[(size_t)i]), toVertex(corners[(size_t)i + 1]), toVertex(corners[(size_t)i + 2]));
+					mb.AddBoneWeights(toBoneWeights(corners[(size_t)i].boneWeights), toBoneWeights(corners[(size_t)i + 1].boneWeights), toBoneWeights(corners[(size_t)i + 2].boneWeights));
+				}
+				mb.End(false, false);
+				mb.SetShadowCasting(to_fstring(meshName.c_str()), true);
+				mb.SetSpecialAmbientShader(to_fstring(meshName.c_str()), "!shaders/compiled/skinned_2bone.ambient.vs"_fstring, "!shaders/compiled/g.object.ps"_fstring, false);
+				mb.SetSpecialSpotlightShader(to_fstring(meshName.c_str()), "!shaders/compiled/skinned_2bone.vs"_fstring, "!shaders/compiled/object.ps"_fstring, false);
+			}
+			else
+			{
+				const Vec3* pos = nullptr;
+				const Vec3* nrm = nullptr;
+				int32 count = 0;
+				geometry->GetDrawMesh(pos, nrm, count);
+				if (count <= 0 || !pos || !nrm)
+				{
+					Throw(0, "The soles mesh %s cannot be rebuilt: the built soles have no draw corners", meshName.c_str());
+				}
+
+				// The sole and upper colours, the AO rim and each corner's gloss are rococo.apparel's rules: it gives the finished draw corners with their materials
+				mb.Begin(to_fstring(meshName.c_str()));
+				// Both sides, as the trousers are drawn, so the sole is seen whichever way the rim winds its triangles. The draw mesh already holds both sides, front then back
+				MeshBuilderDrawSink sink(mb, Graphics::MaterialVertexData());
+				geometry->WriteDrawCorners(settings, sink);
+				mb.End(true, false);
+				mb.SetShadowCasting(to_fstring(meshName.c_str()), true);
+			}
 			AABB bounds;
 			hasMesh = mb.TryGetByName(meshName.c_str(), meshId, bounds);
 			if (!hasMesh)
@@ -684,6 +728,7 @@ namespace
 		DressedSoles(Platform& _platform) : platform(_platform) {}
 
 		bool IsCreated() const override { return entityId && hasMesh && geometry && geometry->IsBuilt(); }
+		bool IsGpuSkinned() const override { return IsCreated() && UseGpuSkinning(); }
 		Components::ROID EntityId() const override { return IsCreated() ? entityId : Components::ROID(); }
 		float SoleLift() const override { return IsCreated() ? geometry->SoleLift() : 0.0f; }
 		float PoseBindFeetForHeel(Dolls::Skinning::ISkeletonPose& pose) const override { return IsCreated() ? geometry->PoseBindFeetForHeel(pose) : 0.0f; }
@@ -738,9 +783,32 @@ namespace
 			try
 			{
 				geometry->Build(input, solesSettings);
+				if (UseGpuSkinning())
+				{
+					cstr helpers = "";
+					if (binding.doll)
+					{
+						for (int32 i = 0; i < binding.doll->skinFoldCount; i++)
+						{
+							if (Strings::EqI(binding.doll->skinFolds[i].subModel.c_str(), binding.doll->body.c_str()))
+							{
+								helpers = binding.doll->skinFolds[i].helperBones.c_str();
+								break;
+							}
+						}
+					}
+					geometry->BuildGpuSkinWeights(*input.body, helpers, Graphics::BoneMatrices::BONE_MATRIX_CAPACITY);
+				}
 				RebuildMesh();
 
 				entityId = CreateGarmentEntity(platform, "soles", meshName.c_str(), binding);
+				if (UseGpuSkinning())
+				{
+					if (auto solesSkeleton = Components::API::ForISkeletonComponent::Add(entityId))
+					{
+						solesSkeleton->SharePaletteFrom(binding.bodyId);
+					}
+				}
 				Update(binding.bodyId);
 			}
 			catch (IException&)
@@ -775,6 +843,7 @@ namespace
 		{
 			if (!IsCreated()) return;
 			FollowDollModel(bodyId, entityId);
+			if (UseGpuSkinning()) return;
 			auto* pose = RequirePose("soles", meshName.c_str(), bodyId);
 
 			geometry->Pose(*pose);

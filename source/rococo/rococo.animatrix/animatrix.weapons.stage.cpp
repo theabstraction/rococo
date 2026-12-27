@@ -1382,15 +1382,16 @@ namespace
 				// The garments the doll dresser shows: the shirt, the trousers and the soles
 				if (!host && dresserBodyGiven)
 				{
-					// As the stage added them before: the shirt and GPU-skinned tights as dynamic objects, the trousers and the soles as statics
+					// As the stage added them before: the shirt and GPU-skinned garments (tights, bodywear, sabatons) as dynamic objects, unskinned trousers and soles as statics
 					Components::ROID shirtId = dresser->ShirtEntityId();
+					Components::ROID solesId = dresser->IsSolesGpuSkinned() ? dresser->SolesEntityId() : Components::ROID();
 					Components::ROID tightsId = dresser->TightsEntityId();
 					Components::ROID bodywearId = dresser->BodywearEntityId();
 					const Apparel::IDollDresser* bodywearDresser = dresser;
-					dresser->ForEachGarment([&sb, shirtId, tightsId, bodywearId, bodywearDresser](Components::ROID garmentId)
+					dresser->ForEachGarment([&sb, shirtId, solesId, tightsId, bodywearId, bodywearDresser](Components::ROID garmentId)
 					{
 						if (!garmentId) return;
-						if ((shirtId && garmentId == shirtId) || (tightsId && garmentId == tightsId) || (bodywearId && bodywearDresser->IsBodywearEntity(garmentId))) sb.AddDynamicObject(garmentId);
+						if ((shirtId && garmentId == shirtId) || (solesId && garmentId == solesId) || (tightsId && garmentId == tightsId) || (bodywearId && bodywearDresser->IsBodywearEntity(garmentId))) sb.AddDynamicObject(garmentId);
 						else sb.AddStatics(garmentId);
 					});
 				}
@@ -2035,6 +2036,16 @@ namespace
 			{
 				ResolveGuardStance(Weapons(), *guard, target);
 				hasGuardPose = TryGetGuardPose(*guard, target.crouch, guardPose);
+				if (hasGuardPose && IsBucklerGuardActive())
+				{
+					// Sword-and-buckler guard: sword hand drawn back beside the same-side kidney with blade pointed downward
+					auto* w = HeldWeapon();
+					float sideSign = (w && w->gripCount == 1 && w->grips[0].hand == EWeaponHand::Left) ? 1.0f : -1.0f;
+					Vec3 kidneyHold{ -0.08f, sideSign * 0.24f, 1.04f - target.crouch };
+					Vec3 bladeDown{ -0.25f, sideSign * 0.18f, -0.95f };
+					Vec3 edgeForward{ 1.0f, 0.0f, 0.0f };
+					hasGuardPose = TryMakeWeaponPose(kidneyHold, bladeDown, edgeForward, guardPose);
+				}
 			}
 
 			float k = isSnapped ? Maths::Smoothing::GetEaseFraction(1.0f / GUARD_BLEND_SECONDS, dt) : 1.0f;
@@ -2104,11 +2115,6 @@ namespace
 					weaponPose.rotation = InterpolateRotations(weaponPose.rotation, guardPose.rotation, k);
 				}
 
-				if (IsBucklerGuardActive())
-				{
-					// Classic sword-and-buckler ward: sword drawn back behind the prominent forward buckler
-					weaponPose.hold = weaponPose.hold + Vec3{ -0.14f, -0.07f, 0.04f };
-				}
 				// The parry blended over the guard: her weapon goes out to meet the line of the strike, and back
 				guardedPose = weaponPose;
 				float w = defenceCommand.parryWeight;
@@ -2503,39 +2509,65 @@ namespace
 			TurnBone(pose, root, world, axis, angle);
 		}
 
-		// The fingers and thumb of each gripping hand closed round the grip on the pose the rig solved, in the doll's model space
-		void SolveGrasps(Skinning::ISkeletonPose& pose, cr_m4x4 model, const WeaponSettings& weapon)
+		void CloseHandRoundGrip(Skinning::ISkeletonPose& pose, int32 handIndex, cr_vec3 gripPoint, cr_vec3 gripAxis, float gripRadius)
 		{
-			Matrix4x4 toModel = InvertMatrix(model);
-			float gripRadius = WeaponGripRadius(weapon);
-			for (int32 i = 0; i < 2; i++)
+			auto& hr = handRigs[handIndex];
+			if (!hr.isBuilt) return;
+			auto& h = config.doll.weaponRig.hands[handIndex];
+			for (int32 f = 0; f < hr.fingerCount; f++)
 			{
-				auto& hr = handRigs[i];
-				if (!isOnGrip[i] || !hr.isBuilt) continue;
+				CloseChain(pose, hr.fingers[f], h.fingerFlex, h.fingerRadius, gripPoint, gripAxis, gripRadius, false);
+			}
 
-				const WeaponGrip* grip = nullptr;
-				for (int32 j = 0; j < weapon.gripCount; j++)
+			if (hr.hasThumb)
+			{
+				OpposeThumb(pose, hr.thumb, h.thumbOpposition, gripPoint, gripAxis);
+				CloseChain(pose, hr.thumb, h.thumbFlex, h.fingerRadius, gripPoint, gripAxis, gripRadius, true);
+			}
+		}
+
+		// The fingers and thumb of each gripping hand closed round the grip on the pose the rig solved, in the doll's model space
+		void SolveGrasps(Skinning::ISkeletonPose& pose, cr_m4x4 model, const WeaponSettings* weapon)
+		{
+			if (weapon)
+			{
+				Matrix4x4 toModel = InvertMatrix(model);
+				float gripRadius = WeaponGripRadius(*weapon);
+				for (int32 i = 0; i < 2; i++)
 				{
-					if (weapon.grips[j].hand == (EWeaponHand)i) grip = &weapon.grips[j];
-				}
-				if (!grip) continue;
+					if (!isOnGrip[i] || !handRigs[i].isBuilt) continue;
 
+					const WeaponGrip* grip = nullptr;
+					for (int32 j = 0; j < weapon->gripCount; j++)
+					{
+						if (weapon->grips[j].hand == (EWeaponHand)i) grip = &weapon->grips[j];
+					}
+					if (!grip) continue;
+
+					Vec3 gripPoint{ 0, 0, 0 };
+					TransformPosition(toModel, WeaponPointAt(*weapon, weaponFrame, grip->along), gripPoint);
+					Vec3 gripAxis{ 0, 0, 0 };
+					TransformDirection(toModel, Maths::GetColumn(weaponFrame, 2), gripAxis);
+					if (!TryNormalize(gripAxis, gripAxis)) continue;
+
+					CloseHandRoundGrip(pose, i, gripPoint, gripAxis, gripRadius);
+				}
+			}
+
+			// Reuse the same sword grip algorithm to close the shield hand around the shield handle bar
+			ShieldGrip sg;
+			if (!host && armour && ShouldShowShield() && armour->TryGetShieldGrip(sg) &&
+				sg.handSlot >= 0 && sg.handSlot < 2 && !isOnGrip[sg.handSlot] &&
+				sg.handBone >= 0 && sg.handBone < pose.BoneCount())
+			{
+				Matrix4x4 handWorld = pose.GetBoneWorld(sg.handBone);
 				Vec3 gripPoint{ 0, 0, 0 };
-				TransformPosition(toModel, WeaponPointAt(weapon, weaponFrame, grip->along), gripPoint);
 				Vec3 gripAxis{ 0, 0, 0 };
-				TransformDirection(toModel, Maths::GetColumn(weaponFrame, 2), gripAxis);
-				if (!TryNormalize(gripAxis, gripAxis)) continue;
-
-				auto& h = config.doll.weaponRig.hands[i];
-				for (int32 f = 0; f < hr.fingerCount; f++)
+				TransformPosition(handWorld, sg.localCentre, gripPoint);
+				TransformDirection(handWorld, sg.localAxis, gripAxis);
+				if (TryNormalize(gripAxis, gripAxis))
 				{
-					CloseChain(pose, hr.fingers[f], h.fingerFlex, h.fingerRadius, gripPoint, gripAxis, gripRadius, false);
-				}
-
-				if (hr.hasThumb)
-				{
-					OpposeThumb(pose, hr.thumb, h.thumbOpposition, gripPoint, gripAxis);
-					CloseChain(pose, hr.thumb, h.thumbFlex, h.fingerRadius, gripPoint, gripAxis, gripRadius, true);
+					CloseHandRoundGrip(pose, sg.handSlot, gripPoint, gripAxis, sg.radius);
 				}
 			}
 		}
@@ -2619,6 +2651,23 @@ namespace
 		// so both hands end on the shaft whenever both can be reached. Starts from the weapon as it is now, which comes from the target each frame, so it is deterministic
 		void BringGripsWithinReach(const WeaponSettings& weapon, Matrix4x4& frame, const Skinning::ISkeletonPose& pose, cr_m4x4 model)
 		{
+			if (weapon.gripCount == 1)
+			{
+				int32 handIndex = (int32)weapon.grips[0].hand;
+				if (!config.doll.weaponRig.hands[handIndex].isDefined) return;
+				IK::LimbMeasure m = rig->Limbs().MeasureLimb(pose, model, ArmOf((EWeaponHand)handIndex));
+				if (!(m.length > 0)) return;
+				Vec3 gripPos = WeaponPointAt(weapon, frame, weapon.grips[0].along);
+				Vec3 delta = gripPos - m.rootWorld;
+				float dist = Length(delta);
+				float maxReach = REACH_FRACTION * m.length;
+				if (dist > maxReach && dist > 1.0e-5f)
+				{
+					Vec3 shift = (m.rootWorld + delta * (maxReach / dist)) - gripPos;
+					frame.SetPosition(frame.GetPosition() + shift);
+				}
+				return;
+			}
 			if (weapon.gripCount < 2) return;
 
 			Maths::Kinematics::TwoPointReachProblem problem;
@@ -3473,21 +3522,23 @@ namespace
 					{
 						const bool isBuckler = armourSettings.shieldType == ArmourSettings::EShieldType::Buckler;
 						Vec3 shieldTarget = isBuckler
-							? (shoulder + forward * 0.44f - sideAxis * 0.08f + Vec3{ 0.0f, 0.0f, -0.04f })
-							: (shoulder + forward * 0.30f + sideAxis * 0.06f + Vec3{ 0.0f, 0.0f, -0.08f });
-						Vec3 palmOut = isBuckler ? forward : Normalize(forward * 0.85f + sideAxis * 0.52f);
+							? (shoulder + forward * 0.36f - sideAxis * 0.16f + Vec3{ 0.0f, 0.0f, -0.06f })
+							: (shoulder + forward * 0.30f - sideAxis * 0.12f + Vec3{ 0.0f, 0.0f, -0.08f });
+						Vec3 faceOut = isBuckler ? forward : Normalize(forward * 0.90f + sideAxis * 0.44f);
 						if (IsBucklerGuardActive() && defenceCommand.parryWeight > 0.01f && hasParryLine)
 						{
 							float pw = clamp(defenceCommand.parryWeight, 0.0f, 1.0f);
 							Vec3 strikeMid = (parryLineA + parryLineB) * 0.5f;
 							Vec3 pushTarget = strikeMid - sideAxis * (0.18f * pw) + forward * 0.06f;
 							shieldTarget = Lerp(shieldTarget, pushTarget, pw);
-							palmOut = Normalize(forward * 0.80f - sideAxis * (0.55f * pw));
+							faceOut = Normalize(forward * 0.80f - sideAxis * (0.55f * pw));
 						}
 						shieldTarget = PushOutOfTrunk(shieldTarget, 0.05f);
-						Vec3 elbowPole = (shoulder + shieldTarget) * 0.5f + sideAxis * 0.25f + Vec3{ 0.0f, 0.0f, -0.18f };
+						Vec3 elbowPole = (shoulder + shieldTarget) * 0.5f + sideAxis * 0.30f + Vec3{ 0.0f, 0.0f, -0.18f };
+						// Outer shield face is on the dorsal side (-palmNormal), so palm faces -faceOut and fingers follow the forearm across (-sideAxis)
+						Vec3 fingersDir = NormalizeOr(-sideAxis - faceOut * Dot(-sideAxis, faceOut), -sideAxis);
 						rig->Limbs().SetLimbTarget(arm, shieldTarget, elbowPole, 1.0f);
-						rig->Limbs().SetLimbEndOrientation(arm, Vec3{ 0.0f, 0.0f, 1.0f }, palmOut, 1.0f);
+						rig->Limbs().SetLimbEndOrientation(arm, fingersDir, -faceOut, 1.0f);
 					}
 					else
 					{
@@ -3589,7 +3640,7 @@ namespace
 			pose->ClearIKCorrections();
 			PoseBody(dt, model, false);
 			areFeetKnown = true;
-			if (weapon) SolveGrasps(*pose, model, *weapon);
+			SolveGrasps(*pose, model, weapon);
 			UpdateBalance(dt, model);
 
 			if (eyeAppendage == -1) AimEyes(*pose, model, dt);

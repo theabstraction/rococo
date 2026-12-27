@@ -1140,21 +1140,22 @@ namespace
 				// The garments the doll dresser shows: the shirt, the trousers and the soles
 				if (dresserBodyGiven)
 				{
-					// As the stage added them before: the shirt and GPU-skinned tights as dynamic objects, the trousers and the soles as statics.
+					// As the stage added them before: the shirt and GPU-skinned garments (tights, bodywear, sabatons) as dynamic objects, unskinned trousers and soles as statics.
 					// While the wireframe shows, the shirt is left out: the stage draws its wireframe mesh of the shirt instead
 					Components::ROID shirtId = dresser->ShirtEntityId();
+					Components::ROID solesId = dresser->IsSolesGpuSkinned() ? dresser->SolesEntityId() : Components::ROID();
 					Components::ROID tightsId = dresser->TightsEntityId();
 					Components::ROID bodywearId = dresser->BodywearEntityId();
 					const Apparel::IDollDresser* bodywearDresser = dresser;
 					bool skipShirt = isWireframe;
-					dresser->ForEachGarment([&sb, shirtId, tightsId, bodywearId, bodywearDresser, skipShirt](Components::ROID garmentId)
+					dresser->ForEachGarment([&sb, shirtId, solesId, tightsId, bodywearId, bodywearDresser, skipShirt](Components::ROID garmentId)
 					{
 						if (!garmentId) return;
 						if (shirtId && garmentId == shirtId)
 						{
 							if (!skipShirt) sb.AddDynamicObject(garmentId);
 						}
-						else if ((tightsId && garmentId == tightsId) || (bodywearId && bodywearDresser->IsBodywearEntity(garmentId)))
+						else if ((solesId && garmentId == solesId) || (tightsId && garmentId == tightsId) || (bodywearId && bodywearDresser->IsBodywearEntity(garmentId)))
 						{
 							sb.AddDynamicObject(garmentId);
 						}

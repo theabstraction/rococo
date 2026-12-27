@@ -1798,14 +1798,15 @@ namespace
 				// The garments the doll dresser shows: the shirt, the trousers and the soles
 				if (dresserBodyGiven)
 				{
-					// Unskinned garments stay in statics; GPU-skinned tights go in dynamics so the scene binds their shared bone palette and casts skinned shadows
+					// Unskinned garments stay in statics; GPU-skinned garments (tights, bodywear, sabatons) go in dynamics so the scene binds their shared bone palette and casts skinned shadows
+					Components::ROID solesId = dresser->IsSolesGpuSkinned() ? dresser->SolesEntityId() : Components::ROID();
 					Components::ROID tightsId = dresser->TightsEntityId();
 					Components::ROID bodywearId = dresser->BodywearEntityId();
 					const Apparel::IDollDresser* bodywearDresser = dresser;
-					dresser->ForEachGarment([&sb, tightsId, bodywearId, bodywearDresser](Components::ROID garmentId)
+					dresser->ForEachGarment([&sb, solesId, tightsId, bodywearId, bodywearDresser](Components::ROID garmentId)
 					{
 						if (!garmentId) return;
-						if ((tightsId && garmentId == tightsId) || (bodywearId && bodywearDresser->IsBodywearEntity(garmentId))) sb.AddDynamicObject(garmentId);
+						if ((solesId && garmentId == solesId) || (tightsId && garmentId == tightsId) || (bodywearId && bodywearDresser->IsBodywearEntity(garmentId))) sb.AddDynamicObject(garmentId);
 						else sb.AddStatics(garmentId);
 					});
 				}

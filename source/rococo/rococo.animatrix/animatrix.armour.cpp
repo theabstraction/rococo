@@ -1990,7 +1990,7 @@ namespace Rococo::Animatrix
 			}
 		}
 
-		// ---- Shields (outward-palm grip + upper-arm strap; Buckler, Heater, Kite, Round) ----
+		// ---- Shields (fist grip bar inside boss; Buckler has no strap, larger shields strap to the lower arm) ----
 
 		void BuildShield(
 			ArmourMesh& mesh,
@@ -1999,8 +1999,12 @@ namespace Rococo::Animatrix
 			const DollSettings& doll,
 			Vec3 fwd,
 			Vec3 left,
-			const ArmourSettings& settings)
+			const ArmourSettings& settings,
+			OUT ShieldGrip& outGrip,
+			OUT bool& hasGrip)
 		{
+			hasGrip = false;
+			outGrip = ShieldGrip{};
 			if (settings.shieldType == ArmourSettings::EShieldType::None) return;
 
 			std::vector<int32> armChain;
@@ -2013,40 +2017,91 @@ namespace Rococo::Animatrix
 			}
 			if (armChain.size() < 3) return;
 
-			int32 upperArmBone = armChain[0];
 			int32 lowerArmBone = armChain[1];
 			int32 handBone = armChain[2];
 
-			Vec3 pUpper = pose.BindOrigin(upperArmBone);
 			Vec3 pElbow = pose.BindOrigin(lowerArmBone);
 			Vec3 pHand = pose.BindOrigin(handBone);
 			Vec3 foreDir = SafeNormalize(pHand - pElbow, left);
-			Vec3 upperDir = SafeNormalize(pElbow - pUpper, left);
 
+			const float handleRadius = 0.012f;
 			Vec3 outDir = fwd;
-			Vec3 gripAxis = foreDir;
-			Vec3 palmBindPos = pHand + foreDir * 0.055f;
+			Vec3 handlePos = pHand + foreDir * 0.055f;
+			Vec3 handleAxis{ 0, 0, 1 };
+			Matrix4x4 handBind = pose.GetBindWorld(handBone);
 
 			const WeaponHandSettings& wh = doll.weaponRig.hands[handSlot];
 			if (wh.isDefined)
 			{
-				Matrix4x4 handBind = pose.GetBindWorld(handBone);
 				Vec3 bindPalmN = SafeNormalize(MatMulDir(handBind, wh.palmNormal), fwd);
-				outDir = bindPalmN;
-				gripAxis = SafeNormalize(foreDir - outDir * Dot(foreDir, outDir), foreDir);
-				Vec3 localPalm = wh.palmCentre + wh.palmNormal * (wh.palmDepth + 0.012f);
-				palmBindPos = MatMulPoint(handBind, localPalm);
+				// Outer shield face sits on the dorsal (back-of-hand) side so the closed fist grips the bar from behind
+				outDir = -bindPalmN;
+
+				bool builtFromFingers = false;
+				std::vector<std::vector<int32>> fingerChains;
+				ParseSemicolonChains(bodySubModel, wh.fingers.c_str(), fingerChains);
+				if (fingerChains.size() >= 2)
+				{
+					const auto& first = fingerChains.front();
+					const auto& last = fingerChains.back();
+					const auto& middle = fingerChains[fingerChains.size() >= 3 ? 1 : 0];
+					if (!first.empty() && !last.empty() && !middle.empty())
+					{
+						Vec3 indexBase = pose.BindOrigin(first[0]);
+						Vec3 littleBase = pose.BindOrigin(last[0]);
+						Vec3 middleBase = pose.BindOrigin(middle[0]);
+						Vec3 middleNext = middle.size() > 1 ? pose.BindOrigin(middle[1]) : (middleBase + (middleBase - pHand));
+						float span = Length(littleBase - indexBase);
+						if (span > 1.0e-4f)
+						{
+							Vec3 knuckleLine = (littleBase - indexBase) * (1.0f / span);
+							Vec3 along = middleNext - middleBase;
+							along = along - knuckleLine * Dot(along, knuckleLine);
+							if (Length(along) > 1.0e-4f)
+							{
+								Vec3 fingerDir = Normalize(along);
+								Vec3 palmN = Cross(knuckleLine, fingerDir);
+								if (Dot(palmN, bindPalmN) < 0.0f) palmN = -palmN;
+								palmN = SafeNormalize(palmN, bindPalmN);
+								float diagonal = Radians(wh.gripDiagonal).radians;
+								handleAxis = SafeNormalize(knuckleLine * cosf(diagonal) - fingerDir * sinf(diagonal), knuckleLine);
+								Vec3 gripOrigin = indexBase - fingerDir * wh.gripInset + palmN * wh.palmDepth;
+								float gripHalfWidth = 0.5f * span / max(0.2f, cosf(diagonal));
+								handlePos = gripOrigin + palmN * handleRadius + handleAxis * gripHalfWidth;
+								outDir = -palmN;
+								builtFromFingers = true;
+							}
+						}
+					}
+				}
+
+				if (!builtFromFingers)
+				{
+					Vec3 localPalm = wh.palmCentre + wh.palmNormal * (wh.palmDepth + handleRadius);
+					handlePos = MatMulPoint(handBind, localPalm);
+					handleAxis = SafeNormalize(Cross(foreDir, outDir), Vec3{ 0, 0, 1 });
+				}
 			}
 			else
 			{
 				Vec3 upFallback{ 0, 0, 1 };
 				outDir = SafeNormalize(Cross(foreDir, upFallback), fwd);
 				if (Dot(outDir, fwd) < 0.0f) outDir = -outDir;
-				gripAxis = foreDir;
+				handleAxis = SafeNormalize(Cross(foreDir, outDir), Vec3{ 0, 0, 1 });
 			}
 
-			Vec3 acrossAxis = SafeNormalize(Cross(outDir, gripAxis), Vec3{ 0, 0, 1 });
-			gripAxis = SafeNormalize(Cross(acrossAxis, outDir), foreDir);
+			Matrix4x4 toHand = InvertMatrix(handBind);
+			outGrip.handSlot = handSlot;
+			outGrip.handBone = handBone;
+			outGrip.localCentre = MatMulPoint(toHand, handlePos);
+			outGrip.localAxis = SafeNormalize(MatMulDir(toHand, handleAxis), Vec3{ 0, 0, 1 });
+			outGrip.radius = handleRadius;
+			hasGrip = true;
+
+			Vec3 horizAxis = SafeNormalize(foreDir - outDir * Dot(foreDir, outDir), foreDir);
+			Vec3 vertAxis = SafeNormalize(Cross(horizAxis, outDir), Vec3{ 0, 0, 1 });
+			if (handSlot == 1) vertAxis = -vertAxis;
+			horizAxis = SafeNormalize(Cross(outDir, vertAxis), foreDir);
 
 			const float sc = clamp(settings.shieldScale, 0.6f, 1.6f);
 			const float thick = clamp(settings.shieldThickness, 0.005f, 0.030f);
@@ -2096,15 +2151,15 @@ namespace Rococo::Animatrix
 				}
 			};
 
-			const float gripClearance = 0.026f;
-			Vec3 shieldCenter = palmBindPos + outDir * gripClearance;
+			const float dishOffset = (wh.isDefined ? wh.palmDepth * 2.0f : 0.030f) + handleRadius + 0.010f;
+			Vec3 shieldCenter = handlePos + outDir * dishOffset;
 			if (settings.shieldType == ArmourSettings::EShieldType::Heater)
 			{
-				shieldCenter -= gripAxis * (0.04f * sc);
+				shieldCenter -= horizAxis * (0.07f * sc);
 			}
 			else if (settings.shieldType == ArmourSettings::EShieldType::Kite)
 			{
-				shieldCenter -= gripAxis * (0.08f * sc);
+				shieldCenter -= horizAxis * (0.11f * sc);
 			}
 
 			const int32 rings = 6;
@@ -2123,8 +2178,8 @@ namespace Rococo::Animatrix
 				{
 					float ang = ARMOUR_TWO_PI * ((float)c / (float)segs);
 					Vec2 cp = contourPoint(ang) * rf;
-					Vec3 pIn = shieldCenter + acrossAxis * cp.x + gripAxis * cp.y + outDir * dome;
-					Vec3 slopeN = SafeNormalize(outDir + (acrossAxis * cp.x + gripAxis * cp.y) * (1.8f * domeDepth / max(sc * 0.25f, 0.05f)), outDir);
+					Vec3 pIn = shieldCenter + horizAxis * cp.x + vertAxis * cp.y + outDir * dome;
+					Vec3 slopeN = SafeNormalize(outDir + (horizAxis * cp.x + vertAxis * cp.y) * (1.8f * domeDepth / max(sc * 0.25f, 0.05f)), outDir);
 					size_t k = (size_t)(r * segs + c);
 					innerPts[k] = pIn;
 					outerPts[k] = pIn + slopeN * thick;
@@ -2148,7 +2203,7 @@ namespace Rococo::Animatrix
 					{
 						float ang = ARMOUR_TWO_PI * ((float)c / (float)segs);
 						Vec2 cp = contourPoint(ang) * rf;
-						Vec3 pBase = shieldCenter + acrossAxis * cp.x + gripAxis * cp.y + outDir * dome;
+						Vec3 pBase = shieldCenter + horizAxis * cp.x + vertAxis * cp.y + outDir * dome;
 						size_t k = (size_t)(r * segs + c);
 						rIn[k] = pBase - outDir * 0.002f;
 						rOut[k] = pBase + outDir * (rimThick + 0.002f);
@@ -2165,8 +2220,8 @@ namespace Rococo::Animatrix
 				mesh.AddSphericalHull(
 					bossCenter,
 					outDir,
-					acrossAxis,
-					gripAxis,
+					horizAxis,
+					vertAxis,
 					bossDepth,
 					bossR,
 					bossR,
@@ -2179,54 +2234,58 @@ namespace Rococo::Animatrix
 					handW);
 			}
 
-			// Inner hand grip bar (held with outward palm)
+			// Inner hand grip bar crossing the centre behind the boss, passing through handlePos along handleAxis
 			{
 				std::vector<Vec3> gPath;
 				std::vector<Vec3> gNrm;
-				const int32 gSteps = 8;
-				const float gHalfLen = 0.068f;
+				const int32 gSteps = 10;
+				const float gHalfLen = 0.082f;
 				for (int32 k = 0; k < gSteps; k++)
 				{
 					float u = -1.0f + 2.0f * ((float)k / (float)(gSteps - 1));
-					float arch = (1.0f - u * u) * gripClearance;
-					Vec3 p = shieldCenter + gripAxis * (u * gHalfLen) - outDir * arch;
+					float au = fabsf(u);
+					// Straight grip through the fist (|u| <= 0.45), arching to the inner dish at the ends
+					float legT = au <= 0.45f ? 0.0f : (au - 0.45f) / 0.55f;
+					float backFromDish = dishOffset * (1.0f - legT * legT);
+					Vec3 p = handlePos + handleAxis * (u * gHalfLen) + outDir * (dishOffset - backFromDish);
 					gPath.push_back(p);
 					gNrm.push_back(-outDir);
 				}
-				mesh.AddRibbonStrap(gPath, gNrm, 0.022f, 0.012f, settings.strapColour, 0.25f, handW);
+				mesh.AddRibbonStrap(gPath, gNrm, handleRadius * 2.0f, handleRadius * 1.5f, settings.strapColour, 0.25f, handW);
 			}
 
-			// Upper-arm strap wrapping around the upper arm + connecting leather brace strap to the shield
+			// Lower-arm (forearm) strap + connecting leather brace strap for larger shields only; bucklers have no arm strap
+			if (settings.shieldType != ArmourSettings::EShieldType::Buckler)
 			{
 				const ILod& lod = bodySubModel.Lod(0);
 				auto bodyVerts = lod.GetVertexArray();
-				Vec3 armMid = pUpper * 0.48f + pElbow * 0.52f;
-				Vec3 uA = SafeNormalize(Cross(upperDir, Vec3{ 0, 0, 1 }), fwd);
-				Vec3 uB = SafeNormalize(Cross(upperDir, uA), Vec3{ 0, 0, 1 });
-				float segLen = max(Length(pElbow - pUpper), 0.16f);
+				Vec3 armMid = pElbow * 0.55f + pHand * 0.45f;
+				Vec3 uA = SafeNormalize(Cross(foreDir, Vec3{ 0, 0, 1 }), fwd);
+				Vec3 uB = SafeNormalize(Cross(foreDir, uA), Vec3{ 0, 0, 1 });
+				float segLen = max(Length(pHand - pElbow), 0.16f);
 
-				float rA = 0.048f, rB = 0.048f;
+				float rA = 0.038f, rB = 0.038f;
 				int32 hits = 0;
 				float maxA = 0.0f, maxB = 0.0f;
 				for (int32 i = 0; i < (int32)bodyVerts.nElements; i++)
 				{
 					Vec3 rel = bodyVerts.data[i].position - armMid;
-					float along = Dot(rel, upperDir);
+					float along = Dot(rel, foreDir);
 					if (fabsf(along) > segLen * 0.16f) continue;
 					float a = fabsf(Dot(rel, uA));
 					float b = fabsf(Dot(rel, uB));
-					if (a > 0.14f || b > 0.14f) continue;
+					if (a > 0.12f || b > 0.12f) continue;
 					maxA = max(maxA, a);
 					maxB = max(maxB, b);
 					hits++;
 				}
 				if (hits >= 12)
 				{
-					rA = clamp(maxA + 0.005f, 0.036f, 0.105f);
-					rB = clamp(maxB + 0.005f, 0.036f, 0.105f);
+					rA = clamp(maxA + 0.004f, 0.026f, 0.095f);
+					rB = clamp(maxB + 0.004f, 0.026f, 0.095f);
 				}
 
-				SkinWeights4 upperW = MakeRigidWeight(upperArmBone);
+				SkinWeights4 lowerW = MakeRigidWeight(lowerArmBone);
 				{
 					const int32 strapCols = 20;
 					const float halfBandH = 0.014f;
@@ -2236,7 +2295,7 @@ namespace Rococo::Animatrix
 					std::vector<Vec3> sNrm((size_t)(2 * strapCols));
 					for (int32 r = 0; r < 2; r++)
 					{
-						Vec3 cRow = armMid + upperDir * (r == 0 ? -halfBandH : halfBandH);
+						Vec3 cRow = armMid + foreDir * (r == 0 ? -halfBandH : halfBandH);
 						for (int32 c = 0; c < strapCols; c++)
 						{
 							float ang = ARMOUR_TWO_PI * ((float)c / (float)strapCols);
@@ -2250,12 +2309,12 @@ namespace Rococo::Animatrix
 							sNrm[k] = n;
 						}
 					}
-					mesh.AddThickGrid(2, strapCols, true, sIn, sOut, sNrm, settings.strapColour, 0.28f, upperW);
+					mesh.AddThickGrid(2, strapCols, true, sIn, sOut, sNrm, settings.strapColour, 0.28f, lowerW);
 				}
 
 				Vec3 bandAnchor = armMid + outDir * max(rA, rB);
-				Vec3 shieldAnchor = shieldCenter - gripAxis * (0.07f * sc) - outDir * 0.005f;
-				SkinWeights4 braceW = MakeBlendWeight2(upperArmBone, 0.50f, handBone);
+				Vec3 shieldAnchor = shieldCenter - horizAxis * (0.07f * sc) - outDir * 0.005f;
+				SkinWeights4 braceW = MakeBlendWeight2(lowerArmBone, 0.50f, handBone);
 				std::vector<Vec3> bPath;
 				std::vector<Vec3> bNrm;
 				const int32 bSteps = 8;
@@ -2280,6 +2339,8 @@ namespace Rococo::Animatrix
 			Components::ROID entityId;
 			ID_SYS_MESH meshId;
 			bool hasMesh = false;
+			bool hasShieldGrip = false;
+			ShieldGrip shieldGrip;
 			AutoFree<IMailRig> mail;
 
 			ArmourMesh bindMesh;
@@ -2411,12 +2472,21 @@ namespace Rococo::Animatrix
 				return mail ? mail->EntityId() : Components::ROID();
 			}
 
+			bool TryGetShieldGrip(OUT ShieldGrip& grip) const override
+			{
+				if (!hasShieldGrip) return false;
+				grip = shieldGrip;
+				return true;
+			}
+
 			void Destroy() override
 			{
 				if (mail) mail->Destroy();
 				DeprecateEntity();
 				meshId = ID_SYS_MESH();
 				hasMesh = false;
+				hasShieldGrip = false;
+				shieldGrip = ShieldGrip{};
 				bindMesh.Clear();
 				posedPos.clear();
 				posedNrm.clear();
@@ -2499,9 +2569,11 @@ namespace Rococo::Animatrix
 				BuildLegArmour(bindMesh, *bodySubModel, *pose, foldTargets, doll, fwd, settings);
 				BuildArmArmour(bindMesh, *bodySubModel, *pose, foldTargets, doll, fwd, settings);
 				BuildGauntlets(bindMesh, *bodySubModel, *pose, foldTargets, doll, fwd, settings);
+				hasShieldGrip = false;
+				shieldGrip = ShieldGrip{};
 				if (allowShield)
 				{
-					BuildShield(bindMesh, *bodySubModel, *pose, doll, fwd, left, settings);
+					BuildShield(bindMesh, *bodySubModel, *pose, doll, fwd, left, settings, OUT shieldGrip, OUT hasShieldGrip);
 				}
 
 				UploadBindMesh(bodyId);

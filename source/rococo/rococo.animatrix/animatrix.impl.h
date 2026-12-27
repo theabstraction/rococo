@@ -66,6 +66,15 @@ namespace Rococo::Animatrix
 		Apparel::BootOpening bootOpenings[2];
 	};
 
+	struct ShieldGrip
+	{
+		int32 handSlot = -1; // 0 = left, 1 = right
+		int32 handBone = -1;
+		Vec3 localCentre{ 0, 0, 0 }; // Handle bar centre in handBone local space
+		Vec3 localAxis{ 0, 0, 1 };   // Unit handle bar axis in handBone local space
+		float radius = 0.012f;
+	};
+
 	ROCOCO_INTERFACE IArmourRig
 	{
 		virtual void Free() = 0;
@@ -76,6 +85,7 @@ namespace Rococo::Animatrix
 		virtual void Destroy() = 0;
 		virtual void Build(Components::ROID bodyId, const Components::ROID* appendageIds, int32 appendageCount, const DollSettings& doll, const ArmourSettings& settings, bool allowShield = true, const MailFootwearClip& footwearClip = MailFootwearClip{}) = 0;
 		virtual void Update(Components::ROID bodyId) = 0;
+		[[nodiscard]] virtual bool TryGetShieldGrip(OUT ShieldGrip& grip) const = 0;
 	};
 
 	[[nodiscard]] IArmourRig* CreateArmourRig(Platform& platform, cstr ownerName);

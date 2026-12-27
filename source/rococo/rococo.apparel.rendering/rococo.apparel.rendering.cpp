@@ -686,6 +686,11 @@ namespace
 			return soles->EntityId();
 		}
 
+		bool IsSolesGpuSkinned() const override
+		{
+			return soles && soles->IsGpuSkinned();
+		}
+
 		Components::ROID TightsEntityId() const override
 		{
 			return tights->EntityId();

@@ -84,6 +84,7 @@ namespace Rococo::Apparel
 	ROCOCO_INTERFACE IDressedSoles
 	{
 		[[nodiscard]] virtual bool IsCreated() const = 0;
+		[[nodiscard]] virtual bool IsGpuSkinned() const = 0;
 		[[nodiscard]] virtual Components::ROID EntityId() const = 0;
 		[[nodiscard]] virtual float SoleLift() const = 0;
 		[[nodiscard]] virtual float PoseBindFeetForHeel(Dolls::Skinning::ISkeletonPose& pose) const = 0;
