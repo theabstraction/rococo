@@ -240,6 +240,7 @@ namespace
 			RGBAb colour{ 186, 192, 202, 255 };
 			float gloss = 0.78f;
 			SkinWeights4 weights{};
+			bool metal = false;
 		};
 
 		struct ArmourTriangle
@@ -253,6 +254,8 @@ namespace
 		{
 			std::vector<ArmourVertex> verts;
 			std::vector<ArmourTriangle> tris;
+			// Set while metal plate is being added: those vertices are drawn as bare metal (see UploadBindMesh)
+			bool markMetal = false;
 
 			void Clear()
 			{
@@ -268,6 +271,7 @@ namespace
 				v.colour = colour;
 				v.gloss = clamp(gloss, 0.0f, 1.0f);
 				v.weights = weights;
+				v.metal = markMetal;
 				verts.push_back(v);
 				return (int32)verts.size() - 1;
 			}
@@ -1889,7 +1893,241 @@ namespace
 			}
 		}
 
-		// ---- Cuirass (extruded front breastplate + backplate + shoulder straps) ----
+		// ---- Clipped cuirass plates ----
+		// A body triangle corner, or a point cut on one of its edges, with the body normal interpolated there
+		struct PlateCorner
+		{
+			Vec3 p{ 0, 0, 0 };
+			Vec3 n{ 0, 0, 1 };
+		};
+
+		struct PlateTri
+		{
+			PlateCorner c[3];
+		};
+
+		// Keeps the part of a convex polygon on the side of a plane where dist >= 0, cutting edges that cross it.
+		// The order of the corners is kept, so the winding of the source triangle is kept
+		void ClipPlatePolygon(const std::vector<PlateCorner>& in, std::vector<PlateCorner>& out, const std::vector<float>& dist)
+		{
+			out.clear();
+			int32 n = (int32)in.size();
+			for (int32 i = 0; i < n; i++)
+			{
+				int32 j = (i + 1) % n;
+				float di = dist[(size_t)i];
+				float dj = dist[(size_t)j];
+				bool inI = di >= 0.0f;
+				bool inJ = dj >= 0.0f;
+				if (inI) out.push_back(in[(size_t)i]);
+				if (inI != inJ)
+				{
+					float denom = di - dj;
+					float t = fabsf(denom) > 1.0e-12f ? di / denom : 0.5f;
+					t = clamp(t, 0.0f, 1.0f);
+					PlateCorner m;
+					m.p = in[(size_t)i].p + (in[(size_t)j].p - in[(size_t)i].p) * t;
+					m.n = SafeNormalize(in[(size_t)i].n + (in[(size_t)j].n - in[(size_t)i].n) * t, in[(size_t)i].n);
+					out.push_back(m);
+				}
+			}
+		}
+
+		struct PlateKey
+		{
+			int32 x = 0;
+			int32 y = 0;
+			int32 z = 0;
+			bool operator == (const PlateKey& o) const { return x == o.x && y == o.y && z == o.z; }
+		};
+
+		struct PlateKeyHash
+		{
+			size_t operator()(const PlateKey& k) const
+			{
+				size_t h = (size_t)(uint32)k.x * 73856093u;
+				h ^= (size_t)(uint32)k.y * 19349663u;
+				h ^= (size_t)(uint32)k.z * 83492791u;
+				return h;
+			}
+		};
+
+		// Extrudes clipped body triangles into a rigid plate: an outer shell, an inner shell and rims round the cut boundary.
+		// Corners at the same position are welded, so the rims follow the cut planes
+		void BuildClippedPlate(
+			ArmourMesh& mesh,
+			const std::vector<PlateTri>& tris,
+			int32 rigidBone,
+			float clearance,
+			float thickness,
+			int32 smoothPasses,
+			RGBAb outerColour,
+			float gloss)
+		{
+			if (tris.empty()) return;
+
+			std::unordered_map<PlateKey, int32, PlateKeyHash> weld;
+			std::vector<Vec3> basePos;
+			std::vector<Vec3> baseNrm;
+			std::vector<int32> idx;
+			idx.reserve(tris.size() * 3);
+
+			for (const PlateTri& t : tris)
+			{
+				for (int32 k = 0; k < 3; k++)
+				{
+					const PlateCorner& c = t.c[k];
+					PlateKey key;
+					key.x = (int32)floorf(c.p.x * 100000.0f + 0.5f);
+					key.y = (int32)floorf(c.p.y * 100000.0f + 0.5f);
+					key.z = (int32)floorf(c.p.z * 100000.0f + 0.5f);
+					auto it = weld.find(key);
+					int32 local = -1;
+					if (it == weld.end())
+					{
+						local = (int32)basePos.size();
+						weld.emplace(key, local);
+						basePos.push_back(c.p);
+						baseNrm.push_back(c.n);
+					}
+					else
+					{
+						local = it->second;
+						baseNrm[(size_t)local] += c.n;
+					}
+					idx.push_back(local);
+				}
+			}
+
+			int32 nLocal = (int32)basePos.size();
+			std::vector<Vec3> innerPos((size_t)nLocal);
+			std::vector<Vec3> outerPos((size_t)nLocal);
+			std::vector<Vec3> vNrm((size_t)nLocal);
+			for (int32 i = 0; i < nLocal; i++)
+			{
+				Vec3 n = SafeNormalize(baseNrm[(size_t)i], Vec3{ 0, 0, 1 });
+				vNrm[(size_t)i] = n;
+				innerPos[(size_t)i] = basePos[(size_t)i] + n * clearance;
+				outerPos[(size_t)i] = basePos[(size_t)i] + n * (clearance + thickness);
+			}
+
+			int32 nTri = (int32)idx.size() / 3;
+			std::unordered_map<uint64, int32> edgeCount;
+			edgeCount.reserve((size_t)nTri * 3);
+			std::vector<std::vector<int32>> adj((size_t)nLocal);
+			for (int32 ti = 0; ti < nTri; ti++)
+			{
+				int32 la = idx[(size_t)(ti * 3 + 0)];
+				int32 lb = idx[(size_t)(ti * 3 + 1)];
+				int32 lc = idx[(size_t)(ti * 3 + 2)];
+				if (la == lb || lb == lc || lc == la) continue;
+				edgeCount[MakeEdgeKey(la, lb)]++;
+				edgeCount[MakeEdgeKey(lb, lc)]++;
+				edgeCount[MakeEdgeKey(lc, la)]++;
+				adj[(size_t)la].push_back(lb); adj[(size_t)la].push_back(lc);
+				adj[(size_t)lb].push_back(lc); adj[(size_t)lb].push_back(la);
+				adj[(size_t)lc].push_back(la); adj[(size_t)lc].push_back(lb);
+			}
+
+			std::vector<uint8> isBoundary((size_t)nLocal, 0);
+			for (const auto& kv : edgeCount)
+			{
+				int32 a = (int32)(kv.first >> 32);
+				int32 b = (int32)(kv.first & 0xFFFFFFFFu);
+				if (edgeCount.find(MakeEdgeKey(b, a)) == edgeCount.end())
+				{
+					isBoundary[(size_t)a] = 1;
+					isBoundary[(size_t)b] = 1;
+				}
+			}
+
+			std::vector<Vec3> tmpPos = outerPos;
+			for (int32 pass = 0; pass < smoothPasses; pass++)
+			{
+				for (int32 i = 0; i < nLocal; i++)
+				{
+					if (isBoundary[(size_t)i] || adj[(size_t)i].empty())
+					{
+						tmpPos[(size_t)i] = outerPos[(size_t)i];
+						continue;
+					}
+					Vec3 avg{ 0, 0, 0 };
+					for (int32 nb : adj[(size_t)i]) avg += outerPos[(size_t)nb];
+					avg = avg * (1.0f / (float)adj[(size_t)i].size());
+					Vec3 cand = outerPos[(size_t)i] * 0.55f + avg * 0.45f;
+					float dist = Dot(cand - basePos[(size_t)i], vNrm[(size_t)i]);
+					float minDist = clearance + 0.6f * thickness;
+					if (dist < minDist) cand += vNrm[(size_t)i] * (minDist - dist);
+					tmpPos[(size_t)i] = cand;
+				}
+				outerPos.swap(tmpPos);
+			}
+
+			// Outer normals from the smoothed shell, kept pointing the way the body normals point
+			std::vector<Vec3> outNrm((size_t)nLocal, Vec3{ 0, 0, 0 });
+			for (int32 ti = 0; ti < nTri; ti++)
+			{
+				int32 la = idx[(size_t)(ti * 3 + 0)];
+				int32 lb = idx[(size_t)(ti * 3 + 1)];
+				int32 lc = idx[(size_t)(ti * 3 + 2)];
+				if (la == lb || lb == lc || lc == la) continue;
+				Vec3 fn = Cross(outerPos[(size_t)lb] - outerPos[(size_t)la], outerPos[(size_t)lc] - outerPos[(size_t)la]);
+				Vec3 origN = vNrm[(size_t)la] + vNrm[(size_t)lb] + vNrm[(size_t)lc];
+				if (Dot(fn, origN) < 0.0f) fn = -fn;
+				outNrm[(size_t)la] += fn;
+				outNrm[(size_t)lb] += fn;
+				outNrm[(size_t)lc] += fn;
+			}
+			for (int32 i = 0; i < nLocal; i++)
+			{
+				outNrm[(size_t)i] = SafeNormalize(outNrm[(size_t)i], vNrm[(size_t)i]);
+			}
+
+			const SkinWeights4 rigidWeight = MakeRigidWeight(rigidBone);
+			RGBAb innerColour = ScaleColour(outerColour, 0.45f);
+			RGBAb rimColour = ScaleColour(outerColour, 0.80f);
+
+			std::vector<int32> outVertIdx((size_t)nLocal);
+			std::vector<int32> inVertIdx((size_t)nLocal);
+			for (int32 i = 0; i < nLocal; i++)
+			{
+				outVertIdx[(size_t)i] = mesh.AddVert(outerPos[(size_t)i], outNrm[(size_t)i], outerColour, gloss, rigidWeight);
+				inVertIdx[(size_t)i] = mesh.AddVert(innerPos[(size_t)i], -vNrm[(size_t)i], innerColour, gloss * 0.4f, rigidWeight);
+			}
+
+			for (int32 ti = 0; ti < nTri; ti++)
+			{
+				int32 la = idx[(size_t)(ti * 3 + 0)];
+				int32 lb = idx[(size_t)(ti * 3 + 1)];
+				int32 lc = idx[(size_t)(ti * 3 + 2)];
+				if (la == lb || lb == lc || lc == la) continue;
+				mesh.AddTri(outVertIdx[(size_t)la], outVertIdx[(size_t)lb], outVertIdx[(size_t)lc]);
+				mesh.AddTri(inVertIdx[(size_t)la], inVertIdx[(size_t)lc], inVertIdx[(size_t)lb]);
+			}
+
+			for (const auto& kv : edgeCount)
+			{
+				int32 la = (int32)(kv.first >> 32);
+				int32 lb = (int32)(kv.first & 0xFFFFFFFFu);
+				if (edgeCount.find(MakeEdgeKey(lb, la)) != edgeCount.end()) continue;
+
+				Vec3 pOutA = outerPos[(size_t)la];
+				Vec3 pOutB = outerPos[(size_t)lb];
+				Vec3 pInB = innerPos[(size_t)lb];
+				Vec3 pInA = innerPos[(size_t)la];
+				Vec3 rn = SafeNormalize(Cross(pOutB - pOutA, pInB - pOutA), vNrm[(size_t)la]);
+				int32 r0 = mesh.AddVert(pOutA, rn, rimColour, gloss * 0.85f, rigidWeight);
+				int32 r1 = mesh.AddVert(pOutB, rn, rimColour, gloss * 0.85f, rigidWeight);
+				int32 r2 = mesh.AddVert(pInB, rn, rimColour, gloss * 0.85f, rigidWeight);
+				int32 r3 = mesh.AddVert(pInA, rn, rimColour, gloss * 0.85f, rigidWeight);
+				mesh.AddQuad(r0, r1, r2, r3);
+			}
+		}
+
+		// ---- Cuirass (extruded front breastplate + backplate + collar + faulds + shoulder straps) ----
+		// The breastplate and backplate are body triangles cut along planes: the neckline, the hem and the two side planes.
+		// Cutting the triangles, rather than keeping or dropping whole triangles, gives straight edges along the sides
+		// and smooth edges at the neckline and the hem.
 
 		void BuildCuirass(
 			ArmourMesh& mesh,
@@ -1914,15 +2152,14 @@ namespace
 			if (pelvisBone < 0 || spineChain.empty() || leftArmChain.empty() || rightArmChain.empty()) return;
 
 			int32 headBone = FindHeadBone(bodySubModel, pose, doll);
-			int32 neckBone = headBone >= 0 ? pose.Parent(headBone) : -1;
-			if (neckBone < 0) neckBone = spineChain.back();
 
 			std::vector<uint8> excludeMask((size_t)bones.nElements, 0);
 			MarkBoneSubtree(bones, leftArmChain[0], excludeMask);
 			MarkBoneSubtree(bones, rightArmChain[0], excludeMask);
 			if (!leftLegChain.empty()) MarkBoneSubtree(bones, leftLegChain[0], excludeMask);
 			if (!rightLegChain.empty()) MarkBoneSubtree(bones, rightLegChain[0], excludeMask);
-			if (neckBone >= 0) MarkBoneSubtree(bones, neckBone, excludeMask);
+			// The neck stays, so the plate can rise to the base of the neck. The head and its descendants do not
+			if (headBone >= 0) MarkBoneSubtree(bones, headBone, excludeMask);
 
 			Vec3 pPelvis = pose.BindOrigin(pelvisBone);
 			Vec3 pLeftSh = pose.BindOrigin(leftArmChain[0]);
@@ -1930,8 +2167,32 @@ namespace
 			Vec3 pMidSh = (pLeftSh + pRightSh) * 0.5f;
 
 			float torsoSpanZ = max(pMidSh.z - pPelvis.z, 0.20f);
+
+			// The base of the neck: the lowest bone on the way down from the head that is still above the shoulders
+			float neckBaseZ = pMidSh.z + 0.30f * torsoSpanZ;
+			Vec3 neckAxis = pMidSh;
+			if (headBone >= 0)
+			{
+				int32 baseBone = -1;
+				int32 b = pose.Parent(headBone);
+				for (int32 guard = 0; b >= 0 && guard < 16; guard++)
+				{
+					if (pose.BindOrigin(b).z <= pMidSh.z + 0.01f) break;
+					baseBone = b;
+					b = pose.Parent(b);
+				}
+				if (baseBone >= 0)
+				{
+					neckBaseZ = pose.BindOrigin(baseBone).z;
+					neckAxis = pose.BindOrigin(baseBone);
+				}
+			}
+			neckBaseZ = max(neckBaseZ, pMidSh.z + 0.04f);
+
+			// Neckline 100% reaches the base of the neck, where the collar starts. Waist hem 0% reaches the pelvis
 			float zMin = pPelvis.z + clamp(settings.cuirassLowerTrim, 0.0f, 0.55f) * torsoSpanZ;
-			float zMax = pPelvis.z + clamp(settings.cuirassUpperTrim, 0.55f, 1.0f) * torsoSpanZ;
+			float neckSpanZ = max(neckBaseZ - pPelvis.z, torsoSpanZ);
+			float zMax = pPelvis.z + clamp(settings.cuirassUpperTrim, 0.55f, 1.0f) * neckSpanZ;
 			float shoulderHalfY = 0.5f * fabsf(Dot(pLeftSh - pRightSh, left));
 			float lateralLimit = max(shoulderHalfY * 0.90f, 0.11f);
 			float torsoCenterL = Dot(pPelvis, left);
@@ -1941,11 +2202,11 @@ namespace
 			auto bodyVerts = lod.GetVertexArray();
 			ArrayInternal<int32> foldArr{ foldTargets.data(), foldTargets.size() };
 
+			// Torso vertices, ignoring height: the neckline and the hem are cut by planes afterwards
 			std::vector<uint8> isTorsoVert((size_t)bodyVerts.nElements, 0);
 			for (int32 i = 0; i < (int32)bodyVerts.nElements; i++)
 			{
 				const Vertex& v = bodyVerts.data[i];
-				if (v.position.z < zMin || v.position.z > zMax) continue;
 				float lOff = fabsf(Dot(v.position, left) - torsoCenterL);
 				if (lOff > lateralLimit) continue;
 
@@ -1968,15 +2229,21 @@ namespace
 			for (int32 i = 0; i < (int32)bodyVerts.nElements; i++)
 			{
 				if (!isTorsoVert[(size_t)i]) continue;
-				float f = Dot(bodyVerts.data[i].position, fwd);
+				const Vec3& p = bodyVerts.data[i].position;
+				if (p.z < zMin || p.z > zMax) continue;
+				float f = Dot(p, fwd);
 				minTorsoF = min(minTorsoF, f);
 				maxTorsoF = max(maxTorsoF, f);
 			}
 			float plateSplitF = (maxTorsoF > minTorsoF) ? 0.5f * (minTorsoF + maxTorsoF) : torsoCenterF;
 
-			std::vector<Dolls::Geometry::Triangle> frontTris;
-			std::vector<Dolls::Geometry::Triangle> backTris;
-			const float sideGap = 0.006f;
+			std::vector<PlateTri> frontTris;
+			std::vector<PlateTri> backTris;
+			const float sideGap = 0.005f;
+
+			std::vector<PlateCorner> poly;
+			std::vector<PlateCorner> clipped;
+			std::vector<float> dist;
 
 			for (int32 s = 0; s < lod.GetSectionCount(); s++)
 			{
@@ -1985,19 +2252,290 @@ namespace
 				{
 					const Dolls::Geometry::Triangle& t = tris.data[ti];
 					if (!isTorsoVert[(size_t)t.A] || !isTorsoVert[(size_t)t.B] || !isTorsoVert[(size_t)t.C]) continue;
-					Vec3 c = (bodyVerts.data[t.A].position + bodyVerts.data[t.B].position + bodyVerts.data[t.C].position) * (1.0f / 3.0f);
-					float fOff = Dot(c, fwd) - plateSplitF;
-					if (fOff >= sideGap) frontTris.push_back(t);
-					else if (fOff <= -sideGap) backTris.push_back(t);
+
+					int32 vi[3] = { t.A, t.B, t.C };
+					poly.clear();
+					for (int32 k = 0; k < 3; k++)
+					{
+						PlateCorner c;
+						c.p = bodyVerts.data[vi[k]].position;
+						c.n = SafeNormalize(bodyVerts.data[vi[k]].normal, Vec3{ 0, 0, 1 });
+						poly.push_back(c);
+					}
+
+					// Hem and neckline
+					for (int32 plane = 0; plane < 2 && poly.size() >= 3; plane++)
+					{
+						dist.resize(poly.size());
+						for (size_t k = 0; k < poly.size(); k++)
+						{
+							dist[k] = plane == 0 ? poly[k].p.z - zMin : zMax - poly[k].p.z;
+						}
+						ClipPlatePolygon(poly, clipped, dist);
+						poly.swap(clipped);
+					}
+					if (poly.size() < 3) continue;
+
+					std::vector<PlateCorner> band = poly;
+					for (int32 half = 0; half < 2; half++)
+					{
+						poly = band;
+						dist.resize(poly.size());
+						for (size_t k = 0; k < poly.size(); k++)
+						{
+							float fOff = Dot(poly[k].p, fwd) - plateSplitF;
+							dist[k] = half == 0 ? fOff - sideGap : -sideGap - fOff;
+						}
+						ClipPlatePolygon(poly, clipped, dist);
+						if (clipped.size() < 3) continue;
+
+						std::vector<PlateTri>& out = half == 0 ? frontTris : backTris;
+						for (size_t k = 1; k + 1 < clipped.size(); k++)
+						{
+							PlateTri pt;
+							pt.c[0] = clipped[0];
+							pt.c[1] = clipped[k];
+							pt.c[2] = clipped[k + 1];
+							Vec3 e1 = pt.c[1].p - pt.c[0].p;
+							Vec3 e2 = pt.c[2].p - pt.c[0].p;
+							if (LengthSq(Cross(e1, e2)) < 1.0e-14f) continue;
+							out.push_back(pt);
+						}
+					}
 				}
 			}
 
 			int32 cuirassBone = spineChain[spineChain.size() / 2];
-			BuildExtrudedSubmesh(mesh, bodyVerts, frontTris, cuirassBone, settings.cuirassClearance, settings.cuirassThickness, 2, settings.metalColour, settings.metalGloss);
-			BuildExtrudedSubmesh(mesh, bodyVerts, backTris, cuirassBone, settings.cuirassClearance, settings.cuirassThickness, 2, settings.metalColour, settings.metalGloss);
+			mesh.markMetal = true;
+			BuildClippedPlate(mesh, frontTris, cuirassBone, settings.cuirassClearance, settings.cuirassThickness, 2, settings.metalColour, settings.metalGloss);
+			BuildClippedPlate(mesh, backTris, cuirassBone, settings.cuirassClearance, settings.cuirassThickness, 2, settings.metalColour, settings.metalGloss);
+
+			const float plateOuter = settings.cuirassClearance + settings.cuirassThickness;
+
+			// Raised collar round the base of the neck, from the neckline up, stopping well below the chin
+			{
+				float collarH = clamp(0.10f * torsoSpanZ, 0.022f, 0.040f);
+				if (headBone >= 0)
+				{
+					float headZ = pose.BindOrigin(headBone).z;
+					collarH = min(collarH, max(0.012f, 0.45f * (headZ - zMax)));
+				}
+				float neckF = Dot(neckAxis, fwd);
+				float neckL = Dot(neckAxis, left);
+				float neckRF = 0.0f;
+				float neckRL = 0.0f;
+				int32 neckCount = 0;
+				for (int32 i = 0; i < (int32)bodyVerts.nElements; i++)
+				{
+					if (!isTorsoVert[(size_t)i]) continue;
+					const Vec3& p = bodyVerts.data[i].position;
+					if (p.z < zMax - 0.005f || p.z > zMax + collarH + 0.02f) continue;
+					float f = Dot(p, fwd) - neckF;
+					float l = Dot(p, left) - neckL;
+					if (fabsf(f) > 0.085f || fabsf(l) > 0.075f) continue;
+					neckRF = max(neckRF, fabsf(f));
+					neckRL = max(neckRL, fabsf(l));
+					neckCount++;
+				}
+				if (neckCount < 8)
+				{
+					neckRF = 0.055f;
+					neckRL = 0.050f;
+				}
+				neckRF = clamp(neckRF, 0.040f, 0.085f);
+				neckRL = clamp(neckRL, 0.038f, 0.075f);
+
+				const int32 segs = 40;
+				std::vector<Vec3> botIn((size_t)segs), botOut((size_t)segs), botNrm((size_t)segs);
+				std::vector<Vec3> topIn((size_t)segs), topOut((size_t)segs), topNrm((size_t)segs);
+				float rInF = neckRF + settings.cuirassClearance + 0.004f;
+				float rInL = neckRL + settings.cuirassClearance + 0.004f;
+				float flare = 0.006f;
+				for (int32 c = 0; c < segs; c++)
+				{
+					float ang = ((float)c / (float)segs) * ARMOUR_TWO_PI;
+					float ca = cosf(ang);
+					float sa = sinf(ang);
+					Vec3 radial = SafeNormalize(fwd * ca + left * sa, fwd);
+					Vec3 n = SafeNormalize(fwd * (ca / rInF) + left * (sa / rInL), radial);
+					Vec3 base = fwd * neckF + left * neckL;
+					Vec3 pBot = base + fwd * (rInF * ca) + left * (rInL * sa);
+					pBot.z = zMax - 0.004f;
+					Vec3 pTop = base + fwd * ((rInF + flare) * ca) + left * ((rInL + flare) * sa);
+					pTop.z = zMax + collarH;
+					botIn[(size_t)c] = pBot;
+					botOut[(size_t)c] = pBot + n * settings.cuirassThickness;
+					botNrm[(size_t)c] = n;
+					topIn[(size_t)c] = pTop;
+					topOut[(size_t)c] = pTop + n * settings.cuirassThickness;
+					topNrm[(size_t)c] = n;
+				}
+				mesh.AddSolidRing(botIn, botOut, botNrm, topIn, topOut, topNrm, nullptr, settings.metalColour, settings.metalGloss, MakeRigidWeight(cuirassBone));
+			}
+
+			// Faulds: overlapping horizontal plates hanging from the hem over the hips and upper thighs, open at the front centre
+			{
+				float thighLen = 0.40f;
+				if (!leftLegChain.empty() && leftLegChain.size() >= 2)
+				{
+					thighLen = max(0.20f, fabsf(pose.BindOrigin(leftLegChain[0]).z - pose.BindOrigin(leftLegChain[1]).z));
+				}
+				const int32 fauldCount = 4;
+				float fauldTop = zMin + 0.012f;
+				float fauldDrop = clamp(0.55f * thighLen, 0.14f, 0.26f);
+				float fauldBottom = zMin - fauldDrop;
+				float lameH = (fauldTop - fauldBottom) / (float)fauldCount;
+				float overlap = 0.35f * lameH;
+
+				std::vector<uint8> armMask((size_t)bones.nElements, 0);
+				MarkBoneSubtree(bones, leftArmChain[0], armMask);
+				MarkBoneSubtree(bones, rightArmChain[0], armMask);
+
+				const int32 segs = 48;
+				const float frontOpen = 0.55f; // radians either side of the front centre left open
+				std::vector<uint8> cutMask((size_t)segs, 0);
+				for (int32 c = 0; c < segs; c++)
+				{
+					float mid = ((float)c + 0.5f) / (float)segs * ARMOUR_TWO_PI;
+					if (mid > ARMOUR_PI) mid -= ARMOUR_TWO_PI;
+					if (fabsf(mid) < frontOpen) cutMask[(size_t)c] = 1;
+				}
+
+				SkinWeights4 fauldW = MakeRigidWeight(pelvisBone);
+				for (int32 lame = 0; lame < fauldCount; lame++)
+				{
+					float zTop = fauldTop - (float)lame * lameH;
+					float zBot = zTop - lameH - overlap;
+					if (lame == fauldCount - 1) zBot = fauldBottom;
+
+					// Body extent at the top and bottom of this lame, without the arms
+					float ext[2][4]; // [top/bottom][minF, maxF, minL, maxL]
+					float zSample[2] = { zTop, zBot };
+					for (int32 e = 0; e < 2; e++)
+					{
+						float mnF = 1.0e9f, mxF = -1.0e9f, mnL = 1.0e9f, mxL = -1.0e9f;
+						int32 count = 0;
+						for (int32 i = 0; i < (int32)bodyVerts.nElements; i++)
+						{
+							const Vertex& v = bodyVerts.data[i];
+							if (fabsf(v.position.z - zSample[e]) > 0.018f) continue;
+							SkinWeights4 sw = SelectTopInfluences(v.influences, Vertex::MAX_INFLUENCES, foldArr);
+							int32 armW = 0;
+							for (int32 k = 0; k < 4; k++)
+							{
+								int32 b = sw.bone[k];
+								if (b >= 0 && b < (int32)armMask.size() && armMask[(size_t)b]) armW += sw.weight[k];
+							}
+							if (armW > 20000) continue;
+							float f = Dot(v.position, fwd);
+							float l = Dot(v.position, left);
+							if (fabsf(l - torsoCenterL) > 0.32f) continue;
+							mnF = min(mnF, f); mxF = max(mxF, f);
+							mnL = min(mnL, l); mxL = max(mxL, l);
+							count++;
+						}
+						if (count < 8)
+						{
+							mnF = torsoCenterF - 0.11f; mxF = torsoCenterF + 0.11f;
+							mnL = torsoCenterL - 0.17f; mxL = torsoCenterL + 0.17f;
+						}
+						ext[e][0] = mnF; ext[e][1] = mxF; ext[e][2] = mnL; ext[e][3] = mxL;
+					}
+
+					// Each lower lame stands a little further out, so the lames overlap like scales
+					float standOff = plateOuter + 0.003f + 0.0025f * (float)lame;
+					std::vector<Vec3> botIn((size_t)segs), botOut((size_t)segs), botNrm((size_t)segs);
+					std::vector<Vec3> topIn((size_t)segs), topOut((size_t)segs), topNrm((size_t)segs);
+					for (int32 c = 0; c < segs; c++)
+					{
+						float ang = ((float)c / (float)segs) * ARMOUR_TWO_PI;
+						float ca = cosf(ang);
+						float sa = sinf(ang);
+						for (int32 e = 0; e < 2; e++)
+						{
+							float cF = 0.5f * (ext[e][0] + ext[e][1]);
+							float cL = 0.5f * (ext[e][2] + ext[e][3]);
+							float rF = 0.5f * (ext[e][1] - ext[e][0]) + standOff;
+							float rL = 0.5f * (ext[e][3] - ext[e][2]) + standOff;
+							// Lower lames flare out a little
+							if (e == 1) { rF += 0.006f; rL += 0.006f; }
+							Vec3 n = SafeNormalize(fwd * (ca / max(rF, 0.01f)) + left * (sa / max(rL, 0.01f)), fwd * ca + left * sa);
+							Vec3 p = fwd * (cF + rF * ca) + left * (cL + rL * sa);
+							p.z = zSample[e];
+							if (e == 0)
+							{
+								topIn[(size_t)c] = p;
+								topOut[(size_t)c] = p + n * settings.cuirassThickness;
+								topNrm[(size_t)c] = n;
+							}
+							else
+							{
+								botIn[(size_t)c] = p;
+								botOut[(size_t)c] = p + n * settings.cuirassThickness;
+								botNrm[(size_t)c] = n;
+							}
+						}
+					}
+					mesh.AddSolidRing(botIn, botOut, botNrm, topIn, topOut, topNrm, &cutMask, settings.metalColour, settings.metalGloss, fauldW);
+				}
+
+				// Two leather straps down the front edges of the faulds
+				mesh.markMetal = false;
+				for (int32 side = -1; side <= 1; side += 2)
+				{
+					float ang = (float)side * (frontOpen + 0.10f);
+					float ca = cosf(ang);
+					float sa = sinf(ang);
+					std::vector<Vec3> path;
+					std::vector<Vec3> nrms;
+					const int32 steps = 5;
+					for (int32 k = 0; k < steps; k++)
+					{
+						float u = (float)k / (float)(steps - 1);
+						float z = fauldTop - u * (fauldTop - fauldBottom);
+						float mnF = 1.0e9f, mxF = -1.0e9f, mnL = 1.0e9f, mxL = -1.0e9f;
+						int32 count = 0;
+						for (int32 i = 0; i < (int32)bodyVerts.nElements; i++)
+						{
+							const Vertex& v = bodyVerts.data[i];
+							if (fabsf(v.position.z - z) > 0.018f) continue;
+							SkinWeights4 sw = SelectTopInfluences(v.influences, Vertex::MAX_INFLUENCES, foldArr);
+							int32 armW = 0;
+							for (int32 a = 0; a < 4; a++)
+							{
+								int32 b = sw.bone[a];
+								if (b >= 0 && b < (int32)armMask.size() && armMask[(size_t)b]) armW += sw.weight[a];
+							}
+							if (armW > 20000) continue;
+							float f = Dot(v.position, fwd);
+							float l = Dot(v.position, left);
+							if (fabsf(l - torsoCenterL) > 0.32f) continue;
+							mnF = min(mnF, f); mxF = max(mxF, f);
+							mnL = min(mnL, l); mxL = max(mxL, l);
+							count++;
+						}
+						if (count < 8)
+						{
+							mnF = torsoCenterF - 0.11f; mxF = torsoCenterF + 0.11f;
+							mnL = torsoCenterL - 0.17f; mxL = torsoCenterL + 0.17f;
+						}
+						float cF = 0.5f * (mnF + mxF);
+						float cL = 0.5f * (mnL + mxL);
+						float rF = 0.5f * (mxF - mnF) + plateOuter + 0.016f;
+						float rL = 0.5f * (mxL - mnL) + plateOuter + 0.016f;
+						Vec3 n = SafeNormalize(fwd * (ca / max(rF, 0.01f)) + left * (sa / max(rL, 0.01f)), fwd);
+						Vec3 p = fwd * (cF + rF * ca) + left * (cL + rL * sa);
+						p.z = z;
+						path.push_back(p);
+						nrms.push_back(n);
+					}
+					mesh.AddRibbonStrap(path, nrms, 0.016f, 0.0025f, settings.strapColour, 0.25f, fauldW);
+				}
+			}
 
 			if (settings.showShoulderStraps)
 			{
+				mesh.markMetal = false;
 				SkinWeights4 strapW = MakeRigidWeight(cuirassBone);
 				float strapLift = settings.cuirassClearance + settings.cuirassThickness + 0.003f;
 
@@ -2012,7 +2550,8 @@ namespace
 					for (int32 i = 0; i < (int32)bodyVerts.nElements; i++)
 					{
 						const Vec3& p = bodyVerts.data[i].position;
-						if (p.z < zMax - 0.06f) continue;
+						// The ridge over the shoulder, not the neck or the head above it, now that the neckline is at the neck
+						if (p.z < zMax - 0.06f || p.z > pMidSh.z + 0.09f) continue;
 						float l = Dot(p, left);
 						if (fabsf(l - targetL) > 0.022f) continue;
 						float f = Dot(p, fwd) - torsoCenterF;
@@ -2089,6 +2628,7 @@ namespace
 					mesh.AddRibbonStrap(spath, snrms, settings.strapWidth * 0.65f, settings.strapThickness * 0.9f, settings.strapColour, 0.28f, sideW);
 				}
 			}
+			mesh.markMetal = false;
 		}
 
 		// ---- Gauntlets (extruded dorsal/top side of hands + palmar underside straps for each finger) ----
@@ -2180,7 +2720,9 @@ namespace
 					}
 				}
 
+				mesh.markMetal = true;
 				BuildExtrudedSubmesh(mesh, bodyVerts, dorsalTris, handBone, settings.gauntletClearance, settings.gauntletThickness, 0, settings.metalColour, settings.metalGloss);
+				mesh.markMetal = false;
 
 				std::vector<std::vector<int32>> fingerChains;
 				if (wh)
@@ -2516,6 +3058,7 @@ namespace
 						rNrm[k] = outDir;
 					}
 				}
+				mesh.markMetal = true;
 				mesh.AddThickGrid(2, segs, true, rIn, rOut, rNrm, settings.metalColour, settings.metalGloss, handW);
 			}
 
@@ -2557,6 +3100,7 @@ namespace
 					gPath.push_back(p);
 					gNrm.push_back(-outDir);
 				}
+				mesh.markMetal = false;
 				mesh.AddRibbonStrap(gPath, gNrm, handleRadius * 2.0f, handleRadius * 1.5f, settings.strapColour, 0.25f, handW);
 			}
 
@@ -2700,6 +3244,8 @@ namespace
 						ov[k].normal = av.nrm;
 						ov[k].uv = Vec2{ 0.0f, 0.0f };
 						ov[k].material = Graphics::MaterialVertexData::Untextured(av.colour, av.gloss);
+						// Bare metal: colour slice -2 tells g.object.ps to write metalness 1. -1 is untextured and not metal
+						if (av.metal) ov[k].material.txColourId = Graphics::TextureSliceId(-2);
 					}
 					mb.AddTriangle(ov[0], ov[1], ov[2]);
 				}
@@ -3073,9 +3619,11 @@ namespace
 							BuildBowlerOrTopHat(bindMesh, hm, fwd, left, settings.headwear, true);
 							break;
 						case EHeadwearType::Armet:
+							bindMesh.markMetal = true;
 							BuildArmet(bindMesh, hm, fwd, left, settings);
 							break;
 						case EHeadwearType::Bascinet:
+							bindMesh.markMetal = true;
 							BuildBascinet(bindMesh, hm, fwd, left, settings);
 							break;
 						case EHeadwearType::PokeBonnet:
@@ -3089,9 +3637,12 @@ namespace
 					}
 				}
 
+				bindMesh.markMetal = false;
 				BuildCuirass(bindMesh, *bodySubModel, *pose, foldTargets, doll, fwd, left, settings);
+				bindMesh.markMetal = true;
 				BuildLegArmour(bindMesh, *bodySubModel, *pose, foldTargets, doll, fwd, settings);
 				BuildArmArmour(bindMesh, *bodySubModel, *pose, foldTargets, doll, fwd, settings);
+				bindMesh.markMetal = true;
 				BuildGauntlets(bindMesh, *bodySubModel, *pose, foldTargets, doll, fwd, settings);
 				hasShieldGrip = false;
 				shieldGrip = ShieldGrip{};

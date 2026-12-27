@@ -488,8 +488,8 @@ namespace Rococo::Animatrix
 		bool showShoulderStraps = true;
 		float cuirassClearance = 0.010f;
 		float cuirassThickness = 0.004f;
-		float cuirassLowerTrim = 0.15f;
-		float cuirassUpperTrim = 0.88f;
+		float cuirassLowerTrim = 0.0f; // 0 puts the hem at the pelvis, where the faulds hang from
+		float cuirassUpperTrim = 1.0f; // 1 puts the neckline at the base of the neck, where the collar starts
 		float strapWidth = 0.034f;
 		float strapThickness = 0.004f;
 		// Leg armour (elliptical ring cuisse/greave + spherical hull poleyn)

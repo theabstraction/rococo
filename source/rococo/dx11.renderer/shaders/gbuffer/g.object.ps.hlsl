@@ -10,6 +10,12 @@ GBufferOutput main(ObjectPixelVertex p)
     // Gloss, metalness and the occlusion of the material's ORM map, if it has one. Without one they are the vertex gloss, 0 and 0, as before ORM maps. See SampleMaterialOrm
     MaterialOrm orm = SampleMaterialOrm(p);
 
+    // Colour slice -2 marks bare metal with no material, such as the Animatrix plate armour. See ArmourRig::UploadBindMesh
+    if (p.textureIndices.x < -1.5f)
+    {
+        orm.metalness = 1.0f;
+    }
+
     GBufferOutput output;
 	output.colour = float4(SampleMaterial(p).xyz, orm.gloss);
 	output.normal = float4(GetBumpedWorldNormal(p), orm.metalness);
