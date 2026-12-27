@@ -2402,6 +2402,7 @@ namespace
 				}
 
 				SkinWeights4 fauldW = MakeRigidWeight(pelvisBone);
+				size_t firstFauldVert = mesh.verts.size();
 				for (int32 lame = 0; lame < fauldCount; lame++)
 				{
 					float zTop = fauldTop - (float)lame * lameH;
@@ -2530,6 +2531,44 @@ namespace
 						nrms.push_back(n);
 					}
 					mesh.AddRibbonStrap(path, nrms, 0.016f, 0.0025f, settings.strapColour, 0.25f, fauldW);
+				}
+
+				// Weight the faulds and their straps to the pelvis and both thighs, so that a lifted thigh carries the skirt on its side with it,
+				// while the top stays on the pelvis. The bind pose is unchanged, as skinning is the identity there whatever the weights
+				int32 leftThigh = leftLegChain.empty() ? -1 : leftLegChain[0];
+				int32 rightThigh = rightLegChain.empty() ? -1 : rightLegChain[0];
+				if (leftThigh >= 0 && rightThigh >= 0 && leftThigh != rightThigh && fauldTop > fauldBottom)
+				{
+					float leftThighL = Dot(pose.BindOrigin(leftThigh), left);
+					float rightThighL = Dot(pose.BindOrigin(rightThigh), left);
+					float spanL = leftThighL - rightThighL;
+					if (fabsf(spanL) > 0.01f)
+					{
+						for (size_t vi = firstFauldVert; vi < mesh.verts.size(); vi++)
+						{
+							ArmourVertex& v = mesh.verts[vi];
+							// Down the skirt: 0 at the top, 1 at the bottom hem
+							float down = clamp((fauldTop - v.pos.z) / (fauldTop - fauldBottom), 0.0f, 1.0f);
+							float thighShare = down * down * (3.0f - 2.0f * down);
+							// Across the skirt: 0 over the right thigh, 1 over the left thigh, blended smoothly between
+							float across = clamp((Dot(v.pos, left) - rightThighL) / spanL, 0.0f, 1.0f);
+							across = across * across * (3.0f - 2.0f * across);
+
+							float wPelvis = 1.0f - thighShare;
+							float wLeft = thighShare * across;
+							uint16 qPelvis = (uint16)clamp((int32)(wPelvis * 65535.0f + 0.5f), 0, 65535);
+							uint16 qLeft = (uint16)clamp((int32)(wLeft * 65535.0f + 0.5f), 0, 65535);
+							if ((int32)qPelvis + (int32)qLeft > 65535) qLeft = (uint16)(65535 - qPelvis);
+							uint16 qRight = (uint16)(65535 - (int32)qPelvis - (int32)qLeft);
+
+							SkinWeights4 w{};
+							w.bone[0] = pelvisBone; w.weight[0] = qPelvis;
+							w.bone[1] = leftThigh; w.weight[1] = qLeft;
+							w.bone[2] = rightThigh; w.weight[2] = qRight;
+							w.bone[3] = pelvisBone; w.weight[3] = 0;
+							v.weights = w;
+						}
+					}
 				}
 			}
 
