@@ -433,6 +433,96 @@ namespace Rococo::Animatrix
 
 	// Everything an animatrix SEXML file holds
 	// The gloss of each clothing material, 0 matte to 1 mirror
+	// Headwear options on the LHS panel: hats, medieval helms, and Victorian lady's bonnets
+	enum class EHeadwearType : int32
+	{
+		None = 0,
+		Bowler = 1,
+		TopHat = 2,
+		Armet = 3,
+		Bascinet = 4,
+		PokeBonnet = 5,
+		SpoonBonnet = 6,
+		CapoteBonnet = 7
+	};
+
+	struct HeadwearSettings
+	{
+		EHeadwearType type = EHeadwearType::None;
+		float scale = 1.0f;
+		float clearance = 0.008f;
+		float verticalOffset = 0.0f;
+		float tiltDegrees = 0.0f;
+		float thickness = 0.004f;
+		// Bowler and top hat
+		float crownHeight = 0.14f;
+		float brimWidth = 0.045f;
+		float brimCurl = 0.35f;
+		float crownFlare = 0.08f;
+		// Armet and bascinet
+		int32 ringCount = 12;
+		float eyeSlotHeight = 0.016f;
+		float eyeSlotAngleDeg = 58.0f;
+		float visorProjection = 0.032f;
+		float crownPoint = 0.055f;
+		float nasalLength = 0.085f;
+		float nasalWidth = 0.016f;
+		float nasalProjection = 0.018f;
+		// Victorian bonnets
+		float bonnetBrimDepth = 0.095f;
+		float bonnetBrimFlare = 0.35f;
+		float bonnetCrownHeight = 0.045f;
+		float bonnetRibbonLength = 0.18f;
+		// Appearance (hats and bonnets; Armet and Bascinet use ArmourSettings metalColour/metalGloss)
+		RGBAb colour{ 64, 58, 66, 255 };
+		RGBAb trimColour{ 148, 42, 54, 255 };
+		float gloss = 0.22f;
+	};
+
+	struct ArmourSettings
+	{
+		HeadwearSettings headwear;
+		// Cuirass (extruded breastplate and backplate with shoulder straps)
+		bool showCuirass = false;
+		bool showShoulderStraps = true;
+		float cuirassClearance = 0.010f;
+		float cuirassThickness = 0.004f;
+		float cuirassLowerTrim = 0.15f;
+		float cuirassUpperTrim = 0.88f;
+		float strapWidth = 0.034f;
+		float strapThickness = 0.004f;
+		// Leg armour (elliptical ring cuisse/greave + spherical hull poleyn)
+		bool showCuisse = false;
+		bool showPoleyn = false;
+		bool showGreave = false;
+		int32 legRingCount = 7;
+		float legClearance = 0.008f;
+		float legThickness = 0.004f;
+		float poleynRadius = 0.018f;
+		// Arm armour (elliptical ring rerebrace/vambrace + spherical hull couter)
+		bool showRerebrace = false;
+		bool showCouter = false;
+		bool showVambrace = false;
+		int32 armRingCount = 6;
+		float armClearance = 0.007f;
+		float armThickness = 0.0035f;
+		float couterRadius = 0.014f;
+		// Gauntlets (extruded dorsal hand/finger plate + palmar finger straps)
+		bool showGauntlets = false;
+		float gauntletClearance = 0.003f;
+		float gauntletThickness = 0.0025f;
+		float fingerStrapWidth = 0.007f;
+		float fingerStrapThickness = 0.002f;
+		// Shared metal and strap appearance
+		RGBAb metalColour{ 186, 192, 202, 255 };
+		RGBAb strapColour{ 92, 58, 36, 255 };
+		float metalGloss = 0.78f;
+
+		[[nodiscard]] bool AnyEnabled() const
+		{
+			return headwear.type != EHeadwearType::None || showCuirass || showCuisse || showPoleyn || showGreave || showRerebrace || showCouter || showVambrace || showGauntlets;
+		}
+	};
 	struct ClothingGlossSettings
 	{
 		float shirt = 0.05f;
@@ -512,6 +602,8 @@ namespace Rococo::Animatrix
 		float modelMorphTorsoLength = 1.0f;
 		bool hasModelMorphArmSize = false;
 		float modelMorphArmSize = 1.0f;
+		bool hasArmour = false;
+		ArmourSettings armour;
 	};
 
 	struct AnimatrixConfig
@@ -683,6 +775,7 @@ namespace Rococo::Animatrix
 		float modelHeightMetres = 0.0f; // Lowest to highest point of the body skin mesh in bind pose, with the current model morph, metres
 		float modelWeightKg = 0.0f;     // Estimated mass of the body skin mesh, with the current model morph, at water density (1000 kg/m^3), kilograms
 		int32 modelOpenBoundaryEdges = 0; // Unmatched directed boundary edges of the measured skin mesh after seam welding
+		ArmourSettings armour;
 	};
 
 	// What the Character Customization page shows
@@ -794,6 +887,7 @@ namespace Rococo::Animatrix
 		virtual void ZoomBy(int32 clicks) = 0;
 
 		virtual void SetModelMorph(const DollMorphSettings& morph) = 0;
+		virtual void SetArmourSettings(const ArmourSettings& settings) = 0;
 		virtual void GetTelemetry(StageTelemetry& telemetry) const = 0;
 
 		// The last error loading or setting up the doll, or else the sky box, or blank
@@ -933,6 +1027,7 @@ namespace Rococo::Animatrix
 		virtual void SetShowSoles(bool isShown) = 0;
 		// Thickness, toe rise, heel elevation and colour of the soles. Changing the shape rebuilds them from her feet
 		virtual void SetSolesSettings(const ShoeSettings& settings) = 0;
+		virtual void SetArmourSettings(const ArmourSettings& settings) = 0;
 		// The AI mode: she moves her feet like a boxer, bobs and weaves, and picks guards and swings herself, her arms and weapon driven by physics
 		virtual void SetAIMode(bool isOn) = 0;
 		// The attack dummy: its distance from the middle of the floor, metres, clamped to its settings, and whether it bobs and turns
@@ -1059,6 +1154,7 @@ namespace Rococo::Animatrix
 		virtual void SetShowSoles(bool isShown) = 0;
 		// Thickness, toe rise, heel elevation and colour of the soles. Changing the shape rebuilds them from her feet
 		virtual void SetSolesSettings(const ShoeSettings& settings) = 0;
+		virtual void SetArmourSettings(const ArmourSettings& settings) = 0;
 		// The gloss of the hanging cloth of the Cloth mode, 0 matte to 1 mirror. Rebuilds the cloth mesh, not the scene list
 		virtual void SetClothGloss(float gloss) = 0;
 		[[nodiscard]] virtual float ClothGloss() const = 0;
@@ -1560,7 +1656,24 @@ namespace Rococo::Animatrix
 		BodywearColourWhite,
 		BodywearColourGreen,
 		BodywearColourBlue,
-		BodywearColourGold
+		BodywearColourGold,
+		HeadwearNone,
+		HeadwearBowler,
+		HeadwearTopHat,
+		HeadwearArmet,
+		HeadwearBascinet,
+		HeadwearPokeBonnet,
+		HeadwearSpoonBonnet,
+		HeadwearCapoteBonnet,
+		ToggleArmourCuirass,
+		ToggleArmourShoulderStraps,
+		ToggleArmourCuisse,
+		ToggleArmourPoleyn,
+		ToggleArmourGreave,
+		ToggleArmourRerebrace,
+		ToggleArmourCouter,
+		ToggleArmourVambrace,
+		ToggleArmourGauntlets
 	};
 
 	// The values the panel's sliders set
@@ -1618,7 +1731,48 @@ namespace Rococo::Animatrix
 		ModelMorphBulk = 49,                // 0.75 to 2.0, body girth factor in X and Y, not the head
 		ModelMorphTorsoLength = 50,         // 0.75 to 1.25, torso and arm length factor, not the legs or the head
 		ModelMorphArmSize = 51,             // 0.75 to 3.0, arm cross-section width factor (not length) and lower-to-upper shoulder vertical scale
-		Count = 52
+		HeadwearScale = 52,
+		HeadwearClearance = 53,
+		HeadwearVerticalOffset = 54,
+		HeadwearTilt = 55,
+		HeadwearThickness = 56,
+		HeadwearCrownHeight = 57,
+		HeadwearBrimWidth = 58,
+		HeadwearBrimCurl = 59,
+		HeadwearCrownFlare = 60,
+		HeadwearRingCount = 61,
+		HeadwearEyeSlotHeight = 62,
+		HeadwearEyeSlotAngle = 63,
+		HeadwearVisorProjection = 64,
+		HeadwearCrownPoint = 65,
+		HeadwearNasalLength = 66,
+		HeadwearNasalWidth = 67,
+		HeadwearNasalProjection = 68,
+		HeadwearBonnetBrimDepth = 69,
+		HeadwearBonnetBrimFlare = 70,
+		HeadwearBonnetCrownHeight = 71,
+		HeadwearBonnetRibbonLength = 72,
+		HeadwearGloss = 73,
+		ArmourCuirassClearance = 74,
+		ArmourCuirassThickness = 75,
+		ArmourCuirassLowerTrim = 76,
+		ArmourCuirassUpperTrim = 77,
+		ArmourStrapWidth = 78,
+		ArmourStrapThickness = 79,
+		ArmourLegRingCount = 80,
+		ArmourLegClearance = 81,
+		ArmourLegThickness = 82,
+		ArmourPoleynRadius = 83,
+		ArmourArmRingCount = 84,
+		ArmourArmClearance = 85,
+		ArmourArmThickness = 86,
+		ArmourCouterRadius = 87,
+		ArmourGauntletClearance = 88,
+		ArmourGauntletThickness = 89,
+		ArmourFingerStrapWidth = 90,
+		ArmourFingerStrapThickness = 91,
+		ArmourMetalGloss = 92,
+		Count = 93
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range

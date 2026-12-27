@@ -315,6 +315,8 @@ namespace
 		ShirtSettings shirtSettings;
 		bool showTrousers = false;
 		AutoFree<ISkinnedTrousersDebug> trousers;
+		AutoFree<IArmourRig> armour;
+		ArmourSettings armourSettings;
 		bool showSoles = false;
 		ShoeSettings solesSettings;
 		TrousersSettings trousersSettings;
@@ -612,6 +614,15 @@ namespace
 			FollowDollModel(bodyId, shirt->LinkDebugEntityId());
 			FollowDollModel(bodyId, shirt->DiagOverlayEntityId());
 			FollowDollModel(bodyId, trousers->LinkDebugEntityId());
+			if (!host && armour) armour->Update(bodyId);
+		}
+
+		void RebuildArmour()
+		{
+			if (host) return;
+			if (!armour) armour = CreateArmourRig(platform, "animatrix.weapons");
+			if (isActive && hasDoll && bodyId) armour->Build(bodyId, appendageIds, appendageEntityCount, config.doll, armourSettings);
+			else armour->Destroy();
 		}
 
 		void DestroyEntities()
@@ -622,6 +633,7 @@ namespace
 			{
 				shirt->Destroy(platform);
 				trousers->Destroy(platform);
+				if (armour) armour->Destroy();
 				// The doll dresser takes its garments away and puts the body's own mesh back while the body is still there
 				if (bodyId && platform.world.ECS.IsActive(bodyId) && dresserBodyGiven)
 				{
@@ -1341,6 +1353,10 @@ namespace
 				if (!host && showTrousers && trousers->LinkDebugEntityId())
 				{
 					sb.AddDynamicObject(trousers->LinkDebugEntityId());
+				}
+				if (!host && armour && armour->EntityId())
+				{
+					sb.AddStatics(armour->EntityId());
 				}
 			}
 			if (weaponId && Weapon()) sb.AddDynamicObject(weaponId);
@@ -4099,6 +4115,7 @@ namespace
 			ApplyTransparency();
 			ResetToStance();
 			GiveDollToDresser();
+			RebuildArmour();
 			UpdateDresser();
 			if (!host)
 			{
@@ -4444,6 +4461,7 @@ namespace
 				Apparel::DollDescription description;
 				ToDollDescription(config.doll, OUT description);
 				dresser->SetDollDescription(description);
+				RebuildArmour();
 				UpdateDresser();
 				RebuildSceneList();
 			}
@@ -4490,6 +4508,16 @@ namespace
 			RebindDollModel(modelId);
 		}
 
+
+		void SetArmourSettings(const ArmourSettings& settings) override
+		{
+			armourSettings = settings;
+			if (!host && isActive && hasDoll && bodyId)
+			{
+				RebuildArmour();
+				RebuildSceneList();
+			}
+		}
 
 		void SetAIMode(bool isOn) override
 		{

@@ -222,6 +222,8 @@ namespace
 		ShirtSettings shirtSettings;
 		bool showTrousers = false;
 		AutoFree<ISkinnedTrousersDebug> trousers = CreateSkinnedTrousersDebug("animatrix.stage");
+		AutoFree<IArmourRig> armour;
+		ArmourSettings armourSettings;
 		bool showSoles = false;
 		ShoeSettings solesSettings;
 		TrousersSettings trousersSettings;
@@ -1231,6 +1233,14 @@ namespace
 			FollowDollModel(bodyId, shirt->LinkDebugEntityId());
 			FollowDollModel(bodyId, shirt->DiagOverlayEntityId());
 			FollowDollModel(bodyId, trousers->LinkDebugEntityId());
+			if (armour) armour->Update(bodyId);
+		}
+
+		void RebuildArmour()
+		{
+			if (!armour) armour = CreateArmourRig(platform, "animatrix.stage");
+			if (hasDoll && bodyId) armour->Build(bodyId, appendageIds, appendageEntityCount, config.doll, armourSettings);
+			else armour->Destroy();
 		}
 
 		void DestroyDoll()
@@ -1254,6 +1264,7 @@ namespace
 
 			shirt->Destroy(platform);
 			trousers->Destroy(platform);
+			if (armour) armour->Destroy();
 			// The doll dresser takes its garments away and puts the body's own mesh back while the body is still there
 			if (bodyId && platform.world.ECS.IsActive(bodyId) && dresserBodyGiven)
 			{
@@ -1800,6 +1811,10 @@ namespace
 				{
 					sb.AddDynamicObject(trousers->LinkDebugEntityId());
 				}
+				if (armour && armour->EntityId())
+				{
+					sb.AddStatics(armour->EntityId());
+				}
 			}
 			isLinkDebugInScene = IsShirtCreated() && (bool)shirt->LinkDebugEntityId();
 			isShirtDiagInScene = IsShirtCreated() && (bool)shirt->DiagOverlayEntityId();
@@ -1846,6 +1861,7 @@ namespace
 			ApplyIKFloor();
 			CreateDoll();
 			GiveDollToDresser();
+			RebuildArmour();
 			UpdateDresser();
 			ChooseBones();
 			areBonesDrawn = false;
@@ -2437,9 +2453,18 @@ namespace
 				Apparel::DollDescription description;
 				ToDollDescription(config.doll, OUT description);
 				dresser->SetDollDescription(description);
+				RebuildArmour();
 				UpdateDresser();
 			}
 			isBoneMeshStale = true;
+			RebuildSceneList();
+		}
+
+		void SetArmourSettings(const ArmourSettings& settings) override
+		{
+			armourSettings = settings;
+			if (!hasDoll || !bodyId) return;
+			RebuildArmour();
 			RebuildSceneList();
 		}
 
@@ -2489,6 +2514,7 @@ namespace
 			t.modelHeightMetres = modelHeightMetres;
 			t.modelWeightKg = modelWeightKg;
 			t.modelOpenBoundaryEdges = modelOpenBoundaryEdges;
+			t.armour = armourSettings;
 			if (auto* pose = BodyPose())
 			{
 				t.skeletonBones = pose->BoneCount();

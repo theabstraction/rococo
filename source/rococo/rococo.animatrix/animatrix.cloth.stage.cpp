@@ -348,6 +348,8 @@ namespace
 		bool dresserFailed = false; // The last update of the doll dresser failed, and shirtText says why
 		bool showTrousers = false;
 		AutoFree<ISkinnedTrousersDebug> trousers = CreateSkinnedTrousersDebug("animatrix.cloth");
+		AutoFree<IArmourRig> armour;
+		ArmourSettings armourSettings;
 		bool showSoles = false;
 		ShoeSettings solesSettings;
 		TrousersSettings trousersSettings;
@@ -482,6 +484,7 @@ namespace
 			ShirtDiag::DestroyOverlayMesh(platform, diagOverlayId);
 			isDiagOverlayInScene = false;
 			trousers->Destroy(platform);
+			if (armour) armour->Destroy();
 			ReleaseDollDresser();
 			DestroyDoll();
 			hasShirt = false;
@@ -864,6 +867,7 @@ namespace
 			dresserBodyGiven = true;
 			dresserFailed = false;
 			ApplySettings();
+			RebuildArmour();
 			UpdateDresser();
 
 			InspectCloth([&](const Apparel::IClothShirtGeometry& clothShirt)
@@ -1036,6 +1040,7 @@ namespace
 			}
 
 			trousers->Update(platform, dollBodyId);
+			if (armour) armour->Update(dollBodyId);
 			FollowDollModel(dollBodyId, trousers->LinkDebugEntityId());
 			// The shirt's wireframe and debug draws are in world space on identity matrices, as her body was before the lift, so they are raised by the lift
 			float lift = dresser->SoleLift();
@@ -1159,6 +1164,10 @@ namespace
 				if (showTrousers && trousers->LinkDebugEntityId())
 				{
 					sb.AddDynamicObject(trousers->LinkDebugEntityId());
+				}
+				if (armour && armour->EntityId())
+				{
+					sb.AddStatics(armour->EntityId());
 				}
 				if (isShirtOn && hasShirt && isWireframe && shirtDrawing.wireBodyId)
 				{
@@ -1516,6 +1525,23 @@ namespace
 			if (isActive) RebuildSceneList();
 		}
 
+		void RebuildArmour()
+		{
+			if (!armour) armour = CreateArmourRig(platform, "animatrix.cloth");
+			if (hasDoll && dollBodyId) armour->Build(dollBodyId, dollAppendageIds, dollAppendageCount, doll, armourSettings);
+			else armour->Destroy();
+		}
+
+		void SetArmourSettings(const ArmourSettings& settings) override
+		{
+			armourSettings = settings;
+			if (hasDoll && dollBodyId)
+			{
+				RebuildArmour();
+				if (isActive) RebuildSceneList();
+			}
+		}
+
 		void SetClothGloss(float gloss) override
 		{
 			gloss = clamp(gloss, 0.0f, 1.0f);
@@ -1730,6 +1756,7 @@ namespace
 				Apparel::DollDescription description;
 				ToDollDescription(doll, OUT description);
 				dresser->SetDollDescription(description);
+				RebuildArmour();
 				UpdateDresser();
 				RebuildSceneList();
 			}

@@ -1,0 +1,2250 @@
+// Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
+// Procedural headwear (bowler, top hat, armet, bascinet, Victorian bonnets) and plate armour
+// (cuirass with shoulder straps, elliptical-ring leg and arm armour with spherical-hull poleyns and couters,
+// and extruded dorsal gauntlets with palmar finger straps), fitted to the live morphed doll and CPU-skinned
+// to its skeleton pose. Model-agnostic: all bone chains come from DollSettings.
+
+#include "animatrix.impl.h"
+#include <rococo.mplat.h>
+#include <rococo.renderer.h>
+#include <3D/rococo.material-builder.h>
+#include <rococo.strings.h>
+#include <rococo.dolls.skinning.h>
+#include <components/rococo.ecs.h>
+#include <components/rococo.components.body.h>
+#include <components/rococo.components.skeleton.h>
+#include <vector>
+#include <unordered_map>
+#include <algorithm>
+#include <math.h>
+
+namespace Rococo::Animatrix
+{
+	using namespace Rococo::Dolls;
+	using namespace Rococo::Dolls::Geometry;
+	using namespace Rococo::Dolls::Skinning;
+
+	namespace
+	{
+		constexpr float ARMOUR_PI = 3.14159265358979323846f;
+		constexpr float ARMOUR_TWO_PI = 6.28318530717958647692f;
+
+		[[nodiscard]] Vec3 SafeNormalize(Vec3 v, Vec3 fallback)
+		{
+			float lenSq = Dot(v, v);
+			if (lenSq < 1.0e-12f) return fallback;
+			return v * (1.0f / sqrtf(lenSq));
+		}
+
+		[[nodiscard]] Vec3 MatMulPoint(const Matrix4x4& m, Vec3 p)
+		{
+			Vec4 r = m * Vec4{ p.x, p.y, p.z, 1.0f };
+			return Vec3{ r.x, r.y, r.z };
+		}
+
+		[[nodiscard]] Vec3 MatMulDir(const Matrix4x4& m, Vec3 d)
+		{
+			Vec4 r = m * Vec4{ d.x, d.y, d.z, 0.0f };
+			return Vec3{ r.x, r.y, r.z };
+		}
+
+		[[nodiscard]] RGBAb ScaleColour(RGBAb c, float factor)
+		{
+			int32 r = clamp((int32)(c.red * factor + 0.5f), 0, 255);
+			int32 g = clamp((int32)(c.green * factor + 0.5f), 0, 255);
+			int32 b = clamp((int32)(c.blue * factor + 0.5f), 0, 255);
+			return RGBAb((uint8)r, (uint8)g, (uint8)b, 255);
+		}
+
+		[[nodiscard]] SkinWeights4 MakeRigidWeight(int32 bone)
+		{
+			SkinWeights4 w{};
+			int32 b = max(bone, 0);
+			w.bone[0] = b; w.weight[0] = 65535;
+			w.bone[1] = b; w.weight[1] = 0;
+			w.bone[2] = b; w.weight[2] = 0;
+			w.bone[3] = b; w.weight[3] = 0;
+			return w;
+		}
+
+		[[nodiscard]] SkinWeights4 MakeBlendWeight2(int32 boneA, float fracA, int32 boneB)
+		{
+			SkinWeights4 w{};
+			int32 a = max(boneA, 0);
+			int32 b = max(boneB, 0);
+			if (a == b) return MakeRigidWeight(a);
+			uint16 wa = (uint16)clamp((int32)(fracA * 65535.0f + 0.5f), 0, 65535);
+			uint16 wb = (uint16)(65535 - wa);
+			w.bone[0] = a; w.weight[0] = wa;
+			w.bone[1] = b; w.weight[1] = wb;
+			w.bone[2] = a; w.weight[2] = 0;
+			w.bone[3] = a; w.weight[3] = 0;
+			return w;
+		}
+
+		void ParseBoneChain(const ISubModel& subModel, cstr list, std::vector<int32>& outBones)
+		{
+			outBones.clear();
+			if (!list || !list[0]) return;
+			const char* p = list;
+			while (*p)
+			{
+				while (*p == ' ' || *p == '\t' || *p == ',' || *p == ';') p++;
+				if (!*p) break;
+				const char* start = p;
+				while (*p && *p != ' ' && *p != '\t' && *p != ',' && *p != ';') p++;
+				char token[128] = { 0 };
+				size_t len = min((size_t)(p - start), sizeof(token) - 1);
+				memcpy(token, start, len);
+				token[len] = 0;
+				int32 idx = subModel.GetBoneIndex(token);
+				if (idx >= 0) outBones.push_back(idx);
+			}
+		}
+
+		void ParseSemicolonChains(const ISubModel& subModel, cstr text, std::vector<std::vector<int32>>& outChains)
+		{
+			outChains.clear();
+			if (!text || !text[0]) return;
+			const char* p = text;
+			while (*p)
+			{
+				const char* segStart = p;
+				while (*p && *p != ';') p++;
+				char seg[256] = { 0 };
+				size_t len = min((size_t)(p - segStart), sizeof(seg) - 1);
+				memcpy(seg, segStart, len);
+				seg[len] = 0;
+				std::vector<int32> chain;
+				ParseBoneChain(subModel, seg, chain);
+				if (!chain.empty()) outChains.push_back(chain);
+				if (*p == ';') p++;
+			}
+		}
+
+		void MarkBoneSubtree(const ArrayInternal<Bone>& bones, int32 rootBone, std::vector<uint8>& mask)
+		{
+			if (rootBone < 0 || rootBone >= (int32)bones.nElements) return;
+			mask[(size_t)rootBone] = 1;
+			bool changed = true;
+			while (changed)
+			{
+				changed = false;
+				for (int32 i = 0; i < (int32)bones.nElements; i++)
+				{
+					if (mask[(size_t)i]) continue;
+					int32 parent = bones.data[i].parentBoneId;
+					if (parent >= 0 && parent < (int32)bones.nElements && mask[(size_t)parent])
+					{
+						mask[(size_t)i] = 1;
+						changed = true;
+					}
+				}
+			}
+		}
+
+		void BuildFoldTargets(const ISubModel& subModel, const DollSettings& doll, std::vector<int32>& foldTargets)
+		{
+			auto bones = subModel.GetBoneArray();
+			int32 n = (int32)bones.nElements;
+			foldTargets.resize((size_t)n);
+			for (int32 i = 0; i < n; i++) foldTargets[(size_t)i] = i;
+
+			for (int32 s = 0; s < doll.skinFoldCount; s++)
+			{
+				if (Strings::EqI(doll.skinFolds[s].subModel.c_str(), subModel.Name()) && doll.skinFolds[s].helperBones.length() > 0)
+				{
+					try
+					{
+						(void)MapSkinFolds(bones, doll.skinFolds[s].helperBones.c_str(), foldTargets.data(), n);
+					}
+					catch (IException&)
+					{
+						for (int32 i = 0; i < n; i++) foldTargets[(size_t)i] = i;
+					}
+					break;
+				}
+			}
+		}
+
+		[[nodiscard]] int32 FindHeadBone(const ISubModel& bodySubModel, const ISkeletonPose& pose, const DollSettings& doll)
+		{
+			if (doll.gaze.isDefined && doll.gaze.headChain.length() > 0)
+			{
+				std::vector<int32> chain;
+				ParseBoneChain(bodySubModel, doll.gaze.headChain.c_str(), chain);
+				if (!chain.empty()) return chain.back();
+			}
+			for (int32 i = 0; i < doll.weaponRig.capsuleCount; i++)
+			{
+				if (doll.weaponRig.capsules[i].part == EBodyPart::Head)
+				{
+					int32 b = bodySubModel.GetBoneIndex(doll.weaponRig.capsules[i].from.c_str());
+					if (b >= 0) return b;
+				}
+			}
+			std::vector<int32> spine;
+			ParseBoneChain(bodySubModel, doll.spine.c_str(), spine);
+			if (!spine.empty())
+			{
+				auto bones = bodySubModel.GetBoneArray();
+				std::vector<uint8> mask((size_t)bones.nElements, 0);
+				MarkBoneSubtree(bones, spine.back(), mask);
+				int32 best = spine.back();
+				float bestZ = pose.BindOrigin(best).z;
+				for (int32 i = 0; i < (int32)bones.nElements; i++)
+				{
+					if (!mask[(size_t)i]) continue;
+					float z = pose.BindOrigin(i).z;
+					if (z > bestZ)
+					{
+						bestZ = z;
+						best = i;
+					}
+				}
+				return best;
+			}
+			return -1;
+		}
+
+		// ---- Procedural skinned mesh accumulator ----
+
+		struct ArmourVertex
+		{
+			Vec3 pos{ 0, 0, 0 };
+			Vec3 nrm{ 0, 0, 1 };
+			RGBAb colour{ 186, 192, 202, 255 };
+			float gloss = 0.78f;
+			SkinWeights4 weights{};
+		};
+
+		struct ArmourTriangle
+		{
+			int32 a = 0;
+			int32 b = 0;
+			int32 c = 0;
+		};
+
+		struct ArmourMesh
+		{
+			std::vector<ArmourVertex> verts;
+			std::vector<ArmourTriangle> tris;
+
+			void Clear()
+			{
+				verts.clear();
+				tris.clear();
+			}
+
+			int32 AddVert(Vec3 pos, Vec3 nrm, RGBAb colour, float gloss, const SkinWeights4& weights)
+			{
+				ArmourVertex v;
+				v.pos = pos;
+				v.nrm = SafeNormalize(nrm, Vec3{ 0, 0, 1 });
+				v.colour = colour;
+				v.gloss = clamp(gloss, 0.0f, 1.0f);
+				v.weights = weights;
+				verts.push_back(v);
+				return (int32)verts.size() - 1;
+			}
+
+			void AddTri(int32 a, int32 b, int32 c)
+			{
+				if (a == b || b == c || c == a) return;
+				tris.push_back(ArmourTriangle{ a, b, c });
+			}
+
+			void AddQuad(int32 a, int32 b, int32 c, int32 d)
+			{
+				AddTri(a, b, c);
+				AddTri(a, c, d);
+			}
+
+			void AddFlatQuad(Vec3 p0, Vec3 p1, Vec3 p2, Vec3 p3, RGBAb colour, float gloss, const SkinWeights4& w)
+			{
+				Vec3 n = SafeNormalize(Cross(p1 - p0, p2 - p0), Vec3{ 0, 0, 1 });
+				int32 i0 = AddVert(p0, n, colour, gloss, w);
+				int32 i1 = AddVert(p1, n, colour, gloss, w);
+				int32 i2 = AddVert(p2, n, colour, gloss, w);
+				int32 i3 = AddVert(p3, n, colour, gloss, w);
+				AddQuad(i0, i1, i2, i3);
+			}
+
+			void AddSolidRing(
+				const std::vector<Vec3>& botIn,
+				const std::vector<Vec3>& botOut,
+				const std::vector<Vec3>& botNrm,
+				const std::vector<Vec3>& topIn,
+				const std::vector<Vec3>& topOut,
+				const std::vector<Vec3>& topNrm,
+				const std::vector<uint8>* cutSegMask,
+				RGBAb outerColour,
+				float gloss,
+				const SkinWeights4& w)
+			{
+				int32 segs = (int32)botOut.size();
+				if (segs < 3) return;
+				RGBAb innerColour = ScaleColour(outerColour, 0.45f);
+				RGBAb rimColour = ScaleColour(outerColour, 0.82f);
+
+				auto isCut = [cutSegMask, segs](int32 seg) -> bool
+				{
+					if (!cutSegMask || (int32)cutSegMask->size() < segs) return false;
+					int32 idx = ((seg % segs) + segs) % segs;
+					return (*cutSegMask)[(size_t)idx] != 0;
+				};
+
+				for (int32 i = 0; i < segs; i++)
+				{
+					if (isCut(i)) continue;
+					int32 j = (i + 1) % segs;
+
+					int32 ob0 = AddVert(botOut[(size_t)i], botNrm[(size_t)i], outerColour, gloss, w);
+					int32 ob1 = AddVert(botOut[(size_t)j], botNrm[(size_t)j], outerColour, gloss, w);
+					int32 ot1 = AddVert(topOut[(size_t)j], topNrm[(size_t)j], outerColour, gloss, w);
+					int32 ot0 = AddVert(topOut[(size_t)i], topNrm[(size_t)i], outerColour, gloss, w);
+					AddQuad(ob0, ob1, ot1, ot0);
+
+					int32 ib0 = AddVert(botIn[(size_t)i], -botNrm[(size_t)i], innerColour, gloss * 0.4f, w);
+					int32 ib1 = AddVert(botIn[(size_t)j], -botNrm[(size_t)j], innerColour, gloss * 0.4f, w);
+					int32 it1 = AddVert(topIn[(size_t)j], -topNrm[(size_t)j], innerColour, gloss * 0.4f, w);
+					int32 it0 = AddVert(topIn[(size_t)i], -topNrm[(size_t)i], innerColour, gloss * 0.4f, w);
+					AddQuad(ib1, ib0, it0, it1);
+
+					AddFlatQuad(botIn[(size_t)i], botIn[(size_t)j], botOut[(size_t)j], botOut[(size_t)i], rimColour, gloss * 0.85f, w);
+					AddFlatQuad(topOut[(size_t)i], topOut[(size_t)j], topIn[(size_t)j], topIn[(size_t)i], rimColour, gloss * 0.85f, w);
+
+					if (isCut(i - 1))
+					{
+						AddFlatQuad(botIn[(size_t)i], botOut[(size_t)i], topOut[(size_t)i], topIn[(size_t)i], rimColour, gloss * 0.85f, w);
+					}
+					if (isCut(i + 1))
+					{
+						AddFlatQuad(botOut[(size_t)j], botIn[(size_t)j], topIn[(size_t)j], topOut[(size_t)j], rimColour, gloss * 0.85f, w);
+					}
+				}
+			}
+
+			void AddThickGrid(
+				int32 rows,
+				int32 cols,
+				bool wrapCols,
+				const std::vector<Vec3>& innerPts,
+				const std::vector<Vec3>& outerPts,
+				const std::vector<Vec3>& normals,
+				RGBAb outerColour,
+				float gloss,
+				const SkinWeights4& w)
+			{
+				if (rows < 2 || cols < 2) return;
+				RGBAb innerColour = ScaleColour(outerColour, 0.55f);
+				RGBAb rimColour = ScaleColour(outerColour, 0.85f);
+
+				std::vector<int32> outIdx((size_t)(rows * cols), -1);
+				std::vector<int32> inIdx((size_t)(rows * cols), -1);
+				for (int32 r = 0; r < rows; r++)
+				{
+					for (int32 c = 0; c < cols; c++)
+					{
+						size_t k = (size_t)(r * cols + c);
+						outIdx[k] = AddVert(outerPts[k], normals[k], outerColour, gloss, w);
+						inIdx[k] = AddVert(innerPts[k], -normals[k], innerColour, gloss * 0.45f, w);
+					}
+				}
+
+				int32 colQuads = wrapCols ? cols : (cols - 1);
+				for (int32 r = 0; r < rows - 1; r++)
+				{
+					for (int32 c = 0; c < colQuads; c++)
+					{
+						int32 cNext = (c + 1) % cols;
+						size_t k00 = (size_t)(r * cols + c);
+						size_t k01 = (size_t)(r * cols + cNext);
+						size_t k11 = (size_t)((r + 1) * cols + cNext);
+						size_t k10 = (size_t)((r + 1) * cols + c);
+
+						AddQuad(outIdx[k00], outIdx[k01], outIdx[k11], outIdx[k10]);
+						AddQuad(inIdx[k01], inIdx[k00], inIdx[k10], inIdx[k11]);
+					}
+				}
+
+				for (int32 c = 0; c < colQuads; c++)
+				{
+					int32 cNext = (c + 1) % cols;
+					size_t b0 = (size_t)c;
+					size_t b1 = (size_t)cNext;
+					AddFlatQuad(innerPts[b0], innerPts[b1], outerPts[b1], outerPts[b0], rimColour, gloss * 0.85f, w);
+
+					size_t t0 = (size_t)((rows - 1) * cols + c);
+					size_t t1 = (size_t)((rows - 1) * cols + cNext);
+					AddFlatQuad(outerPts[t0], outerPts[t1], innerPts[t1], innerPts[t0], rimColour, gloss * 0.85f, w);
+				}
+
+				if (!wrapCols)
+				{
+					for (int32 r = 0; r < rows - 1; r++)
+					{
+						size_t l0 = (size_t)(r * cols);
+						size_t l1 = (size_t)((r + 1) * cols);
+						AddFlatQuad(innerPts[l0], outerPts[l0], outerPts[l1], innerPts[l1], rimColour, gloss * 0.85f, w);
+
+						size_t r0 = (size_t)(r * cols + (cols - 1));
+						size_t r1 = (size_t)((r + 1) * cols + (cols - 1));
+						AddFlatQuad(outerPts[r0], innerPts[r0], innerPts[r1], outerPts[r1], rimColour, gloss * 0.85f, w);
+					}
+				}
+			}
+
+			void AddSphericalHull(
+				Vec3 center,
+				Vec3 fwdDir,
+				Vec3 sideDir,
+				Vec3 upDir,
+				float rx,
+				float ry,
+				float rz,
+				float azHalfRad,
+				float elHalfRad,
+				float thickness,
+				float keelRidge,
+				RGBAb colour,
+				float gloss,
+				const SkinWeights4& w)
+			{
+				const int32 elSegs = 10;
+				const int32 azSegs = 14;
+				int32 rows = elSegs + 1;
+				int32 cols = azSegs + 1;
+				std::vector<Vec3> innerPts((size_t)(rows * cols));
+				std::vector<Vec3> outerPts((size_t)(rows * cols));
+				std::vector<Vec3> norms((size_t)(rows * cols));
+
+				for (int32 r = 0; r < rows; r++)
+				{
+					float vFrac = (float)r / (float)elSegs;
+					float el = -elHalfRad + vFrac * (2.0f * elHalfRad);
+					float ce = cosf(el);
+					float se = sinf(el);
+					for (int32 c = 0; c < cols; c++)
+					{
+						float uFrac = (float)c / (float)azSegs;
+						float az = -azHalfRad + uFrac * (2.0f * azHalfRad);
+						float ca = cosf(az);
+						float sa = sinf(az);
+
+						Vec3 unitDir = fwdDir * (ce * ca) + sideDir * (ce * sa) + upDir * se;
+						float ridge = keelRidge * powf(max(0.0f, ca), 6.0f) * ce;
+						Vec3 pIn = center + fwdDir * ((rx + ridge) * ce * ca) + sideDir * (ry * ce * sa) + upDir * (rz * se);
+						Vec3 n = SafeNormalize(
+							fwdDir * (ce * ca / max(rx, 0.005f)) +
+							sideDir * (ce * sa / max(ry, 0.005f)) +
+							upDir * (se / max(rz, 0.005f)),
+							unitDir);
+						size_t k = (size_t)(r * cols + c);
+						innerPts[k] = pIn;
+						outerPts[k] = pIn + n * thickness;
+						norms[k] = n;
+					}
+				}
+				AddThickGrid(rows, cols, false, innerPts, outerPts, norms, colour, gloss, w);
+			}
+
+			void AddRibbonStrap(
+				const std::vector<Vec3>& path,
+				const std::vector<Vec3>& pathOutNrm,
+				float width,
+				float thickness,
+				RGBAb colour,
+				float gloss,
+				const SkinWeights4& w)
+			{
+				int32 n = (int32)path.size();
+				if (n < 2) return;
+				float halfW = 0.5f * width;
+				std::vector<Vec3> innerPts((size_t)(n * 2));
+				std::vector<Vec3> outerPts((size_t)(n * 2));
+				std::vector<Vec3> norms((size_t)(n * 2));
+
+				for (int32 i = 0; i < n; i++)
+				{
+					Vec3 tangent = i == 0 ? (path[1] - path[0]) : (i == n - 1 ? (path[(size_t)(n - 1)] - path[(size_t)(n - 2)]) : (path[(size_t)(i + 1)] - path[(size_t)(i - 1)]));
+					tangent = SafeNormalize(tangent, Vec3{ 0, 0, 1 });
+					Vec3 nrm = SafeNormalize(pathOutNrm[(size_t)i], Vec3{ 1, 0, 0 });
+					Vec3 side = SafeNormalize(Cross(tangent, nrm), Vec3{ 0, 1, 0 });
+					nrm = SafeNormalize(Cross(side, tangent), nrm);
+
+					size_t k0 = (size_t)(i * 2 + 0);
+					size_t k1 = (size_t)(i * 2 + 1);
+					innerPts[k0] = path[(size_t)i] - side * halfW;
+					innerPts[k1] = path[(size_t)i] + side * halfW;
+					outerPts[k0] = innerPts[k0] + nrm * thickness;
+					outerPts[k1] = innerPts[k1] + nrm * thickness;
+					norms[k0] = nrm;
+					norms[k1] = nrm;
+				}
+				AddThickGrid(n, 2, false, innerPts, outerPts, norms, colour, gloss, w);
+			}
+		};
+
+		// ---- Head geometry measurement ----
+
+		struct HeadMetrics
+		{
+			int32 headBone = -1;
+			Vec3 center{ 0, 0, 1.60f };
+			float rx = 0.095f;
+			float ry = 0.076f;
+			float rz = 0.110f;
+			float chinZ = 1.49f;
+			float eyeZ = 1.60f;
+			float browZ = 1.63f;
+			float crownZ = 1.71f;
+			bool valid = false;
+		};
+
+		void MeasureHead(
+			const ISubModel& bodySubModel,
+			const std::vector<const ISubModel*>& appendages,
+			const ISkeletonPose& pose,
+			const DollSettings& doll,
+			Vec3 fwd,
+			Vec3 left,
+			OUT HeadMetrics& out)
+		{
+			out = HeadMetrics{};
+			out.headBone = FindHeadBone(bodySubModel, pose, doll);
+			if (out.headBone < 0) return;
+
+			Vec3 headOrigin = pose.BindOrigin(out.headBone);
+			Vec3 neckOrigin = headOrigin;
+			int32 parentBone = pose.Parent(out.headBone);
+			if (parentBone >= 0) neckOrigin = pose.BindOrigin(parentBone);
+
+			float minZGate = min(headOrigin.z, neckOrigin.z) - 0.02f;
+			float minF = 1.0e9f, maxF = -1.0e9f;
+			float minL = 1.0e9f, maxL = -1.0e9f;
+			float minZ = 1.0e9f, maxZ = -1.0e9f;
+			int32 count = 0;
+
+			auto sampleSubModel = [&](const ISubModel& sm, bool requireHeadWeight)
+			{
+				if (sm.GetLODCount() <= 0) return;
+				auto bones = sm.GetBoneArray();
+				int32 smHead = sm.GetBoneIndex(bodySubModel.GetBoneArray().data[out.headBone].boneName);
+				std::vector<uint8> headMask((size_t)bones.nElements, 0);
+				if (smHead >= 0) MarkBoneSubtree(bones, smHead, headMask);
+
+				auto verts = sm.Lod(0).GetVertexArray();
+				for (int32 i = 0; i < (int32)verts.nElements; i++)
+				{
+					const Vertex& v = verts.data[i];
+					if (v.position.z < minZGate) continue;
+					if (requireHeadWeight && smHead >= 0)
+					{
+						int32 headW = 0;
+						for (int32 k = 0; k < Vertex::MAX_INFLUENCES; k++)
+						{
+							int32 b = v.influences[k].boneId;
+							if (b >= 0 && b < (int32)headMask.size() && headMask[(size_t)b])
+							{
+								headW += v.influences[k].weight;
+							}
+						}
+						if (headW < 1000) continue;
+					}
+					float f = Dot(v.position - headOrigin, fwd);
+					float l = Dot(v.position - headOrigin, left);
+					float z = v.position.z;
+					if (fabsf(f) > 0.25f || fabsf(l) > 0.20f || z > headOrigin.z + 0.35f) continue;
+					minF = min(minF, f); maxF = max(maxF, f);
+					minL = min(minL, l); maxL = max(maxL, l);
+					minZ = min(minZ, z); maxZ = max(maxZ, z);
+					count++;
+				}
+			};
+
+			for (const ISubModel* sm : appendages)
+			{
+				if (!sm) continue;
+				if (doll.face.length() > 0 && Strings::EqI(sm->Name(), doll.face.c_str()))
+				{
+					sampleSubModel(*sm, true);
+				}
+			}
+			if (count < 50)
+			{
+				sampleSubModel(bodySubModel, true);
+			}
+
+			if (count >= 50)
+			{
+				float cf = 0.5f * (minF + maxF);
+				float cl = 0.5f * (minL + maxL);
+				float cz = 0.5f * (minZ + maxZ);
+				out.center = Vec3{ 0, 0, cz } + fwd * (Dot(headOrigin, fwd) + cf) + left * (Dot(headOrigin, left) + cl);
+				out.rx = clamp(0.5f * (maxF - minF), 0.065f, 0.16f);
+				out.ry = clamp(0.5f * (maxL - minL), 0.055f, 0.14f);
+				out.rz = clamp(0.5f * (maxZ - minZ), 0.075f, 0.18f);
+				out.chinZ = minZ;
+				out.crownZ = maxZ;
+				out.eyeZ = minZ + 0.52f * (maxZ - minZ);
+				out.browZ = minZ + 0.64f * (maxZ - minZ);
+			}
+			else
+			{
+				out.center = headOrigin + Vec3{ 0, 0, 0.08f } + fwd * 0.015f;
+				out.rx = 0.095f;
+				out.ry = 0.076f;
+				out.rz = 0.110f;
+				out.chinZ = out.center.z - out.rz;
+				out.crownZ = out.center.z + out.rz;
+				out.eyeZ = out.center.z + 0.005f;
+				out.browZ = out.center.z + 0.032f;
+			}
+			out.valid = true;
+		}
+
+		// ---- Headwear builders ----
+
+		struct HeadTransform
+		{
+			Vec3 pivot{ 0, 0, 0 };
+			Vec3 fwd{ 1, 0, 0 };
+			Vec3 left{ 0, 1, 0 };
+			Vec3 up{ 0, 0, 1 };
+			float scale = 1.0f;
+			float vOffset = 0.0f;
+			float cosTilt = 1.0f;
+			float sinTilt = 0.0f;
+
+			Vec3 Point(float f, float l, float u) const
+			{
+				float sf = f * scale;
+				float sl = l * scale;
+				float su = u * scale;
+				float rf = sf * cosTilt + su * sinTilt;
+				float ru = -sf * sinTilt + su * cosTilt;
+				return pivot + fwd * rf + left * sl + up * (ru + vOffset);
+			}
+
+			Vec3 Dir(float f, float l, float u) const
+			{
+				float rf = f * cosTilt + u * sinTilt;
+				float ru = -f * sinTilt + u * cosTilt;
+				return SafeNormalize(fwd * rf + left * l + up * ru, up);
+			}
+		};
+
+		HeadTransform MakeHeadTransform(const HeadMetrics& hm, Vec3 fwd, Vec3 left, const HeadwearSettings& hw)
+		{
+			HeadTransform ht;
+			ht.pivot = hm.center;
+			ht.fwd = fwd;
+			ht.left = left;
+			ht.up = Vec3{ 0, 0, 1 };
+			ht.scale = clamp(hw.scale, 0.70f, 1.40f);
+			ht.vOffset = clamp(hw.verticalOffset, -0.06f, 0.06f);
+			float rad = clamp(hw.tiltDegrees, -25.0f, 25.0f) * (ARMOUR_PI / 180.0f);
+			ht.cosTilt = cosf(rad);
+			ht.sinTilt = sinf(rad);
+			return ht;
+		}
+
+		void BuildBowlerOrTopHat(ArmourMesh& mesh, const HeadMetrics& hm, Vec3 fwd, Vec3 left, const HeadwearSettings& hw, bool isTopHat)
+		{
+			const HeadTransform ht = MakeHeadTransform(hm, fwd, left, hw);
+			const SkinWeights4 w = MakeRigidWeight(hm.headBone);
+			const int32 segs = 32;
+			const float rx0 = hm.rx + hw.clearance;
+			const float ry0 = hm.ry + hw.clearance;
+			const float brimZ = (hm.browZ - hm.center.z) + 0.015f;
+			const float crownH = clamp(hw.crownHeight, 0.06f, 0.30f);
+			const float brimW = clamp(hw.brimWidth, 0.01f, 0.12f);
+			const float curl = clamp(hw.brimCurl, 0.0f, 1.0f);
+			const float thick = clamp(hw.thickness, 0.001f, 0.015f);
+			const float flare = isTopHat ? clamp(hw.crownFlare, -0.15f, 0.25f) : 0.0f;
+
+			const int32 crownRows = isTopHat ? 10 : 12;
+			std::vector<Vec3> cIn((size_t)(crownRows * segs));
+			std::vector<Vec3> cOut((size_t)(crownRows * segs));
+			std::vector<Vec3> cNrm((size_t)(crownRows * segs));
+
+			for (int32 r = 0; r < crownRows; r++)
+			{
+				float t = (float)r / (float)(crownRows - 1);
+				float radScale = 1.0f;
+				float zLocal = brimZ;
+				float nr = 1.0f;
+				float nz = 0.0f;
+
+				if (isTopHat)
+				{
+					if (r < crownRows - 2)
+					{
+						float st = (float)r / (float)(crownRows - 3);
+						radScale = 1.0f + flare * st - 0.025f * sinf(st * ARMOUR_PI);
+						zLocal = brimZ + crownH * st;
+						nr = 1.0f;
+						nz = -flare * 0.2f;
+					}
+					else if (r == crownRows - 2)
+					{
+						radScale = (1.0f + flare) * 0.65f;
+						zLocal = brimZ + crownH + 0.004f;
+						nr = 0.15f;
+						nz = 1.0f;
+					}
+					else
+					{
+						radScale = 0.02f;
+						zLocal = brimZ + crownH + 0.006f;
+						nr = 0.0f;
+						nz = 1.0f;
+					}
+				}
+				else
+				{
+					float phi = t * (0.495f * ARMOUR_PI);
+					radScale = max(0.02f, cosf(phi));
+					zLocal = brimZ + crownH * sinf(phi);
+					nr = cosf(phi);
+					nz = sinf(phi);
+				}
+
+				for (int32 c = 0; c < segs; c++)
+				{
+					float ang = ((float)c / (float)segs) * ARMOUR_TWO_PI;
+					float ca = cosf(ang);
+					float sa = sinf(ang);
+					float pf = rx0 * radScale * ca;
+					float pl = ry0 * radScale * sa;
+					Vec3 n = ht.Dir(nr * ca, nr * sa, nz);
+					Vec3 pIn = ht.Point(pf, pl, zLocal);
+					size_t k = (size_t)(r * segs + c);
+					cIn[k] = pIn;
+					cOut[k] = pIn + n * thick;
+					cNrm[k] = n;
+				}
+			}
+			mesh.AddThickGrid(crownRows, segs, true, cIn, cOut, cNrm, hw.colour, hw.gloss, w);
+
+			const float bandH = isTopHat ? 0.028f : 0.020f;
+			std::vector<Vec3> bBotIn((size_t)segs), bBotOut((size_t)segs), bBotNrm((size_t)segs);
+			std::vector<Vec3> bTopIn((size_t)segs), bTopOut((size_t)segs), bTopNrm((size_t)segs);
+			for (int32 c = 0; c < segs; c++)
+			{
+				float ang = ((float)c / (float)segs) * ARMOUR_TWO_PI;
+				float ca = cosf(ang);
+				float sa = sinf(ang);
+				Vec3 n = ht.Dir(ca, sa, 0.0f);
+				Vec3 p0 = ht.Point((rx0 + thick) * ca, (ry0 + thick) * sa, brimZ + 0.002f);
+				Vec3 p1 = ht.Point((rx0 + thick) * ca, (ry0 + thick) * sa, brimZ + 0.002f + bandH);
+				bBotIn[(size_t)c] = p0;
+				bBotOut[(size_t)c] = p0 + n * 0.0022f;
+				bBotNrm[(size_t)c] = n;
+				bTopIn[(size_t)c] = p1;
+				bTopOut[(size_t)c] = p1 + n * 0.0022f;
+				bTopNrm[(size_t)c] = n;
+			}
+			mesh.AddSolidRing(bBotIn, bBotOut, bBotNrm, bTopIn, bTopOut, bTopNrm, nullptr, hw.trimColour, hw.gloss * 1.15f, w);
+
+			const int32 brimRows = 6;
+			std::vector<Vec3> brIn((size_t)(brimRows * segs));
+			std::vector<Vec3> brOut((size_t)(brimRows * segs));
+			std::vector<Vec3> brNrm((size_t)(brimRows * segs));
+			for (int32 r = 0; r < brimRows; r++)
+			{
+				float u = (float)r / (float)(brimRows - 1);
+				for (int32 c = 0; c < segs; c++)
+				{
+					float ang = ((float)c / (float)segs) * ARMOUR_TWO_PI;
+					float ca = cosf(ang);
+					float sa = sinf(ang);
+					float sideFactor = 0.5f + 0.5f * sa * sa;
+					float curlLift = curl * brimW * 0.55f * u * u * (0.45f + 0.85f * sideFactor);
+					float frontDip = -0.006f * u * ca * ca;
+					float radF = rx0 + brimW * u;
+					float radL = ry0 + brimW * u;
+					Vec3 pIn = ht.Point(radF * ca, radL * sa, brimZ + curlLift + frontDip);
+					Vec3 n = ht.Dir(-curl * 0.35f * u * ca, -curl * 0.55f * u * sa, 1.0f);
+					size_t k = (size_t)(r * segs + c);
+					brIn[k] = pIn - n * thick;
+					brOut[k] = pIn;
+					brNrm[k] = n;
+				}
+			}
+			mesh.AddThickGrid(brimRows, segs, true, brIn, brOut, brNrm, hw.colour, hw.gloss, w);
+		}
+
+		void BuildArmet(ArmourMesh& mesh, const HeadMetrics& hm, Vec3 fwd, Vec3 left, const ArmourSettings& settings)
+		{
+			const HeadwearSettings& hw = settings.headwear;
+			const HeadTransform ht = MakeHeadTransform(hm, fwd, left, hw);
+			const SkinWeights4 w = MakeRigidWeight(hm.headBone);
+			const int32 rings = clamp(hw.ringCount, 6, 20);
+			const int32 segs = 36;
+			const float rx0 = hm.rx + hw.clearance + 0.008f;
+			const float ry0 = hm.ry + hw.clearance + 0.008f;
+			const float thick = clamp(hw.thickness, 0.0015f, 0.015f);
+			const float visorProj = clamp(hw.visorProjection, 0.0f, 0.08f);
+			const float slotHalfH = 0.5f * clamp(hw.eyeSlotHeight, 0.006f, 0.035f);
+			const float slotHalfRad = clamp(hw.eyeSlotAngleDeg, 25.0f, 90.0f) * (ARMOUR_PI / 180.0f);
+
+			const float zBottom = (hm.chinZ - hm.center.z) - 0.025f;
+			const float zTop = (hm.crownZ - hm.center.z) + hw.clearance + 0.022f;
+			const float zEye = (hm.eyeZ - hm.center.z) + 0.004f;
+
+			auto sampleProfile = [&](float t, float ang, OUT float& pf, OUT float& pl, OUT float& pz, OUT Vec3& nLocal)
+			{
+				pz = zBottom + t * (zTop - zBottom);
+				float ca = cosf(ang);
+				float sa = sinf(ang);
+
+				float scaleR = 1.0f;
+				if (t > 0.55f)
+				{
+					float u = (t - 0.55f) / 0.45f;
+					scaleR = max(0.06f, cosf(u * 0.485f * ARMOUR_PI));
+				}
+				else if (t < 0.25f)
+				{
+					float u = (0.25f - t) / 0.25f;
+					scaleR = 1.0f - 0.14f * u;
+				}
+
+				float visorEnv = expf(-((t - 0.46f) * (t - 0.46f)) / 0.032f);
+				float frontKeel = ca > 0.0f ? powf(ca, 2.5f) * visorProj * visorEnv : 0.0f;
+
+				float combEnv = t > 0.50f ? sinf(((t - 0.50f) / 0.50f) * ARMOUR_PI) : 0.0f;
+				float combRidge = powf(fabsf(ca), 10.0f) * 0.012f * combEnv;
+
+				pf = (rx0 * scaleR + frontKeel + combRidge) * ca;
+				pl = (ry0 * scaleR) * sa;
+				float nz = t > 0.55f ? sinf(((t - 0.55f) / 0.45f) * 0.485f * ARMOUR_PI) : 0.0f;
+				nLocal = SafeNormalize(Vec3{ ca / max(rx0, 0.02f), sa / max(ry0, 0.02f), nz * 6.0f }, Vec3{ ca, sa, nz });
+			};
+
+			std::vector<Vec3> botIn((size_t)segs), botOut((size_t)segs), botNrm((size_t)segs);
+			std::vector<Vec3> topIn((size_t)segs), topOut((size_t)segs), topNrm((size_t)segs);
+			std::vector<uint8> cutMask((size_t)segs, 0);
+
+			for (int32 r = 0; r < rings; r++)
+			{
+				float t0 = (float)r / (float)rings;
+				float t1 = min(1.0f, (float)(r + 1) / (float)rings + 0.012f);
+				float zMid = zBottom + 0.5f * (t0 + t1) * (zTop - zBottom);
+				bool inEyeBand = fabsf(zMid - zEye) <= (slotHalfH + 0.35f * (zTop - zBottom) / (float)rings);
+
+				float lameStep = 0.0018f * (float)(r % 2);
+				for (int32 c = 0; c < segs; c++)
+				{
+					float ang = ((float)c / (float)segs) * ARMOUR_TWO_PI;
+					float signedAng = ang > ARMOUR_PI ? (ang - ARMOUR_TWO_PI) : ang;
+					cutMask[(size_t)c] = (inEyeBand && fabsf(signedAng) < slotHalfRad) ? 1 : 0;
+
+					float f0 = 0.0f, l0 = 0.0f, z0 = 0.0f;
+					float f1 = 0.0f, l1 = 0.0f, z1 = 0.0f;
+					Vec3 n0{}, n1{};
+					sampleProfile(t0, ang, f0, l0, z0, n0);
+					sampleProfile(t1, ang, f1, l1, z1, n1);
+
+					Vec3 wn0 = ht.Dir(n0.x, n0.y, n0.z);
+					Vec3 wn1 = ht.Dir(n1.x, n1.y, n1.z);
+					Vec3 p0 = ht.Point(f0, l0, z0) + wn0 * lameStep;
+					Vec3 p1 = ht.Point(f1, l1, z1);
+
+					botIn[(size_t)c] = p0;
+					botOut[(size_t)c] = p0 + wn0 * thick;
+					botNrm[(size_t)c] = wn0;
+					topIn[(size_t)c] = p1;
+					topOut[(size_t)c] = p1 + wn1 * thick;
+					topNrm[(size_t)c] = wn1;
+				}
+				mesh.AddSolidRing(botIn, botOut, botNrm, topIn, topOut, topNrm, &cutMask, settings.metalColour, settings.metalGloss, w);
+			}
+		}
+
+		void BuildBascinet(ArmourMesh& mesh, const HeadMetrics& hm, Vec3 fwd, Vec3 left, const ArmourSettings& settings)
+		{
+			const HeadwearSettings& hw = settings.headwear;
+			const HeadTransform ht = MakeHeadTransform(hm, fwd, left, hw);
+			const SkinWeights4 w = MakeRigidWeight(hm.headBone);
+			const int32 rings = clamp(hw.ringCount, 6, 20);
+			const int32 segs = 36;
+			const float rx0 = hm.rx + hw.clearance + 0.008f;
+			const float ry0 = hm.ry + hw.clearance + 0.008f;
+			const float thick = clamp(hw.thickness, 0.0015f, 0.015f);
+			const float crownPt = clamp(hw.crownPoint, 0.0f, 0.12f);
+
+			const float zBottom = (hm.chinZ - hm.center.z) - 0.020f;
+			const float zBrow = (hm.browZ - hm.center.z) + 0.006f;
+			const float zTop = (hm.crownZ - hm.center.z) + hw.clearance + 0.018f + crownPt;
+
+			std::vector<Vec3> botIn((size_t)segs), botOut((size_t)segs), botNrm((size_t)segs);
+			std::vector<Vec3> topIn((size_t)segs), topOut((size_t)segs), topNrm((size_t)segs);
+			std::vector<uint8> cutMask((size_t)segs, 0);
+
+			auto sampleBascinet = [&](float t, float ang, OUT float& pf, OUT float& pl, OUT float& pz, OUT Vec3& nLocal)
+			{
+				pz = zBottom + t * (zTop - zBottom);
+				float ca = cosf(ang);
+				float sa = sinf(ang);
+
+				float scaleR = 1.0f;
+				float backShift = 0.0f;
+				if (t > 0.48f)
+				{
+					float u = (t - 0.48f) / 0.52f;
+					scaleR = max(0.03f, powf(1.0f - u * u, 0.65f));
+					backShift = -0.020f * u;
+				}
+				else
+				{
+					float u = (0.48f - t) / 0.48f;
+					scaleR = 1.0f + 0.10f * u * u;
+				}
+				pf = rx0 * scaleR * ca + backShift;
+				pl = ry0 * scaleR * sa;
+				float nz = t > 0.48f ? (t - 0.48f) * 1.4f : -0.1f;
+				nLocal = SafeNormalize(Vec3{ ca / max(rx0, 0.02f), sa / max(ry0, 0.02f), nz * 5.0f }, Vec3{ ca, sa, nz });
+			};
+
+			for (int32 r = 0; r < rings; r++)
+			{
+				float t0 = (float)r / (float)rings;
+				float t1 = min(1.0f, (float)(r + 1) / (float)rings + 0.012f);
+				float zMid = zBottom + 0.5f * (t0 + t1) * (zTop - zBottom);
+
+				float faceHalfAngle = 0.0f;
+				if (zMid < zBrow)
+				{
+					float belowFrac = clamp((zBrow - zMid) / max(zBrow - zBottom, 0.04f), 0.0f, 1.0f);
+					faceHalfAngle = (52.0f + 16.0f * belowFrac) * (ARMOUR_PI / 180.0f);
+				}
+
+				for (int32 c = 0; c < segs; c++)
+				{
+					float ang = ((float)c / (float)segs) * ARMOUR_TWO_PI;
+					float signedAng = ang > ARMOUR_PI ? (ang - ARMOUR_TWO_PI) : ang;
+					cutMask[(size_t)c] = (faceHalfAngle > 0.01f && fabsf(signedAng) < faceHalfAngle) ? 1 : 0;
+
+					float f0 = 0.0f, l0 = 0.0f, z0 = 0.0f;
+					float f1 = 0.0f, l1 = 0.0f, z1 = 0.0f;
+					Vec3 n0{}, n1{};
+					sampleBascinet(t0, ang, f0, l0, z0, n0);
+					sampleBascinet(t1, ang, f1, l1, z1, n1);
+
+					Vec3 wn0 = ht.Dir(n0.x, n0.y, n0.z);
+					Vec3 wn1 = ht.Dir(n1.x, n1.y, n1.z);
+					Vec3 p0 = ht.Point(f0, l0, z0);
+					Vec3 p1 = ht.Point(f1, l1, z1);
+
+					botIn[(size_t)c] = p0;
+					botOut[(size_t)c] = p0 + wn0 * thick;
+					botNrm[(size_t)c] = wn0;
+					topIn[(size_t)c] = p1;
+					topOut[(size_t)c] = p1 + wn1 * thick;
+					topNrm[(size_t)c] = wn1;
+				}
+				mesh.AddSolidRing(botIn, botOut, botNrm, topIn, topOut, topNrm, &cutMask, settings.metalColour, settings.metalGloss, w);
+			}
+
+			const float nasalLen = clamp(hw.nasalLength, 0.03f, 0.14f);
+			const float nasalW = clamp(hw.nasalWidth, 0.006f, 0.035f);
+			const float nasalProj = clamp(hw.nasalProjection, 0.004f, 0.045f);
+			const int32 nasalSteps = 8;
+			std::vector<Vec3> nasalPath;
+			std::vector<Vec3> nasalNrm;
+			nasalPath.reserve((size_t)nasalSteps);
+			nasalNrm.reserve((size_t)nasalSteps);
+			for (int32 i = 0; i < nasalSteps; i++)
+			{
+				float u = (float)i / (float)(nasalSteps - 1);
+				float zN = (zBrow + 0.015f) - u * nasalLen;
+				float fN = rx0 + thick + nasalProj * sinf(min(1.0f, u * 1.35f) * 0.5f * ARMOUR_PI);
+				nasalPath.push_back(ht.Point(fN, 0.0f, zN));
+				nasalNrm.push_back(ht.Dir(1.0f, 0.0f, 0.1f * (1.0f - u)));
+			}
+			mesh.AddRibbonStrap(nasalPath, nasalNrm, nasalW, max(thick * 1.25f, 0.0035f), settings.metalColour, settings.metalGloss, w);
+		}
+
+		void BuildVictorianBonnet(ArmourMesh& mesh, const HeadMetrics& hm, Vec3 fwd, Vec3 left, const HeadwearSettings& hw)
+		{
+			const HeadTransform ht = MakeHeadTransform(hm, fwd, left, hw);
+			const SkinWeights4 w = MakeRigidWeight(hm.headBone);
+			const float rx0 = hm.rx + hw.clearance + 0.006f;
+			const float ry0 = hm.ry + hw.clearance + 0.006f;
+			const float thick = clamp(hw.thickness, 0.0015f, 0.012f);
+			const float brimDepth = clamp(hw.bonnetBrimDepth, 0.03f, 0.20f);
+			const float brimFlare = clamp(hw.bonnetBrimFlare, -0.20f, 0.80f);
+			const float crownH = clamp(hw.bonnetCrownHeight, 0.0f, 0.12f);
+			const float ribbonLen = clamp(hw.bonnetRibbonLength, 0.0f, 0.35f);
+
+			const bool isPoke = hw.type == EHeadwearType::PokeBonnet;
+			const bool isSpoon = hw.type == EHeadwearType::SpoonBonnet;
+			const bool isCapote = hw.type == EHeadwearType::CapoteBonnet;
+
+			const int32 cRows = 10;
+			const int32 cCols = 22;
+			std::vector<Vec3> cIn((size_t)(cRows * cCols));
+			std::vector<Vec3> cOut((size_t)(cRows * cCols));
+			std::vector<Vec3> cNrm((size_t)(cRows * cCols));
+
+			float crownBack = isPoke ? (rx0 + crownH * 0.85f) : (isSpoon ? (rx0 + crownH * 0.55f) : (rx0 + crownH * 0.45f));
+			float crownTop = hm.rz + hw.clearance + (isPoke ? crownH * 0.50f : (isSpoon ? crownH * 0.35f : crownH * 0.40f));
+			float archSpan = isCapote ? (0.68f * ARMOUR_PI) : (0.60f * ARMOUR_PI);
+
+			for (int32 r = 0; r < cRows; r++)
+			{
+				float u = (float)r / (float)(cRows - 1);
+				float phi = 0.06f + u * (0.50f * ARMOUR_PI - 0.06f);
+				float sp = sinf(phi);
+				float cp = cosf(phi);
+				float pleat = isCapote ? (0.0045f * sinf(u * 5.0f * ARMOUR_TWO_PI)) : 0.0f;
+
+				for (int32 c = 0; c < cCols; c++)
+				{
+					float vFrac = (float)c / (float)(cCols - 1);
+					float theta = -archSpan + vFrac * (2.0f * archSpan);
+					float st = sinf(theta);
+					float ct = cosf(theta);
+
+					float pf = -crownBack * cp + 0.01f;
+					float pl = (ry0 + pleat) * sp * st;
+					float pz = (crownTop + pleat) * sp * ct + 0.01f;
+					Vec3 n = ht.Dir(-cp, sp * st, sp * ct);
+					Vec3 pIn = ht.Point(pf, pl, pz);
+					size_t k = (size_t)(r * cCols + c);
+					cIn[k] = pIn;
+					cOut[k] = pIn + n * thick;
+					cNrm[k] = n;
+				}
+			}
+			mesh.AddThickGrid(cRows, cCols, false, cIn, cOut, cNrm, hw.colour, hw.gloss, w);
+
+			const int32 bRows = 8;
+			const int32 bCols = 24;
+			std::vector<Vec3> bIn((size_t)(bRows * bCols));
+			std::vector<Vec3> bOut((size_t)(bRows * bCols));
+			std::vector<Vec3> bNrm((size_t)(bRows * bCols));
+
+			for (int32 r = 0; r < bRows; r++)
+			{
+				float u = (float)r / (float)(bRows - 1);
+				for (int32 c = 0; c < bCols; c++)
+				{
+					float vFrac = (float)c / (float)(bCols - 1);
+					float theta = -archSpan + vFrac * (2.0f * archSpan);
+					float st = sinf(theta);
+					float ct = cosf(theta);
+					float topFocus = max(0.0f, ct);
+
+					float depth = brimDepth;
+					float sideExpand = 0.0f;
+					float topLift = 0.0f;
+					float scallop = 0.0f;
+
+					if (isPoke)
+					{
+						depth = brimDepth * (0.65f + 0.55f * topFocus);
+						sideExpand = brimFlare * brimDepth * 0.60f * u;
+						topLift = brimFlare * brimDepth * 0.35f * u * topFocus;
+					}
+					else if (isSpoon)
+					{
+						depth = brimDepth * (0.30f + 0.80f * topFocus * topFocus);
+						sideExpand = -0.008f * u * (1.0f - topFocus) + brimFlare * 0.025f * u * topFocus;
+						topLift = (0.045f + brimFlare * 0.095f) * u * u * powf(topFocus, 1.5f);
+					}
+					else
+					{
+						depth = brimDepth * 0.58f * (0.60f + 0.40f * topFocus);
+						sideExpand = brimFlare * brimDepth * 0.35f * u;
+						topLift = brimFlare * brimDepth * 0.25f * u * topFocus;
+						scallop = 0.005f * u * sinf(vFrac * 7.0f * ARMOUR_PI);
+					}
+
+					float pf = 0.01f + depth * u + scallop;
+					float pl = (ry0 + sideExpand) * st;
+					float pz = (crownTop * ct + 0.01f) + topLift;
+					Vec3 n = ht.Dir(-0.15f, st, ct);
+					Vec3 pIn = ht.Point(pf, pl, pz);
+					size_t k = (size_t)(r * bCols + c);
+					bIn[k] = pIn;
+					bOut[k] = pIn + n * thick;
+					bNrm[k] = n;
+				}
+			}
+			mesh.AddThickGrid(bRows, bCols, false, bIn, bOut, bNrm, hw.colour, hw.gloss, w);
+
+			std::vector<Vec3> bandPath;
+			std::vector<Vec3> bandNrm;
+			for (int32 c = 0; c < bCols; c++)
+			{
+				float vFrac = (float)c / (float)(bCols - 1);
+				float theta = -archSpan + vFrac * (2.0f * archSpan);
+				float st = sinf(theta);
+				float ct = cosf(theta);
+				Vec3 n = ht.Dir(0.0f, st, ct);
+				bandPath.push_back(ht.Point(0.012f, (ry0 + thick + 0.001f) * st, (crownTop + thick + 0.001f) * ct + 0.01f));
+				bandNrm.push_back(n);
+			}
+			mesh.AddRibbonStrap(bandPath, bandNrm, 0.022f, 0.0025f, hw.trimColour, hw.gloss * 1.25f, w);
+
+			if (ribbonLen > 0.01f)
+			{
+				for (int32 side = -1; side <= 1; side += 2)
+				{
+					float s = (float)side;
+					float theta = s * archSpan;
+					float st = sinf(theta);
+					float ct = cosf(theta);
+					std::vector<Vec3> tiePath;
+					std::vector<Vec3> tieNrm;
+					const int32 tieSteps = 8;
+					for (int32 i = 0; i < tieSteps; i++)
+					{
+						float u = (float)i / (float)(tieSteps - 1);
+						float pf = 0.012f + 0.030f * u;
+						float pl = (ry0 + thick) * st * (1.0f - 0.55f * u) + s * 0.006f * sinf(u * ARMOUR_PI);
+						float pz = (crownTop * ct + 0.01f) - ribbonLen * u;
+						tiePath.push_back(ht.Point(pf, pl, pz));
+						tieNrm.push_back(ht.Dir(0.35f, s * 0.9f, 0.0f));
+					}
+					mesh.AddRibbonStrap(tiePath, tieNrm, 0.018f, 0.002f, hw.trimColour, hw.gloss * 1.2f, w);
+				}
+			}
+		}
+
+		// ---- Limb cross-section measurement & elliptical ring armour (Legs & Arms) ----
+
+		struct LimbSlice
+		{
+			Vec3 center{ 0, 0, 0 };
+			float rA = 0.05f;
+			float rB = 0.05f;
+		};
+
+		LimbSlice MeasureLimbSlice(
+			const ArrayInternal<Vertex>& bodyVerts,
+			const std::vector<int32>& foldTargets,
+			int32 targetBone,
+			Vec3 p0,
+			Vec3 p1,
+			float t,
+			Vec3 axisA,
+			Vec3 axisB,
+			float fallbackRadius)
+		{
+			Vec3 seg = p1 - p0;
+			float segLen = Length(seg);
+			Vec3 segDir = SafeNormalize(seg, Vec3{ 0, 0, -1 });
+			Vec3 refPt = p0 + seg * t;
+			float halfBand = max(0.025f, segLen * 0.10f);
+
+			float minA = 1.0e9f, maxA = -1.0e9f;
+			float minB = 1.0e9f, maxB = -1.0e9f;
+			int32 count = 0;
+
+			ArrayInternal<int32> foldArr{ foldTargets.data(), foldTargets.size() };
+			for (int32 i = 0; i < (int32)bodyVerts.nElements; i++)
+			{
+				const Vertex& v = bodyVerts.data[i];
+				Vec3 d = v.position - p0;
+				float along = Dot(d, segDir);
+				if (fabsf(along - t * segLen) > halfBand) continue;
+
+				SkinWeights4 sw = SelectTopInfluences(v.influences, Vertex::MAX_INFLUENCES, foldArr);
+				int32 wTarget = 0;
+				for (int32 k = 0; k < 4; k++)
+				{
+					if (sw.bone[k] == targetBone) wTarget += sw.weight[k];
+				}
+				if (wTarget < 16384) continue;
+
+				float a = Dot(v.position - refPt, axisA);
+				float b = Dot(v.position - refPt, axisB);
+				if (fabsf(a) > 0.28f || fabsf(b) > 0.28f) continue;
+				minA = min(minA, a); maxA = max(maxA, a);
+				minB = min(minB, b); maxB = max(maxB, b);
+				count++;
+			}
+
+			LimbSlice out;
+			if (count >= 12)
+			{
+				float ca = 0.5f * (minA + maxA);
+				float cb = 0.5f * (minB + maxB);
+				out.center = refPt + axisA * ca + axisB * cb;
+				out.rA = clamp(0.5f * (maxA - minA), 0.018f, 0.22f);
+				out.rB = clamp(0.5f * (maxB - minB), 0.018f, 0.22f);
+			}
+			else
+			{
+				out.center = refPt;
+				out.rA = fallbackRadius;
+				out.rB = fallbackRadius;
+			}
+			return out;
+		}
+
+		void BuildEllipticalLimbRings(
+			ArmourMesh& mesh,
+			const ArrayInternal<Vertex>& bodyVerts,
+			const std::vector<int32>& foldTargets,
+			int32 bone,
+			Vec3 p0,
+			Vec3 p1,
+			float tStart,
+			float tEnd,
+			int32 ringCount,
+			float clearance,
+			float thickness,
+			Vec3 refFwd,
+			float fallbackRadius,
+			RGBAb colour,
+			float gloss)
+		{
+			Vec3 segDir = SafeNormalize(p1 - p0, Vec3{ 0, 0, -1 });
+			Vec3 axisA = refFwd - segDir * Dot(refFwd, segDir);
+			if (Dot(axisA, axisA) < 1.0e-4f)
+			{
+				axisA = Vec3{ 0, 1, 0 } - segDir * segDir.y;
+			}
+			axisA = SafeNormalize(axisA, Vec3{ 1, 0, 0 });
+			Vec3 axisB = SafeNormalize(Cross(segDir, axisA), Vec3{ 0, 1, 0 });
+
+			const int32 segs = 28;
+			const SkinWeights4 w = MakeRigidWeight(bone);
+			const int32 nRings = clamp(ringCount, 3, 16);
+
+			std::vector<Vec3> botIn((size_t)segs), botOut((size_t)segs), botNrm((size_t)segs);
+			std::vector<Vec3> topIn((size_t)segs), topOut((size_t)segs), topNrm((size_t)segs);
+
+			for (int32 r = 0; r < nRings; r++)
+			{
+				float frac0 = (float)r / (float)nRings;
+				float frac1 = (float)(r + 1) / (float)nRings;
+				float tTop = tStart + (tEnd - tStart) * max(0.0f, frac0 - 0.015f);
+				float tBot = tStart + (tEnd - tStart) * min(1.0f, frac1 + 0.015f);
+
+				LimbSlice sTop = MeasureLimbSlice(bodyVerts, foldTargets, bone, p0, p1, tTop, axisA, axisB, fallbackRadius);
+				LimbSlice sBot = MeasureLimbSlice(bodyVerts, foldTargets, bone, p0, p1, tBot, axisA, axisB, fallbackRadius);
+
+				float lameFlare = 0.0022f;
+				float rATop = sTop.rA + clearance;
+				float rBTop = sTop.rB + clearance;
+				float rABot = sBot.rA + clearance + lameFlare;
+				float rBBot = sBot.rB + clearance + lameFlare;
+
+				for (int32 c = 0; c < segs; c++)
+				{
+					float ang = ((float)c / (float)segs) * ARMOUR_TWO_PI;
+					float ca = cosf(ang);
+					float sa = sinf(ang);
+
+					Vec3 nTop = SafeNormalize(axisA * (ca / max(rATop, 0.01f)) + axisB * (sa / max(rBTop, 0.01f)), axisA * ca + axisB * sa);
+					Vec3 nBot = SafeNormalize(axisA * (ca / max(rABot, 0.01f)) + axisB * (sa / max(rBBot, 0.01f)), axisA * ca + axisB * sa);
+
+					Vec3 pTop = sTop.center + axisA * (rATop * ca) + axisB * (rBTop * sa);
+					Vec3 pBot = sBot.center + axisA * (rABot * ca) + axisB * (rBBot * sa);
+
+					botIn[(size_t)c] = pBot;
+					botOut[(size_t)c] = pBot + nBot * thickness;
+					botNrm[(size_t)c] = nBot;
+					topIn[(size_t)c] = pTop;
+					topOut[(size_t)c] = pTop + nTop * thickness;
+					topNrm[(size_t)c] = nTop;
+				}
+				mesh.AddSolidRing(botIn, botOut, botNrm, topIn, topOut, topNrm, nullptr, colour, gloss, w);
+			}
+		}
+
+		void BuildLegArmour(
+			ArmourMesh& mesh,
+			const ISubModel& bodySubModel,
+			const ISkeletonPose& pose,
+			const std::vector<int32>& foldTargets,
+			const DollSettings& doll,
+			Vec3 fwd,
+			const ArmourSettings& settings)
+		{
+			if (!settings.showCuisse && !settings.showPoleyn && !settings.showGreave) return;
+			auto bodyVerts = bodySubModel.Lod(0).GetVertexArray();
+
+			cstr legChains[2] = { doll.leftLeg.c_str(), doll.rightLeg.c_str() };
+			for (int32 side = 0; side < 2; side++)
+			{
+				std::vector<int32> chain;
+				ParseBoneChain(bodySubModel, legChains[side], chain);
+				if (chain.size() < 3) continue;
+
+				int32 hipBone = chain[0];
+				int32 kneeBone = chain[1];
+				int32 ankleBone = chain[2];
+				Vec3 pHip = pose.BindOrigin(hipBone);
+				Vec3 pKnee = pose.BindOrigin(kneeBone);
+				Vec3 pAnkle = pose.BindOrigin(ankleBone);
+
+				if (settings.showCuisse)
+				{
+					BuildEllipticalLimbRings(
+						mesh, bodyVerts, foldTargets, hipBone, pHip, pKnee,
+						0.15f, 0.87f, settings.legRingCount,
+						settings.legClearance, settings.legThickness,
+						fwd, 0.075f, settings.metalColour, settings.metalGloss);
+				}
+
+				if (settings.showGreave)
+				{
+					BuildEllipticalLimbRings(
+						mesh, bodyVerts, foldTargets, kneeBone, pKnee, pAnkle,
+						0.14f, 0.88f, settings.legRingCount,
+						settings.legClearance, settings.legThickness,
+						fwd, 0.052f, settings.metalColour, settings.metalGloss);
+				}
+
+				if (settings.showPoleyn)
+				{
+					Vec3 upDir = SafeNormalize(pHip - pAnkle, Vec3{ 0, 0, 1 });
+					Vec3 kneeFwd = SafeNormalize(fwd - upDir * Dot(fwd, upDir), fwd);
+					Vec3 sideDir = SafeNormalize(Cross(upDir, kneeFwd), Vec3{ 0, 1, 0 });
+					LimbSlice ks = MeasureLimbSlice(bodyVerts, foldTargets, kneeBone, pKnee, pAnkle, 0.04f, kneeFwd, sideDir, 0.055f);
+
+					float rx = ks.rA + settings.legClearance + settings.poleynRadius;
+					float ry = ks.rB + settings.legClearance + settings.poleynRadius * 0.75f;
+					float rz = max(ks.rA, ks.rB) + settings.legClearance + settings.poleynRadius * 0.85f;
+					SkinWeights4 kw = MakeBlendWeight2(hipBone, 0.45f, kneeBone);
+					mesh.AddSphericalHull(
+						ks.center, kneeFwd, sideDir, upDir,
+						rx, ry, rz,
+						76.0f * (ARMOUR_PI / 180.0f),
+						62.0f * (ARMOUR_PI / 180.0f),
+						settings.legThickness,
+						0.008f,
+						settings.metalColour,
+						settings.metalGloss,
+						kw);
+				}
+			}
+		}
+
+		void BuildArmArmour(
+			ArmourMesh& mesh,
+			const ISubModel& bodySubModel,
+			const ISkeletonPose& pose,
+			const std::vector<int32>& foldTargets,
+			const DollSettings& doll,
+			Vec3 fwd,
+			const ArmourSettings& settings)
+		{
+			if (!settings.showRerebrace && !settings.showCouter && !settings.showVambrace) return;
+			auto bodyVerts = bodySubModel.Lod(0).GetVertexArray();
+
+			cstr armChains[2] = { doll.leftArm.c_str(), doll.rightArm.c_str() };
+			for (int32 side = 0; side < 2; side++)
+			{
+				std::vector<int32> chain;
+				ParseBoneChain(bodySubModel, armChains[side], chain);
+				if (chain.size() < 3) continue;
+
+				int32 upperBone = chain[0];
+				int32 lowerBone = chain[1];
+				int32 handBone = chain[2];
+				Vec3 pUpper = pose.BindOrigin(upperBone);
+				Vec3 pLower = pose.BindOrigin(lowerBone);
+				Vec3 pHand = pose.BindOrigin(handBone);
+
+				if (settings.showRerebrace)
+				{
+					BuildEllipticalLimbRings(
+						mesh, bodyVerts, foldTargets, upperBone, pUpper, pLower,
+						0.16f, 0.86f, settings.armRingCount,
+						settings.armClearance, settings.armThickness,
+						fwd, 0.045f, settings.metalColour, settings.metalGloss);
+				}
+
+				if (settings.showVambrace)
+				{
+					BuildEllipticalLimbRings(
+						mesh, bodyVerts, foldTargets, lowerBone, pLower, pHand,
+						0.14f, 0.88f, settings.armRingCount,
+						settings.armClearance, settings.armThickness,
+						fwd, 0.036f, settings.metalColour, settings.metalGloss);
+				}
+
+				if (settings.showCouter)
+				{
+					Vec3 upDir = SafeNormalize(pUpper - pHand, Vec3{ 0, 0, 1 });
+					Vec3 bendDir = (pLower - pUpper) + (pLower - pHand);
+					Vec3 couterFwd = bendDir - upDir * Dot(bendDir, upDir);
+					if (Dot(couterFwd, couterFwd) < 1.0e-5f)
+					{
+						couterFwd = (-fwd) - upDir * Dot(-fwd, upDir);
+					}
+					couterFwd = SafeNormalize(couterFwd, -fwd);
+					Vec3 sideDir = SafeNormalize(Cross(upDir, couterFwd), Vec3{ 0, 1, 0 });
+					LimbSlice es = MeasureLimbSlice(bodyVerts, foldTargets, lowerBone, pLower, pHand, 0.04f, couterFwd, sideDir, 0.040f);
+
+					float rx = es.rA + settings.armClearance + settings.couterRadius;
+					float ry = es.rB + settings.armClearance + settings.couterRadius * 0.75f;
+					float rz = max(es.rA, es.rB) + settings.armClearance + settings.couterRadius * 0.85f;
+					SkinWeights4 ew = MakeBlendWeight2(upperBone, 0.45f, lowerBone);
+					mesh.AddSphericalHull(
+						es.center, couterFwd, sideDir, upDir,
+						rx, ry, rz,
+						74.0f * (ARMOUR_PI / 180.0f),
+						58.0f * (ARMOUR_PI / 180.0f),
+						settings.armThickness,
+						0.006f,
+						settings.metalColour,
+						settings.metalGloss,
+						ew);
+				}
+			}
+		}
+
+		// ---- Extruded body surface helper (used for Cuirass and Gauntlets) ----
+
+		uint64 MakeEdgeKey(int32 a, int32 b)
+		{
+			return ((uint64)(uint32)a << 32) | (uint64)(uint32)b;
+		}
+
+		void BuildExtrudedSubmesh(
+			ArmourMesh& mesh,
+			const ArrayInternal<Vertex>& bodyVerts,
+			const std::vector<Dolls::Geometry::Triangle>& selectedTris,
+			const std::vector<int32>& foldTargets,
+			float clearance,
+			float thickness,
+			int32 smoothPasses,
+			RGBAb outerColour,
+			float gloss)
+		{
+			if (selectedTris.empty()) return;
+
+			std::vector<int32> bodyToLocal((size_t)bodyVerts.nElements, -1);
+			std::vector<int32> localToBody;
+			localToBody.reserve(selectedTris.size());
+
+			for (const Dolls::Geometry::Triangle& t : selectedTris)
+			{
+				int32 idx[3] = { t.A, t.B, t.C };
+				for (int32 k = 0; k < 3; k++)
+				{
+					if (bodyToLocal[(size_t)idx[k]] < 0)
+					{
+						bodyToLocal[(size_t)idx[k]] = (int32)localToBody.size();
+						localToBody.push_back(idx[k]);
+					}
+				}
+			}
+
+			int32 nLocal = (int32)localToBody.size();
+			std::vector<Vec3> innerPos((size_t)nLocal);
+			std::vector<Vec3> outerPos((size_t)nLocal);
+			std::vector<Vec3> vNrm((size_t)nLocal, Vec3{ 0, 0, 0 });
+			std::vector<SkinWeights4> vWeights((size_t)nLocal);
+
+			for (const Dolls::Geometry::Triangle& t : selectedTris)
+			{
+				Vec3 pA = bodyVerts.data[t.A].position;
+				Vec3 pB = bodyVerts.data[t.B].position;
+				Vec3 pC = bodyVerts.data[t.C].position;
+				Vec3 fn = Cross(pB - pA, pC - pA);
+				vNrm[(size_t)bodyToLocal[(size_t)t.A]] += fn;
+				vNrm[(size_t)bodyToLocal[(size_t)t.B]] += fn;
+				vNrm[(size_t)bodyToLocal[(size_t)t.C]] += fn;
+			}
+
+			ArrayInternal<int32> foldArr{ foldTargets.data(), foldTargets.size() };
+			for (int32 i = 0; i < nLocal; i++)
+			{
+				const Vertex& bv = bodyVerts.data[localToBody[(size_t)i]];
+				Vec3 n = SafeNormalize(vNrm[(size_t)i], SafeNormalize(bv.normal, Vec3{ 0, 0, 1 }));
+				vNrm[(size_t)i] = n;
+				innerPos[(size_t)i] = bv.position + n * clearance;
+				outerPos[(size_t)i] = bv.position + n * (clearance + thickness);
+				vWeights[(size_t)i] = SelectTopInfluences(bv.influences, Vertex::MAX_INFLUENCES, foldArr);
+			}
+
+			std::unordered_map<uint64, int32> edgeCount;
+			edgeCount.reserve(selectedTris.size() * 3);
+			std::vector<std::vector<int32>> adj;
+			if (smoothPasses > 0) adj.resize((size_t)nLocal);
+
+			for (const Dolls::Geometry::Triangle& t : selectedTris)
+			{
+				int32 la = bodyToLocal[(size_t)t.A];
+				int32 lb = bodyToLocal[(size_t)t.B];
+				int32 lc = bodyToLocal[(size_t)t.C];
+				edgeCount[MakeEdgeKey(la, lb)]++;
+				edgeCount[MakeEdgeKey(lb, lc)]++;
+				edgeCount[MakeEdgeKey(lc, la)]++;
+				if (smoothPasses > 0)
+				{
+					adj[(size_t)la].push_back(lb); adj[(size_t)la].push_back(lc);
+					adj[(size_t)lb].push_back(lc); adj[(size_t)lb].push_back(la);
+					adj[(size_t)lc].push_back(la); adj[(size_t)lc].push_back(lb);
+				}
+			}
+
+			if (smoothPasses > 0)
+			{
+				std::vector<uint8> isBoundary((size_t)nLocal, 0);
+				for (const auto& kv : edgeCount)
+				{
+					int32 a = (int32)(kv.first >> 32);
+					int32 b = (int32)(kv.first & 0xFFFFFFFFu);
+					if (edgeCount.find(MakeEdgeKey(b, a)) == edgeCount.end())
+					{
+						isBoundary[(size_t)a] = 1;
+						isBoundary[(size_t)b] = 1;
+					}
+				}
+				std::vector<Vec3> tmpPos = outerPos;
+				for (int32 pass = 0; pass < smoothPasses; pass++)
+				{
+					for (int32 i = 0; i < nLocal; i++)
+					{
+						if (isBoundary[(size_t)i] || adj[(size_t)i].empty())
+						{
+							tmpPos[(size_t)i] = outerPos[(size_t)i];
+							continue;
+						}
+						Vec3 avg{ 0, 0, 0 };
+						for (int32 nb : adj[(size_t)i]) avg += outerPos[(size_t)nb];
+						avg = avg * (1.0f / (float)adj[(size_t)i].size());
+						Vec3 cand = outerPos[(size_t)i] * 0.55f + avg * 0.45f;
+						const Vec3& baseP = bodyVerts.data[localToBody[(size_t)i]].position;
+						float dist = Dot(cand - baseP, vNrm[(size_t)i]);
+						float minDist = clearance + 0.6f * thickness;
+						if (dist < minDist) cand += vNrm[(size_t)i] * (minDist - dist);
+						tmpPos[(size_t)i] = cand;
+					}
+					outerPos.swap(tmpPos);
+				}
+				std::fill(vNrm.begin(), vNrm.end(), Vec3{ 0, 0, 0 });
+				for (const Dolls::Geometry::Triangle& t : selectedTris)
+				{
+					int32 la = bodyToLocal[(size_t)t.A];
+					int32 lb = bodyToLocal[(size_t)t.B];
+					int32 lc = bodyToLocal[(size_t)t.C];
+					Vec3 fn = Cross(outerPos[(size_t)lb] - outerPos[(size_t)la], outerPos[(size_t)lc] - outerPos[(size_t)la]);
+					vNrm[(size_t)la] += fn;
+					vNrm[(size_t)lb] += fn;
+					vNrm[(size_t)lc] += fn;
+				}
+				for (int32 i = 0; i < nLocal; i++)
+				{
+					vNrm[(size_t)i] = SafeNormalize(vNrm[(size_t)i], SafeNormalize(bodyVerts.data[localToBody[(size_t)i]].normal, Vec3{ 0, 0, 1 }));
+				}
+			}
+
+			RGBAb innerColour = ScaleColour(outerColour, 0.45f);
+			RGBAb rimColour = ScaleColour(outerColour, 0.80f);
+
+			std::vector<int32> outVertIdx((size_t)nLocal);
+			std::vector<int32> inVertIdx((size_t)nLocal);
+			for (int32 i = 0; i < nLocal; i++)
+			{
+				outVertIdx[(size_t)i] = mesh.AddVert(outerPos[(size_t)i], vNrm[(size_t)i], outerColour, gloss, vWeights[(size_t)i]);
+				inVertIdx[(size_t)i] = mesh.AddVert(innerPos[(size_t)i], -vNrm[(size_t)i], innerColour, gloss * 0.4f, vWeights[(size_t)i]);
+			}
+
+			for (const Dolls::Geometry::Triangle& t : selectedTris)
+			{
+				int32 la = bodyToLocal[(size_t)t.A];
+				int32 lb = bodyToLocal[(size_t)t.B];
+				int32 lc = bodyToLocal[(size_t)t.C];
+				mesh.AddTri(outVertIdx[(size_t)la], outVertIdx[(size_t)lb], outVertIdx[(size_t)lc]);
+				mesh.AddTri(inVertIdx[(size_t)la], inVertIdx[(size_t)lc], inVertIdx[(size_t)lb]);
+			}
+
+			for (const auto& kv : edgeCount)
+			{
+				int32 la = (int32)(kv.first >> 32);
+				int32 lb = (int32)(kv.first & 0xFFFFFFFFu);
+				if (edgeCount.find(MakeEdgeKey(lb, la)) != edgeCount.end()) continue;
+
+				Vec3 pOutA = outerPos[(size_t)la];
+				Vec3 pOutB = outerPos[(size_t)lb];
+				Vec3 pInB = innerPos[(size_t)lb];
+				Vec3 pInA = innerPos[(size_t)la];
+				Vec3 rn = SafeNormalize(Cross(pOutB - pOutA, pInB - pOutA), vNrm[(size_t)la]);
+				int32 r0 = mesh.AddVert(pOutA, rn, rimColour, gloss * 0.85f, vWeights[(size_t)la]);
+				int32 r1 = mesh.AddVert(pOutB, rn, rimColour, gloss * 0.85f, vWeights[(size_t)lb]);
+				int32 r2 = mesh.AddVert(pInB, rn, rimColour, gloss * 0.85f, vWeights[(size_t)lb]);
+				int32 r3 = mesh.AddVert(pInA, rn, rimColour, gloss * 0.85f, vWeights[(size_t)la]);
+				mesh.AddQuad(r0, r1, r2, r3);
+			}
+		}
+
+		// ---- Cuirass (extruded front breastplate + backplate + shoulder straps) ----
+
+		void BuildCuirass(
+			ArmourMesh& mesh,
+			const ISubModel& bodySubModel,
+			const ISkeletonPose& pose,
+			const std::vector<int32>& foldTargets,
+			const DollSettings& doll,
+			Vec3 fwd,
+			Vec3 left,
+			const ArmourSettings& settings)
+		{
+			if (!settings.showCuirass) return;
+
+			auto bones = bodySubModel.GetBoneArray();
+			int32 pelvisBone = bodySubModel.GetBoneIndex(doll.pelvis.c_str());
+			std::vector<int32> spineChain, leftArmChain, rightArmChain, leftLegChain, rightLegChain;
+			ParseBoneChain(bodySubModel, doll.spine.c_str(), spineChain);
+			ParseBoneChain(bodySubModel, doll.leftArm.c_str(), leftArmChain);
+			ParseBoneChain(bodySubModel, doll.rightArm.c_str(), rightArmChain);
+			ParseBoneChain(bodySubModel, doll.leftLeg.c_str(), leftLegChain);
+			ParseBoneChain(bodySubModel, doll.rightLeg.c_str(), rightLegChain);
+			if (pelvisBone < 0 || spineChain.empty() || leftArmChain.empty() || rightArmChain.empty()) return;
+
+			int32 headBone = FindHeadBone(bodySubModel, pose, doll);
+			int32 neckBone = headBone >= 0 ? pose.Parent(headBone) : -1;
+			if (neckBone < 0) neckBone = spineChain.back();
+
+			std::vector<uint8> excludeMask((size_t)bones.nElements, 0);
+			MarkBoneSubtree(bones, leftArmChain[0], excludeMask);
+			MarkBoneSubtree(bones, rightArmChain[0], excludeMask);
+			if (!leftLegChain.empty()) MarkBoneSubtree(bones, leftLegChain[0], excludeMask);
+			if (!rightLegChain.empty()) MarkBoneSubtree(bones, rightLegChain[0], excludeMask);
+			if (neckBone >= 0) MarkBoneSubtree(bones, neckBone, excludeMask);
+
+			Vec3 pPelvis = pose.BindOrigin(pelvisBone);
+			Vec3 pLeftSh = pose.BindOrigin(leftArmChain[0]);
+			Vec3 pRightSh = pose.BindOrigin(rightArmChain[0]);
+			Vec3 pMidSh = (pLeftSh + pRightSh) * 0.5f;
+
+			float torsoSpanZ = max(pMidSh.z - pPelvis.z, 0.20f);
+			float zMin = pPelvis.z + clamp(settings.cuirassLowerTrim, 0.0f, 0.55f) * torsoSpanZ;
+			float zMax = pPelvis.z + clamp(settings.cuirassUpperTrim, 0.55f, 1.0f) * torsoSpanZ;
+			float shoulderHalfY = 0.5f * fabsf(Dot(pLeftSh - pRightSh, left));
+			float lateralLimit = max(shoulderHalfY * 0.90f, 0.11f);
+			float torsoCenterL = Dot(pPelvis, left);
+			float torsoCenterF = Dot(pMidSh, fwd);
+
+			const ILod& lod = bodySubModel.Lod(0);
+			auto bodyVerts = lod.GetVertexArray();
+			ArrayInternal<int32> foldArr{ foldTargets.data(), foldTargets.size() };
+
+			std::vector<uint8> isTorsoVert((size_t)bodyVerts.nElements, 0);
+			for (int32 i = 0; i < (int32)bodyVerts.nElements; i++)
+			{
+				const Vertex& v = bodyVerts.data[i];
+				if (v.position.z < zMin || v.position.z > zMax) continue;
+				float lOff = fabsf(Dot(v.position, left) - torsoCenterL);
+				if (lOff > lateralLimit) continue;
+
+				SkinWeights4 sw = SelectTopInfluences(v.influences, Vertex::MAX_INFLUENCES, foldArr);
+				int32 excludedW = 0;
+				for (int32 k = 0; k < 4; k++)
+				{
+					int32 b = sw.bone[k];
+					if (b >= 0 && b < (int32)excludeMask.size() && excludeMask[(size_t)b])
+					{
+						excludedW += sw.weight[k];
+					}
+				}
+				if (excludedW > 20000) continue;
+				isTorsoVert[(size_t)i] = 1;
+			}
+
+			std::vector<Dolls::Geometry::Triangle> frontTris;
+			std::vector<Dolls::Geometry::Triangle> backTris;
+			const float sideGap = 0.008f;
+
+			for (int32 s = 0; s < lod.GetSectionCount(); s++)
+			{
+				auto tris = lod.GetSection(s).GetTriangleArray();
+				for (int32 ti = 0; ti < (int32)tris.nElements; ti++)
+				{
+					const Dolls::Geometry::Triangle& t = tris.data[ti];
+					if (!isTorsoVert[(size_t)t.A] || !isTorsoVert[(size_t)t.B] || !isTorsoVert[(size_t)t.C]) continue;
+					Vec3 c = (bodyVerts.data[t.A].position + bodyVerts.data[t.B].position + bodyVerts.data[t.C].position) * (1.0f / 3.0f);
+					float fOff = Dot(c, fwd) - torsoCenterF;
+					if (fOff >= sideGap) frontTris.push_back(t);
+					else if (fOff <= -sideGap) backTris.push_back(t);
+				}
+			}
+
+			BuildExtrudedSubmesh(mesh, bodyVerts, frontTris, foldTargets, settings.cuirassClearance, settings.cuirassThickness, 2, settings.metalColour, settings.metalGloss);
+			BuildExtrudedSubmesh(mesh, bodyVerts, backTris, foldTargets, settings.cuirassClearance, settings.cuirassThickness, 2, settings.metalColour, settings.metalGloss);
+
+			if (settings.showShoulderStraps)
+			{
+				int32 upperSpine = spineChain.back();
+				SkinWeights4 strapW = MakeRigidWeight(upperSpine);
+				float strapLift = settings.cuirassClearance + settings.cuirassThickness + 0.003f;
+
+				for (int32 side = -1; side <= 1; side += 2)
+				{
+					float targetL = torsoCenterL + (float)side * (shoulderHalfY * 0.54f);
+					float fMin = 1.0e9f, fMax = -1.0e9f;
+					float peakZ = zMax;
+
+					struct RidgeSample { float f; float z; };
+					std::vector<RidgeSample> samples;
+					for (int32 i = 0; i < (int32)bodyVerts.nElements; i++)
+					{
+						const Vec3& p = bodyVerts.data[i].position;
+						if (p.z < zMax - 0.06f) continue;
+						float l = Dot(p, left);
+						if (fabsf(l - targetL) > 0.022f) continue;
+						float f = Dot(p, fwd) - torsoCenterF;
+						if (fabsf(f) > 0.16f) continue;
+						samples.push_back(RidgeSample{ f, p.z });
+						fMin = min(fMin, f);
+						fMax = max(fMax, f);
+						peakZ = max(peakZ, p.z);
+					}
+
+					if (samples.size() < 4)
+					{
+						fMin = -0.08f;
+						fMax = 0.08f;
+						peakZ = pMidSh.z + 0.055f;
+					}
+
+					const int32 strapSteps = 14;
+					std::vector<Vec3> path;
+					std::vector<Vec3> nrms;
+					path.reserve((size_t)strapSteps);
+					nrms.reserve((size_t)strapSteps);
+
+					for (int32 k = 0; k < strapSteps; k++)
+					{
+						float u = (float)k / (float)(strapSteps - 1);
+						float ang = u * ARMOUR_PI;
+						float fLocal = fMax * (1.0f - u) + fMin * u;
+
+						float localMaxZ = zMax - 0.025f + (peakZ - (zMax - 0.025f)) * sinf(ang);
+						for (const RidgeSample& rs : samples)
+						{
+							if (fabsf(rs.f - fLocal) < 0.018f)
+							{
+								localMaxZ = max(localMaxZ, rs.z);
+							}
+						}
+
+						Vec3 n = SafeNormalize(fwd * cosf(ang) * 0.65f + Vec3{ 0, 0, sinf(ang) + 0.35f }, Vec3{ 0, 0, 1 });
+						Vec3 p = Vec3{ 0, 0, localMaxZ } + fwd * (torsoCenterF + fLocal) + left * targetL + n * strapLift;
+						path.push_back(p);
+						nrms.push_back(n);
+					}
+					mesh.AddRibbonStrap(path, nrms, settings.strapWidth, settings.strapThickness, settings.strapColour, 0.28f, strapW);
+				}
+
+				float sideStrapZ = zMin + 0.35f * (zMax - zMin);
+				int32 midSpine = spineChain[spineChain.size() / 2];
+				SkinWeights4 sideW = MakeRigidWeight(midSpine);
+				for (int32 side = -1; side <= 1; side += 2)
+				{
+					float s = (float)side;
+					float maxSideDist = 0.08f;
+					for (int32 i = 0; i < (int32)bodyVerts.nElements; i++)
+					{
+						const Vec3& p = bodyVerts.data[i].position;
+						if (fabsf(p.z - sideStrapZ) > 0.025f) continue;
+						float f = Dot(p, fwd) - torsoCenterF;
+						if (fabsf(f) > 0.05f) continue;
+						float l = (Dot(p, left) - torsoCenterL) * s;
+						if (l > maxSideDist && l < lateralLimit) maxSideDist = l;
+					}
+					std::vector<Vec3> spath;
+					std::vector<Vec3> snrms;
+					const int32 sSteps = 6;
+					for (int32 k = 0; k < sSteps; k++)
+					{
+						float u = (float)k / (float)(sSteps - 1);
+						float f = 0.035f - 0.070f * u;
+						Vec3 n = left * s;
+						Vec3 p = Vec3{ 0, 0, sideStrapZ } + fwd * (torsoCenterF + f) + left * (torsoCenterL + s * (maxSideDist + strapLift));
+						spath.push_back(p);
+						snrms.push_back(n);
+					}
+					mesh.AddRibbonStrap(spath, snrms, settings.strapWidth * 0.65f, settings.strapThickness * 0.9f, settings.strapColour, 0.28f, sideW);
+				}
+			}
+		}
+
+		// ---- Gauntlets (extruded dorsal/top side of hands + palmar underside straps for each finger) ----
+
+		void BuildGauntlets(
+			ArmourMesh& mesh,
+			const ISubModel& bodySubModel,
+			const ISkeletonPose& pose,
+			const std::vector<int32>& foldTargets,
+			const DollSettings& doll,
+			Vec3 fwd,
+			const ArmourSettings& settings)
+		{
+			if (!settings.showGauntlets) return;
+
+			auto bones = bodySubModel.GetBoneArray();
+			const ILod& lod = bodySubModel.Lod(0);
+			auto bodyVerts = lod.GetVertexArray();
+			ArrayInternal<int32> foldArr{ foldTargets.data(), foldTargets.size() };
+
+			cstr armChains[2] = { doll.leftArm.c_str(), doll.rightArm.c_str() };
+			EWeaponHand sides[2] = { EWeaponHand::Left, EWeaponHand::Right };
+
+			for (int32 sIdx = 0; sIdx < 2; sIdx++)
+			{
+				std::vector<int32> armChain;
+				ParseBoneChain(bodySubModel, armChains[sIdx], armChain);
+				if (armChain.size() < 3) continue;
+
+				int32 lowerArmBone = armChain[1];
+				int32 handBone = armChain[2];
+
+				const WeaponHandSettings& whRef = doll.weaponRig.hands[(int32)sides[sIdx]];
+				const WeaponHandSettings* wh = whRef.isDefined ? &whRef : nullptr;
+
+				std::vector<uint8> handMask((size_t)bones.nElements, 0);
+				MarkBoneSubtree(bones, handBone, handMask);
+
+				Vec3 palmNormalWorld{ 0, 0, -1 };
+				if (wh && Dot(wh->palmNormal, wh->palmNormal) > 1.0e-5f)
+				{
+					Matrix4x4 handBind = pose.GetBindWorld(handBone);
+					palmNormalWorld = SafeNormalize(MatMulDir(handBind, wh->palmNormal), Vec3{ 0, 0, -1 });
+				}
+				else
+				{
+					Vec3 pHand = pose.BindOrigin(handBone);
+					Vec3 pLower = pose.BindOrigin(lowerArmBone);
+					Vec3 handAxis = SafeNormalize(pHand - pLower, Vec3{ 0, 0, -1 });
+					palmNormalWorld = SafeNormalize(Cross(handAxis, fwd), Vec3{ 0, 1, 0 });
+					if (sIdx == 0 && palmNormalWorld.y > 0.0f) palmNormalWorld = -palmNormalWorld;
+					if (sIdx == 1 && palmNormalWorld.y < 0.0f) palmNormalWorld = -palmNormalWorld;
+				}
+				Vec3 dorsalDir = -palmNormalWorld;
+
+				std::vector<uint8> isHandVert((size_t)bodyVerts.nElements, 0);
+				for (int32 i = 0; i < (int32)bodyVerts.nElements; i++)
+				{
+					const Vertex& v = bodyVerts.data[i];
+					SkinWeights4 sw = SelectTopInfluences(v.influences, Vertex::MAX_INFLUENCES, foldArr);
+					int32 hw = 0;
+					for (int32 k = 0; k < 4; k++)
+					{
+						int32 b = sw.bone[k];
+						if (b >= 0 && b < (int32)handMask.size() && handMask[(size_t)b]) hw += sw.weight[k];
+					}
+					if (hw >= 32768) isHandVert[(size_t)i] = 1;
+				}
+
+				std::vector<Dolls::Geometry::Triangle> dorsalTris;
+				for (int32 sec = 0; sec < lod.GetSectionCount(); sec++)
+				{
+					auto tris = lod.GetSection(sec).GetTriangleArray();
+					for (int32 ti = 0; ti < (int32)tris.nElements; ti++)
+					{
+						const Dolls::Geometry::Triangle& t = tris.data[ti];
+						if (!isHandVert[(size_t)t.A] || !isHandVert[(size_t)t.B] || !isHandVert[(size_t)t.C]) continue;
+						Vec3 pA = bodyVerts.data[t.A].position;
+						Vec3 pB = bodyVerts.data[t.B].position;
+						Vec3 pC = bodyVerts.data[t.C].position;
+						Vec3 fn = SafeNormalize(Cross(pB - pA, pC - pA), Vec3{ 0, 0, 1 });
+						if (Dot(fn, dorsalDir) > 0.12f)
+						{
+							dorsalTris.push_back(t);
+						}
+					}
+				}
+
+				BuildExtrudedSubmesh(mesh, bodyVerts, dorsalTris, foldTargets, settings.gauntletClearance, settings.gauntletThickness, 0, settings.metalColour, settings.metalGloss);
+
+				std::vector<std::vector<int32>> fingerChains;
+				if (wh)
+				{
+					ParseSemicolonChains(bodySubModel, wh->fingers.c_str(), fingerChains);
+					std::vector<int32> thumbChain;
+					ParseBoneChain(bodySubModel, wh->thumb.c_str(), thumbChain);
+					if (!thumbChain.empty()) fingerChains.push_back(thumbChain);
+				}
+
+				float defaultFingerR = wh ? max(wh->fingerRadius, 0.006f) : 0.009f;
+				float strapW = clamp(settings.fingerStrapWidth, 0.003f, 0.016f);
+				float strapT = clamp(settings.fingerStrapThickness, 0.001f, 0.006f);
+
+				for (const auto& fChain : fingerChains)
+				{
+					int32 phalanges = min((int32)fChain.size() - 1, 2);
+					for (int32 j = 0; j < phalanges; j++)
+					{
+						int32 b0 = fChain[(size_t)j];
+						int32 b1 = fChain[(size_t)(j + 1)];
+						Vec3 p0 = pose.BindOrigin(b0);
+						Vec3 p1 = pose.BindOrigin(b1);
+						Vec3 mid = (p0 + p1) * 0.5f;
+						Vec3 fAxis = SafeNormalize(p1 - p0, Vec3{ 0, 0, -1 });
+
+						Vec3 palmar = palmNormalWorld - fAxis * Dot(palmNormalWorld, fAxis);
+						palmar = SafeNormalize(palmar, palmNormalWorld);
+						Vec3 lateral = SafeNormalize(Cross(fAxis, palmar), Vec3{ 1, 0, 0 });
+
+						float fRad = defaultFingerR;
+						float maxR = 0.0f;
+						int32 hits = 0;
+						for (int32 vi = 0; vi < (int32)bodyVerts.nElements; vi++)
+						{
+							if (!isHandVert[(size_t)vi]) continue;
+							Vec3 d = bodyVerts.data[vi].position - mid;
+							if (fabsf(Dot(d, fAxis)) > 0.008f) continue;
+							float rp = Dot(d, palmar);
+							float rl = Dot(d, lateral);
+							float r2 = rp * rp + rl * rl;
+							if (r2 < 0.025f * 0.025f)
+							{
+								maxR = max(maxR, sqrtf(r2));
+								hits++;
+							}
+						}
+						if (hits >= 4) fRad = clamp(maxR, 0.005f, 0.025f);
+
+						float strapR = fRad + settings.gauntletClearance + 0.0005f;
+						int32 foldedBone = (b0 >= 0 && b0 < (int32)foldTargets.size()) ? foldTargets[(size_t)b0] : handBone;
+						SkinWeights4 fw = MakeRigidWeight(foldedBone);
+
+						const int32 arcSteps = 9;
+						const float halfArc = 100.0f * (ARMOUR_PI / 180.0f);
+						std::vector<Vec3> arcPath;
+						std::vector<Vec3> arcNrm;
+						arcPath.reserve((size_t)arcSteps);
+						arcNrm.reserve((size_t)arcSteps);
+						for (int32 a = 0; a < arcSteps; a++)
+						{
+							float u = (float)a / (float)(arcSteps - 1);
+							float ang = -halfArc + u * (2.0f * halfArc);
+							Vec3 dir = palmar * cosf(ang) + lateral * sinf(ang);
+							arcPath.push_back(mid + dir * strapR);
+							arcNrm.push_back(dir);
+						}
+						mesh.AddRibbonStrap(arcPath, arcNrm, strapW, strapT, settings.strapColour, 0.25f, fw);
+					}
+				}
+
+				if (wh)
+				{
+					Matrix4x4 handBind = pose.GetBindWorld(handBone);
+					Vec3 palmCenterW = MatMulPoint(handBind, wh->palmCentre);
+					Vec3 pHand = pose.BindOrigin(handBone);
+					Vec3 pLower = pose.BindOrigin(lowerArmBone);
+					Vec3 handAxis = SafeNormalize(pHand - pLower, Vec3{ 0, 0, -1 });
+					Vec3 palmar = SafeNormalize(palmNormalWorld - handAxis * Dot(palmNormalWorld, handAxis), palmNormalWorld);
+					Vec3 lateral = SafeNormalize(Cross(handAxis, palmar), Vec3{ 1, 0, 0 });
+
+					float palmHalfW = 0.036f;
+					float palmDepth = max(wh->palmDepth, 0.014f) + settings.gauntletClearance + 0.001f;
+					const int32 pSteps = 9;
+					std::vector<Vec3> pPath;
+					std::vector<Vec3> pNrm;
+					for (int32 a = 0; a < pSteps; a++)
+					{
+						float u = (float)a / (float)(pSteps - 1);
+						float ang = -0.52f * ARMOUR_PI + u * (1.04f * ARMOUR_PI);
+						Vec3 dir = SafeNormalize(palmar * cosf(ang) + lateral * sinf(ang), palmar);
+						Vec3 pt = palmCenterW + palmar * (palmDepth * cosf(ang)) + lateral * (palmHalfW * sinf(ang));
+						pPath.push_back(pt);
+						pNrm.push_back(dir);
+					}
+					mesh.AddRibbonStrap(pPath, pNrm, strapW * 1.8f, strapT * 1.2f, settings.strapColour, 0.25f, MakeRigidWeight(handBone));
+				}
+			}
+		}
+
+		// ---- IArmourRig implementation ----
+
+		class ArmourRig final : public IArmourRig
+		{
+			Platform& platform;
+			HString ownerName;
+			HString meshName;
+			Components::ROID entityId;
+			ID_SYS_MESH meshId;
+			bool hasMesh = false;
+
+			ArmourMesh bindMesh;
+			std::vector<Vec3> posedPos;
+			std::vector<Vec3> posedNrm;
+			std::vector<int32> usedBones;
+			std::vector<int32> boneToCompact;
+			std::vector<Matrix4x4> skinMatrices;
+
+			void DeprecateEntity()
+			{
+				if (entityId && platform.world.ECS.IsActive(entityId))
+				{
+					platform.world.ECS.Deprecate(entityId);
+				}
+				entityId = Components::ROID();
+			}
+
+			void UploadBindMesh(Components::ROID bodyId)
+			{
+				int32 triCount = (int32)bindMesh.tris.size();
+				if (triCount <= 0)
+				{
+					Destroy();
+					return;
+				}
+
+				Strings::Format(meshName, "%s.armour", ownerName.c_str());
+				auto& mb = platform.graphics.meshes;
+				mb.Begin(to_fstring(meshName.c_str()));
+
+				for (int32 ti = 0; ti < triCount; ti++)
+				{
+					const ArmourTriangle& t = bindMesh.tris[(size_t)ti];
+					int32 idx[3] = { t.a, t.b, t.c };
+					Graphics::ObjectVertex ov[3];
+					for (int32 k = 0; k < 3; k++)
+					{
+						const ArmourVertex& av = bindMesh.verts[(size_t)idx[k]];
+						ov[k].position = av.pos;
+						ov[k].normal = av.nrm;
+						ov[k].uv = Vec2{ 0.0f, 0.0f };
+						ov[k].material = Graphics::MaterialVertexData::Untextured(av.colour, av.gloss);
+					}
+					mb.AddTriangle(ov[0], ov[1], ov[2]);
+				}
+
+				mb.End(true, false);
+				mb.SetShadowCasting(to_fstring(meshName.c_str()), true);
+
+				AABB bounds;
+				hasMesh = mb.TryGetByName(meshName.c_str(), meshId, bounds);
+				if (!hasMesh)
+				{
+					Destroy();
+					return;
+				}
+
+				if (!entityId || !platform.world.ECS.IsActive(entityId))
+				{
+					entityId = platform.world.ECS.NewROID();
+					auto body = Components::API::ForIBodyComponent::Add(entityId);
+					body->SetMeshByName(to_fstring(meshName.c_str()));
+				}
+				else if (auto body = Components::API::ForIBodyComponent::Get(entityId))
+				{
+					body->SetMeshByName(to_fstring(meshName.c_str()));
+				}
+
+				FollowDollModel(bodyId, entityId);
+
+				usedBones.clear();
+				int32 maxBone = 0;
+				for (const ArmourVertex& v : bindMesh.verts)
+				{
+					for (int32 k = 0; k < 4; k++)
+					{
+						if (v.weights.weight[k] > 0) maxBone = max(maxBone, v.weights.bone[k]);
+					}
+				}
+				boneToCompact.assign((size_t)(maxBone + 1), -1);
+				for (const ArmourVertex& v : bindMesh.verts)
+				{
+					for (int32 k = 0; k < 4; k++)
+					{
+						if (v.weights.weight[k] == 0) continue;
+						int32 b = v.weights.bone[k];
+						if (boneToCompact[(size_t)b] < 0)
+						{
+							boneToCompact[(size_t)b] = (int32)usedBones.size();
+							usedBones.push_back(b);
+						}
+					}
+				}
+				skinMatrices.resize(usedBones.size());
+				posedPos.resize((size_t)(triCount * 3));
+				posedNrm.resize((size_t)(triCount * 3));
+			}
+
+		public:
+			ArmourRig(Platform& _platform, cstr _ownerName) : platform(_platform), ownerName(_ownerName ? _ownerName : "armour") {}
+
+			~ArmourRig()
+			{
+				Destroy();
+			}
+
+			void Free() override
+			{
+				delete this;
+			}
+
+			bool IsCreated() const override
+			{
+				return entityId && hasMesh && !bindMesh.tris.empty();
+			}
+
+			Components::ROID EntityId() const override
+			{
+				return IsCreated() ? entityId : Components::ROID();
+			}
+
+			void Destroy() override
+			{
+				DeprecateEntity();
+				meshId = ID_SYS_MESH();
+				hasMesh = false;
+				bindMesh.Clear();
+				posedPos.clear();
+				posedNrm.clear();
+				usedBones.clear();
+				boneToCompact.clear();
+				skinMatrices.clear();
+			}
+
+			void Build(Components::ROID bodyId, const Components::ROID* appendageIds, int32 appendageCount, const DollSettings& doll, const ArmourSettings& settings) override
+			{
+				if (!settings.AnyEnabled() || !bodyId)
+				{
+					Destroy();
+					return;
+				}
+
+				auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
+				auto* bodySubModel = skeleton ? skeleton->DollSubModel() : nullptr;
+				auto* pose = skeleton ? skeleton->DollPose() : nullptr;
+				if (!bodySubModel || !pose || bodySubModel->GetLODCount() <= 0)
+				{
+					Destroy();
+					return;
+				}
+
+				std::vector<const ISubModel*> appendages;
+				for (int32 i = 0; appendageIds && i < appendageCount; i++)
+				{
+					if (!appendageIds[i]) continue;
+					auto appSkel = Components::API::ForISkeletonComponent::Get(appendageIds[i]);
+					if (appSkel && appSkel->DollSubModel())
+					{
+						appendages.push_back(appSkel->DollSubModel());
+					}
+				}
+
+				Vec3 fwd = SafeNormalize(doll.modelForward, Vec3{ 1, 0, 0 });
+				Vec3 left = SafeNormalize(Cross(Vec3{ 0, 0, 1 }, fwd), Vec3{ 0, 1, 0 });
+
+				std::vector<int32> foldTargets;
+				BuildFoldTargets(*bodySubModel, doll, foldTargets);
+
+				bindMesh.Clear();
+
+				if (settings.headwear.type != EHeadwearType::None)
+				{
+					HeadMetrics hm;
+					MeasureHead(*bodySubModel, appendages, *pose, doll, fwd, left, OUT hm);
+					if (hm.valid)
+					{
+						switch (settings.headwear.type)
+						{
+						case EHeadwearType::Bowler:
+							BuildBowlerOrTopHat(bindMesh, hm, fwd, left, settings.headwear, false);
+							break;
+						case EHeadwearType::TopHat:
+							BuildBowlerOrTopHat(bindMesh, hm, fwd, left, settings.headwear, true);
+							break;
+						case EHeadwearType::Armet:
+							BuildArmet(bindMesh, hm, fwd, left, settings);
+							break;
+						case EHeadwearType::Bascinet:
+							BuildBascinet(bindMesh, hm, fwd, left, settings);
+							break;
+						case EHeadwearType::PokeBonnet:
+						case EHeadwearType::SpoonBonnet:
+						case EHeadwearType::CapoteBonnet:
+							BuildVictorianBonnet(bindMesh, hm, fwd, left, settings.headwear);
+							break;
+						default:
+							break;
+						}
+					}
+				}
+
+				BuildCuirass(bindMesh, *bodySubModel, *pose, foldTargets, doll, fwd, left, settings);
+				BuildLegArmour(bindMesh, *bodySubModel, *pose, foldTargets, doll, fwd, settings);
+				BuildArmArmour(bindMesh, *bodySubModel, *pose, foldTargets, doll, fwd, settings);
+				BuildGauntlets(bindMesh, *bodySubModel, *pose, foldTargets, doll, fwd, settings);
+
+				UploadBindMesh(bodyId);
+				if (IsCreated())
+				{
+					Update(bodyId);
+				}
+			}
+
+			void Update(Components::ROID bodyId) override
+			{
+				if (!IsCreated() || !bodyId) return;
+				FollowDollModel(bodyId, entityId);
+
+				auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
+				auto* pose = skeleton ? skeleton->DollPose() : nullptr;
+				if (!pose) return;
+
+				int32 boneCount = pose->BoneCount();
+				for (size_t i = 0; i < usedBones.size(); i++)
+				{
+					int32 b = usedBones[i];
+					skinMatrices[i] = (b >= 0 && b < boneCount) ? pose->GetSkinMatrix(b) : Matrix4x4::Identity();
+				}
+
+				std::vector<Vec3> skinnedPos(bindMesh.verts.size());
+				std::vector<Vec3> skinnedNrm(bindMesh.verts.size());
+				constexpr float INV_W = 1.0f / 65535.0f;
+
+				for (size_t vi = 0; vi < bindMesh.verts.size(); vi++)
+				{
+					const ArmourVertex& v = bindMesh.verts[vi];
+					Vec3 p{ 0, 0, 0 };
+					Vec3 n{ 0, 0, 0 };
+					for (int32 k = 0; k < 4; k++)
+					{
+						uint16 w16 = v.weights.weight[k];
+						if (w16 == 0) continue;
+						float wf = (float)w16 * INV_W;
+						int32 ci = boneToCompact[(size_t)v.weights.bone[k]];
+						const Matrix4x4& m = skinMatrices[(size_t)ci];
+						p += MatMulPoint(m, v.pos) * wf;
+						n += MatMulDir(m, v.nrm) * wf;
+					}
+					skinnedPos[vi] = p;
+					skinnedNrm[vi] = SafeNormalize(n, v.nrm);
+				}
+
+				int32 triCount = (int32)bindMesh.tris.size();
+				for (int32 ti = 0; ti < triCount; ti++)
+				{
+					const ArmourTriangle& t = bindMesh.tris[(size_t)ti];
+					size_t o = (size_t)(ti * 3);
+					posedPos[o + 0] = skinnedPos[(size_t)t.a];
+					posedPos[o + 1] = skinnedPos[(size_t)t.b];
+					posedPos[o + 2] = skinnedPos[(size_t)t.c];
+					posedNrm[o + 0] = skinnedNrm[(size_t)t.a];
+					posedNrm[o + 1] = skinnedNrm[(size_t)t.b];
+					posedNrm[o + 2] = skinnedNrm[(size_t)t.c];
+				}
+
+				if (!posedPos.empty())
+				{
+					platform.graphics.renderer.Meshes().UpdateDynamicPositionsAndNormals(meshId, posedPos.data(), posedNrm.data(), (uint32)posedPos.size());
+				}
+			}
+		};
+	}
+
+	IArmourRig* CreateArmourRig(Platform& platform, cstr ownerName)
+	{
+		return new ArmourRig(platform, ownerName);
+	}
+}

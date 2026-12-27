@@ -827,6 +827,86 @@ namespace
 				clothing.modelMorphArmSize = clamp(GetFloat(a), 0.75f, 3.0f);
 				clothing.hasModelMorphArmSize = true;
 			}
+			else if (Eq(a.Name(), "HeadwearType"))
+			{
+				cstr hw = GetString(a);
+				if (Eq(hw, "None")) clothing.armour.headwear.type = Animatrix::EHeadwearType::None;
+				else if (Eq(hw, "Bowler")) clothing.armour.headwear.type = Animatrix::EHeadwearType::Bowler;
+				else if (Eq(hw, "TopHat")) clothing.armour.headwear.type = Animatrix::EHeadwearType::TopHat;
+				else if (Eq(hw, "Armet")) clothing.armour.headwear.type = Animatrix::EHeadwearType::Armet;
+				else if (Eq(hw, "Bascinet")) clothing.armour.headwear.type = Animatrix::EHeadwearType::Bascinet;
+				else if (Eq(hw, "PokeBonnet")) clothing.armour.headwear.type = Animatrix::EHeadwearType::PokeBonnet;
+				else if (Eq(hw, "SpoonBonnet")) clothing.armour.headwear.type = Animatrix::EHeadwearType::SpoonBonnet;
+				else if (Eq(hw, "CapoteBonnet")) clothing.armour.headwear.type = Animatrix::EHeadwearType::CapoteBonnet;
+				else ThrowSex(d.S(), "Unknown HeadwearType %s", hw);
+				clothing.hasArmour = true;
+			}
+			else if (Eq(a.Name(), "HeadwearScale")) { clothing.armour.headwear.scale = clamp(GetFloat(a), 0.70f, 1.40f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "HeadwearClearance")) { clothing.armour.headwear.clearance = clamp(GetFloat(a), 0.0f, 0.030f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "HeadwearVerticalOffset")) { clothing.armour.headwear.verticalOffset = clamp(GetFloat(a), -0.06f, 0.06f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "HeadwearTilt")) { clothing.armour.headwear.tiltDegrees = clamp(GetFloat(a), -25.0f, 25.0f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "HeadwearThickness")) { clothing.armour.headwear.thickness = clamp(GetFloat(a), 0.001f, 0.015f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "HeadwearCrownHeight")) { clothing.armour.headwear.crownHeight = clamp(GetFloat(a), 0.06f, 0.30f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "HeadwearBrimWidth")) { clothing.armour.headwear.brimWidth = clamp(GetFloat(a), 0.01f, 0.12f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "HeadwearBrimCurl")) { clothing.armour.headwear.brimCurl = clamp(GetFloat(a), 0.0f, 1.0f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "HeadwearCrownFlare")) { clothing.armour.headwear.crownFlare = clamp(GetFloat(a), -0.15f, 0.25f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "HeadwearRingCount")) { clothing.armour.headwear.ringCount = clamp((int32)(GetFloat(a) + 0.5f), 6, 20); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "HeadwearEyeSlotHeight")) { clothing.armour.headwear.eyeSlotHeight = clamp(GetFloat(a), 0.006f, 0.035f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "HeadwearEyeSlotAngle")) { clothing.armour.headwear.eyeSlotAngleDeg = clamp(GetFloat(a), 25.0f, 90.0f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "HeadwearVisorProjection")) { clothing.armour.headwear.visorProjection = clamp(GetFloat(a), 0.0f, 0.08f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "HeadwearCrownPoint")) { clothing.armour.headwear.crownPoint = clamp(GetFloat(a), 0.0f, 0.12f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "HeadwearNasalLength")) { clothing.armour.headwear.nasalLength = clamp(GetFloat(a), 0.03f, 0.14f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "HeadwearNasalWidth")) { clothing.armour.headwear.nasalWidth = clamp(GetFloat(a), 0.006f, 0.035f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "HeadwearNasalProjection")) { clothing.armour.headwear.nasalProjection = clamp(GetFloat(a), 0.004f, 0.045f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "HeadwearBonnetBrimDepth")) { clothing.armour.headwear.bonnetBrimDepth = clamp(GetFloat(a), 0.03f, 0.20f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "HeadwearBonnetBrimFlare")) { clothing.armour.headwear.bonnetBrimFlare = clamp(GetFloat(a), -0.20f, 0.80f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "HeadwearBonnetCrownHeight")) { clothing.armour.headwear.bonnetCrownHeight = clamp(GetFloat(a), 0.0f, 0.12f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "HeadwearBonnetRibbonLength")) { clothing.armour.headwear.bonnetRibbonLength = clamp(GetFloat(a), 0.0f, 0.35f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "HeadwearGloss")) { clothing.armour.headwear.gloss = clamp(GetFloat(a), 0.0f, 1.0f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "ArmourCuirass")) { clothing.armour.showCuirass = GetBool(a); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "ArmourShoulderStraps")) { clothing.armour.showShoulderStraps = GetBool(a); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "ArmourCuirassClearance")) { clothing.armour.cuirassClearance = clamp(GetFloat(a), 0.002f, 0.030f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "ArmourCuirassThickness")) { clothing.armour.cuirassThickness = clamp(GetFloat(a), 0.001f, 0.015f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "ArmourCuirassLowerTrim")) { clothing.armour.cuirassLowerTrim = clamp(GetFloat(a), 0.0f, 0.55f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "ArmourCuirassUpperTrim")) { clothing.armour.cuirassUpperTrim = clamp(GetFloat(a), 0.55f, 1.0f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "ArmourStrapWidth")) { clothing.armour.strapWidth = clamp(GetFloat(a), 0.010f, 0.070f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "ArmourStrapThickness")) { clothing.armour.strapThickness = clamp(GetFloat(a), 0.001f, 0.012f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "ArmourCuisse")) { clothing.armour.showCuisse = GetBool(a); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "ArmourPoleyn")) { clothing.armour.showPoleyn = GetBool(a); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "ArmourGreave")) { clothing.armour.showGreave = GetBool(a); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "ArmourLegRingCount")) { clothing.armour.legRingCount = clamp((int32)(GetFloat(a) + 0.5f), 3, 14); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "ArmourLegClearance")) { clothing.armour.legClearance = clamp(GetFloat(a), 0.002f, 0.025f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "ArmourLegThickness")) { clothing.armour.legThickness = clamp(GetFloat(a), 0.001f, 0.012f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "ArmourPoleynRadius")) { clothing.armour.poleynRadius = clamp(GetFloat(a), 0.004f, 0.045f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "ArmourRerebrace")) { clothing.armour.showRerebrace = GetBool(a); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "ArmourCouter")) { clothing.armour.showCouter = GetBool(a); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "ArmourVambrace")) { clothing.armour.showVambrace = GetBool(a); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "ArmourArmRingCount")) { clothing.armour.armRingCount = clamp((int32)(GetFloat(a) + 0.5f), 3, 12); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "ArmourArmClearance")) { clothing.armour.armClearance = clamp(GetFloat(a), 0.002f, 0.025f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "ArmourArmThickness")) { clothing.armour.armThickness = clamp(GetFloat(a), 0.001f, 0.012f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "ArmourCouterRadius")) { clothing.armour.couterRadius = clamp(GetFloat(a), 0.004f, 0.035f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "ArmourGauntlets")) { clothing.armour.showGauntlets = GetBool(a); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "ArmourGauntletClearance")) { clothing.armour.gauntletClearance = clamp(GetFloat(a), 0.001f, 0.012f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "ArmourGauntletThickness")) { clothing.armour.gauntletThickness = clamp(GetFloat(a), 0.001f, 0.008f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "ArmourFingerStrapWidth")) { clothing.armour.fingerStrapWidth = clamp(GetFloat(a), 0.003f, 0.016f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "ArmourFingerStrapThickness")) { clothing.armour.fingerStrapThickness = clamp(GetFloat(a), 0.001f, 0.006f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "ArmourMetalGloss")) { clothing.armour.metalGloss = clamp(GetFloat(a), 0.0f, 1.0f); clothing.hasArmour = true; }
+			else if (Eq(a.Name(), "HeadwearColour") || Eq(a.Name(), "HeadwearTrimColour") || Eq(a.Name(), "ArmourMetalColour") || Eq(a.Name(), "ArmourStrapColour"))
+			{
+				cstr hex = GetString(a);
+				if (hex[0] == '#') hex++;
+				auto hexNib = [](char ch) -> int32 { if (ch >= '0' && ch <= '9') return ch - '0'; if (ch >= 'a' && ch <= 'f') return 10 + ch - 'a'; if (ch >= 'A' && ch <= 'F') return 10 + ch - 'A'; return -1; };
+				int32 nibs[6] = { 0 };
+				bool valid = true;
+				for (int32 ni = 0; ni < 6; ni++) { nibs[ni] = hexNib(hex[ni]); if (nibs[ni] < 0) { valid = false; break; } }
+				if (!valid || hex[6] != 0) ThrowSex(d.S(), "%s must be a #RRGGBB hex colour", a.Name());
+				RGBAb col((uint8)((nibs[0] << 4) | nibs[1]), (uint8)((nibs[2] << 4) | nibs[3]), (uint8)((nibs[4] << 4) | nibs[5]), 255);
+				if (Eq(a.Name(), "HeadwearColour")) clothing.armour.headwear.colour = col;
+				else if (Eq(a.Name(), "HeadwearTrimColour")) clothing.armour.headwear.trimColour = col;
+				else if (Eq(a.Name(), "ArmourMetalColour")) clothing.armour.metalColour = col;
+				else clothing.armour.strapColour = col;
+				clothing.hasArmour = true;
+			}
 			else if (Eq(a.Name(), "BodywearLeotardSleeve"))
 			{
 				cstr sl = GetString(a);
@@ -1836,7 +1916,48 @@ namespace Rococo::Animatrix
 	{ "Lower leg", "Lengthens both lower legs along knee-to-ankle by 0% to 50%, lifting the pelvis so feet stay on the floor." },
 	{ "Bulk", "Multiplies body girth in width and depth by 0.75 to 2.0, blending across the neck so the head keeps its size." },
 	{ "Torso length", "Lengthens the torso above the pelvis, and the arms along their bones, by 0.75 to 1.25. The legs and the head keep their length, and the feet stay planted." },
-	{ "Arm size", "Scales arm width perpendicular to the arm bones (not length) by 0.75 to 3.0, and scales the lower-to-upper shoulder band vertically upward by the same ratio." }
+	{ "Arm size", "Scales arm width perpendicular to the arm bones (not length) by 0.75 to 3.0, and scales the lower-to-upper shoulder band vertically upward by the same ratio." },
+	{ "Scale", "Uniform scale of the headwear about the head centre." },
+	{ "Clearance", "Radial clearance between the head and the inner surface of the headwear." },
+	{ "Height", "Vertical offset of the headwear on the head." },
+	{ "Tilt", "Forward or backward pitch of the headwear on the head, in degrees." },
+	{ "Plate depth", "Wall thickness of the headwear shell or helm plate." },
+	{ "Crown height", "Height of the bowler or top hat crown above the brim." },
+	{ "Brim width", "Width of the bowler or top hat brim around the crown." },
+	{ "Brim curl", "Upward curl of the hat brim edges." },
+	{ "Crown flare", "Outward flare of the top hat crown from base to top." },
+	{ "Rings", "Number of stacked elliptical steel rings forming the helm." },
+	{ "Eye slot", "Vertical height of the armet eye slot." },
+	{ "Slot arc", "Half-angle width of the armet eye slot across the front of the visor." },
+	{ "Visor beak", "Forward projection of the armet visor keel." },
+	{ "Crown point", "Ogival peak height of the bascinet skull." },
+	{ "Nasal length", "Length of the bascinet metal nose-guard strip." },
+	{ "Nasal width", "Width of the bascinet metal nose-guard strip." },
+	{ "Nasal depth", "Forward projection of the bascinet nasal strip in front of the nose." },
+	{ "Brim depth", "Forward depth of the Victorian bonnet brim." },
+	{ "Brim flare", "Outward flare or spoon crest height of the Victorian bonnet brim." },
+	{ "Crown height", "Depth and height of the Victorian bonnet crown." },
+	{ "Ribbon tie", "Length of the hanging Victorian bonnet chin ribbons." },
+	{ "Gloss", "Surface gloss of the hat or bonnet." },
+	{ "Clearance", "Outward clearance of the cuirass breastplate and backplate from the torso." },
+	{ "Plate depth", "Thickness of the cuirass steel plate." },
+	{ "Waist hem", "Lower edge of the cuirass from pelvis to shoulder." },
+	{ "Neckline", "Upper neckline edge of the cuirass from pelvis to shoulder." },
+	{ "Strap width", "Width of the cuirass shoulder straps." },
+	{ "Strap depth", "Thickness of the cuirass shoulder straps." },
+	{ "Rings", "Number of stacked elliptical steel rings per leg armour piece." },
+	{ "Clearance", "Radial clearance of the leg armour rings around the thigh and shin." },
+	{ "Plate depth", "Wall thickness of the leg armour plates and poleyn." },
+	{ "Poleyn dome", "Extra radial dome size of the spherical-hull kneecaps." },
+	{ "Rings", "Number of stacked elliptical steel rings per arm armour piece." },
+	{ "Clearance", "Radial clearance of the arm armour rings around the upper arm and forearm." },
+	{ "Plate depth", "Wall thickness of the arm armour plates and couter." },
+	{ "Couter dome", "Extra radial dome size of the spherical-hull elbow cops." },
+	{ "Clearance", "Outward clearance of the dorsal gauntlet plate from the back of the hand." },
+	{ "Plate depth", "Thickness of the dorsal gauntlet plate." },
+	{ "Strap width", "Width of the underside finger straps." },
+	{ "Strap depth", "Thickness of the underside finger straps." },
+	{ "Metal gloss", "Specular gloss of the steel armour plates and helms." }
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");
@@ -2327,6 +2448,81 @@ namespace Rococo::Animatrix
 		AppendNumber(b, "ModelMorphBulk", clamp(config.clothing.modelMorphBulk, 0.75f, 2.0f));
 		AppendNumber(b, "ModelMorphTorsoLength", clamp(config.clothing.modelMorphTorsoLength, 0.75f, 1.25f));
 		AppendNumber(b, "ModelMorphArmSize", clamp(config.clothing.modelMorphArmSize, 0.75f, 3.0f));
+		{
+			const ArmourSettings& ar = config.clothing.armour;
+			cstr hwName = "None";
+			switch (ar.headwear.type)
+			{
+			case EHeadwearType::Bowler:       hwName = "Bowler"; break;
+			case EHeadwearType::TopHat:       hwName = "TopHat"; break;
+			case EHeadwearType::Armet:        hwName = "Armet"; break;
+			case EHeadwearType::Bascinet:     hwName = "Bascinet"; break;
+			case EHeadwearType::PokeBonnet:   hwName = "PokeBonnet"; break;
+			case EHeadwearType::SpoonBonnet:  hwName = "SpoonBonnet"; break;
+			case EHeadwearType::CapoteBonnet: hwName = "CapoteBonnet"; break;
+			default:                          hwName = "None"; break;
+			}
+			b.AddAtomicAttribute("HeadwearType", hwName);
+			AppendNumber(b, "HeadwearScale", ar.headwear.scale);
+			AppendNumber(b, "HeadwearClearance", ar.headwear.clearance);
+			AppendNumber(b, "HeadwearVerticalOffset", ar.headwear.verticalOffset);
+			AppendNumber(b, "HeadwearTilt", ar.headwear.tiltDegrees);
+			AppendNumber(b, "HeadwearThickness", ar.headwear.thickness);
+			AppendNumber(b, "HeadwearCrownHeight", ar.headwear.crownHeight);
+			AppendNumber(b, "HeadwearBrimWidth", ar.headwear.brimWidth);
+			AppendNumber(b, "HeadwearBrimCurl", ar.headwear.brimCurl);
+			AppendNumber(b, "HeadwearCrownFlare", ar.headwear.crownFlare);
+			AppendNumber(b, "HeadwearRingCount", (float)ar.headwear.ringCount);
+			AppendNumber(b, "HeadwearEyeSlotHeight", ar.headwear.eyeSlotHeight);
+			AppendNumber(b, "HeadwearEyeSlotAngle", ar.headwear.eyeSlotAngleDeg);
+			AppendNumber(b, "HeadwearVisorProjection", ar.headwear.visorProjection);
+			AppendNumber(b, "HeadwearCrownPoint", ar.headwear.crownPoint);
+			AppendNumber(b, "HeadwearNasalLength", ar.headwear.nasalLength);
+			AppendNumber(b, "HeadwearNasalWidth", ar.headwear.nasalWidth);
+			AppendNumber(b, "HeadwearNasalProjection", ar.headwear.nasalProjection);
+			AppendNumber(b, "HeadwearBonnetBrimDepth", ar.headwear.bonnetBrimDepth);
+			AppendNumber(b, "HeadwearBonnetBrimFlare", ar.headwear.bonnetBrimFlare);
+			AppendNumber(b, "HeadwearBonnetCrownHeight", ar.headwear.bonnetCrownHeight);
+			AppendNumber(b, "HeadwearBonnetRibbonLength", ar.headwear.bonnetRibbonLength);
+			AppendNumber(b, "HeadwearGloss", ar.headwear.gloss);
+			b.AddAtomicAttribute("ArmourCuirass", ar.showCuirass);
+			b.AddAtomicAttribute("ArmourShoulderStraps", ar.showShoulderStraps);
+			AppendNumber(b, "ArmourCuirassClearance", ar.cuirassClearance);
+			AppendNumber(b, "ArmourCuirassThickness", ar.cuirassThickness);
+			AppendNumber(b, "ArmourCuirassLowerTrim", ar.cuirassLowerTrim);
+			AppendNumber(b, "ArmourCuirassUpperTrim", ar.cuirassUpperTrim);
+			AppendNumber(b, "ArmourStrapWidth", ar.strapWidth);
+			AppendNumber(b, "ArmourStrapThickness", ar.strapThickness);
+			b.AddAtomicAttribute("ArmourCuisse", ar.showCuisse);
+			b.AddAtomicAttribute("ArmourPoleyn", ar.showPoleyn);
+			b.AddAtomicAttribute("ArmourGreave", ar.showGreave);
+			AppendNumber(b, "ArmourLegRingCount", (float)ar.legRingCount);
+			AppendNumber(b, "ArmourLegClearance", ar.legClearance);
+			AppendNumber(b, "ArmourLegThickness", ar.legThickness);
+			AppendNumber(b, "ArmourPoleynRadius", ar.poleynRadius);
+			b.AddAtomicAttribute("ArmourRerebrace", ar.showRerebrace);
+			b.AddAtomicAttribute("ArmourCouter", ar.showCouter);
+			b.AddAtomicAttribute("ArmourVambrace", ar.showVambrace);
+			AppendNumber(b, "ArmourArmRingCount", (float)ar.armRingCount);
+			AppendNumber(b, "ArmourArmClearance", ar.armClearance);
+			AppendNumber(b, "ArmourArmThickness", ar.armThickness);
+			AppendNumber(b, "ArmourCouterRadius", ar.couterRadius);
+			b.AddAtomicAttribute("ArmourGauntlets", ar.showGauntlets);
+			AppendNumber(b, "ArmourGauntletClearance", ar.gauntletClearance);
+			AppendNumber(b, "ArmourGauntletThickness", ar.gauntletThickness);
+			AppendNumber(b, "ArmourFingerStrapWidth", ar.fingerStrapWidth);
+			AppendNumber(b, "ArmourFingerStrapThickness", ar.fingerStrapThickness);
+			AppendNumber(b, "ArmourMetalGloss", ar.metalGloss);
+			char arHex[16] = { 0 };
+			SafeFormat(arHex, "#%02X%02X%02X", ar.headwear.colour.red, ar.headwear.colour.green, ar.headwear.colour.blue);
+			b.AddStringLiteral("HeadwearColour", arHex);
+			SafeFormat(arHex, "#%02X%02X%02X", ar.headwear.trimColour.red, ar.headwear.trimColour.green, ar.headwear.trimColour.blue);
+			b.AddStringLiteral("HeadwearTrimColour", arHex);
+			SafeFormat(arHex, "#%02X%02X%02X", ar.metalColour.red, ar.metalColour.green, ar.metalColour.blue);
+			b.AddStringLiteral("ArmourMetalColour", arHex);
+			SafeFormat(arHex, "#%02X%02X%02X", ar.strapColour.red, ar.strapColour.green, ar.strapColour.blue);
+			b.AddStringLiteral("ArmourStrapColour", arHex);
+		}
 		b.AddAtomicAttribute("BodywearLeotardSleeve", Apparel::LeotardSleeveName(config.clothing.bodywearLeotardSleeve));
 		{
 			cstr nlName = "Scoop";

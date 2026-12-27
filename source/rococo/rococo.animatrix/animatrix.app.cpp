@@ -702,6 +702,10 @@ namespace
 			{
 				ApplyModelMorph(morph);
 			}
+			if (config.clothing.hasArmour)
+			{
+				ApplyArmourSettings(config.clothing.armour);
+			}
 		}
 
 		bool SavePreset(HString& savedPing)
@@ -1511,6 +1515,51 @@ namespace
 					ApplyModelMorph(morph);
 				}
 				break;
+			case EAnimatrixAction::HeadwearNone:
+			case EAnimatrixAction::HeadwearBowler:
+			case EAnimatrixAction::HeadwearTopHat:
+			case EAnimatrixAction::HeadwearArmet:
+			case EAnimatrixAction::HeadwearBascinet:
+			case EAnimatrixAction::HeadwearPokeBonnet:
+			case EAnimatrixAction::HeadwearSpoonBonnet:
+			case EAnimatrixAction::HeadwearCapoteBonnet:
+			case EAnimatrixAction::ToggleArmourCuirass:
+			case EAnimatrixAction::ToggleArmourShoulderStraps:
+			case EAnimatrixAction::ToggleArmourCuisse:
+			case EAnimatrixAction::ToggleArmourPoleyn:
+			case EAnimatrixAction::ToggleArmourGreave:
+			case EAnimatrixAction::ToggleArmourRerebrace:
+			case EAnimatrixAction::ToggleArmourCouter:
+			case EAnimatrixAction::ToggleArmourVambrace:
+			case EAnimatrixAction::ToggleArmourGauntlets:
+				{
+					StageTelemetry t{};
+					stage->GetTelemetry(t);
+					ArmourSettings ar = t.armour;
+					switch (action)
+					{
+					case EAnimatrixAction::HeadwearNone: ar.headwear.type = EHeadwearType::None; break;
+					case EAnimatrixAction::HeadwearBowler: ar.headwear.type = EHeadwearType::Bowler; break;
+					case EAnimatrixAction::HeadwearTopHat: ar.headwear.type = EHeadwearType::TopHat; break;
+					case EAnimatrixAction::HeadwearArmet: ar.headwear.type = EHeadwearType::Armet; break;
+					case EAnimatrixAction::HeadwearBascinet: ar.headwear.type = EHeadwearType::Bascinet; break;
+					case EAnimatrixAction::HeadwearPokeBonnet: ar.headwear.type = EHeadwearType::PokeBonnet; break;
+					case EAnimatrixAction::HeadwearSpoonBonnet: ar.headwear.type = EHeadwearType::SpoonBonnet; break;
+					case EAnimatrixAction::HeadwearCapoteBonnet: ar.headwear.type = EHeadwearType::CapoteBonnet; break;
+					case EAnimatrixAction::ToggleArmourCuirass: ar.showCuirass = !ar.showCuirass; break;
+					case EAnimatrixAction::ToggleArmourShoulderStraps: ar.showShoulderStraps = !ar.showShoulderStraps; break;
+					case EAnimatrixAction::ToggleArmourCuisse: ar.showCuisse = !ar.showCuisse; break;
+					case EAnimatrixAction::ToggleArmourPoleyn: ar.showPoleyn = !ar.showPoleyn; break;
+					case EAnimatrixAction::ToggleArmourGreave: ar.showGreave = !ar.showGreave; break;
+					case EAnimatrixAction::ToggleArmourRerebrace: ar.showRerebrace = !ar.showRerebrace; break;
+					case EAnimatrixAction::ToggleArmourCouter: ar.showCouter = !ar.showCouter; break;
+					case EAnimatrixAction::ToggleArmourVambrace: ar.showVambrace = !ar.showVambrace; break;
+					case EAnimatrixAction::ToggleArmourGauntlets: ar.showGauntlets = !ar.showGauntlets; break;
+					default: break;
+					}
+					ApplyArmourSettings(ar);
+				}
+				break;
 			case EAnimatrixAction::BodywearColourBlack:
 			case EAnimatrixAction::BodywearColourNavy:
 			case EAnimatrixAction::BodywearColourRed:
@@ -2207,6 +2256,15 @@ namespace
 			config.clothing.hasModelMorphArmSize = true;
 		}
 
+		void ApplyArmourSettings(const ArmourSettings& ar)
+		{
+			stage->SetArmourSettings(ar);
+			weaponStage->SetArmourSettings(ar);
+			clothStage->SetArmourSettings(ar);
+			config.clothing.armour = ar;
+			config.clothing.hasArmour = true;
+		}
+
 		void ApplyBodywearSettings(const BodywearSettings& bw, bool showIfOff)
 		{
 			stage->SetBodywearSettings(bw, showIfOff);
@@ -2285,6 +2343,18 @@ namespace
 		void SetClothingColour(int32 part, RGBAb colour) override
 		{
 			RGBAb rgb(colour.red, colour.green, colour.blue, 255);
+			if (part >= 19 && part <= 22)
+			{
+				StageTelemetry t{};
+				stage->GetTelemetry(t);
+				ArmourSettings ar = t.armour;
+				if (part == 19) ar.headwear.colour = rgb;
+				else if (part == 20) ar.headwear.trimColour = rgb;
+				else if (part == 21) ar.metalColour = rgb;
+				else ar.strapColour = rgb;
+				ApplyArmourSettings(ar);
+				return;
+			}
 			if (part == 10)
 			{
 				StageTelemetry t{};
@@ -2466,6 +2536,99 @@ namespace
 				else if (setting == EAnimatrixSetting::ModelMorphTorsoLength) morph.torsoLength = clamp(value, 0.75f, 1.25f);
 				else if (setting == EAnimatrixSetting::ModelMorphArmSize) morph.armSize = clamp(value, 0.75f, 3.0f);
 				ApplyModelMorph(morph);
+				break;
+			}
+			case EAnimatrixSetting::HeadwearScale:
+			case EAnimatrixSetting::HeadwearClearance:
+			case EAnimatrixSetting::HeadwearVerticalOffset:
+			case EAnimatrixSetting::HeadwearTilt:
+			case EAnimatrixSetting::HeadwearThickness:
+			case EAnimatrixSetting::HeadwearCrownHeight:
+			case EAnimatrixSetting::HeadwearBrimWidth:
+			case EAnimatrixSetting::HeadwearBrimCurl:
+			case EAnimatrixSetting::HeadwearCrownFlare:
+			case EAnimatrixSetting::HeadwearRingCount:
+			case EAnimatrixSetting::HeadwearEyeSlotHeight:
+			case EAnimatrixSetting::HeadwearEyeSlotAngle:
+			case EAnimatrixSetting::HeadwearVisorProjection:
+			case EAnimatrixSetting::HeadwearCrownPoint:
+			case EAnimatrixSetting::HeadwearNasalLength:
+			case EAnimatrixSetting::HeadwearNasalWidth:
+			case EAnimatrixSetting::HeadwearNasalProjection:
+			case EAnimatrixSetting::HeadwearBonnetBrimDepth:
+			case EAnimatrixSetting::HeadwearBonnetBrimFlare:
+			case EAnimatrixSetting::HeadwearBonnetCrownHeight:
+			case EAnimatrixSetting::HeadwearBonnetRibbonLength:
+			case EAnimatrixSetting::HeadwearGloss:
+			case EAnimatrixSetting::ArmourCuirassClearance:
+			case EAnimatrixSetting::ArmourCuirassThickness:
+			case EAnimatrixSetting::ArmourCuirassLowerTrim:
+			case EAnimatrixSetting::ArmourCuirassUpperTrim:
+			case EAnimatrixSetting::ArmourStrapWidth:
+			case EAnimatrixSetting::ArmourStrapThickness:
+			case EAnimatrixSetting::ArmourLegRingCount:
+			case EAnimatrixSetting::ArmourLegClearance:
+			case EAnimatrixSetting::ArmourLegThickness:
+			case EAnimatrixSetting::ArmourPoleynRadius:
+			case EAnimatrixSetting::ArmourArmRingCount:
+			case EAnimatrixSetting::ArmourArmClearance:
+			case EAnimatrixSetting::ArmourArmThickness:
+			case EAnimatrixSetting::ArmourCouterRadius:
+			case EAnimatrixSetting::ArmourGauntletClearance:
+			case EAnimatrixSetting::ArmourGauntletThickness:
+			case EAnimatrixSetting::ArmourFingerStrapWidth:
+			case EAnimatrixSetting::ArmourFingerStrapThickness:
+			case EAnimatrixSetting::ArmourMetalGloss:
+			{
+				StageTelemetry t{};
+				stage->GetTelemetry(t);
+				ArmourSettings ar = t.armour;
+				switch (setting)
+				{
+				case EAnimatrixSetting::HeadwearScale: ar.headwear.scale = clamp(value, 0.70f, 1.40f); break;
+				case EAnimatrixSetting::HeadwearClearance: ar.headwear.clearance = clamp(value, 0.0f, 0.030f); break;
+				case EAnimatrixSetting::HeadwearVerticalOffset: ar.headwear.verticalOffset = clamp(value, -0.06f, 0.06f); break;
+				case EAnimatrixSetting::HeadwearTilt: ar.headwear.tiltDegrees = clamp(value, -25.0f, 25.0f); break;
+				case EAnimatrixSetting::HeadwearThickness: ar.headwear.thickness = clamp(value, 0.001f, 0.015f); break;
+				case EAnimatrixSetting::HeadwearCrownHeight: ar.headwear.crownHeight = clamp(value, 0.06f, 0.30f); break;
+				case EAnimatrixSetting::HeadwearBrimWidth: ar.headwear.brimWidth = clamp(value, 0.01f, 0.12f); break;
+				case EAnimatrixSetting::HeadwearBrimCurl: ar.headwear.brimCurl = clamp(value, 0.0f, 1.0f); break;
+				case EAnimatrixSetting::HeadwearCrownFlare: ar.headwear.crownFlare = clamp(value, -0.15f, 0.25f); break;
+				case EAnimatrixSetting::HeadwearRingCount: ar.headwear.ringCount = clamp((int32)(value + 0.5f), 6, 20); break;
+				case EAnimatrixSetting::HeadwearEyeSlotHeight: ar.headwear.eyeSlotHeight = clamp(value, 0.006f, 0.035f); break;
+				case EAnimatrixSetting::HeadwearEyeSlotAngle: ar.headwear.eyeSlotAngleDeg = clamp(value, 25.0f, 90.0f); break;
+				case EAnimatrixSetting::HeadwearVisorProjection: ar.headwear.visorProjection = clamp(value, 0.0f, 0.08f); break;
+				case EAnimatrixSetting::HeadwearCrownPoint: ar.headwear.crownPoint = clamp(value, 0.0f, 0.12f); break;
+				case EAnimatrixSetting::HeadwearNasalLength: ar.headwear.nasalLength = clamp(value, 0.03f, 0.14f); break;
+				case EAnimatrixSetting::HeadwearNasalWidth: ar.headwear.nasalWidth = clamp(value, 0.006f, 0.035f); break;
+				case EAnimatrixSetting::HeadwearNasalProjection: ar.headwear.nasalProjection = clamp(value, 0.004f, 0.045f); break;
+				case EAnimatrixSetting::HeadwearBonnetBrimDepth: ar.headwear.bonnetBrimDepth = clamp(value, 0.03f, 0.20f); break;
+				case EAnimatrixSetting::HeadwearBonnetBrimFlare: ar.headwear.bonnetBrimFlare = clamp(value, -0.20f, 0.80f); break;
+				case EAnimatrixSetting::HeadwearBonnetCrownHeight: ar.headwear.bonnetCrownHeight = clamp(value, 0.0f, 0.12f); break;
+				case EAnimatrixSetting::HeadwearBonnetRibbonLength: ar.headwear.bonnetRibbonLength = clamp(value, 0.0f, 0.35f); break;
+				case EAnimatrixSetting::HeadwearGloss: ar.headwear.gloss = clamp(value, 0.0f, 1.0f); break;
+				case EAnimatrixSetting::ArmourCuirassClearance: ar.cuirassClearance = clamp(value, 0.002f, 0.030f); break;
+				case EAnimatrixSetting::ArmourCuirassThickness: ar.cuirassThickness = clamp(value, 0.001f, 0.015f); break;
+				case EAnimatrixSetting::ArmourCuirassLowerTrim: ar.cuirassLowerTrim = clamp(value, 0.0f, 0.55f); break;
+				case EAnimatrixSetting::ArmourCuirassUpperTrim: ar.cuirassUpperTrim = clamp(value, 0.55f, 1.0f); break;
+				case EAnimatrixSetting::ArmourStrapWidth: ar.strapWidth = clamp(value, 0.010f, 0.070f); break;
+				case EAnimatrixSetting::ArmourStrapThickness: ar.strapThickness = clamp(value, 0.001f, 0.012f); break;
+				case EAnimatrixSetting::ArmourLegRingCount: ar.legRingCount = clamp((int32)(value + 0.5f), 3, 14); break;
+				case EAnimatrixSetting::ArmourLegClearance: ar.legClearance = clamp(value, 0.002f, 0.025f); break;
+				case EAnimatrixSetting::ArmourLegThickness: ar.legThickness = clamp(value, 0.001f, 0.012f); break;
+				case EAnimatrixSetting::ArmourPoleynRadius: ar.poleynRadius = clamp(value, 0.004f, 0.045f); break;
+				case EAnimatrixSetting::ArmourArmRingCount: ar.armRingCount = clamp((int32)(value + 0.5f), 3, 12); break;
+				case EAnimatrixSetting::ArmourArmClearance: ar.armClearance = clamp(value, 0.002f, 0.025f); break;
+				case EAnimatrixSetting::ArmourArmThickness: ar.armThickness = clamp(value, 0.001f, 0.012f); break;
+				case EAnimatrixSetting::ArmourCouterRadius: ar.couterRadius = clamp(value, 0.004f, 0.035f); break;
+				case EAnimatrixSetting::ArmourGauntletClearance: ar.gauntletClearance = clamp(value, 0.001f, 0.012f); break;
+				case EAnimatrixSetting::ArmourGauntletThickness: ar.gauntletThickness = clamp(value, 0.001f, 0.008f); break;
+				case EAnimatrixSetting::ArmourFingerStrapWidth: ar.fingerStrapWidth = clamp(value, 0.003f, 0.016f); break;
+				case EAnimatrixSetting::ArmourFingerStrapThickness: ar.fingerStrapThickness = clamp(value, 0.001f, 0.006f); break;
+				case EAnimatrixSetting::ArmourMetalGloss: ar.metalGloss = clamp(value, 0.0f, 1.0f); break;
+				default: break;
+				}
+				ApplyArmourSettings(ar);
 				break;
 			}
 			case EAnimatrixSetting::BootHeight:

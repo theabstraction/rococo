@@ -73,7 +73,7 @@ namespace
 	constexpr int32 STATUS_LINE_CHARS = 52;
 	constexpr int32 TELEMETRY_LINES = 10;
 	constexpr int32 MAX_BUTTONS = 480;
-	constexpr int32 MAX_SLIDERS = 128;
+	constexpr int32 MAX_SLIDERS = 220;
 	constexpr int32 TAB_COUNT = 14;         // EPanelTab: Stage..ShoeDesign + ShirtDesign, TrousersDesign, OutfitDesign, TightsDesign, BodywearDesign
 	constexpr int32 TOOLBAR_HEIGHT = 40;    // The toolbar at the top left: File, then the tools of the modes, with 32 x 32 icons
 	constexpr int32 TOOL_WIDTH = 40;
@@ -311,6 +311,23 @@ namespace
 		case EAnimatrixAction::ModelMorphWaistNip10: return t.modelMorph.waistNipPercent >= 5 && t.modelMorph.waistNipPercent < 15;
 		case EAnimatrixAction::ModelMorphWaistNip20: return t.modelMorph.waistNipPercent >= 15 && t.modelMorph.waistNipPercent < 25;
 		case EAnimatrixAction::ModelMorphWaistNip30: return t.modelMorph.waistNipPercent >= 25;
+		case EAnimatrixAction::HeadwearNone: return t.armour.headwear.type == EHeadwearType::None;
+		case EAnimatrixAction::HeadwearBowler: return t.armour.headwear.type == EHeadwearType::Bowler;
+		case EAnimatrixAction::HeadwearTopHat: return t.armour.headwear.type == EHeadwearType::TopHat;
+		case EAnimatrixAction::HeadwearArmet: return t.armour.headwear.type == EHeadwearType::Armet;
+		case EAnimatrixAction::HeadwearBascinet: return t.armour.headwear.type == EHeadwearType::Bascinet;
+		case EAnimatrixAction::HeadwearPokeBonnet: return t.armour.headwear.type == EHeadwearType::PokeBonnet;
+		case EAnimatrixAction::HeadwearSpoonBonnet: return t.armour.headwear.type == EHeadwearType::SpoonBonnet;
+		case EAnimatrixAction::HeadwearCapoteBonnet: return t.armour.headwear.type == EHeadwearType::CapoteBonnet;
+		case EAnimatrixAction::ToggleArmourCuirass: return t.armour.showCuirass;
+		case EAnimatrixAction::ToggleArmourShoulderStraps: return t.armour.showShoulderStraps;
+		case EAnimatrixAction::ToggleArmourCuisse: return t.armour.showCuisse;
+		case EAnimatrixAction::ToggleArmourPoleyn: return t.armour.showPoleyn;
+		case EAnimatrixAction::ToggleArmourGreave: return t.armour.showGreave;
+		case EAnimatrixAction::ToggleArmourRerebrace: return t.armour.showRerebrace;
+		case EAnimatrixAction::ToggleArmourCouter: return t.armour.showCouter;
+		case EAnimatrixAction::ToggleArmourVambrace: return t.armour.showVambrace;
+		case EAnimatrixAction::ToggleArmourGauntlets: return t.armour.showGauntlets;
 		case EAnimatrixAction::BodywearLeotardSleeveSleeveless: return t.bodywear.leotardSleeve == ELeotardSleeve::Sleeveless;
 		case EAnimatrixAction::BodywearLeotardSleeveCap: return t.bodywear.leotardSleeve == ELeotardSleeve::Cap;
 		case EAnimatrixAction::BodywearLeotardSleeveShort: return t.bodywear.leotardSleeve == ELeotardSleeve::Short;
@@ -414,6 +431,23 @@ namespace
 		case EAnimatrixAction::ModelMorphWaistNip10:
 		case EAnimatrixAction::ModelMorphWaistNip20:
 		case EAnimatrixAction::ModelMorphWaistNip30:
+		case EAnimatrixAction::HeadwearNone:
+		case EAnimatrixAction::HeadwearBowler:
+		case EAnimatrixAction::HeadwearTopHat:
+		case EAnimatrixAction::HeadwearArmet:
+		case EAnimatrixAction::HeadwearBascinet:
+		case EAnimatrixAction::HeadwearPokeBonnet:
+		case EAnimatrixAction::HeadwearSpoonBonnet:
+		case EAnimatrixAction::HeadwearCapoteBonnet:
+		case EAnimatrixAction::ToggleArmourCuirass:
+		case EAnimatrixAction::ToggleArmourShoulderStraps:
+		case EAnimatrixAction::ToggleArmourCuisse:
+		case EAnimatrixAction::ToggleArmourPoleyn:
+		case EAnimatrixAction::ToggleArmourGreave:
+		case EAnimatrixAction::ToggleArmourRerebrace:
+		case EAnimatrixAction::ToggleArmourCouter:
+		case EAnimatrixAction::ToggleArmourVambrace:
+		case EAnimatrixAction::ToggleArmourGauntlets:
 		case EAnimatrixAction::BodywearLeotardSleeveSleeveless:
 		case EAnimatrixAction::BodywearLeotardSleeveCap:
 		case EAnimatrixAction::BodywearLeotardSleeveShort:
@@ -800,6 +834,24 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		int32 underbustMeshRowCount = 0;
 		IGRWidgetDivision* leotardRows[MAX_LEOTARD_ROWS] = { nullptr }; // Shown for Leotard only
 		int32 leotardRowCount = 0;
+		enum { MAX_HEADWEAR_ROWS = 12 };
+		IGRWidgetDivision* hwCommonRows[MAX_HEADWEAR_ROWS] = { nullptr };
+		int32 hwCommonRowCount = 0;
+		IGRWidgetDivision* hwHatRows[MAX_HEADWEAR_ROWS] = { nullptr };
+		int32 hwHatRowCount = 0;
+		IGRWidgetDivision* hwTopHatRows[MAX_HEADWEAR_ROWS] = { nullptr };
+		int32 hwTopHatRowCount = 0;
+		IGRWidgetDivision* hwHelmRows[MAX_HEADWEAR_ROWS] = { nullptr };
+		int32 hwHelmRowCount = 0;
+		IGRWidgetDivision* hwArmetRows[MAX_HEADWEAR_ROWS] = { nullptr };
+		int32 hwArmetRowCount = 0;
+		IGRWidgetDivision* hwBascinetRows[MAX_HEADWEAR_ROWS] = { nullptr };
+		int32 hwBascinetRowCount = 0;
+		IGRWidgetDivision* hwBonnetRows[MAX_HEADWEAR_ROWS] = { nullptr };
+		int32 hwBonnetRowCount = 0;
+		IGRWidgetDivision* hwFabricAppearanceRows[MAX_HEADWEAR_ROWS] = { nullptr };
+		int32 hwFabricAppearanceRowCount = 0;
+		IGRWidget* sectionContainer = nullptr; // Parent body for nested collapsible panels (Clothing / Armour)
 		bool isBuildingClothing = false;
 
 		// Which garment each row of the clothing panel belongs to, so a design screen can lock the rows of the other garments
@@ -809,7 +861,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			IGRWidgetDivision* row = nullptr;
 			EClothingGroup group = EClothingGroup::None;
 		};
-		enum { MAX_CLOTHING_ROWS = 128 };
+		enum { MAX_CLOTHING_ROWS = 240 };
 		ClothingRow clothingRows[MAX_CLOTHING_ROWS];
 		int32 clothingRowCount = 0;
 		EClothingGroup buildingClothingGroup = EClothingGroup::None; // The garment of the rows being built now
@@ -824,11 +876,11 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			EClothingGroup group = EClothingGroup::None;
 			bool isExpanded = false;
 		};
-		enum { MAX_CLOTHING_SECTIONS = 12 };
+		enum { MAX_CLOTHING_SECTIONS = 24 };
 		ClothingSection clothingSections[MAX_CLOTHING_SECTIONS];
 		int32 clothingSectionCount = 0;
 
-		enum { CLOTHING_COLOUR_COUNT = 19 }; // 0..14 as before, 15/16 mesh top colour, 17/18 mesh collar colour
+		enum { CLOTHING_COLOUR_COUNT = 23 }; // 0..18 clothing, 19 headwear, 20 headwear trim, 21 armour metal, 22 armour straps
 		IGRWidgetText* tightsPaintText = nullptr;
 		HString tightsPaintLine;
 		IGRWidgetText* bodywearPaintText = nullptr;
@@ -972,7 +1024,45 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 
 		void EndClothingSection()
 		{
+			rowParent = sectionContainer;
+		}
+
+		void EndClothingGroup()
+		{
+			sectionContainer = nullptr;
 			rowParent = nullptr;
+		}
+
+		// A top-level collapsible panel (Clothing or Armour) that holds nested collapsible category panels underneath it
+		void BeginClothingGroup(cstr caption, bool startExpanded)
+		{
+			EndClothingGroup();
+			EClothingGroup savedGroup = buildingClothingGroup;
+			buildingClothingGroup = EClothingGroup::None;
+			auto& headerRow = AddRowDivision(HEADER_HEIGHT + 2);
+			SetColour(headerRow.Panel(), EGRSchemeColourSurface::CONTAINER_BACKGROUND, STRIP_COLOUR);
+			auto& headerBtn = CreateButton(headerRow.Widget());
+			headerBtn.SetFontId(boldFontId, false);
+			headerBtn.SetAlignment(LeftAndVCentred(), { TEXT_INDENT, 0 });
+			headerBtn.Subscribe(*this);
+			headerBtn.Panel().Remove(EGRPanelFlags::AcceptsFocus);
+			headerBtn.Panel().SetExpandToParentHorizontally().SetExpandToParentVertically();
+
+			auto& body = CreateDivision(clothingPanel->Widget());
+			body.Panel().SetExpandToParentHorizontally().SetFitChildrenVertically().SetLayoutDirection(ELayoutDirection::TopToBottom);
+			MakeBackgroundTransparent(body.Panel());
+
+			buildingClothingGroup = savedGroup;
+			sectionContainer = &body.Widget();
+			rowParent = sectionContainer;
+
+			if (clothingSectionCount < MAX_CLOTHING_SECTIONS)
+			{
+				int32 idx = clothingSectionCount++;
+				clothingSections[idx] = ClothingSection{ caption, &headerBtn, &body, EClothingGroup::None, false };
+				headerBtn.SetMetaData(GRControlMetaData{ idx, CLOTHING_SECTION_META }, true);
+				SetClothingSectionExpanded(idx, startExpanded);
+			}
 		}
 
 		// A collapsible section of the left clothing panel: a clickable [+]/[-] header row followed by a body division that collapses to zero height
@@ -985,12 +1075,12 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			SetColour(headerRow.Panel(), EGRSchemeColourSurface::CONTAINER_BACKGROUND, STRIP_COLOUR);
 			auto& headerBtn = CreateButton(headerRow.Widget());
 			headerBtn.SetFontId(boldFontId, false);
-			headerBtn.SetAlignment(LeftAndVCentred(), { TEXT_INDENT, 0 });
+			headerBtn.SetAlignment(LeftAndVCentred(), { sectionContainer ? TEXT_INDENT + 10 : TEXT_INDENT, 0 });
 			headerBtn.Subscribe(*this);
 			headerBtn.Panel().Remove(EGRPanelFlags::AcceptsFocus);
 			headerBtn.Panel().SetExpandToParentHorizontally().SetExpandToParentVertically();
 
-			auto& body = CreateDivision(clothingPanel->Widget());
+			auto& body = CreateDivision(sectionContainer ? *sectionContainer : clothingPanel->Widget());
 			body.Panel().SetExpandToParentHorizontally().SetFitChildrenVertically().SetLayoutDirection(ELayoutDirection::TopToBottom);
 			MakeBackgroundTransparent(body.Panel());
 
@@ -1206,6 +1296,10 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			ShowColour(16, bw.meshTopColour);
 			ShowColour(17, bw.meshCollarColour);
 			ShowColour(18, bw.meshCollarColour);
+			ShowColour(19, t.armour.headwear.colour);
+			ShowColour(20, t.armour.headwear.trimColour);
+			ShowColour(21, t.armour.metalColour);
+			ShowColour(22, t.armour.strapColour);
 		}
 
 		SliderRow* AddSliderRow(cstr name, double minValue, double maxValue, double quantum, double toSetting, cstr format)
@@ -1443,9 +1537,10 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			{
 				auto& titleRow = AddRowDivision(TITLE_HEIGHT);
 				SetColour(titleRow.Panel(), EGRSchemeColourSurface::CONTAINER_BACKGROUND, STRIP_COLOUR);
-				auto& t = AddText(titleRow.Widget(), "Clothing", boldFontId, TEXT_INDENT);
+				auto& t = AddText(titleRow.Widget(), "Apparel & Armour", boldFontId, TEXT_INDENT);
 				SetColour(t.Panel(), EGRSchemeColourSurface::NAME_TEXT, HEADER_TEXT_COLOUR);
 			}
+			BeginClothingGroup("Clothing", false);
 			buildingClothingGroup = EClothingGroup::Shirt;
 			BeginClothingSection("Shirt: live tailored fit", false);
 			AddButtonRow("Shirt", ERowKind::Toggle, { ButtonSpec{ "Shirt", EAnimatrixAction::ToggleStageShirt }, ButtonSpec{ "Skin links L", EAnimatrixAction::CycleStageSkinLinks }, ButtonSpec{ "Reset", EAnimatrixAction::ResetStageShirt } });
@@ -1515,6 +1610,108 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				ButtonSpec{ "Heeled-Shoe", EAnimatrixAction::FootwearHeeledShoe }
 			});
 			AddShoeGenerationControls(4, 5, false);
+			EndClothingGroup();
+
+			buildingClothingGroup = EClothingGroup::None;
+			BeginClothingGroup("Armour", false);
+
+			BeginClothingSection("Headwear", false);
+			AddComboRow("Type", {
+				ButtonSpec{ "None", EAnimatrixAction::HeadwearNone },
+				ButtonSpec{ "Bowler", EAnimatrixAction::HeadwearBowler },
+				ButtonSpec{ "Top hat", EAnimatrixAction::HeadwearTopHat },
+				ButtonSpec{ "Armet", EAnimatrixAction::HeadwearArmet },
+				ButtonSpec{ "Bascinet", EAnimatrixAction::HeadwearBascinet },
+				ButtonSpec{ "Poke bonnet", EAnimatrixAction::HeadwearPokeBonnet },
+				ButtonSpec{ "Spoon bonnet", EAnimatrixAction::HeadwearSpoonBonnet },
+				ButtonSpec{ "Capote bonnet", EAnimatrixAction::HeadwearCapoteBonnet }
+			});
+			AddSlider("Scale", EAnimatrixSetting::HeadwearScale, 0.70, 1.40, 0.01, 1.0, "x%.2f");
+			if (hwCommonRowCount < MAX_HEADWEAR_ROWS) hwCommonRows[hwCommonRowCount++] = lastRow;
+			AddSlider("Clearance", EAnimatrixSetting::HeadwearClearance, 0.0, 30.0, 0.5, 0.001, "%.1f mm");
+			if (hwCommonRowCount < MAX_HEADWEAR_ROWS) hwCommonRows[hwCommonRowCount++] = lastRow;
+			AddSlider("Height", EAnimatrixSetting::HeadwearVerticalOffset, -60.0, 60.0, 1.0, 0.001, "%+.0f mm");
+			if (hwCommonRowCount < MAX_HEADWEAR_ROWS) hwCommonRows[hwCommonRowCount++] = lastRow;
+			AddSlider("Tilt", EAnimatrixSetting::HeadwearTilt, -25.0, 25.0, 1.0, 1.0, "%+.0f deg");
+			if (hwCommonRowCount < MAX_HEADWEAR_ROWS) hwCommonRows[hwCommonRowCount++] = lastRow;
+			// Bowler & Top hat
+			AddSlider("Crown height", EAnimatrixSetting::HeadwearCrownHeight, 60.0, 300.0, 5.0, 0.001, "%.0f mm");
+			if (hwHatRowCount < MAX_HEADWEAR_ROWS) hwHatRows[hwHatRowCount++] = lastRow;
+			AddSlider("Brim width", EAnimatrixSetting::HeadwearBrimWidth, 10.0, 120.0, 2.0, 0.001, "%.0f mm");
+			if (hwHatRowCount < MAX_HEADWEAR_ROWS) hwHatRows[hwHatRowCount++] = lastRow;
+			AddSlider("Brim curl", EAnimatrixSetting::HeadwearBrimCurl, 0.0, 100.0, 2.0, 0.01, "%.0f%%");
+			if (hwHatRowCount < MAX_HEADWEAR_ROWS) hwHatRows[hwHatRowCount++] = lastRow;
+			AddSlider("Crown flare", EAnimatrixSetting::HeadwearCrownFlare, -15.0, 25.0, 1.0, 0.01, "%+.0f%%");
+			if (hwTopHatRowCount < MAX_HEADWEAR_ROWS) hwTopHatRows[hwTopHatRowCount++] = lastRow;
+			// Armet & Bascinet
+			AddSlider("Rings", EAnimatrixSetting::HeadwearRingCount, 6.0, 20.0, 1.0, 1.0, "%.0f");
+			if (hwHelmRowCount < MAX_HEADWEAR_ROWS) hwHelmRows[hwHelmRowCount++] = lastRow;
+			AddSlider("Plate depth", EAnimatrixSetting::HeadwearThickness, 1.0, 15.0, 0.5, 0.001, "%.1f mm");
+			if (hwHelmRowCount < MAX_HEADWEAR_ROWS) hwHelmRows[hwHelmRowCount++] = lastRow;
+			AddSlider("Eye slot", EAnimatrixSetting::HeadwearEyeSlotHeight, 6.0, 35.0, 1.0, 0.001, "%.0f mm");
+			if (hwArmetRowCount < MAX_HEADWEAR_ROWS) hwArmetRows[hwArmetRowCount++] = lastRow;
+			AddSlider("Slot arc", EAnimatrixSetting::HeadwearEyeSlotAngle, 25.0, 90.0, 1.0, 1.0, "%.0f deg");
+			if (hwArmetRowCount < MAX_HEADWEAR_ROWS) hwArmetRows[hwArmetRowCount++] = lastRow;
+			AddSlider("Visor beak", EAnimatrixSetting::HeadwearVisorProjection, 0.0, 80.0, 2.0, 0.001, "%.0f mm");
+			if (hwArmetRowCount < MAX_HEADWEAR_ROWS) hwArmetRows[hwArmetRowCount++] = lastRow;
+			AddSlider("Crown point", EAnimatrixSetting::HeadwearCrownPoint, 0.0, 120.0, 2.0, 0.001, "%.0f mm");
+			if (hwBascinetRowCount < MAX_HEADWEAR_ROWS) hwBascinetRows[hwBascinetRowCount++] = lastRow;
+			AddSlider("Nasal length", EAnimatrixSetting::HeadwearNasalLength, 30.0, 140.0, 2.0, 0.001, "%.0f mm");
+			if (hwBascinetRowCount < MAX_HEADWEAR_ROWS) hwBascinetRows[hwBascinetRowCount++] = lastRow;
+			AddSlider("Nasal width", EAnimatrixSetting::HeadwearNasalWidth, 6.0, 35.0, 1.0, 0.001, "%.0f mm");
+			if (hwBascinetRowCount < MAX_HEADWEAR_ROWS) hwBascinetRows[hwBascinetRowCount++] = lastRow;
+			AddSlider("Nasal depth", EAnimatrixSetting::HeadwearNasalProjection, 4.0, 45.0, 1.0, 0.001, "%.0f mm");
+			if (hwBascinetRowCount < MAX_HEADWEAR_ROWS) hwBascinetRows[hwBascinetRowCount++] = lastRow;
+			// Victorian bonnets
+			AddSlider("Brim depth", EAnimatrixSetting::HeadwearBonnetBrimDepth, 30.0, 200.0, 5.0, 0.001, "%.0f mm");
+			if (hwBonnetRowCount < MAX_HEADWEAR_ROWS) hwBonnetRows[hwBonnetRowCount++] = lastRow;
+			AddSlider("Brim flare", EAnimatrixSetting::HeadwearBonnetBrimFlare, -20.0, 80.0, 2.0, 0.01, "%+.0f%%");
+			if (hwBonnetRowCount < MAX_HEADWEAR_ROWS) hwBonnetRows[hwBonnetRowCount++] = lastRow;
+			AddSlider("Crown height", EAnimatrixSetting::HeadwearBonnetCrownHeight, 0.0, 120.0, 2.0, 0.001, "%.0f mm");
+			if (hwBonnetRowCount < MAX_HEADWEAR_ROWS) hwBonnetRows[hwBonnetRowCount++] = lastRow;
+			AddSlider("Ribbon tie", EAnimatrixSetting::HeadwearBonnetRibbonLength, 0.0, 350.0, 5.0, 0.001, "%.0f mm");
+			if (hwBonnetRowCount < MAX_HEADWEAR_ROWS) hwBonnetRows[hwBonnetRowCount++] = lastRow;
+			// Hat & bonnet colour/trim/gloss
+			AddColourRow("Colour", 19, nullptr, EAnimatrixAction::None);
+			if (hwFabricAppearanceRowCount < MAX_HEADWEAR_ROWS) hwFabricAppearanceRows[hwFabricAppearanceRowCount++] = lastRow;
+			AddColourRow("Trim colour", 20, nullptr, EAnimatrixAction::None);
+			if (hwFabricAppearanceRowCount < MAX_HEADWEAR_ROWS) hwFabricAppearanceRows[hwFabricAppearanceRowCount++] = lastRow;
+			AddSlider("Gloss", EAnimatrixSetting::HeadwearGloss, 0.0, 1.0, 0.01, 1.0, "%.2f");
+			if (hwFabricAppearanceRowCount < MAX_HEADWEAR_ROWS) hwFabricAppearanceRows[hwFabricAppearanceRowCount++] = lastRow;
+
+			BeginClothingSection("Cuirass", false);
+			AddButtonRow("Cuirass", ERowKind::Toggle, { ButtonSpec{ "Cuirass", EAnimatrixAction::ToggleArmourCuirass }, ButtonSpec{ "Straps", EAnimatrixAction::ToggleArmourShoulderStraps } });
+			AddSlider("Clearance", EAnimatrixSetting::ArmourCuirassClearance, 2.0, 30.0, 0.5, 0.001, "%.1f mm");
+			AddSlider("Plate depth", EAnimatrixSetting::ArmourCuirassThickness, 1.0, 15.0, 0.5, 0.001, "%.1f mm");
+			AddSlider("Waist hem", EAnimatrixSetting::ArmourCuirassLowerTrim, 0.0, 55.0, 1.0, 0.01, "%.0f%%");
+			AddSlider("Neckline", EAnimatrixSetting::ArmourCuirassUpperTrim, 55.0, 100.0, 1.0, 0.01, "%.0f%%");
+			AddSlider("Strap width", EAnimatrixSetting::ArmourStrapWidth, 10.0, 70.0, 2.0, 0.001, "%.0f mm");
+			AddSlider("Strap depth", EAnimatrixSetting::ArmourStrapThickness, 1.0, 12.0, 0.5, 0.001, "%.1f mm");
+			AddColourRow("Metal colour", 21, nullptr, EAnimatrixAction::None);
+			AddColourRow("Strap colour", 22, nullptr, EAnimatrixAction::None);
+			AddSlider("Metal gloss", EAnimatrixSetting::ArmourMetalGloss, 0.0, 1.0, 0.01, 1.0, "%.2f");
+
+			BeginClothingSection("Leg Armour", false);
+			AddButtonRow("Leg plate", ERowKind::Toggle, { ButtonSpec{ "Cuisse", EAnimatrixAction::ToggleArmourCuisse }, ButtonSpec{ "Poleyn", EAnimatrixAction::ToggleArmourPoleyn }, ButtonSpec{ "Greave", EAnimatrixAction::ToggleArmourGreave } });
+			AddSlider("Rings", EAnimatrixSetting::ArmourLegRingCount, 3.0, 14.0, 1.0, 1.0, "%.0f");
+			AddSlider("Clearance", EAnimatrixSetting::ArmourLegClearance, 2.0, 25.0, 0.5, 0.001, "%.1f mm");
+			AddSlider("Plate depth", EAnimatrixSetting::ArmourLegThickness, 1.0, 12.0, 0.5, 0.001, "%.1f mm");
+			AddSlider("Poleyn dome", EAnimatrixSetting::ArmourPoleynRadius, 4.0, 45.0, 1.0, 0.001, "%.0f mm");
+
+			BeginClothingSection("Arm Armour", false);
+			AddButtonRow("Arm plate", ERowKind::Toggle, { ButtonSpec{ "Rerebrace", EAnimatrixAction::ToggleArmourRerebrace }, ButtonSpec{ "Couter", EAnimatrixAction::ToggleArmourCouter }, ButtonSpec{ "Vambrace", EAnimatrixAction::ToggleArmourVambrace } });
+			AddSlider("Rings", EAnimatrixSetting::ArmourArmRingCount, 3.0, 12.0, 1.0, 1.0, "%.0f");
+			AddSlider("Clearance", EAnimatrixSetting::ArmourArmClearance, 2.0, 25.0, 0.5, 0.001, "%.1f mm");
+			AddSlider("Plate depth", EAnimatrixSetting::ArmourArmThickness, 1.0, 12.0, 0.5, 0.001, "%.1f mm");
+			AddSlider("Couter dome", EAnimatrixSetting::ArmourCouterRadius, 4.0, 35.0, 1.0, 0.001, "%.0f mm");
+
+			BeginClothingSection("Gauntlets", false);
+			AddButtonRow("Gauntlets", ERowKind::Toggle, { ButtonSpec{ "Gauntlets", EAnimatrixAction::ToggleArmourGauntlets } });
+			AddSlider("Clearance", EAnimatrixSetting::ArmourGauntletClearance, 1.0, 12.0, 0.5, 0.001, "%.1f mm");
+			AddSlider("Plate depth", EAnimatrixSetting::ArmourGauntletThickness, 1.0, 8.0, 0.5, 0.001, "%.1f mm");
+			AddSlider("Strap width", EAnimatrixSetting::ArmourFingerStrapWidth, 3.0, 16.0, 0.5, 0.001, "%.1f mm");
+			AddSlider("Strap depth", EAnimatrixSetting::ArmourFingerStrapThickness, 1.0, 6.0, 0.5, 0.001, "%.1f mm");
+			EndClothingGroup();
 
 			buildingClothingGroup = EClothingGroup::None;
 			BeginClothingSection("Model morph", false);
@@ -2699,6 +2896,47 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixSetting::ModelMorphBulk: return clamp(t.modelMorph.bulk, 0.75f, 2.0f);
 			case EAnimatrixSetting::ModelMorphTorsoLength: return clamp(t.modelMorph.torsoLength, 0.75f, 1.25f);
 			case EAnimatrixSetting::ModelMorphArmSize: return clamp(t.modelMorph.armSize, 0.75f, 3.0f);
+			case EAnimatrixSetting::HeadwearScale: return t.armour.headwear.scale;
+			case EAnimatrixSetting::HeadwearClearance: return t.armour.headwear.clearance;
+			case EAnimatrixSetting::HeadwearVerticalOffset: return t.armour.headwear.verticalOffset;
+			case EAnimatrixSetting::HeadwearTilt: return t.armour.headwear.tiltDegrees;
+			case EAnimatrixSetting::HeadwearThickness: return t.armour.headwear.thickness;
+			case EAnimatrixSetting::HeadwearCrownHeight: return t.armour.headwear.crownHeight;
+			case EAnimatrixSetting::HeadwearBrimWidth: return t.armour.headwear.brimWidth;
+			case EAnimatrixSetting::HeadwearBrimCurl: return t.armour.headwear.brimCurl;
+			case EAnimatrixSetting::HeadwearCrownFlare: return t.armour.headwear.crownFlare;
+			case EAnimatrixSetting::HeadwearRingCount: return (float)t.armour.headwear.ringCount;
+			case EAnimatrixSetting::HeadwearEyeSlotHeight: return t.armour.headwear.eyeSlotHeight;
+			case EAnimatrixSetting::HeadwearEyeSlotAngle: return t.armour.headwear.eyeSlotAngleDeg;
+			case EAnimatrixSetting::HeadwearVisorProjection: return t.armour.headwear.visorProjection;
+			case EAnimatrixSetting::HeadwearCrownPoint: return t.armour.headwear.crownPoint;
+			case EAnimatrixSetting::HeadwearNasalLength: return t.armour.headwear.nasalLength;
+			case EAnimatrixSetting::HeadwearNasalWidth: return t.armour.headwear.nasalWidth;
+			case EAnimatrixSetting::HeadwearNasalProjection: return t.armour.headwear.nasalProjection;
+			case EAnimatrixSetting::HeadwearBonnetBrimDepth: return t.armour.headwear.bonnetBrimDepth;
+			case EAnimatrixSetting::HeadwearBonnetBrimFlare: return t.armour.headwear.bonnetBrimFlare;
+			case EAnimatrixSetting::HeadwearBonnetCrownHeight: return t.armour.headwear.bonnetCrownHeight;
+			case EAnimatrixSetting::HeadwearBonnetRibbonLength: return t.armour.headwear.bonnetRibbonLength;
+			case EAnimatrixSetting::HeadwearGloss: return t.armour.headwear.gloss;
+			case EAnimatrixSetting::ArmourCuirassClearance: return t.armour.cuirassClearance;
+			case EAnimatrixSetting::ArmourCuirassThickness: return t.armour.cuirassThickness;
+			case EAnimatrixSetting::ArmourCuirassLowerTrim: return t.armour.cuirassLowerTrim;
+			case EAnimatrixSetting::ArmourCuirassUpperTrim: return t.armour.cuirassUpperTrim;
+			case EAnimatrixSetting::ArmourStrapWidth: return t.armour.strapWidth;
+			case EAnimatrixSetting::ArmourStrapThickness: return t.armour.strapThickness;
+			case EAnimatrixSetting::ArmourLegRingCount: return (float)t.armour.legRingCount;
+			case EAnimatrixSetting::ArmourLegClearance: return t.armour.legClearance;
+			case EAnimatrixSetting::ArmourLegThickness: return t.armour.legThickness;
+			case EAnimatrixSetting::ArmourPoleynRadius: return t.armour.poleynRadius;
+			case EAnimatrixSetting::ArmourArmRingCount: return (float)t.armour.armRingCount;
+			case EAnimatrixSetting::ArmourArmClearance: return t.armour.armClearance;
+			case EAnimatrixSetting::ArmourArmThickness: return t.armour.armThickness;
+			case EAnimatrixSetting::ArmourCouterRadius: return t.armour.couterRadius;
+			case EAnimatrixSetting::ArmourGauntletClearance: return t.armour.gauntletClearance;
+			case EAnimatrixSetting::ArmourGauntletThickness: return t.armour.gauntletThickness;
+			case EAnimatrixSetting::ArmourFingerStrapWidth: return t.armour.fingerStrapWidth;
+			case EAnimatrixSetting::ArmourFingerStrapThickness: return t.armour.fingerStrapThickness;
+			case EAnimatrixSetting::ArmourMetalGloss: return t.armour.metalGloss;
 			case EAnimatrixSetting::ShoeFootBend: return shoeDesignShown.footBendDegrees;
 			case EAnimatrixSetting::ShirtGloss: return t.shirt.gloss;
 			case EAnimatrixSetting::TrouserGloss: return t.trousers.gloss;
@@ -2742,6 +2980,23 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			{
 				if (leotardRows[i]) leotardRows[i]->Panel().SetCollapsed(!isLeotard);
 			}
+			EHeadwearType hwType = t.armour.headwear.type;
+			bool hwActive = hwType != EHeadwearType::None;
+			bool hwIsHat = hwType == EHeadwearType::Bowler || hwType == EHeadwearType::TopHat;
+			bool hwIsTopHat = hwType == EHeadwearType::TopHat;
+			bool hwIsArmet = hwType == EHeadwearType::Armet;
+			bool hwIsBascinet = hwType == EHeadwearType::Bascinet;
+			bool hwIsHelm = hwIsArmet || hwIsBascinet;
+			bool hwIsBonnet = hwType == EHeadwearType::PokeBonnet || hwType == EHeadwearType::SpoonBonnet || hwType == EHeadwearType::CapoteBonnet;
+			bool hwIsFabric = hwIsHat || hwIsBonnet;
+			for (int32 i = 0; i < hwCommonRowCount; i++) if (hwCommonRows[i]) hwCommonRows[i]->Panel().SetCollapsed(!hwActive);
+			for (int32 i = 0; i < hwHatRowCount; i++) if (hwHatRows[i]) hwHatRows[i]->Panel().SetCollapsed(!hwIsHat);
+			for (int32 i = 0; i < hwTopHatRowCount; i++) if (hwTopHatRows[i]) hwTopHatRows[i]->Panel().SetCollapsed(!hwIsTopHat);
+			for (int32 i = 0; i < hwHelmRowCount; i++) if (hwHelmRows[i]) hwHelmRows[i]->Panel().SetCollapsed(!hwIsHelm);
+			for (int32 i = 0; i < hwArmetRowCount; i++) if (hwArmetRows[i]) hwArmetRows[i]->Panel().SetCollapsed(!hwIsArmet);
+			for (int32 i = 0; i < hwBascinetRowCount; i++) if (hwBascinetRows[i]) hwBascinetRows[i]->Panel().SetCollapsed(!hwIsBascinet);
+			for (int32 i = 0; i < hwBonnetRowCount; i++) if (hwBonnetRows[i]) hwBonnetRows[i]->Panel().SetCollapsed(!hwIsBonnet);
+			for (int32 i = 0; i < hwFabricAppearanceRowCount; i++) if (hwFabricAppearanceRows[i]) hwFabricAppearanceRows[i]->Panel().SetCollapsed(!hwIsFabric);
 			EWalkTuning active = ActiveTuning();
 			for (int32 i = 0; i < sliderCount; i++)
 			{
