@@ -47,8 +47,10 @@ namespace
 	constexpr cstr USER_POSE_PING = "!models/poses/user/user-pose.sexml";
 	constexpr cstr LOW_KICK_POSE_NAME = "Low_kick";
 	constexpr cstr ROUNDHOUSE_PREP_POSE_NAME = "roundhouse-prep";
+	constexpr cstr ROUNDHOUSE_MID_POSE_NAME = "roundhouse-prep-to-final";
 	constexpr cstr ROUNDHOUSE_FINAL_POSE_NAME = "roundhouse-final";
 	constexpr float ROUNDHOUSE_PREP_SHARE = 2.0f / 3.0f; // Of the roundhouse Duration: guard to roundhouse-prep in 0.2 s of the 0.3 s to roundhouse-final
+	constexpr float ROUNDHOUSE_MID_SHARE = 5.0f / 6.0f;  // Halfway between roundhouse-prep (0.2 s) and roundhouse-final (0.3 s): 0.25 s
 
 	Matrix4x4 PoseRotationAboutAxis(cr_vec3 axis, Radians angle)
 	{
@@ -371,8 +373,10 @@ namespace
 			Vec3 chinAim{ 0, 0, 0 };        // The chin, in her facing space
 			bool straightRearPunch = false; // The rear-hand strike from a stance with the lead foot ahead: a straight rear-hand punch, not an upward uppercut
 			bool useLowKickKeyframe = false; // Single-keyframe Low_kick loaded from user-pose.sexml
-			bool useRoundhouseKeyframes = false; // Two-keyframe roundhouse: roundhouse-prep then roundhouse-final, from user-pose.sexml
-			float roundhousePrepWeight = 0.0f;   // Share of roundhouse-prep in the authored pose, the rest being roundhouse-final
+			bool useRoundhouseKeyframes = false; // Authored roundhouse keyframes (roundhouse-prep, optional roundhouse-prep-to-final, roundhouse-final) from user-pose.sexml
+			int32 roundhouseFromFrame = 0;       // 0 = prep, 1 = prep-to-final, 2 = final
+			int32 roundhouseToFrame = 0;         // Neighbouring authored frame to blend towards (0, 1, or 2)
+			float roundhouseBlend = 0.0f;        // 0 = roundhouseFromFrame, 1 = roundhouseToFrame
 			float lowKickWeight = 0.0f;      // 0 = guard stance, 1 = authored Low_kick contact keyframe
 			Vec3 lowKickModelOffset{ 0, 0, 0 }; // Facing-space shift placing the authored grounded support foot on the fighter's stance foot
 		};
@@ -397,13 +401,20 @@ namespace
 			Vec3 elbowPole[2]{ { 0, 0, 0 }, { 0, 0, 0 } };
 			Vec3 handFingers[2]{ { 1, 0, 0 }, { 1, 0, 0 } };
 			Vec3 handPalm[2]{ { 0, 0, 1 }, { 0, 0, 1 } };
+			bool hasKickLegRotations = false;
+			Quat kickHipRotation{ { 0.0f, 0.0f, 0.0f }, 1.0f };
+			Quat kickKneeRotation{ { 0.0f, 0.0f, 0.0f }, 1.0f };
+			Quat kickFootRotation{ { 0.0f, 0.0f, 0.0f }, 1.0f };
+			bool useDirectKickLeg = false; // Set on roundhouse-prep-to-final -> roundhouse-final so the kicking leg interpolates its saved local rotations directly
 			std::vector<AuthoredBoneRotation> nonLimbRotations;
 		};
 
 		bool hasLowKickPose = false;
 		LowKickKeyframeVariant lowKickVariants[2]; // Indexed by combat kicking leg: 0 = left, 1 = right
-		bool hasRoundhousePoses = false; // Both roundhouse-prep and roundhouse-final loaded
+		bool hasRoundhousePoses = false;   // Both roundhouse-prep and roundhouse-final loaded
+		bool hasRoundhouseMidPose = false; // Optional roundhouse-prep-to-final loaded
 		LowKickKeyframeVariant roundhousePrepVariants[2];  // Indexed by combat kicking leg: 0 = left, 1 = right
+		LowKickKeyframeVariant roundhouseMidVariants[2];   // Indexed by combat kicking leg: 0 = left, 1 = right
 		LowKickKeyframeVariant roundhouseFinalVariants[2]; // Indexed by combat kicking leg: 0 = left, 1 = right
 		struct CapsuleBones { int32 from = -1; int32 to = -1; };
 		CapsuleBones capsuleBones[MAX_BODY_CAPSULES];
@@ -2052,10 +2063,13 @@ namespace
 		void LoadRoundhouseKeyframes(ArrayInternal<Geometry::Bone> bones)
 		{
 			bool hasPrep = false;
+			bool hasMid = false;
 			bool hasFinal = false;
 			LoadAuthoredKickPose(bones, ROUNDHOUSE_PREP_POSE_NAME, hasPrep, roundhousePrepVariants);
+			LoadAuthoredKickPose(bones, ROUNDHOUSE_MID_POSE_NAME, hasMid, roundhouseMidVariants);
 			LoadAuthoredKickPose(bones, ROUNDHOUSE_FINAL_POSE_NAME, hasFinal, roundhouseFinalVariants);
 			hasRoundhousePoses = hasPrep && hasFinal;
+			hasRoundhouseMidPose = hasRoundhousePoses && hasMid;
 		}
 
 		// Loads a saved full-body kick pose from user-pose.sexml the way the Low_kick contact pose is loaded: the limb bones become IK targets
@@ -2185,11 +2199,20 @@ namespace
 				return false;
 			};
 
-			auto applySavedBones = [&](bool mirror, std::vector<AuthoredBoneRotation>* outNonLimb)
+			auto applySavedBones = [&](bool mirror, std::vector<AuthoredBoneRotation>* outNonLimb, int32 kickLegIdx, LowKickKeyframeVariant* outKickLeg)
 			{
 				bodyPose->ResetPose();
 				bodyPose->ClearIKCorrections();
 				if (outNonLimb) outNonLimb->clear();
+				if (outKickLeg)
+				{
+					Quat idQ;
+					Matrix4x4::GetRotationQuat(Matrix4x4::Identity(), idQ);
+					outKickLeg->kickHipRotation = idQ;
+					outKickLeg->kickKneeRotation = idQ;
+					outKickLeg->kickFootRotation = idQ;
+					outKickLeg->hasKickLegRotations = (kickLegIdx >= 0 && kickLegIdx < 2 && hipBones[kickLegIdx] >= 0 && kneeBones[kickLegIdx] >= 0 && footBones[kickLegIdx] >= 0);
+				}
 
 				for (const auto& ba : savedBones)
 				{
@@ -2222,6 +2245,13 @@ namespace
 					Matrix4x4 rLocal = bindRT * (rModel * bindR);
 					bodyPose->SetRotation(bi, rLocal);
 
+					if (outKickLeg && outKickLeg->hasKickLegRotations)
+					{
+						if (bi == hipBones[kickLegIdx]) Matrix4x4::GetRotationQuat(rLocal, outKickLeg->kickHipRotation);
+						else if (bi == kneeBones[kickLegIdx]) Matrix4x4::GetRotationQuat(rLocal, outKickLeg->kickKneeRotation);
+						else if (bi == footBones[kickLegIdx]) Matrix4x4::GetRotationQuat(rLocal, outKickLeg->kickFootRotation);
+					}
+
 					if (outNonLimb && !isLimbOrFingerBone(bi))
 					{
 						AuthoredBoneRotation abr;
@@ -2233,7 +2263,7 @@ namespace
 			};
 
 			// Detect which leg is kicking in the authored pose: the raised foot
-			applySavedBones(false, nullptr);
+			applySavedBones(false, nullptr, -1, nullptr);
 			float footZ0 = bodyPose->GetBoneWorld(footBones[0]).GetPosition().z;
 			float footZ1 = bodyPose->GetBoneWorld(footBones[1]).GetPosition().z;
 			authoredLeg = (footZ1 >= footZ0) ? 1 : 0;
@@ -2246,7 +2276,7 @@ namespace
 			{
 				bool mirror = (kickIdx != authoredLeg);
 				auto& v = variants[kickIdx];
-				applySavedBones(mirror, &v.nonLimbRotations);
+				applySavedBones(mirror, &v.nonLimbRotations, kickIdx, &v);
 
 				for (int32 side = 0; side < 2; side++)
 				{
@@ -2285,7 +2315,14 @@ namespace
 			hasPose = variants[0].isValid && variants[1].isValid;
 		}
 
-		// The authored kick pose driving her this frame: the Low_kick contact pose, or for the roundhouse roundhouse-prep, roundhouse-final, or a blend of the two
+		const LowKickKeyframeVariant* RoundhouseKeyframeVariant(int32 leg, int32 frameIndex) const
+		{
+			if (frameIndex == 0) return &roundhousePrepVariants[leg];
+			if (frameIndex == 1) return &roundhouseMidVariants[leg];
+			return &roundhouseFinalVariants[leg];
+		}
+
+		// The authored kick pose driving her this frame: the Low_kick contact pose, or for the roundhouse one of its authored frames or a blend between two neighbouring ones
 		const LowKickKeyframeVariant* AuthoredKickKeyframe(OUT LowKickKeyframeVariant& scratch) const
 		{
 			int32 leg = unarmedState.kickLeg;
@@ -2295,56 +2332,82 @@ namespace
 				return &lowKickVariants[leg];
 			}
 
-			const auto& prep = roundhousePrepVariants[leg];
-			const auto& fin = roundhouseFinalVariants[leg];
-			float prepWeight = clamp(unarmedState.roundhousePrepWeight, 0.0f, 1.0f);
-			if (prepWeight >= 1.0f - 1.0e-5f) return &prep;
-			if (prepWeight <= 1.0e-5f) return &fin;
+			int32 fromIdx = unarmedState.roundhouseFromFrame;
+			int32 toIdx = unarmedState.roundhouseToFrame;
+			const auto& from = *RoundhouseKeyframeVariant(leg, fromIdx);
+			const auto& to = *RoundhouseKeyframeVariant(leg, toIdx);
+			if (fromIdx == toIdx) return &from;
 
-			scratch = fin;
+			float blend = clamp(unarmedState.roundhouseBlend, 0.0f, 1.0f);
+			bool directMidToFinal = (fromIdx == 1 && toIdx == 2) && from.hasKickLegRotations && to.hasKickLegRotations;
+			if (blend <= 1.0e-5f)
+			{
+				if (!directMidToFinal) return &from;
+				scratch = from;
+				scratch.useDirectKickLeg = true;
+				return &scratch;
+			}
+			if (blend >= 1.0f - 1.0e-5f)
+			{
+				if (!directMidToFinal) return &to;
+				scratch = to;
+				scratch.useDirectKickLeg = true;
+				return &scratch;
+			}
+
+			scratch = from;
 			for (int32 i = 0; i < 2; i++)
 			{
-				scratch.anklePos[i] = Lerp(fin.anklePos[i], prep.anklePos[i], prepWeight);
-				scratch.kneePole[i] = Lerp(fin.kneePole[i], prep.kneePole[i], prepWeight);
-				scratch.kneePos[i] = Lerp(fin.kneePos[i], prep.kneePos[i], prepWeight);
-				scratch.footFingers[i] = NormalizeOr(Lerp(fin.footFingers[i], prep.footFingers[i], prepWeight), fin.footFingers[i]);
-				scratch.footPalm[i] = NormalizeOr(Lerp(fin.footPalm[i], prep.footPalm[i], prepWeight), fin.footPalm[i]);
-				scratch.handPos[i] = Lerp(fin.handPos[i], prep.handPos[i], prepWeight);
-				scratch.elbowPole[i] = Lerp(fin.elbowPole[i], prep.elbowPole[i], prepWeight);
-				scratch.handFingers[i] = NormalizeOr(Lerp(fin.handFingers[i], prep.handFingers[i], prepWeight), fin.handFingers[i]);
-				scratch.handPalm[i] = NormalizeOr(Lerp(fin.handPalm[i], prep.handPalm[i], prepWeight), fin.handPalm[i]);
+				scratch.anklePos[i] = Lerp(from.anklePos[i], to.anklePos[i], blend);
+				scratch.kneePole[i] = Lerp(from.kneePole[i], to.kneePole[i], blend);
+				scratch.kneePos[i] = Lerp(from.kneePos[i], to.kneePos[i], blend);
+				scratch.footFingers[i] = NormalizeOr(Lerp(from.footFingers[i], to.footFingers[i], blend), from.footFingers[i]);
+				scratch.footPalm[i] = NormalizeOr(Lerp(from.footPalm[i], to.footPalm[i], blend), from.footPalm[i]);
+				scratch.handPos[i] = Lerp(from.handPos[i], to.handPos[i], blend);
+				scratch.elbowPole[i] = Lerp(from.elbowPole[i], to.elbowPole[i], blend);
+				scratch.handFingers[i] = NormalizeOr(Lerp(from.handFingers[i], to.handFingers[i], blend), from.handFingers[i]);
+				scratch.handPalm[i] = NormalizeOr(Lerp(from.handPalm[i], to.handPalm[i], blend), from.handPalm[i]);
 			}
-			// Between the two frames the kicking knee swings round the leg. A straight blend of the two knee poles passes close to the
-			// hip-to-ankle line and comes out on the other side, which flips the knee. The pole is rebuilt from the blended knee instead
-			scratch.poleFromKnee = true;
+			// On the fallback two-keyframe path (prep straight to final without roundhouse-prep-to-final), a straight blend of the two
+			// knee poles crosses the hip-to-ankle line and flips the knee, so rebuild the pole from the blended knee.
+			// With roundhouse-prep-to-final in between, both neighbouring segments keep the knee pole clear of the chord.
+			scratch.poleFromKnee = (fromIdx == 0 && toIdx == 2);
+			scratch.hasKickLegRotations = from.hasKickLegRotations && to.hasKickLegRotations;
+			if (scratch.hasKickLegRotations)
+			{
+				scratch.kickHipRotation = InterpolateRotations(from.kickHipRotation, to.kickHipRotation, blend);
+				scratch.kickKneeRotation = InterpolateRotations(from.kickKneeRotation, to.kickKneeRotation, blend);
+				scratch.kickFootRotation = InterpolateRotations(from.kickFootRotation, to.kickFootRotation, blend);
+			}
+			scratch.useDirectKickLeg = directMidToFinal;
 
-			// The saved rotations of the bones that are not limbs, turned from the final frame back towards the prep frame. A bone saved in only one frame turns from or to its bind rotation
+			// The saved rotations of the bones that are not limbs, turned from the earlier frame towards the later frame. A bone saved in only one frame turns from or to its bind rotation
 			Quat idQ;
 			Matrix4x4::GetRotationQuat(Matrix4x4::Identity(), idQ);
 			scratch.nonLimbRotations.clear();
-			for (const auto& fr : fin.nonLimbRotations)
+			for (const auto& fr : from.nonLimbRotations)
 			{
-				Quat from = idQ;
-				for (const auto& pr : prep.nonLimbRotations)
+				Quat target = idQ;
+				for (const auto& tr : to.nonLimbRotations)
 				{
-					if (pr.bone == fr.bone) { from = pr.localRotation; break; }
+					if (tr.bone == fr.bone) { target = tr.localRotation; break; }
 				}
 				AuthoredBoneRotation br;
 				br.bone = fr.bone;
-				br.localRotation = InterpolateRotations(fr.localRotation, from, prepWeight);
+				br.localRotation = InterpolateRotations(fr.localRotation, target, blend);
 				scratch.nonLimbRotations.push_back(br);
 			}
-			for (const auto& pr : prep.nonLimbRotations)
+			for (const auto& tr : to.nonLimbRotations)
 			{
-				bool inFinal = false;
-				for (const auto& fr : fin.nonLimbRotations)
+				bool inFrom = false;
+				for (const auto& fr : from.nonLimbRotations)
 				{
-					if (pr.bone == fr.bone) { inFinal = true; break; }
+					if (tr.bone == fr.bone) { inFrom = true; break; }
 				}
-				if (inFinal) continue;
+				if (inFrom) continue;
 				AuthoredBoneRotation br;
-				br.bone = pr.bone;
-				br.localRotation = InterpolateRotations(idQ, pr.localRotation, prepWeight);
+				br.bone = tr.bone;
+				br.localRotation = InterpolateRotations(idQ, tr.localRotation, blend);
 				scratch.nonLimbRotations.push_back(br);
 			}
 			return &scratch;
@@ -4601,27 +4664,51 @@ namespace
 			case EUnarmedMove::RoundhouseKick:
 				if (hasRoundhousePoses && roundhousePrepVariants[rearIdx].isValid && roundhouseFinalVariants[rearIdx].isValid)
 				{
-					// Guard to roundhouse-prep over the first two thirds of the Duration, roundhouse-prep to roundhouse-final over the last third,
-					// then roundhouse-final back to the guard over the Recovery
+					// Guard to roundhouse-prep at 0.2 s, roundhouse-prep to roundhouse-prep-to-final at 0.25 s (when present),
+					// roundhouse-prep-to-final to roundhouse-final at 0.3 s, then roundhouse-final back to the guard over the Recovery
 					float approachSec = hasSwingFrom ? max(0.0f, sw->approach) : 0.0f;
 					float contactAt = approachSec + dur;
 					float prepAt = approachSec + ROUNDHOUSE_PREP_SHARE * dur;
+					float midAt = approachSec + ROUNDHOUSE_MID_SHARE * dur;
+					bool useMid = hasRoundhouseMidPose && roundhouseMidVariants[rearIdx].isValid;
 					float ku = 0.0f;
-					float prepWeight = 0.0f;
+					int32 fromFrame = 0;
+					int32 toFrame = 0;
+					float blend = 0.0f;
 					if (poseSeconds <= prepAt)
 					{
 						ku = Maths::SmoothStep01(clamp((poseSeconds - approachSec) / max(0.001f, prepAt - approachSec), 0.0f, 1.0f));
-						prepWeight = 1.0f;
+						fromFrame = 0;
+						toFrame = 0;
+						blend = 0.0f;
 					}
-					else if (poseSeconds <= contactAt)
+					else if (useMid && poseSeconds <= midAt)
 					{
 						ku = 1.0f;
-						prepWeight = 1.0f - Maths::SmoothStep01(clamp((poseSeconds - prepAt) / max(0.001f, contactAt - prepAt), 0.0f, 1.0f));
+						fromFrame = 0;
+						toFrame = 1;
+						blend = Maths::SmoothStep01(clamp((poseSeconds - prepAt) / max(0.001f, midAt - prepAt), 0.0f, 1.0f));
+					}
+					else if (useMid && poseSeconds <= contactAt)
+					{
+						ku = 1.0f;
+						fromFrame = 1;
+						toFrame = 2;
+						blend = Maths::SmoothStep01(clamp((poseSeconds - midAt) / max(0.001f, contactAt - midAt), 0.0f, 1.0f));
+					}
+					else if (!useMid && poseSeconds <= contactAt)
+					{
+						ku = 1.0f;
+						fromFrame = 0;
+						toFrame = 2;
+						blend = Maths::SmoothStep01(clamp((poseSeconds - prepAt) / max(0.001f, contactAt - prepAt), 0.0f, 1.0f));
 					}
 					else
 					{
 						ku = 1.0f - Maths::SmoothStep01(clamp((poseSeconds - contactAt) / rec, 0.0f, 1.0f));
-						prepWeight = 0.0f;
+						fromFrame = 2;
+						toFrame = 2;
+						blend = 0.0f;
 					}
 					s.kickLeg = rearIdx;
 					s.supportLeg = leadIdx;
@@ -4629,7 +4716,9 @@ namespace
 					s.kickExtension = ku;
 					s.useRoundhouseKeyframes = true;
 					s.lowKickWeight = ku;
-					s.roundhousePrepWeight = prepWeight;
+					s.roundhouseFromFrame = fromFrame;
+					s.roundhouseToFrame = toFrame;
+					s.roundhouseBlend = blend;
 					break;
 				}
 				s.kickLeg = rearIdx;
@@ -4695,6 +4784,20 @@ namespace
 					Matrix4x4 rMat = Matrix4x4::Identity();
 					Matrix4x4::FromQuat(q, rMat);
 					pose->SetRotation(br.bone, rMat);
+				}
+				if (unarmedState.useRoundhouseKeyframes && kf.hasKickLegRotations)
+				{
+					int32 kl = unarmedState.kickLeg;
+					int32 kickBones[3] = { hipBones[kl], kneeBones[kl], footBones[kl] };
+					Quat kickRots[3] = { kf.kickHipRotation, kf.kickKneeRotation, kf.kickFootRotation };
+					for (int32 kb = 0; kb < 3; kb++)
+					{
+						if (kickBones[kb] < 0) continue;
+						Quat q = InterpolateRotations(idQ, kickRots[kb], ku);
+						Matrix4x4 rMat = Matrix4x4::Identity();
+						Matrix4x4::FromQuat(q, rMat);
+						pose->SetRotation(kickBones[kb], rMat);
+					}
 				}
 			}
 
@@ -4824,42 +4927,84 @@ namespace
 					fingers = Maths::Kinematics::RotatePointAboutAxis(fingers, Vec3{ 0, 0, 0 }, across, localFootPitch);
 					palm = Maths::Kinematics::RotatePointAboutAxis(palm, Vec3{ 0, 0, 0 }, across, localFootPitch);
 				}
+				bool directKickLeg = false;
 				if (useLowKickKF)
 				{
 					const auto& kf = *authoredKick;
 					float ku = unarmedState.lowKickWeight;
-					Vec3 kfAnkle = kf.anklePos[i] + unarmedState.lowKickModelOffset;
-					if (i == unarmedState.kickLeg && isAI && isAttacking && isAttackLaunched)
+					if (i == unarmedState.kickLeg && kf.useDirectKickLeg)
 					{
-						kfAnkle = kfAnkle + aimShift * swingExtension;
-						Vec3 hipPos = (model * pose->GetBoneWorld(hipBones[i] >= 0 ? hipBones[i] : footBones[i])).GetPosition();
-						Vec3 fromHip = kfAnkle - hipPos;
-						float dist = Length(fromHip);
-						float maxReach = legLengths[i] * 0.97f;
-						if (dist > maxReach && dist > 1.0e-4f)
+						Vec3 kickAim = (isAI && isAttacking && isAttackLaunched) ? (aimShift * swingExtension) : Vec3{ 0, 0, 0 };
+						Vec3 fkAnkle = (model * pose->GetBoneWorld(footBones[i])).GetPosition();
+						if (Length(kickAim) <= 1.0e-4f)
 						{
-							kfAnkle = hipPos + fromHip * (maxReach / dist);
+							directKickLeg = true;
+							if (!preview)
+							{
+								feetAnkles[i] = fkAnkle;
+							}
+							rig->Limbs().SetLimbTarget(legs[i], fkAnkle, pole, 0.0f);
+						}
+						else
+						{
+							Vec3 hipPos = (model * pose->GetBoneWorld(hipBones[i] >= 0 ? hipBones[i] : footBones[i])).GetPosition();
+							Vec3 fkKnee = (model * pose->GetBoneWorld(kneeBones[i] >= 0 ? kneeBones[i] : footBones[i])).GetPosition();
+							Vec3 kfAnkle = fkAnkle + kickAim;
+							Vec3 fromHip = kfAnkle - hipPos;
+							float dist = Length(fromHip);
+							float maxReach = legLengths[i] * 0.97f;
+							if (dist > maxReach && dist > 1.0e-4f)
+							{
+								kfAnkle = hipPos + fromHip * (maxReach / dist);
+							}
+							kfAnkle.z = max(kfAnkle.z, bindFoot.GetPosition().z);
+							float sideSign = i == 0 ? 1.0f : -1.0f;
+							ankle = kfAnkle;
+							pole = ComputeAuthoredLimbPole(hipPos, fkKnee, kfAnkle, Vec3{ 0.35f, sideSign * 0.15f, 0.10f });
+							fingers = kf.footFingers[i];
+							palm = kf.footPalm[i];
+							if (!preview)
+							{
+								feetAnkles[i] = ankle;
+							}
+							rig->Limbs().SetLimbTarget(legs[i], ankle, pole, 1.0f);
 						}
 					}
-					kfAnkle.z = max(kfAnkle.z, bindFoot.GetPosition().z);
-					ankle = Lerp(ankle, kfAnkle, ku);
-					Vec3 kfPole = kf.kneePole[i];
-					if (kf.poleFromKnee)
+					else
 					{
-						Vec3 hipPos = (model * pose->GetBoneWorld(hipBones[i] >= 0 ? hipBones[i] : footBones[i])).GetPosition();
-						float sideSign = i == 0 ? 1.0f : -1.0f;
-						kfPole = ComputeAuthoredLimbPole(hipPos, kf.kneePos[i] + unarmedState.lowKickModelOffset, kfAnkle, Vec3{ 0.35f, sideSign * 0.15f, 0.10f }) - unarmedState.lowKickModelOffset;
+						Vec3 kfAnkle = kf.anklePos[i] + unarmedState.lowKickModelOffset;
+						if (i == unarmedState.kickLeg && isAI && isAttacking && isAttackLaunched)
+						{
+							kfAnkle = kfAnkle + aimShift * swingExtension;
+							Vec3 hipPos = (model * pose->GetBoneWorld(hipBones[i] >= 0 ? hipBones[i] : footBones[i])).GetPosition();
+							Vec3 fromHip = kfAnkle - hipPos;
+							float dist = Length(fromHip);
+							float maxReach = legLengths[i] * 0.97f;
+							if (dist > maxReach && dist > 1.0e-4f)
+							{
+								kfAnkle = hipPos + fromHip * (maxReach / dist);
+							}
+						}
+						kfAnkle.z = max(kfAnkle.z, bindFoot.GetPosition().z);
+						ankle = Lerp(ankle, kfAnkle, ku);
+						Vec3 kfPole = kf.kneePole[i];
+						if (kf.poleFromKnee)
+						{
+							Vec3 hipPos = (model * pose->GetBoneWorld(hipBones[i] >= 0 ? hipBones[i] : footBones[i])).GetPosition();
+							float sideSign = i == 0 ? 1.0f : -1.0f;
+							kfPole = ComputeAuthoredLimbPole(hipPos, kf.kneePos[i] + unarmedState.lowKickModelOffset, kfAnkle, Vec3{ 0.35f, sideSign * 0.15f, 0.10f }) - unarmedState.lowKickModelOffset;
+						}
+						pole = Lerp(pole, kfPole + unarmedState.lowKickModelOffset, ku);
+						fingers = NormalizeOr(Lerp(fingers, kf.footFingers[i], ku), kf.footFingers[i]);
+						palm = NormalizeOr(Lerp(palm, kf.footPalm[i], ku), kf.footPalm[i]);
+						if (!preview)
+						{
+							feetAnkles[i] = ankle;
+						}
+						rig->Limbs().SetLimbTarget(legs[i], ankle, pole, 1.0f);
 					}
-					pole = Lerp(pole, kfPole + unarmedState.lowKickModelOffset, ku);
-					fingers = NormalizeOr(Lerp(fingers, kf.footFingers[i], ku), kf.footFingers[i]);
-					palm = NormalizeOr(Lerp(palm, kf.footPalm[i], ku), kf.footPalm[i]);
-					if (!preview)
-					{
-						feetAnkles[i] = ankle;
-					}
-					rig->Limbs().SetLimbTarget(legs[i], ankle, pole, 1.0f);
 				}
-				rig->Limbs().SetLimbEndOrientation(legs[i], fingers, palm, 1.0f);
+				rig->Limbs().SetLimbEndOrientation(legs[i], fingers, palm, directKickLeg ? 0.0f : 1.0f);
 				float ballHeelRad = (useLowKickKF && i == unarmedState.kickLeg) ? heelRad * (1.0f - unarmedState.lowKickWeight) : heelRad;
 				rig->Feet().SetFootBallTurn(legs[i], across, isHeeled ? Degrees(Radians{ -ballHeelRad }) : Degrees{ 0 });
 			}
@@ -5875,6 +6020,10 @@ namespace
 				float dur = max(0.05f, swing->duration);
 				float rec = max(0.05f, swing->recovery);
 				pushKey(hasTo ? toPose : startGuard, start + ROUNDHOUSE_PREP_SHARE * dur, ESwingPhase::Strike, true, "roundhouse-prep");
+				if (hasRoundhouseMidPose)
+				{
+					pushKey(hasTo ? toPose : startGuard, start + ROUNDHOUSE_MID_SHARE * dur, ESwingPhase::Strike, true, "roundhouse-prep-to-final");
+				}
 				pushKey(hasTo ? toPose : startGuard, start + dur, ESwingPhase::Strike, true, "roundhouse-final");
 				pushKey(hasTo ? toPose : startGuard, start + dur + rec, ESwingPhase::Recovery, false, "Recovery");
 				return n;
