@@ -163,10 +163,10 @@
 )
 
 // Roundhouse kick with the rear leg across the torso
-(Swing (Name RoundhouseKick) (#List Weapons Unarmed) (From KickboxingGuard) (To KickboxingGuard) (Approach 0.0) (Duration 0.54) (Recovery 0.38) (Lunge 0.10) (Kind Cut) (Targets "Chest Abdomen LeftShoulder RightShoulder") (Reach 1.02) (UnarmedMove RoundhouseKick) :
-	(Key (Time 0.16) (Phase WindUp) (#Vec3 Hold 0.16 -0.44 0.88) (#Vec3 Point 0.5 -0.8 0.2) (#Vec3 Edge 0 0 1))
-	(Key (Time 0.32) (Phase Strike) (#Vec3 Hold 0.94 0.12 1.04) (#Vec3 Point 0.9 0.4 0.1) (#Vec3 Edge 0 0 1))
-	(Key (Time 0.46) (Phase FollowThrough) (#Vec3 Hold 0.76 0.28 0.96) (#Vec3 Point 0.6 0.8 0) (#Vec3 Edge 0 0 1))
+(Swing (Name RoundhouseKick) (#List Weapons Unarmed) (From KickboxingGuard) (To KickboxingGuard) (Approach 0.0) (Duration 0.30) (Recovery 0.30) (Lunge 0.10) (Kind Cut) (Targets "Chest Abdomen LeftShoulder RightShoulder") (Reach 1.02) (UnarmedMove RoundhouseKick) :
+	(Key (Time 0.088889) (Phase WindUp) (#Vec3 Hold 0.16 -0.44 0.88) (#Vec3 Point 0.5 -0.8 0.2) (#Vec3 Edge 0 0 1))
+	(Key (Time 0.177778) (Phase Strike) (#Vec3 Hold 0.94 0.12 1.04) (#Vec3 Point 0.9 0.4 0.1) (#Vec3 Edge 0 0 1))
+	(Key (Time 0.255556) (Phase FollowThrough) (#Vec3 Hold 0.76 0.28 0.96) (#Vec3 Point 0.6 0.8 0) (#Vec3 Edge 0 0 1))
 )
 
 // Occasional high kick with the rear leg to head height
