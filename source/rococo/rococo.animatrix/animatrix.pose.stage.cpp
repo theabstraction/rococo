@@ -83,6 +83,7 @@ namespace Rococo::Animatrix
 	{
 		constexpr cstr FLOOR_MESH = "animatrix.pose.stage.floor";
 		constexpr cstr POSE_BONES_MESH = "animatrix.pose.bones";
+		constexpr cstr FORWARD_ARROW_MESH = "animatrix.pose.forward";
 		constexpr cstr USER_POSE_PING = "!models/poses/user/user-pose.sexml";
 		constexpr cstr USER_POSE_FOLDER_MODELS = "!models";
 		constexpr cstr USER_POSE_FOLDER_POSES = "!models/poses";
@@ -106,6 +107,8 @@ namespace Rococo::Animatrix
 		const RGBAb SELECTED_JOINT_COLOUR(255, 245, 130, 0);
 		const RGBAb GROUP_BONE_COLOUR(76, 206, 255, 0);
 		const RGBAb GROUP_JOINT_COLOUR(160, 232, 255, 0);
+		const RGBAb FORWARD_ARROW_COLOUR(64, 235, 110, 0);
+		const RGBAb FORWARD_ARROW_TIP_COLOUR(145, 255, 170, 0);
 
 		enum class EBoneRole : int32
 		{
@@ -442,6 +445,7 @@ namespace Rococo::Animatrix
 			bool isActive = false;
 
 			ROID floorId;
+			ROID forwardArrowId;
 			ROID bodyId;
 			ROID bonesId;
 			ROID appendageIds[MAX_DOLL_APPENDAGES];
@@ -701,12 +705,30 @@ namespace Rococo::Animatrix
 					}
 				}
 
-				// Head / Neck: walk ascending chain above top spine bone, excluding arm branches and stopping at the head bone (no face bones!)
+				// Head / Neck: advance past any upper chest/spine hub where both arms still descend,
+				// then walk the ascending neck->head chain excluding arm branches and stopping at the head bone (no face bones!)
 				std::vector<int32> headNeckChain;
 				if (!spineChain.empty())
 				{
-					int32 topSpine = spineChain.back();
-					int32 cur = topSpine;
+					int32 cur = spineChain.back();
+					if (!leftArmChain.empty() && !rightArmChain.empty())
+					{
+						for (int32 trunkDepth = 0; trunkDepth < 6; trunkDepth++)
+						{
+							int32 trunkChild = -1;
+							for (int32 ch : children[(size_t)cur])
+							{
+								if (isHelper[(size_t)ch]) continue;
+								if (isAncestorOf(ch, leftArmChain[0]) && isAncestorOf(ch, rightArmChain[0]))
+								{
+									trunkChild = ch;
+									break;
+								}
+							}
+							if (trunkChild < 0) break;
+							cur = trunkChild;
+						}
+					}
 					for (int32 depth = 0; depth < 6; depth++)
 					{
 						int32 bestChild = -1;
@@ -968,6 +990,7 @@ namespace Rococo::Animatrix
 					}
 
 					hasDoll = true;
+					BuildForwardArrowMesh();
 					if (pendingCapture.active)
 					{
 						ApplyPendingCapture();
@@ -1104,6 +1127,72 @@ namespace Rococo::Animatrix
 				return TransformPoint(dollModelMatrix, Vec3{ bw.row0.w, bw.row1.w, bw.row2.w });
 			}
 
+			Vec3 ModelWorldForward() const
+			{
+				Vec3 modelFwd = NormalizeOr(config.doll.modelForward, Vec3{ 1.0f, 0.0f, 0.0f });
+				Vec3 worldFwd = TransformDirection(dollModelMatrix, modelFwd);
+				return NormalizeOr(Vec3{ worldFwd.x, worldFwd.y, 0.0f }, Vec3{ 1.0f, 0.0f, 0.0f });
+			}
+
+			void BuildForwardArrowMesh()
+			{
+				if (!isActive)
+				{
+					Deprecate(forwardArrowId);
+					return;
+				}
+
+				Vec3 fwd = ModelWorldForward();
+				constexpr float ARROW_Z = 0.008f;
+				constexpr float SHAFT_LENGTH = 0.72f;
+				constexpr float HEAD_LENGTH = 0.20f;
+				constexpr float SHAFT_RADIUS = 0.010f;
+				constexpr float HEAD_RADIUS = 0.036f;
+				constexpr float ORIGIN_RADIUS = 0.016f;
+
+				Vec3 start{ 0.0f, 0.0f, ARROW_Z };
+				Vec3 shaftEnd = start + fwd * SHAFT_LENGTH;
+				Vec3 tip = shaftEnd + fwd * HEAD_LENGTH;
+
+				auto& mb = platform.graphics.meshes;
+				auto& rod = platform.tesselators.rod;
+				mb.Begin(to_fstring(FORWARD_ARROW_MESH));
+
+				AddJointBall(rod, mb, start, ORIGIN_RADIUS, FORWARD_ARROW_COLOUR);
+
+				Matrix4x4 frame;
+				float segLen = 0.0f;
+				if (Maths::TryGetFrameAlong(start, shaftEnd, 0.001f, frame, segLen))
+				{
+					rod.Clear();
+					rod.UseSmoothNormals();
+					rod.SetTubeCaps(true, true);
+					rod.SetOrigin(Vec3{ 0.0f, 0.0f, 0.0f });
+					SetRodMaterial(rod, FORWARD_ARROW_COLOUR);
+					rod.AddTube(Metres{ segLen }, Metres{ SHAFT_RADIUS }, Metres{ SHAFT_RADIUS }, 8);
+					EmitRod(rod, mb, frame);
+				}
+
+				if (Maths::TryGetFrameAlong(shaftEnd, tip, 0.001f, frame, segLen))
+				{
+					rod.Clear();
+					rod.UseFaceNormals();
+					rod.SetTubeCaps(true, false);
+					rod.SetOrigin(Vec3{ 0.0f, 0.0f, 0.0f });
+					SetRodMaterial(rod, FORWARD_ARROW_TIP_COLOUR);
+					rod.AddTube(Metres{ segLen }, Metres{ HEAD_RADIUS }, Metres{ 0.0f }, 8);
+					EmitRod(rod, mb, frame);
+				}
+
+				mb.End(true, false);
+				mb.SetShadowCasting(to_fstring(FORWARD_ARROW_MESH), false);
+
+				if (!forwardArrowId || !platform.world.ECS.IsActive(forwardArrowId))
+				{
+					forwardArrowId = CreateBodyEntity(FORWARD_ARROW_MESH);
+				}
+			}
+
 			void RebuildBonesMesh()
 			{
 				if (!isActive || !hasDoll || !showBones)
@@ -1179,6 +1268,7 @@ namespace Rococo::Animatrix
 				auto& sb = platform.graphics.scene.Builder();
 				sb.Clear();
 				if (floorId) sb.AddStatics(floorId);
+				if (forwardArrowId) sb.AddDynamicObject(forwardArrowId);
 				if (bodyId) sb.AddDynamicObject(bodyId);
 				for (int32 i = 0; i < appendageCount; i++)
 				{
@@ -1602,6 +1692,7 @@ namespace Rococo::Animatrix
 
 				BuildFloorMesh();
 				floorId = CreateBodyEntity(FLOOR_MESH);
+				BuildForwardArrowMesh();
 
 				LoadPoseFile();
 				CreateDoll();
@@ -1615,6 +1706,7 @@ namespace Rococo::Animatrix
 			{
 				if (!isActive) return;
 				DestroyDoll();
+				Deprecate(forwardArrowId);
 				Deprecate(floorId);
 				isActive = false;
 				isViewPlaced = false;
@@ -2062,6 +2154,7 @@ namespace Rococo::Animatrix
 				t.restrictToGroup = restrictToGroup;
 				t.showBones = showBones;
 				t.bodyTranslucent = bodyTranslucent;
+				t.modelForward = ModelWorldForward();
 				t.poseName = poseName;
 				t.savedPoseCount = (int32)savedPoses.size();
 				t.selectedSavedPoseIndex = selectedSavedIndex;

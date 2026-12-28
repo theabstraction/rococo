@@ -833,6 +833,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		IGRWidgetText* poseLimitsText = nullptr;
 		IGRWidgetText* poseSavedText = nullptr;
 		IGRWidgetText* poseModifiedText = nullptr;
+		IGRWidgetText* poseForwardText = nullptr;
 		IGRWidgetEditBox* poseNameEdit = nullptr;
 		SliderRow* posePitchRow = nullptr;
 		SliderRow* poseYawRow = nullptr;
@@ -843,6 +844,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		HString poseLimitsLine;
 		HString poseSavedLine;
 		HString poseModifiedLine;
+		HString poseForwardLine;
 		HString lastPoseName;
 
 		// The mouse: where it is, and the tuning whose slider the left button went down on, which stays active until it comes up
@@ -2683,6 +2685,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				ButtonSpec{ "Focus group", EAnimatrixAction::PoseFocusGroup },
 				ButtonSpec{ "Reset view", EAnimatrixAction::PoseViewReset }
 			});
+			poseForwardText = &AddReadOnly("Forward");
 			auto& hintText = AddReadOnly("Controls");
 			hintText.SetText("Left click bone, right drag look, WASD, R reset");
 			EndPage();
@@ -2738,6 +2741,9 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 
 			SafeFormat(buf, "%d bones%s", info.modifiedBoneCount, info.restrictToGroup ? " (group-only save)" : " (full save)");
 			SetIfChanged(poseModifiedText, poseModifiedLine, buf);
+
+			SafeFormat(buf, "(%.2f, %.2f, %.2f) green arrow", info.modelForward.x, info.modelForward.y, info.modelForward.z);
+			SetIfChanged(poseForwardText, poseForwardLine, buf);
 
 			SyncPoseSliderRange(0, posePitchRow, info.minPitchDeg, info.maxPitchDeg, info.pitchDeg);
 			SyncPoseSliderRange(1, poseYawRow, info.minYawDeg, info.maxYawDeg, info.yawDeg);

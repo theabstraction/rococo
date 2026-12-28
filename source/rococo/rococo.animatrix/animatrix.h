@@ -1452,6 +1452,7 @@ namespace Rococo::Animatrix
 		bool restrictToGroup = false;
 		bool showBones = true;
 		bool bodyTranslucent = false;
+		Vec3 modelForward{ 1.0f, 0.0f, 0.0f };
 		HString poseName;
 		int32 savedPoseCount = 0;
 		int32 selectedSavedPoseIndex = -1;
