@@ -75,8 +75,8 @@ namespace Rococo::Animatrix
 		float radius = 0.012f;
 	};
 
-	// Which bits of the hair a headwear type covers, and so which bits are not rendered.
-	// The hair mesh honours these flags. None leaves every bit of hair drawn.
+	// Which bits of the hair a headwear type covers, and so which bits are flattened against the scalp.
+	// The hair mesh honours these flags. Covered hair stays drawn. None leaves every bit of hair as it was.
 	enum EHairOcclusion : int32
 	{
 		HAIR_OCCLUSION_NONE = 0,
@@ -106,6 +106,14 @@ namespace Rococo::Animatrix
 
 	[[nodiscard]] IArmourRig* CreateArmourRig(Platform& platform, cstr ownerName);
 
+	// Bind-pose triangles of the worn plate armour (headwear, cuirass, limb plates, gauntlets), without held shields.
+	// A chainmail or scale mail sprite that they cover by more than 85% is not generated
+	struct MailArmourOccluders
+	{
+		std::vector<Vec3> positions; // 3 per triangle
+		std::vector<int32> bones;    // Dominant bone of each triangle, or -1
+	};
+
 	// ---- animatrix.chainmail.cpp: chainmail and scale mail point sprite suits skinned to the doll's live pose ----
 
 	ROCOCO_INTERFACE IMailRig
@@ -113,7 +121,7 @@ namespace Rococo::Animatrix
 		virtual void Free() = 0;
 		[[nodiscard]] virtual Components::ROID EntityId() const = 0;
 		virtual void Destroy() = 0;
-		virtual void Build(Components::ROID bodyId, const DollSettings& doll, const ArmourSettings& settings, const MailFootwearClip& footwearClip = MailFootwearClip{}) = 0;
+		virtual void Build(Components::ROID bodyId, const DollSettings& doll, const ArmourSettings& settings, const MailFootwearClip& footwearClip = MailFootwearClip{}, const MailArmourOccluders* armourOccluders = nullptr) = 0;
 		virtual void Update(Components::ROID bodyId) = 0;
 	};
 

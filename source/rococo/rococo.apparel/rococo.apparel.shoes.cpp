@@ -715,6 +715,8 @@ namespace Rococo::Apparel
 						dst.colour = isPainted ? ApplyShoeAO(paintedCol, ao) : ShoeCornerColour(shoeSettings, cornerUpper[k] != 0, ao);
 						dst.gloss = k < cornerGloss.size() ? cornerGloss[k] : 0.0f;
 						dst.boneWeights = cornerPaletteWeights[k];
+						// A sabaton is plate armour: its upper, lames, toe cap and ankle cuff are bare metal. The sole underneath stays as it is
+						dst.bareMetal = shoeSettings.upperStyle == EShoeUpperStyle::Sabaton && cornerUpper[k] != 0;
 					}
 				}
 			}

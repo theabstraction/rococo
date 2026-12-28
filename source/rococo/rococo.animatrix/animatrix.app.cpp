@@ -293,6 +293,7 @@ namespace
 		void RenderGui(IGuiRenderContext& g) override
 		{
 			RenderFaceNodes(g); // Before the panel, which covers a node behind it
+			RenderCombatBubbles(g);
 
 			if (platform.graphics.GR.IsVisible())
 			{
@@ -859,6 +860,132 @@ namespace
 				hasShirtPerformance = false;
 			}
 			hasPerformance = true;
+		}
+
+		void RenderCombatBubbles(IGuiRenderContext& g)
+		{
+			if (mode != EAnimatrixMode::Weapons || !weaponStage || !weaponStage->IsActive()) return;
+
+			CombatIntentionBubble bubbles[2];
+			int32 count = weaponStage->GetIntentionBubbles(bubbles, 2);
+			if (count <= 0) return;
+
+			GuiMetrics metrics;
+			g.Renderer().GetGuiMetrics(metrics);
+			int32 viewRight = metrics.screenSpan.x;
+			if (platform.graphics.GR.IsVisible())
+			{
+				Vec2i span{ 0, 0 };
+				GuiRect panelRect{ 0, 0, 0, 0 };
+				gui->GetLayout(span, panelRect);
+				if (panelRect.right > panelRect.left && panelRect.left > 0) viewRight = min(viewRight, panelRect.left);
+			}
+
+			Matrix4x4 worldToScreen{ Matrix4x4::Identity() }, worldToCamera{ Matrix4x4::Identity() }, proj{ Matrix4x4::Identity() };
+			Vec4 eye{ 0, 0, 0, 0 }, viewDir{ 0, 0, 0, 0 };
+			platform.graphics.scene.GetCamera(worldToScreen, worldToCamera, proj, eye, viewDir);
+
+			struct PlacedBubble
+			{
+				bool valid = false;
+				GuiRect rect{ 0, 0, 0, 0 };
+				int32 tailX = 0;
+				int32 anchorY = 0;
+				CombatIntentionBubble data;
+			};
+			PlacedBubble placed[2];
+
+			constexpr int32 HEADER_FONT = 13;
+			constexpr int32 BODY_FONT = 16;
+			constexpr int32 BUBBLE_HEIGHT = 48;
+			constexpr int32 TAIL_HEIGHT = 10;
+			constexpr int32 MARGIN = 8;
+
+			for (int32 i = 0; i < count; i++)
+			{
+				const auto& b = bubbles[i];
+				if (!b.isVisible || !b.intention || !*b.intention) continue;
+
+				Vec4 clip = worldToScreen * Vec4{ b.worldAnchor.x, b.worldAnchor.y, b.worldAnchor.z, 1.0f };
+				if (!isfinite(clip.w) || clip.w <= 0.001f) continue;
+
+				float nx = clip.x / clip.w;
+				float ny = clip.y / clip.w;
+				int32 ax = (int32)floorf((nx + 1.0f) * 0.5f * metrics.screenSpan.x);
+				int32 ay = (int32)floorf((1.0f - ny) * 0.5f * metrics.screenSpan.y);
+
+				int32 nameLen = b.fighterName ? (int32)strlen(b.fighterName) : 0;
+				int32 textLen = (int32)strlen(b.intention);
+				int32 width = clamp(max(nameLen * 8, textLen * 9) + 28, 140, max(140, min(380, viewRight - 2 * MARGIN)));
+
+				int32 left = clamp(ax - width / 2, MARGIN, max(MARGIN, viewRight - MARGIN - width));
+				int32 top = clamp(ay - TAIL_HEIGHT - BUBBLE_HEIGHT, MARGIN, max(MARGIN, metrics.screenSpan.y - MARGIN - TAIL_HEIGHT - BUBBLE_HEIGHT));
+
+				placed[i].valid = true;
+				placed[i].rect = GuiRect{ left, top, left + width, top + BUBBLE_HEIGHT };
+				placed[i].tailX = clamp(ax, left + 14, left + width - 14);
+				placed[i].anchorY = ay;
+				placed[i].data = b;
+			}
+
+			// Keep the two speech bubbles from overlapping when fighters close to melee distance
+			if (count == 2 && placed[0].valid && placed[1].valid)
+			{
+				auto& a = placed[0].rect;
+				auto& b = placed[1].rect;
+				bool overlapX = a.left < b.right + 6 && b.left < a.right + 6;
+				bool overlapY = a.top < b.bottom + 6 && b.top < a.bottom + 6;
+				if (overlapX && overlapY)
+				{
+					int32 lift = (a.bottom + 8) - b.top;
+					if (b.top >= a.top)
+					{
+						int32 newTop = max(MARGIN, a.top - (BUBBLE_HEIGHT + 8));
+						a.top = newTop;
+						a.bottom = newTop + BUBBLE_HEIGHT;
+					}
+					else
+					{
+						int32 newTop = max(MARGIN, b.top - lift);
+						b.top = newTop;
+						b.bottom = newTop + BUBBLE_HEIGHT;
+					}
+				}
+			}
+
+			for (int32 i = 0; i < count; i++)
+			{
+				if (!placed[i].valid) continue;
+				const auto& r = placed[i].rect;
+				const auto& d = placed[i].data;
+				float f = clamp(d.flash, 0.0f, 1.0f);
+
+				RGBAb fill(
+					(uint8)clamp((int32)(248.0f + 7.0f * f), 0, 255),
+					(uint8)clamp((int32)(246.0f - 8.0f * f), 0, 255),
+					(uint8)clamp((int32)(236.0f - 46.0f * f), 0, 255),
+					236);
+				RGBAb border(
+					(uint8)clamp((int32)(48.0f + 188.0f * f), 0, 255),
+					(uint8)clamp((int32)(56.0f + 92.0f * f), 0, 255),
+					(uint8)clamp((int32)(70.0f - 50.0f * f), 0, 255),
+					255);
+
+				Graphics::DrawRoundedRectangle(g, r, fill, 8);
+				Graphics::DrawRoundedEdge(g, r, border, 8);
+
+				GuiRect tailRect{ placed[i].tailX - 7, r.bottom - 1, placed[i].tailX + 7, r.bottom + TAIL_HEIGHT };
+				Graphics::DrawTriangleFacingDown(g, tailRect, fill);
+				Graphics::DrawLine(g, 1, Vec2i{ tailRect.left, tailRect.top }, Vec2i{ placed[i].tailX, tailRect.bottom }, border);
+				Graphics::DrawLine(g, 1, Vec2i{ tailRect.right, tailRect.top }, Vec2i{ placed[i].tailX, tailRect.bottom }, border);
+
+				int32 midX = (r.left + r.right) / 2;
+				if (d.fighterName && *d.fighterName)
+				{
+					Graphics::RenderHorizontalCentredText(g, d.fighterName, RGBAb(82, 92, 108, 255), HEADER_FONT, Vec2i{ midX, r.top + 5 });
+				}
+				Graphics::RenderHorizontalCentredText(g, d.intention, RGBAb(18, 22, 30, 255), BODY_FONT, Vec2i{ midX, r.top + 23 });
+			}
 		}
 
 		void RenderPerformance(IGuiRenderContext& g)
@@ -2546,6 +2673,9 @@ namespace
 			case EAnimatrixSetting::SwingSpeed: weaponStage->SetSwingSpeed(value); break;
 			case EAnimatrixSetting::DummyDistance: weaponStage->SetDummyDistance(value); break;
 			case EAnimatrixSetting::Aggression: weaponStage->SetAggression(value); break;
+			case EAnimatrixSetting::CombatTimeScale: weaponStage->SetTimeScale(value); break;
+			case EAnimatrixSetting::CombatIntentionInterval: weaponStage->SetIntentionInterval(false, value); break;
+			case EAnimatrixSetting::OpponentIntentionInterval: weaponStage->SetIntentionInterval(true, value); break;
 			case EAnimatrixSetting::WindSpeed: clothStage->SetWindSpeed(value); break;
 			case EAnimatrixSetting::WindYaw: clothStage->SetWindYaw(Degrees{ value }); break;
 			case EAnimatrixSetting::Gustiness: clothStage->SetGustiness(value); break;

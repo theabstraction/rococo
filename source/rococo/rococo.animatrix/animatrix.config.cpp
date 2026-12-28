@@ -2018,7 +2018,10 @@ namespace Rococo::Animatrix
 	{ "Boss size", "Radius of the raised central metal umbo boss." },
 	{ "Face gloss", "Specular gloss of the heraldic shield face." },
 	{ "Mail size", "Outer diameter of a chainmail ring, or width of a scale, of the mail suit." },
-	{ "Mail density", "Ring or scale packing density. Higher values pack centres closer without changing ring size." }
+	{ "Mail density", "Ring or scale packing density. Higher values pack centres closer without changing ring size." },
+	{ "Time scale", "Slows combat time on the Weapons stage from 0.00 (paused) to 1.00 (normal speed) in 0.01 steps. Below 0.20, speech bubbles appear above each fighter when their AI intention changes." },
+	{ "Fighter 1 AI dt", "Minimum simulation time between AI intention changes for Fighter 1 (30 to 300 ms). Scales with combat time scale so slow motion does not make the AI react faster." },
+	{ "Fighter 2 AI dt", "Minimum simulation time between AI intention changes for Fighter 2 (30 to 300 ms). Scales with combat time scale so slow motion does not make the AI react faster." }
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");

@@ -1962,6 +1962,11 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			weaponTexts[14] = &AddReadOnly("Score");
 			weaponTexts[15] = &AddReadOnly("Defence");
 			weaponTexts[16] = &AddReadOnly("Last");
+
+			AddHeader("Combat debugger");
+			AddSlider("Time scale", EAnimatrixSetting::CombatTimeScale, 0.0, 1.0, 0.01, 1.0, "%.2f");
+			AddSlider("Fighter 1 AI dt", EAnimatrixSetting::CombatIntentionInterval, 30.0, 300.0, 1.0, 0.001, "%.0f ms");
+			AddSlider("Fighter 2 AI dt", EAnimatrixSetting::OpponentIntentionInterval, 30.0, 300.0, 1.0, 0.001, "%.0f ms");
 			EndPage();
 		}
 
@@ -2908,6 +2913,9 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixSetting::SwingSpeed: return weaponShown.swingSpeed > 0 ? weaponShown.swingSpeed : 1.0;
 			case EAnimatrixSetting::DummyDistance: return weaponShown.dummyDistance > 0 ? weaponShown.dummyDistance : 2.6;
 			case EAnimatrixSetting::Aggression: return weaponShown.aggression;
+			case EAnimatrixSetting::CombatTimeScale: return weaponShown.timeScale;
+			case EAnimatrixSetting::CombatIntentionInterval: return weaponShown.intentionInterval;
+			case EAnimatrixSetting::OpponentIntentionInterval: return weaponShown.opponentIntentionInterval;
 			case EAnimatrixSetting::WindSpeed: return clothShown.windSpeed;
 			case EAnimatrixSetting::WindYaw: return clothShown.windYaw.degrees;
 			case EAnimatrixSetting::Gustiness: return clothShown.gustiness;

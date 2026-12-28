@@ -924,6 +924,7 @@ namespace Rococo::Apparel
 		RGBAb colour;
 		float gloss = 0.0f;
 		CoveredBodyBoneWeights boneWeights;
+		bool bareMetal = false;   // Sabaton plate: the caller marks the vertex colour slice -2, so g.object.ps writes metalness 1
 	};
 
 	// Fills corners, three a triangle, with the LOD 0 skin of a body, as the doll house bakes its skinned mesh: section by section, each section in its flat placeholder colour.

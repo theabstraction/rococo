@@ -1144,53 +1144,19 @@ namespace
 			}
 		}
 
-		// ---- Hair occluded by headwear ----
+		// ---- Hair flattened under headwear ----
 		// Each headwear type flags the bits of hair it covers (HairOcclusionFlags). The hair appendage is then drawn from a copy of its
-		// bind-pose mesh with the covered portions clipped away, so strands that poke through the shell are not drawn, while hair that
-		// hangs below the lower rim of the headwear stays. The doll's own hair mesh is left unchanged.
+		// bind-pose mesh in which the covered vertices are moved inward onto the scalp, so strands that poked through the shell stay
+		// drawn but sit flattened inside the headwear. Hair that hangs below the lower rim, and hair that is not covered, keeps its
+		// place. The doll's own hair mesh is left unchanged, and choosing None restores it.
 
-		struct HairClipVertex
+		struct HairVertex
 		{
 			Vec3 position{ 0, 0, 0 };
 			Vec3 normal{ 0, 0, 1 };
 			Vec2 uv{ 0, 0 };
 			Graphics::BoneWeights weights{};
 		};
-
-		HairClipVertex LerpHairVertex(const HairClipVertex& a, const HairClipVertex& b, float t)
-		{
-			HairClipVertex r;
-			r.position = a.position + (b.position - a.position) * t;
-			r.normal = SafeNormalize(a.normal + (b.normal - a.normal) * t, a.normal);
-			r.uv = Vec2{ a.uv.x + (b.uv.x - a.uv.x) * t, a.uv.y + (b.uv.y - a.uv.y) * t };
-			r.weights = a.weights;
-			return r;
-		}
-
-		// Keeps the part of the polygon where dist >= 0. dist is linear in position
-		void ClipHairPolygon(const std::vector<HairClipVertex>& in, std::vector<HairClipVertex>& out, const std::vector<float>& dist)
-		{
-			out.clear();
-			const int32 n = (int32)in.size();
-			if (n < 3 || (int32)dist.size() != n) return;
-			for (int32 i = 0; i < n; i++)
-			{
-				int32 j = (i + 1) % n;
-				float di = dist[(size_t)i];
-				float dj = dist[(size_t)j];
-				bool inI = di >= 0.0f;
-				bool inJ = dj >= 0.0f;
-				if (inI) out.push_back(in[(size_t)i]);
-				if (inI != inJ)
-				{
-					float denom = di - dj;
-					float t = fabsf(denom) > 1.0e-12f ? di / denom : 0.0f;
-					t = clamp(t, 0.0f, 1.0f);
-					out.push_back(LerpHairVertex(in[(size_t)i], in[(size_t)j], t));
-				}
-			}
-			if (out.size() < 3) out.clear();
-		}
 
 		struct HairHeadFrame
 		{
@@ -1231,6 +1197,7 @@ namespace
 		struct HairCover
 		{
 			int32 flags = HAIR_OCCLUSION_NONE;
+			float archSpan = 0.0f;
 			EHeadwearType type = EHeadwearType::None;
 			HairHeadFrame frame;
 			float rimU = 0.0f;
@@ -1356,6 +1323,7 @@ namespace
 				cover.ry0 = ry0 > 1.0e-4f ? ry0 : 1.0f;
 				if (cover.crownTop < 1.0e-4f) cover.crownTop = 1.0f;
 				float arch = isCapote ? (0.68f * ARMOUR_PI) : (0.60f * ARMOUR_PI);
+				cover.archSpan = arch;
 				cover.archSin = sinf(arch);
 				cover.archCos = cosf(arch);
 				return true;
@@ -1390,42 +1358,78 @@ namespace
 			}
 		}
 
-		void AppendClippedHairTriangle(
-			const HairClipVertex tri[3],
-			const HairCover& cover,
-			const std::vector<std::vector<int32>>& pieces,
-			std::vector<HairClipVertex>& output)
+		// True when the headwear covers this bind-pose hair point: the point is in none of the uncovered pieces.
+		bool HairPointCovered(const HairCover& cover, const std::vector<std::vector<int32>>& pieces, Vec3 p)
 		{
-			std::vector<HairClipVertex> poly;
-			std::vector<HairClipVertex> clipped;
-			std::vector<float> dist;
+			if (!cover.Active()) return false;
+
+			// Bonnet crown: the rear, from the front edge of the crown back, and around the crown down to its lower rim.
+			// The rim arch is obtuse (108 or 122 degrees from the top), so the old half-plane pieces treated the lower
+			// back of the crown as uncovered and left that hair standing out. The sector test follows the rim itself.
+			switch (cover.type)
+			{
+			case EHeadwearType::PokeBonnet:
+			case EHeadwearType::SpoonBonnet:
+			case EHeadwearType::CapoteBonnet:
+			{
+				if ((cover.flags & HAIR_OCCLUSION_BACK) == 0) return false;
+				float f = 0.0f, l = 0.0f, u = 0.0f;
+				cover.frame.Local(p, OUT f, OUT l, OUT u);
+				if (f >= cover.frontF) return false;
+				float Y = l / cover.ry0;
+				float Z = (u - 0.01f) / cover.crownTop;
+				float theta = atan2f(Y, Z);
+				return fabsf(theta) <= cover.archSpan;
+			}
+			default:
+				break;
+			}
+
+			if (pieces.empty()) return false;
 			for (const std::vector<int32>& piece : pieces)
 			{
-				poly.assign(tri, tri + 3);
+				bool inPiece = !piece.empty();
 				for (int32 kind : piece)
 				{
-					dist.resize(poly.size());
-					for (size_t i = 0; i < poly.size(); i++)
+					if (HairPlaneDistance(cover, kind, p) < 0.0f)
 					{
-						dist[i] = HairPlaneDistance(cover, kind, poly[i].position);
+						inPiece = false;
+						break;
 					}
-					ClipHairPolygon(poly, clipped, dist);
-					poly.swap(clipped);
-					if (poly.size() < 3) break;
 				}
-				if (poly.size() < 3) continue;
-				for (size_t i = 1; i + 1 < poly.size(); i++)
-				{
-					Vec3 e1 = poly[i].position - poly[0].position;
-					Vec3 e2 = poly[i + 1].position - poly[0].position;
-					Vec3 cr = Cross(e1, e2);
-					if (Dot(cr, cr) < 1.0e-16f) continue;
-					output.push_back(poly[0]);
-					output.push_back(poly[i]);
-					output.push_back(poly[i + 1]);
-				}
+				if (inPiece) return false;
 			}
+			return true;
 		}
+
+		// Moves a covered hair point inward along the line from the head centre until it lies just outside the scalp
+		// ellipsoid (hm.rx, hm.ry, hm.rz). A few percent of the original stand-off is kept, capped, so layers of hair
+		// stay ordered instead of collapsing onto one surface. Points already inside that shell are left alone.
+		Vec3 FlattenHairToScalp(Vec3 p, const HeadMetrics& hm, Vec3 fwd, Vec3 left)
+		{
+			Vec3 d = p - hm.center;
+			float radial = sqrtf(Dot(d, d));
+			if (radial < 1.0e-5f) return p;
+
+			float rx = max(hm.rx, 0.02f);
+			float ry = max(hm.ry, 0.02f);
+			float rz = max(hm.rz, 0.02f);
+			float f = Dot(d, fwd);
+			float l = Dot(d, left);
+			float u = d.z;
+			float rho = sqrtf((f * f) / (rx * rx) + (l * l) / (ry * ry) + (u * u) / (rz * rz));
+			if (rho <= 1.0f) return p;
+
+			float surfaceDist = radial / rho;
+			const float gap = 0.0020f;
+			const float retain = 0.03f;
+			const float maxExtra = 0.0015f;
+			float extra = min(maxExtra, retain * max(0.0f, radial - surfaceDist));
+			float targetDist = surfaceDist + gap + extra;
+			if (targetDist >= radial) return p;
+			return hm.center + d * (targetDist / radial);
+		}
+
 		// ---- Limb cross-section measurement & elliptical ring armour (Legs & Arms) ----
 
 		struct LimbSlice
@@ -1730,7 +1734,8 @@ namespace
 			float thickness,
 			int32 smoothPasses,
 			RGBAb outerColour,
-			float gloss)
+			float gloss,
+			const std::vector<SkinWeights4>* bodyWeights = nullptr)
 		{
 			if (selectedTris.empty()) return;
 
@@ -1756,6 +1761,12 @@ namespace
 			std::vector<Vec3> outerPos((size_t)nLocal);
 			std::vector<Vec3> vNrm((size_t)nLocal, Vec3{ 0, 0, 0 });
 			const SkinWeights4 rigidWeight = MakeRigidWeight(rigidBone);
+			// With per body-vertex weights (gauntlet fingers) each extruded vertex takes the weights of the body vertex it came from
+			std::vector<SkinWeights4> localWeight((size_t)nLocal, rigidWeight);
+			if (bodyWeights && bodyWeights->size() == (size_t)bodyVerts.nElements)
+			{
+				for (int32 i = 0; i < nLocal; i++) localWeight[(size_t)i] = (*bodyWeights)[(size_t)localToBody[(size_t)i]];
+			}
 
 			for (const Dolls::Geometry::Triangle& t : selectedTris)
 			{
@@ -1861,8 +1872,8 @@ namespace
 			std::vector<int32> inVertIdx((size_t)nLocal);
 			for (int32 i = 0; i < nLocal; i++)
 			{
-				outVertIdx[(size_t)i] = mesh.AddVert(outerPos[(size_t)i], vNrm[(size_t)i], outerColour, gloss, rigidWeight);
-				inVertIdx[(size_t)i] = mesh.AddVert(innerPos[(size_t)i], -vNrm[(size_t)i], innerColour, gloss * 0.4f, rigidWeight);
+				outVertIdx[(size_t)i] = mesh.AddVert(outerPos[(size_t)i], vNrm[(size_t)i], outerColour, gloss, localWeight[(size_t)i]);
+				inVertIdx[(size_t)i] = mesh.AddVert(innerPos[(size_t)i], -vNrm[(size_t)i], innerColour, gloss * 0.4f, localWeight[(size_t)i]);
 			}
 
 			for (const Dolls::Geometry::Triangle& t : selectedTris)
@@ -1885,10 +1896,10 @@ namespace
 				Vec3 pInB = innerPos[(size_t)lb];
 				Vec3 pInA = innerPos[(size_t)la];
 				Vec3 rn = SafeNormalize(Cross(pOutB - pOutA, pInB - pOutA), vNrm[(size_t)la]);
-				int32 r0 = mesh.AddVert(pOutA, rn, rimColour, gloss * 0.85f, rigidWeight);
-				int32 r1 = mesh.AddVert(pOutB, rn, rimColour, gloss * 0.85f, rigidWeight);
-				int32 r2 = mesh.AddVert(pInB, rn, rimColour, gloss * 0.85f, rigidWeight);
-				int32 r3 = mesh.AddVert(pInA, rn, rimColour, gloss * 0.85f, rigidWeight);
+				int32 r0 = mesh.AddVert(pOutA, rn, rimColour, gloss * 0.85f, localWeight[(size_t)la]);
+				int32 r1 = mesh.AddVert(pOutB, rn, rimColour, gloss * 0.85f, localWeight[(size_t)lb]);
+				int32 r2 = mesh.AddVert(pInB, rn, rimColour, gloss * 0.85f, localWeight[(size_t)lb]);
+				int32 r3 = mesh.AddVert(pInA, rn, rimColour, gloss * 0.85f, localWeight[(size_t)la]);
 				mesh.AddQuad(r0, r1, r2, r3);
 			}
 		}
@@ -2577,20 +2588,22 @@ namespace
 				mesh.markMetal = false;
 				SkinWeights4 strapW = MakeRigidWeight(cuirassBone);
 				float strapLift = settings.cuirassClearance + settings.cuirassThickness + 0.003f;
+				// The shoulder ridge is measured from the shoulder line, not from the neckline, which now reaches the base of the neck
+				float shoulderRidgeZ = pMidSh.z;
 
 				for (int32 side = -1; side <= 1; side += 2)
 				{
 					float targetL = torsoCenterL + (float)side * (shoulderHalfY * 0.54f);
 					float fMin = 1.0e9f, fMax = -1.0e9f;
-					float peakZ = zMax;
+					float peakZ = shoulderRidgeZ;
 
 					struct RidgeSample { float f; float z; };
 					std::vector<RidgeSample> samples;
 					for (int32 i = 0; i < (int32)bodyVerts.nElements; i++)
 					{
 						const Vec3& p = bodyVerts.data[i].position;
-						// The ridge over the shoulder, not the neck or the head above it, now that the neckline is at the neck
-						if (p.z < zMax - 0.06f || p.z > pMidSh.z + 0.09f) continue;
+						// The ridge over the shoulder, from the front of the shoulder to the back, not the neck above it
+						if (p.z < shoulderRidgeZ - 0.06f || p.z > pMidSh.z + 0.09f) continue;
 						float l = Dot(p, left);
 						if (fabsf(l - targetL) > 0.022f) continue;
 						float f = Dot(p, fwd) - torsoCenterF;
@@ -2620,7 +2633,7 @@ namespace
 						float ang = u * ARMOUR_PI;
 						float fLocal = fMax * (1.0f - u) + fMin * u;
 
-						float localMaxZ = zMax - 0.025f + (peakZ - (zMax - 0.025f)) * sinf(ang);
+						float localMaxZ = shoulderRidgeZ - 0.025f + (peakZ - (shoulderRidgeZ - 0.025f)) * sinf(ang);
 						for (const RidgeSample& rs : samples)
 						{
 							if (fabsf(rs.f - fLocal) < 0.018f)
@@ -2668,6 +2681,55 @@ namespace
 				}
 			}
 			mesh.markMetal = false;
+		}
+
+		// Weights for one dorsal gauntlet vertex. A vertex with no finger influence stays rigid on the hand, as before.
+		// A vertex influenced by a finger takes the folded body weights, keeping only the hand and its descendants and renormalizing,
+		// so the plate over a finger follows that finger and bends with the skin at the knuckles
+		[[nodiscard]] SkinWeights4 GauntletVertexWeight(
+			const Vertex& bv,
+			ArrayInternal<int32> foldArr,
+			const std::vector<uint8>& handMask,
+			const std::vector<uint8>& fingerMask,
+			int32 handBone)
+		{
+			SkinWeights4 sw = SelectTopInfluences(bv.influences, Vertex::MAX_INFLUENCES, foldArr);
+			int32 fingerW = 0;
+			int32 keptW = 0;
+			for (int32 k = 0; k < 4; k++)
+			{
+				int32 b = sw.bone[k];
+				if (sw.weight[k] == 0 || b < 0 || b >= (int32)handMask.size()) continue;
+				if (fingerMask[(size_t)b]) fingerW += sw.weight[k];
+				if (handMask[(size_t)b]) keptW += sw.weight[k];
+			}
+			if (fingerW == 0 || keptW == 0) return MakeRigidWeight(handBone);
+
+			SkinWeights4 out{};
+			int32 slot = 0;
+			int32 assigned = 0;
+			int32 bestSlot = 0;
+			for (int32 k = 0; k < 4; k++)
+			{
+				int32 b = sw.bone[k];
+				if (sw.weight[k] == 0 || b < 0 || b >= (int32)handMask.size() || !handMask[(size_t)b]) continue;
+				int32 w = (int32)(((int64)sw.weight[k] * 65535 + keptW / 2) / keptW);
+				out.bone[slot] = b;
+				out.weight[slot] = (uint16)clamp(w, 0, 65535);
+				assigned += out.weight[slot];
+				if (out.weight[slot] > out.weight[bestSlot]) bestSlot = slot;
+				slot++;
+			}
+			if (slot == 0) return MakeRigidWeight(handBone);
+			int32 fixedBest = (int32)out.weight[bestSlot] + (65535 - assigned);
+			out.weight[bestSlot] = (uint16)clamp(fixedBest, 0, 65535);
+			int32 heaviest = out.bone[bestSlot];
+			for (int32 k = slot; k < 4; k++)
+			{
+				out.bone[k] = heaviest;
+				out.weight[k] = 0;
+			}
+			return out;
 		}
 
 		// ---- Gauntlets (extruded dorsal/top side of hands + palmar underside straps for each finger) ----
@@ -2759,8 +2821,19 @@ namespace
 					}
 				}
 
+				// Finger bones are the descendants of the hand, so no bone names are needed
+				std::vector<uint8> fingerMask = handMask;
+				if (handBone >= 0 && handBone < (int32)fingerMask.size()) fingerMask[(size_t)handBone] = 0;
+				std::vector<SkinWeights4> gauntletWeights((size_t)bodyVerts.nElements);
+				for (int32 i = 0; i < (int32)bodyVerts.nElements; i++)
+				{
+					gauntletWeights[(size_t)i] = isHandVert[(size_t)i]
+						? GauntletVertexWeight(bodyVerts.data[i], foldArr, handMask, fingerMask, handBone)
+						: MakeRigidWeight(handBone);
+				}
+
 				mesh.markMetal = true;
-				BuildExtrudedSubmesh(mesh, bodyVerts, dorsalTris, handBone, settings.gauntletClearance, settings.gauntletThickness, 0, settings.metalColour, settings.metalGloss);
+				BuildExtrudedSubmesh(mesh, bodyVerts, dorsalTris, handBone, settings.gauntletClearance, settings.gauntletThickness, 0, settings.metalColour, settings.metalGloss, &gauntletWeights);
 				mesh.markMetal = false;
 
 				std::vector<std::vector<int32>> fingerChains;
@@ -3437,8 +3510,6 @@ namespace
 				std::vector<uint32> sectionFirst;
 				std::vector<uint32> sectionCount;
 				uint32 emitted = 0;
-				std::vector<HairClipVertex> clipped;
-
 				for (int32 s = 0; s < lod.GetSectionCount(); s++)
 				{
 					sectionFirst.push_back(emitted);
@@ -3447,7 +3518,7 @@ namespace
 					for (size_t ti = 0; ti < triangles.nElements; ti++)
 					{
 						Geometry::Triangle t = triangles.data[ti];
-						HairClipVertex tri[3];
+						HairVertex tri[3];
 						int32 idx[3] = { (int32)t.A, (int32)t.B, (int32)t.C };
 						for (int k = 0; k < 3; k++)
 						{
@@ -3460,23 +3531,24 @@ namespace
 								tri[k].weights = ToHairBoneWeights(weights.data[idx[k]]);
 							}
 						}
-						clipped.clear();
-						AppendClippedHairTriangle(tri, cover, pieces, clipped);
-						for (size_t c = 0; c + 2 < clipped.size(); c += 3)
+						for (int k = 0; k < 3; k++)
 						{
-							Graphics::ObjectVertex ov[3];
-							for (int k = 0; k < 3; k++)
+							if (HairPointCovered(cover, pieces, tri[k].position))
 							{
-								const HairClipVertex& hv = clipped[c + (size_t)k];
-								ov[k].position = hv.position;
-								ov[k].normal = hv.normal;
-								ov[k].uv = hv.uv;
-								ov[k].material = Graphics::MaterialVertexData::Untextured(RGBAb(255, 255, 255, 255), 0.1f);
+								tri[k].position = FlattenHairToScalp(tri[k].position, *hm, fwd, left);
 							}
-							mb.AddTriangle(ov[0], ov[1], ov[2]);
-							mb.AddBoneWeights(clipped[c].weights, clipped[c + 1].weights, clipped[c + 2].weights);
-							emitted += 3;
 						}
+						Graphics::ObjectVertex ov[3];
+						for (int k = 0; k < 3; k++)
+						{
+							ov[k].position = tri[k].position;
+							ov[k].normal = tri[k].normal;
+							ov[k].uv = tri[k].uv;
+							ov[k].material = Graphics::MaterialVertexData::Untextured(RGBAb(255, 255, 255, 255), 0.1f);
+						}
+						mb.AddTriangle(ov[0], ov[1], ov[2]);
+						mb.AddBoneWeights(tri[0].weights, tri[1].weights, tri[2].weights);
+						emitted += 3;
 					}
 					sectionCount.push_back(emitted - before);
 				}
@@ -3608,9 +3680,6 @@ namespace
 					return;
 				}
 
-				if (!mail) mail = CreateMailRig(platform, ownerName.c_str());
-				mail->Build(bodyId, doll, settings, footwearClip);
-
 				auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
 				auto* bodySubModel = skeleton ? skeleton->DollSubModel() : nullptr;
 				auto* pose = skeleton ? skeleton->DollPose() : nullptr;
@@ -3683,6 +3752,8 @@ namespace
 				BuildArmArmour(bindMesh, *bodySubModel, *pose, foldTargets, doll, fwd, settings);
 				bindMesh.markMetal = true;
 				BuildGauntlets(bindMesh, *bodySubModel, *pose, foldTargets, doll, fwd, settings);
+				size_t wornArmourTriCount = bindMesh.tris.size();
+
 				hasShieldGrip = false;
 				shieldGrip = ShieldGrip{};
 				if (allowShield)
@@ -3691,6 +3762,36 @@ namespace
 				}
 
 				ApplyHairOcclusion(appendageIds, appendageCount, doll, settings, haveHairHead ? &hairHead : nullptr, fwd, left);
+
+				// The mail is placed after the worn plate armour is built, so that sprites the plates cover by more than 85% can be left out.
+				// Only the triangles before the shield are worn armour: a held shield does not hide mail
+				MailArmourOccluders occluders;
+				occluders.positions.reserve(wornArmourTriCount * 3);
+				occluders.bones.reserve(wornArmourTriCount);
+				for (size_t ti = 0; ti < wornArmourTriCount; ti++)
+				{
+					const ArmourTriangle& t = bindMesh.tris[ti];
+					int32 idx[3] = { t.a, t.b, t.c };
+					int32 bones[3] = { -1, -1, -1 };
+					for (int32 k = 0; k < 3; k++)
+					{
+						const SkinWeights4& w = bindMesh.verts[(size_t)idx[k]].weights;
+						int32 best = -1;
+						int32 bestW = -1;
+						for (int32 j = 0; j < 4; j++)
+						{
+							if (w.weight[j] > 0 && (int32)w.weight[j] > bestW) { bestW = (int32)w.weight[j]; best = w.bone[j]; }
+						}
+						bones[k] = best;
+						occluders.positions.push_back(bindMesh.verts[(size_t)idx[k]].pos);
+					}
+					int32 bone = bones[0];
+					if (bones[1] == bones[2]) bone = bones[1];
+					occluders.bones.push_back(bone);
+				}
+
+				if (!mail) mail = CreateMailRig(platform, ownerName.c_str());
+				mail->Build(bodyId, doll, settings, footwearClip, &occluders);
 
 				UploadBindMesh(bodyId);
 				if (IsCreated())

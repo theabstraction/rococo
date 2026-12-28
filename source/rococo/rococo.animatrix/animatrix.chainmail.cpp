@@ -228,6 +228,135 @@ namespace Rococo::Animatrix
 			return cache;
 		}
 
+		// Regions of the skeleton, for telling the armour of one leg from the armour of the other leg across the gap between them
+		constexpr uint8 MAIL_REGION_TORSO = 0;
+		constexpr uint8 MAIL_REGION_LEFT_ARM = 1;
+		constexpr uint8 MAIL_REGION_RIGHT_ARM = 2;
+		constexpr uint8 MAIL_REGION_LEFT_LEG = 3;
+		constexpr uint8 MAIL_REGION_RIGHT_LEG = 4;
+		
+		[[nodiscard]] bool MailOppositeLimbs(uint8 a, uint8 b)
+		{
+			if (a == b) return false;
+			bool arms = (a == MAIL_REGION_LEFT_ARM || a == MAIL_REGION_RIGHT_ARM) && (b == MAIL_REGION_LEFT_ARM || b == MAIL_REGION_RIGHT_ARM);
+			bool legs = (a == MAIL_REGION_LEFT_LEG || a == MAIL_REGION_RIGHT_LEG) && (b == MAIL_REGION_LEFT_LEG || b == MAIL_REGION_RIGHT_LEG);
+			return arms || legs;
+		}
+		
+		[[nodiscard]] int32 MailDominantBone(const SkinWeights4& w)
+		{
+			int32 best = -1;
+			int32 bestW = -1;
+			for (int32 k = 0; k < 4; k++)
+			{
+				if (w.weight[k] > 0 && (int32)w.weight[k] > bestW) { bestW = (int32)w.weight[k]; best = w.bone[k]; }
+			}
+			return best;
+		}
+		
+		// The worn plate armour in the bind pose, as a spatial hash of its triangles, used to measure how much of each mail sprite it covers
+		struct MailOccluderIndex
+		{
+			std::vector<Vec3> tri;      // 3 positions per triangle
+			std::vector<uint8> region; // Per triangle
+			float cell = 0.03f;
+			std::unordered_map<int64, std::vector<int32>> grid;
+			
+			[[nodiscard]] static int64 Key(int32 x, int32 y, int32 z)
+			{
+				return ((int64)(x & 0x1FFFFF)) | ((int64)(y & 0x1FFFFF) << 21) | ((int64)(z & 0x1FFFFF) << 42);
+			}
+			
+			void Build(const MailArmourOccluders& occ, const std::vector<uint8>& boneRegion)
+			{
+				int32 n = (int32)(occ.positions.size() / 3);
+				for (int32 t = 0; t < n; t++)
+				{
+					Vec3 a = occ.positions[(size_t)(t * 3 + 0)];
+					Vec3 b = occ.positions[(size_t)(t * 3 + 1)];
+					Vec3 c = occ.positions[(size_t)(t * 3 + 2)];
+					if (LengthSq(Cross(b - a, c - a)) < 1.0e-14f) continue;
+					int32 idx = (int32)(tri.size() / 3);
+					tri.push_back(a); tri.push_back(b); tri.push_back(c);
+					uint8 reg = MAIL_REGION_TORSO;
+					int32 bone = (size_t)t < occ.bones.size() ? occ.bones[(size_t)t] : -1;
+					if (bone >= 0 && (size_t)bone < boneRegion.size()) reg = boneRegion[(size_t)bone];
+					region.push_back(reg);
+					Vec3 lo{ min(a.x, min(b.x, c.x)), min(a.y, min(b.y, c.y)), min(a.z, min(b.z, c.z)) };
+					Vec3 hi{ max(a.x, max(b.x, c.x)), max(a.y, max(b.y, c.y)), max(a.z, max(b.z, c.z)) };
+					int32 x0 = (int32)floorf(lo.x / cell), x1 = (int32)floorf(hi.x / cell);
+					int32 y0 = (int32)floorf(lo.y / cell), y1 = (int32)floorf(hi.y / cell);
+					int32 z0 = (int32)floorf(lo.z / cell), z1 = (int32)floorf(hi.z / cell);
+					for (int32 x = x0; x <= x1; x++)
+					for (int32 y = y0; y <= y1; y++)
+					for (int32 z = z0; z <= z1; z++)
+					{
+						grid[Key(x, y, z)].push_back(idx);
+					}
+				}
+			}
+			
+			[[nodiscard]] bool Empty() const { return tri.empty(); }
+			
+			// True when the ray from p along d meets an armour triangle of the same limb within reach, in front of p
+			[[nodiscard]] bool Covered(Vec3 p, Vec3 d, uint8 sampleRegion, float reach, std::vector<int32>& stamp, int32 stampValue) const
+			{
+				Vec3 q = p + d * reach;
+				int32 x0 = (int32)floorf(min(p.x, q.x) / cell), x1 = (int32)floorf(max(p.x, q.x) / cell);
+				int32 y0 = (int32)floorf(min(p.y, q.y) / cell), y1 = (int32)floorf(max(p.y, q.y) / cell);
+				int32 z0 = (int32)floorf(min(p.z, q.z) / cell), z1 = (int32)floorf(max(p.z, q.z) / cell);
+				for (int32 x = x0; x <= x1; x++)
+				for (int32 y = y0; y <= y1; y++)
+				for (int32 z = z0; z <= z1; z++)
+				{
+					auto it = grid.find(Key(x, y, z));
+					if (it == grid.end()) continue;
+					for (int32 t : it->second)
+					{
+						if (stamp[(size_t)t] == stampValue) continue;
+						stamp[(size_t)t] = stampValue;
+						if (MailOppositeLimbs(sampleRegion, region[(size_t)t])) continue;
+						Vec3 a = tri[(size_t)(t * 3 + 0)];
+						Vec3 e1 = tri[(size_t)(t * 3 + 1)] - a;
+						Vec3 e2 = tri[(size_t)(t * 3 + 2)] - a;
+						Vec3 pv = Cross(d, e2);
+						float det = Dot(e1, pv);
+						if (fabsf(det) < 1.0e-12f) continue;
+						float inv = 1.0f / det;
+						Vec3 tv = p - a;
+						float u = Dot(tv, pv) * inv;
+						if (u < -1.0e-5f || u > 1.0f + 1.0e-5f) continue;
+						Vec3 qv = Cross(tv, e1);
+						float v = Dot(d, qv) * inv;
+						if (v < -1.0e-5f || u + v > 1.0f + 1.0e-5f) continue;
+						float hit = Dot(e2, qv) * inv;
+						if (hit > 1.0e-5f && hit <= reach) return true;
+					}
+				}
+				return false;
+			}
+		};
+		
+		// The fraction of a mail sprite quad that lies under worn armour, from a grid of samples over the quad, each tested
+		// by a ray outward along the surface normal. The quad is the sprite polygon: its transparent texels are not drawn anyway
+		[[nodiscard]] float MailOccludedFraction(const MailOccluderIndex& occ, Vec3 c0, Vec3 c1, Vec3 c3, Vec3 nrm, uint8 sampleRegion, float reach, std::vector<int32>& stamp, int32& stampValue)
+		{
+			constexpr int32 N = 8;
+			int32 covered = 0;
+			for (int32 i = 0; i < N; i++)
+			{
+				for (int32 j = 0; j < N; j++)
+				{
+					float u = ((float)i + 0.5f) / (float)N;
+					float v = ((float)j + 0.5f) / (float)N;
+					Vec3 s = c0 + (c1 - c0) * u + (c3 - c0) * v;
+					stampValue++;
+					if (occ.Covered(s, nrm, sampleRegion, reach, stamp, stampValue)) covered++;
+				}
+			}
+			return (float)covered / (float)(N * N);
+		}
+		
 		struct MailVertex
 		{
 			Vec3 pos{ 0, 0, 0 };
@@ -376,7 +505,7 @@ namespace Rococo::Animatrix
 				return out;
 			}
 
-			void PlaceSprites(const ISubModel& body, const DollSettings& doll, const ArmourSettings& settings, const MailFootwearClip& footwearClip)
+			void PlaceSprites(const ISubModel& body, const DollSettings& doll, const ArmourSettings& settings, const MailFootwearClip& footwearClip, const MailArmourOccluders* armourOccluders)
 			{
 				verts.clear();
 				indices.clear();
@@ -480,6 +609,48 @@ namespace Rococo::Animatrix
 					}
 				}
 
+				// Regions per bone: the arm subtrees (from the shoulder), the leg subtrees (from the hip), the rest torso
+				std::vector<uint8> boneRegion;
+				{
+					auto bones = body.GetBoneArray();
+					boneRegion.assign(bones.nElements, MAIL_REGION_TORSO);
+					cstr chains[4] = { doll.leftArm.c_str(), doll.rightArm.c_str(), doll.leftLeg.c_str(), doll.rightLeg.c_str() };
+					uint8 tags[4] = { MAIL_REGION_LEFT_ARM, MAIL_REGION_RIGHT_ARM, MAIL_REGION_LEFT_LEG, MAIL_REGION_RIGHT_LEG };
+					for (int32 c = 0; c < 4; c++)
+					{
+						std::vector<int32> chain;
+						ParseMailBoneChain(body, chains[c], chain);
+						if (!chain.empty()) MarkMailBoneSubtree(bones, chain[0], tags[c], boneRegion);
+					}
+				}
+				
+				// Hands are never covered with mail: the hand is the third bone of each arm chain, and its subtree holds the fingers
+				std::vector<uint8> handBone;
+				{
+					auto bones = body.GetBoneArray();
+					handBone.assign(bones.nElements, 0);
+					cstr armChains[2] = { doll.leftArm.c_str(), doll.rightArm.c_str() };
+					for (int32 side = 0; side < 2; side++)
+					{
+						std::vector<int32> chain;
+						ParseMailBoneChain(body, armChains[side], chain);
+						if (chain.size() >= 3) MarkMailBoneSubtree(bones, chain[2], 1, handBone);
+					}
+				}
+				
+				// Worn plate armour that hides mail under it
+				MailOccluderIndex occluders;
+				std::vector<int32> occluderStamp;
+				int32 occluderStampValue = 0;
+				if (armourOccluders && !armourOccluders->positions.empty())
+				{
+					occluders.Build(*armourOccluders, boneRegion);
+					occluderStamp.assign(occluders.region.size(), 0);
+				}
+				// Headwear can stand well off the scalp, so the outward search reaches this far
+				constexpr float MAIL_OCCLUDER_REACH = 0.12f;
+				constexpr float MAIL_OCCLUSION_LIMIT = 0.85f;
+				
 				// Spatial hash to drop samples that land on the same spot from neighbouring triangles
 				float cell = spacing * 0.62f;
 				std::unordered_map<int64, std::vector<Vec3>> grid;
@@ -537,6 +708,17 @@ namespace Rococo::Animatrix
 									if (sampleLeg >= 0 && hasClipZ[sampleLeg] && p.z < clipZ[sampleLeg]) continue;
 								}
 
+								if (!handBone.empty())
+								{
+									int32 hw = 0;
+									for (int32 k = 0; k < 4; k++)
+									{
+										int32 b = w.bone[k];
+										if (b >= 0 && (size_t)b < handBone.size() && handBone[(size_t)b]) hw += (int32)w.weight[k];
+									}
+									if (hw >= 32768) continue;
+								}
+							
 								int32 gx = (int32)floorf(p.x / cell);
 								int32 gy = (int32)floorf(p.y / cell);
 								int32 gz = (int32)floorf(p.z / cell);
@@ -579,6 +761,13 @@ namespace Rococo::Animatrix
 								Vec3 c1 = centre + tx * quadHalf - ty * quadHalf;
 								Vec3 c2 = centre + tx * quadHalf + ty * quadHalf;
 								Vec3 c3 = centre - tx * quadHalf + ty * quadHalf;
+								if (!occluders.Empty())
+								{
+									int32 bone = MailDominantBone(w);
+									uint8 reg = (bone >= 0 && (size_t)bone < boneRegion.size()) ? boneRegion[(size_t)bone] : MAIL_REGION_TORSO;
+									float occluded = MailOccludedFraction(occluders, c0, c1, c3, nrm, reg, MAIL_OCCLUDER_REACH, occluderStamp, occluderStampValue);
+									if (occluded > MAIL_OCCLUSION_LIMIT) continue;
+								}
 								int32 i0 = AddVertex(c0, nrm, Vec2{ 0, 1 }, w);
 								int32 i1 = AddVertex(c1, nrm, Vec2{ 1, 1 }, w);
 								int32 i2 = AddVertex(c2, nrm, Vec2{ 1, 0 }, w);
@@ -711,7 +900,7 @@ namespace Rococo::Animatrix
 				indices.clear();
 			}
 
-			void Build(Components::ROID bodyId, const DollSettings& doll, const ArmourSettings& settings, const MailFootwearClip& footwearClip = MailFootwearClip{}) override
+			void Build(Components::ROID bodyId, const DollSettings& doll, const ArmourSettings& settings, const MailFootwearClip& footwearClip = MailFootwearClip{}, const MailArmourOccluders* armourOccluders = nullptr) override
 			{
 				if (settings.mailType == ArmourSettings::EMailType::None || !bodyId)
 				{
@@ -727,7 +916,7 @@ namespace Rococo::Animatrix
 				}
 				try
 				{
-					PlaceSprites(*bodySubModel, doll, settings, footwearClip);
+					PlaceSprites(*bodySubModel, doll, settings, footwearClip, armourOccluders);
 					Upload(bodyId, settings);
 					if (EntityId()) Update(bodyId);
 				}

@@ -1239,7 +1239,7 @@ namespace
 		MailFootwearClip MakeMailFootwearClip() const
 		{
 			MailFootwearClip clip;
-			if (showSoles && solesSettings.upperStyle == Apparel::EShoeUpperStyle::Wellington)
+			if (showSoles && (solesSettings.upperStyle == Apparel::EShoeUpperStyle::Wellington || solesSettings.upperStyle == Apparel::EShoeUpperStyle::Sabaton))
 			{
 				clip.clipWellington = true;
 				clip.bootHeight = solesSettings.bootHeight;

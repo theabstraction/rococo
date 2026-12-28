@@ -952,6 +952,16 @@ namespace Rococo::Animatrix
 
 	// ---- animatrix.weapons.stage.cpp ----
 
+	// A slow-motion speech bubble shown above a fighter on the Weapons stage when their AI intention changes
+	struct CombatIntentionBubble
+	{
+		bool isVisible = false;
+		Vec3 worldAnchor{ 0, 0, 0 }; // World position above the fighter's head, metres
+		cstr fighterName = "";       // e.g. "Fighter 1" or "Fighter 2"
+		cstr intention = "";         // What the fighter is attempting to do
+		float flash = 0.0f;          // 1 right after an intention change, fading to 0 in real time
+	};
+
 	// What the Weapons mode shows, for the panel and the self-tests. The names are valid until the stage is built again
 	struct WeaponTelemetry
 	{
@@ -1017,6 +1027,9 @@ namespace Rococo::Animatrix
 		bool hasRagdoll = false;     // The doll file gives the bones of her ragdoll, so Kill can work
 		bool isRagdollAsleep = false; // Her ragdoll has come to rest
 		bool isFreeCamera = false;    // The free camera is on, rather than the combat camera that frames the fighters
+		float timeScale = 1.0f;                   // 0 paused to 1 normal speed, Weapons combat debugger
+		float intentionInterval = 0.10f;          // Fighter 1 minimum simulation time between AI intention changes, seconds
+		float opponentIntentionInterval = 0.10f;  // Fighter 2 minimum simulation time between AI intention changes, seconds
 	};
 
 	// The scene of the Weapons mode, its own and apart from the track's IStage: its own doll entities, posed by its own rig, its floor, its weapon, camera and lights. Nothing of the walk runs in it,
@@ -1071,6 +1084,12 @@ namespace Rococo::Animatrix
 		virtual void SetDummyMode(ESparringMode mode) = 0;
 		// The aggression of the AI's exchanges, 0 cautious to 1 aggressive, clamped
 		virtual void SetAggression(float value) = 0;
+		// Combat debugger: scales simulation dt from 0 (paused) to 1 (normal speed). Below 0.2, intention speech bubbles are returned
+		virtual void SetTimeScale(float scale) = 0;
+		// Combat debugger: per-fighter minimum simulation time between AI intention changes, clamped to 0.03..0.30 seconds
+		virtual void SetIntentionInterval(bool forOpponent, float seconds) = 0;
+		// Returns visible slow-motion intention speech bubbles (0 when time scale >= 0.2)
+		[[nodiscard]] virtual int32 GetIntentionBubbles(CombatIntentionBubble* outBubbles, int32 capacity) const = 0;
 
 		virtual void DragView(int32 dx, int32 dy) = 0;
 		virtual void ZoomBy(int32 clicks) = 0;
@@ -1826,7 +1845,10 @@ namespace Rococo::Animatrix
 		ArmourShieldFaceGloss = 101,
 		ArmourMailSize = 102,
 		ArmourMailDensity = 103,
-		Count = 104
+		CombatTimeScale = 104,
+		CombatIntentionInterval = 105,
+		OpponentIntentionInterval = 106,
+		Count = 107
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range

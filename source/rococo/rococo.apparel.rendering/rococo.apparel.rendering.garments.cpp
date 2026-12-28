@@ -674,6 +674,8 @@ namespace
 					v.normal = c.normal;
 					v.uv = c.uv;
 					v.material = Graphics::MaterialVertexData::Untextured(c.colour, c.gloss);
+					// Bare metal: colour slice -2 tells g.object.ps to write metalness 1, as for the Animatrix plate armour. -1 is untextured and not metal
+					if (c.bareMetal) v.material.txColourId = Graphics::TextureSliceId(-2);
 					return v;
 				};
 				auto toBoneWeights = [](const CoveredBodyBoneWeights& w)

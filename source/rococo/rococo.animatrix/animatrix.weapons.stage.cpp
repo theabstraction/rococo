@@ -464,6 +464,19 @@ namespace
 		bool hasHeadChain = false;
 		int32 headBone = -1;
 
+		// Combat debugger: simulation time scale (0..1), per-fighter AI intention interval (30..300 ms in simulation time), and slow-motion speech bubble state
+		float timeScale = 1.0f;
+		float intentionInterval = 0.10f;
+		float opponentIntentionInterval = 0.10f;
+		float intentionClock = 0.10f;
+		bool canSwitchIntention = true;
+		char currentIntention[128] = "";
+		char bubbleIntention[128] = "";
+		bool hasBubbleIntention = false;
+		float bubbleFlash = 0.0f;
+		Vec3 headWorldPosition{ 0, 0, 1.75f };
+		bool hasHeadWorldPosition = false;
+
 		// The physics of her arms and the weapon: the weapon with her hands and forearms lumped at its grips, a rigid body driven by muscles towards the intention
 		Maths::Physics::RigidBodyState armBody;
 		Maths::Physics::MassProperties armMass;
@@ -685,7 +698,7 @@ namespace
 		MailFootwearClip MakeMailFootwearClip() const
 		{
 			MailFootwearClip clip;
-			if (showSoles && solesSettings.upperStyle == Apparel::EShoeUpperStyle::Wellington)
+			if (showSoles && (solesSettings.upperStyle == Apparel::EShoeUpperStyle::Wellington || solesSettings.upperStyle == Apparel::EShoeUpperStyle::Sabaton))
 			{
 				clip.clipWellington = true;
 				clip.bootHeight = solesSettings.bootHeight;
@@ -1383,6 +1396,8 @@ namespace
 			o->swingSpeed = swingSpeed;
 			o->showVolumes = showVolumes;
 			o->aggression = exchange ? exchange->Aggression() : aggression;
+			o->intentionInterval = clamp(opponentIntentionInterval, 0.03f, 0.30f);
+			o->intentionClock = o->intentionInterval;
 			o->EnsureFighter();
 			PlaceFighters();
 			o->Activate();
@@ -1448,6 +1463,121 @@ namespace
 		}
 
 		// One frame of her, the stage's own fighter or its opponent: her eyes pick a spot of her target, the AI decides, the footwork moves and she is posed
+		void BuildIntentionText(char (&out)[128]) const
+		{
+			if (isDead)
+			{
+				SafeFormat(out, "Down (dead)");
+				return;
+			}
+			if (!IsAIOn())
+			{
+				SafeFormat(out, "Manual control");
+				return;
+			}
+			if (host && host->isDead)
+			{
+				SafeFormat(out, "Hold guard (opponent down)");
+				return;
+			}
+			if (defenceCommand.phase == Combat::EDefencePhase::Parrying)
+			{
+				SafeFormat(out, "Parry incoming strike");
+				return;
+			}
+			if (defenceCommand.phase == Combat::EDefencePhase::Binding)
+			{
+				SafeFormat(out, "Bind parried strike");
+				return;
+			}
+			if (defenceCommand.phase == Combat::EDefencePhase::Returning)
+			{
+				SafeFormat(out, "Return to guard");
+				return;
+			}
+			if (isWithdrawing)
+			{
+				SafeFormat(out, "Withdraw (retreat)");
+				return;
+			}
+			if (isAttacking)
+			{
+				auto* sw = Swing();
+				cstr swingName = (sw && sw->name.length() > 0) ? sw->name.c_str() : "attack";
+				Combat::VulnerableSpot spot;
+				auto* target = Target();
+				cstr spotName = (target && target->TryGetSpot(attackSpot, OUT spot)) ? Combat::VulnerableSpotName(spot.spot) : "target";
+				if (isAttackLaunched || isSwinging)
+				{
+					SafeFormat(out, "%s: %s -> %s", isRiposte ? "Riposte" : "Strike", swingName, spotName);
+				}
+				else
+				{
+					cstr action = "Approach";
+					switch (approachPhase)
+					{
+					case Combat::EApproachPhase::Charging:       action = "Charge"; break;
+					case Combat::EApproachPhase::StoppingCharge: action = "Brake"; break;
+					case Combat::EApproachPhase::Planting:       action = "Plant"; break;
+					case Combat::EApproachPhase::Ready:          action = "Ready"; break;
+					default: break;
+					}
+					SafeFormat(out, "%s: %s -> %s", action, swingName, spotName);
+				}
+				return;
+			}
+			if (isGuardTransition)
+			{
+				auto* g = Guard();
+				SafeFormat(out, "Guard -> %s", (g && g->name.length() > 0) ? g->name.c_str() : "stance");
+				return;
+			}
+			if (exchange && Target() && exchangeCommand.mayStartAttack)
+			{
+				if (profileCount <= 0) SafeFormat(out, "Attack blocked (no profiles)");
+				else if (!canSwitchIntention) SafeFormat(out, "Attack queued (AI dt wait)");
+				else if (footwork && footwork->IsBusy() && !exchangeCommand.isRiposte) SafeFormat(out, "Attack blocked (feet busy)");
+				else if (isSwinging) SafeFormat(out, "Attack blocked (swinging)");
+				else SafeFormat(out, "Seek opening");
+				return;
+			}
+			if (footwork && footwork->IsBusy())
+			{
+				SafeFormat(out, "Footwork: %s", FighterMoveName(lastMove));
+				return;
+			}
+			if (lastMove == EFighterMove::ChangeGuard)
+			{
+				auto* g = Guard();
+				SafeFormat(out, "Guard: %s", (g && g->name.length() > 0) ? g->name.c_str() : "stance");
+				return;
+			}
+			if (lastMove == EFighterMove::SwitchFootwork && footwork)
+			{
+				SafeFormat(out, "Footwork: %s", FootworkSetName(footwork->Footwork()));
+				return;
+			}
+			if (exchange && exchange->Phase() == Combat::EExchangePhase::Waiting)
+			{
+				SafeFormat(out, "Wait in guard");
+				return;
+			}
+			SafeFormat(out, "Hold guard");
+		}
+
+		void RecordIntention()
+		{
+			char next[128] = "";
+			BuildIntentionText(next);
+			if (!Eq(next, currentIntention))
+			{
+				SafeFormat(currentIntention, "%s", next);
+				SafeFormat(bubbleIntention, "%s", next);
+				hasBubbleIntention = true;
+				bubbleFlash = 1.0f;
+			}
+		}
+
 		void StepFighter(float dt)
 		{
 			UpdateTargetView();
@@ -1455,6 +1585,7 @@ namespace
 			{
 				StepDead(dt);
 				UpdateDresser(dt);
+				RecordIntention();
 				return;
 			}
 			auto* target = Target();
@@ -1465,6 +1596,7 @@ namespace
 				AdvanceFighter(dt);
 				PoseAt(dt);
 				UpdateDresser(dt);
+				RecordIntention();
 			}
 		}
 
@@ -2081,7 +2213,17 @@ namespace
 		{
 			// Her parry: it can start only from an active guard, on what the resolution of the strikes saw coming at her last frame. The guard's own easing goes on beneath it
 			defenceSense.isGuardActive = isGuardActive;
-			defenceCommand = defence ? defence->Advance(dt, defenceSense) : Combat::DefenceCommand();
+			Combat::DefenceSense gatedDefence = defenceSense;
+			if (defence && !defence->IsParrying() && !canSwitchIntention)
+			{
+				gatedDefence.isStrikeIncoming = false;
+			}
+			defenceCommand = defence ? defence->Advance(dt, gatedDefence) : Combat::DefenceCommand();
+			if (defenceCommand.isParryStarted)
+			{
+				intentionClock = 0.0f;
+				canSwitchIntention = false;
+			}
 			if (isParryPoseApplied)
 			{
 				weaponPose = guardedPose;
@@ -2910,6 +3052,12 @@ namespace
 			balanceShift = Vec3{ 0, 0, 0 };
 			areFeetKnown = false;
 			lastMove = EFighterMove::Hold;
+			intentionClock = intentionInterval;
+			canSwitchIntention = true;
+			currentIntention[0] = 0;
+			bubbleIntention[0] = 0;
+			hasBubbleIntention = false;
+			bubbleFlash = 0.0f;
 			footPose = FootworkPose();
 			CancelAttack();
 			if (gaze) gaze->Lock(Combat::TargetSpotIndex::Invalid());
@@ -3057,6 +3205,28 @@ namespace
 				return false;
 			}
 
+			// Unarmed: a spot above the legs is punched. Kicks stay for the legs and groin.
+			if (IsUnarmed() && k >= 0)
+			{
+				auto move = Weapons().swings[swingIndices[attackProfiles[k].id]].unarmedMove;
+				bool kick = move == EUnarmedMove::LowKick || move == EUnarmedMove::RoundhouseKick || move == EUnarmedMove::HighKick;
+				bool legSpot = spot.spot == Combat::EVulnerableSpot::LeftLeg || spot.spot == Combat::EVulnerableSpot::RightLeg || spot.spot == Combat::EVulnerableSpot::Groin;
+				if (kick && !legSpot)
+				{
+					int32 punch = -1;
+					for (int32 pi = 0; pi < profileCount; pi++)
+					{
+						auto pm = Weapons().swings[swingIndices[attackProfiles[pi].id]].unarmedMove;
+						if (pm == EUnarmedMove::StraightJab || pm == EUnarmedMove::Uppercut)
+						{
+							if (punch < 0 || pm == EUnarmedMove::StraightJab) punch = pi;
+							if (pm == EUnarmedMove::StraightJab && spot.spot != Combat::EVulnerableSpot::Abdomen) break;
+						}
+					}
+					if (punch >= 0) k = punch;
+				}
+			}
+
 			attackProfile = k;
 			swingChoice = attackProfiles[k].id;
 			approach->SetSettings(Weapons().attack.balance);
@@ -3138,6 +3308,24 @@ namespace
 				return;
 			}
 
+			// Unarmed strikes are short. If the approach has closed to punching range, or has spent long enough
+			// closing, throw the punch or kick from where she stands instead of waiting on a charge that never commits.
+			if (IsUnarmed() && attackProfile >= 0 && Swing())
+			{
+				float reach = attackProfiles[attackProfile].strikeReach;
+				float lungeDistance = Weapons().attack.balance.lungeDistance;
+				float tol = Weapons().attack.balance.rangeTolerance;
+				bool inPunchRange = targetDistance <= reach + lungeDistance + tol;
+				if (inPunchRange || attackClock > 1.6f)
+				{
+					PlaySwing();
+					isAttackLaunched = true;
+					if (approach) approach->Cancel();
+					approachPhase = Combat::EApproachPhase::Ready;
+					return;
+				}
+			}
+
 			if (attackClock > 8.0f)
 			{
 				EndAttack(); // A charge that never closes, such as on a dummy that keeps out of reach of the arena
@@ -3197,9 +3385,14 @@ namespace
 			}
 
 			approachPhase = Combat::EApproachPhase::Withdrawing;
-			if (isSettled && travel > behind + 0.02f)
+			if (isSettled && travel > behind + 0.02f && canSwitchIntention)
 			{
-				if (footwork->TryStart(EFighterMove::Retreat)) lastMove = EFighterMove::Retreat;
+				if (footwork->TryStart(EFighterMove::Retreat))
+				{
+					lastMove = EFighterMove::Retreat;
+					intentionClock = 0.0f;
+					canSwitchIntention = false;
+				}
 			}
 		}
 
@@ -3225,6 +3418,10 @@ namespace
 				footwork->Update(dt, footPose);
 				return;
 			}
+
+			// Intention switch clock runs in simulation time so slow motion slows AI reactions by the same factor
+			intentionClock += max(0.0f, dt);
+			canSwitchIntention = intentionClock >= intentionInterval;
 
 			// She may close on the dummy, or the other fighter where it is now, up to her stand off, and go back as far as the floor allows
 			float maxTravel = Weapons().footwork.maxTravel;
@@ -3260,7 +3457,8 @@ namespace
 				FighterSense sense;
 				sense.travel = footwork->Travel();
 				sense.maxTravel = max(maxTravel, ahead);
-				sense.isFootworkBusy = footwork->IsBusy();
+				// Hold pending FighterAI decisions while this fighter's intention interval has not elapsed
+				sense.isFootworkBusy = footwork->IsBusy() || !canSwitchIntention;
 				sense.isSwinging = isSwinging;
 				sense.swingChoices = swingCount;
 				sense.guardChoices = guardCount;
@@ -3269,30 +3467,37 @@ namespace
 				bool usesExchange = exchange && hasTarget && profileCount > 0;
 				// No attack while she is on her way into a guard, as when her strike was parried; a riposte goes at once, whatever her feet are doing
 				bool areFeetFree = !footwork->IsBusy() || exchangeCommand.isRiposte;
-				if (usesExchange && exchangeCommand.mayStartAttack && areFeetFree && !isSwinging && !isGuardTransition)
+				if (canSwitchIntention && usesExchange && exchangeCommand.mayStartAttack && areFeetFree && !isSwinging && !isGuardTransition)
 				{
 					// The wait is over, or a follow up of the sequence is due: the attack goes for the spot she looks at, the fighter's swing as the candidate
 					int32 candidate = decision.move == EFighterMove::Swing ? decision.choice : -1;
-					if (TryStartAttack(candidate)) lastMove = EFighterMove::Swing;
+					if (TryStartAttack(candidate))
+					{
+						lastMove = EFighterMove::Swing;
+						intentionClock = 0.0f;
+						canSwitchIntention = false;
+					}
 				}
-				else
+				else if (canSwitchIntention)
 				{
+					bool switched = false;
 					switch (decision.move)
 					{
 					case EFighterMove::Advance:
 					case EFighterMove::Bob:
 					case EFighterMove::WeaveLeft:
 					case EFighterMove::WeaveRight:
-						if (footwork->TryStart(decision.move)) lastMove = decision.move;
+						if (footwork->TryStart(decision.move)) { lastMove = decision.move; switched = true; }
 						break;
 					case EFighterMove::Retreat:
 						// Between sequences she keeps her measure, and does not wander back out of it
 						if (usesExchange && exchange->Phase() == Combat::EExchangePhase::Waiting && exchange->WaitRemaining() <= 0) break;
-						if (footwork->TryStart(decision.move)) lastMove = decision.move;
+						if (footwork->TryStart(decision.move)) { lastMove = decision.move; switched = true; }
 						break;
 					case EFighterMove::SwitchFootwork:
 						footwork->SetFootwork(footwork->Footwork() == EFootworkSet::Arched ? EFootworkSet::Planted : EFootworkSet::Arched);
 						lastMove = decision.move;
+						switched = true;
 						break;
 					case EFighterMove::Swing:
 						// With the exchange, a swing waits for the exchange's turn. Without a dummy, a swing where she stands
@@ -3305,6 +3510,7 @@ namespace
 							swingChoice = decision.choice;
 							PlaySwing();
 							lastMove = decision.move;
+							switched = true;
 						}
 						break;
 					case EFighterMove::ChangeGuard:
@@ -3312,10 +3518,16 @@ namespace
 						{
 							guardChoice = decision.choice;
 							lastMove = decision.move;
+							switched = true;
 						}
 						break;
 					default:
 						break;
+					}
+					if (switched)
+					{
+						intentionClock = 0.0f;
+						canSwitchIntention = false;
 					}
 				}
 			}
@@ -3846,7 +4058,23 @@ namespace
 						if (unarmedState.isActive && unarmedState.punchArm == i && unarmedState.punchWeight > 1.0e-4f)
 						{
 							float pw = unarmedState.punchWeight;
-							handTarget = Lerp(guardTarget, unarmedState.punchTarget, pw);
+							// Drive the fist forward from the shoulder to nearly full reach. The swing's weapon hold stays near the guard
+							// for much of a punch, and using it as the fist target left the arm in the guard.
+							float reach = armLengths[i] * 0.94f;
+							Vec3 punch = shoulder + forward * reach;
+							if (unarmedState.move == EUnarmedMove::Uppercut)
+							{
+								punch = shoulder + forward * (reach * 0.70f) + Vec3{ 0.0f, 0.0f, 0.16f };
+							}
+							else
+							{
+								punch.z = shoulder.z + 0.02f;
+							}
+							// Keep a little of the authored aim, but never let it pull the fist back into the guard
+							punch.y = Lerp(punch.y, unarmedState.punchTarget.y, 0.35f);
+							punch.z = Lerp(punch.z, unarmedState.punchTarget.z, 0.35f);
+							if (punch.x < shoulder.x + reach * 0.75f) punch.x = shoulder.x + reach * 0.75f;
+							handTarget = Lerp(guardTarget, punch, pw);
 							Vec3 fromShoulder = handTarget - shoulder;
 							float dist = Length(fromShoulder);
 							float maxReach = armLengths[i] * 0.96f;
@@ -3987,6 +4215,17 @@ namespace
 			Matrix4x4 bodyToWorld = placement * model;
 			auto body = API::ForIBodyComponent::Get(bodyId);
 			if (body) body->SetModelMatrix(bodyToWorld);
+			if (headBone >= 0)
+			{
+				headWorldPosition = (bodyToWorld * pose->GetBoneWorld(headBone)).GetPosition();
+				hasHeadWorldPosition = true;
+			}
+			else
+			{
+				float travel = footwork ? footwork->Travel() : 0.0f;
+				headWorldPosition = TransformPosition(placement, Vec3{ travel, 0.0f, 1.65f });
+				hasHeadWorldPosition = true;
+			}
 
 			for (int32 i = 0; i < appendageEntityCount; i++)
 			{
@@ -4212,6 +4451,11 @@ namespace
 			}
 
 			dollTarget->Update(*pose, posedBodyToWorld);
+			if (headBone >= 0)
+			{
+				headWorldPosition = (posedBodyToWorld * pose->GetBoneWorld(headBone)).GetPosition();
+				hasHeadWorldPosition = true;
+			}
 		}
 
 		// Her grip lets go: the weapon is a rod of two particles, its butt and point, moving as it moved in her hands
@@ -4541,6 +4785,8 @@ namespace
 			counterTurn = counterTurnRate = 0;
 			hasLastSpin = false;
 			balanceShift = Vec3{ 0, 0, 0 };
+			RecordIntention();
+			bubbleFlash = 0.0f;
 		}
 
 		void PoseAt(float dt)
@@ -4658,15 +4904,21 @@ namespace
 		{
 			if (!isActive) return;
 			float realDt = clamp((float)dt, 0.0f, 0.1f);
-			if (dummy)
+			float simDt = realDt * clamp(timeScale, 0.0f, 1.0f);
+			if (bubbleFlash > 0.0f) bubbleFlash = max(0.0f, bubbleFlash - realDt * 1.8f);
+			if (opponent && opponent->bubbleFlash > 0.0f) opponent->bubbleFlash = max(0.0f, opponent->bubbleFlash - realDt * 1.8f);
+			if (simDt > 0.0f)
 			{
-				dummy->Advance(realDt);
-				auto dummyBody = API::ForIBodyComponent::Get(dummyId);
-				if (dummyBody) dummyBody->SetModelMatrix(dummy->DummyToWorld());
+				if (dummy)
+				{
+					dummy->Advance(simDt);
+					auto dummyBody = API::ForIBodyComponent::Get(dummyId);
+					if (dummyBody) dummyBody->SetModelMatrix(dummy->DummyToWorld());
+				}
+				StepFighter(simDt);
+				if (opponent) opponent->StepFighter(simDt);
+				ResolveStrikes();
 			}
-			StepFighter(realDt);
-			if (opponent) opponent->StepFighter(realDt);
-			ResolveStrikes();
 			UpdateCamera(realDt);
 			UpdateLights();
 		}
@@ -5097,6 +5349,50 @@ namespace
 			if (opponent) opponent->SetAggression(aggression);
 		}
 
+		void SetTimeScale(float scale) override
+		{
+			timeScale = clamp(scale, 0.0f, 1.0f);
+		}
+
+		void SetIntentionInterval(bool forOpponent, float seconds) override
+		{
+			float clamped = clamp(seconds, 0.03f, 0.30f);
+			if (forOpponent)
+			{
+				opponentIntentionInterval = clamped;
+				if (opponent)
+				{
+					opponent->intentionInterval = clamped;
+					opponent->intentionClock = min(opponent->intentionClock, clamped);
+				}
+			}
+			else
+			{
+				intentionInterval = clamped;
+				intentionClock = min(intentionClock, clamped);
+			}
+		}
+
+		int32 GetIntentionBubbles(CombatIntentionBubble* outBubbles, int32 capacity) const override
+		{
+			if (!outBubbles || capacity <= 0 || timeScale >= 0.2f) return 0;
+			int32 written = 0;
+			auto emit = [&](const WeaponStage& fighterStage)
+			{
+				if (written >= capacity || !fighterStage.hasDoll || !fighterStage.hasBubbleIntention || !fighterStage.bubbleIntention[0]) return;
+				auto& b = outBubbles[written++];
+				b.isVisible = true;
+				Vec3 head = fighterStage.hasHeadWorldPosition ? fighterStage.headWorldPosition : TransformPosition(fighterStage.placement, Vec3{ 0.0f, 0.0f, 1.65f });
+				b.worldAnchor = head + Vec3{ 0.0f, 0.0f, 0.26f };
+				b.fighterName = fighterStage.FighterName();
+				b.intention = fighterStage.bubbleIntention;
+				b.flash = fighterStage.bubbleFlash;
+			};
+			emit(*this);
+			if (opponent) emit(*opponent);
+			return written;
+		}
+
 		void SetDummyMoving(bool isMoving) override
 		{
 			isDummyMoving = isMoving;
@@ -5230,6 +5526,9 @@ namespace
 			t.hasRagdoll = ragdoll != nullptr;
 			t.isRagdollAsleep = isDead && ragdoll && ragdoll->IsAsleep();
 			t.isFreeCamera = isFreeCamera;
+			t.timeScale = timeScale;
+			t.intentionInterval = intentionInterval;
+			t.opponentIntentionInterval = opponent ? opponent->intentionInterval : opponentIntentionInterval;
 		}
 	};
 }
