@@ -154,8 +154,8 @@ namespace Rococo::Animatrix
 			case EBoneRole::Forearm:       return {   0.0f, 145.0f,  -90.0f,  90.0f, -15.0f,  15.0f };
 			case EBoneRole::Hand:          return { -75.0f,  75.0f,  -45.0f,  45.0f, -35.0f,  35.0f };
 			case EBoneRole::Finger:        return { -35.0f,  95.0f,  -45.0f,  45.0f, -95.0f,  95.0f };
-			case EBoneRole::ThighLeft:     return { -35.0f, 125.0f,  -45.0f,  45.0f, -25.0f,  65.0f };
-			case EBoneRole::ThighRight:    return { -35.0f, 125.0f,  -45.0f,  45.0f, -65.0f,  25.0f };
+			case EBoneRole::ThighLeft:     return { -35.0f, 125.0f,  -45.0f,  45.0f, -25.0f, 145.0f };
+			case EBoneRole::ThighRight:    return { -35.0f, 125.0f,  -45.0f,  45.0f, -145.0f,  25.0f };
 			case EBoneRole::Calf:          return { -145.0f,  0.0f,  -15.0f,  15.0f, -10.0f,  10.0f };
 			case EBoneRole::Foot:          return { -45.0f,  55.0f,  -30.0f,  30.0f, -30.0f,  30.0f };
 			case EBoneRole::Toe:           return { -45.0f,  65.0f,  -15.0f,  15.0f, -15.0f,  15.0f };

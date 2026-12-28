@@ -80,6 +80,8 @@ namespace
 	constexpr int32 FILE_BUTTON_WIDTH = 56;
 	constexpr int32 FILE_MENU_WIDTH = 120;
 	constexpr int32 FILE_MENU_ROW_HEIGHT = 24;
+	constexpr int32 KEYFRAMES_BUTTON_WIDTH = 84;
+	constexpr int32 KEYFRAMES_MENU_WIDTH = 130;
 	constexpr cstr LOCOMOTION_ICON = "!textures/toolbars/train.tif";
 	constexpr cstr FACE_ICON = "!textures/toolbars/face.tif";
 	constexpr cstr SWORD_ICON = "!textures/toolbars/sword.tif";
@@ -582,6 +584,7 @@ namespace
 		case EAnimatrixAction::ShirtPresetFitted:
 		case EAnimatrixAction::ShirtPresetLoose:
 		case EAnimatrixAction::FileMenu:
+		case EAnimatrixAction::KeyFramesMenu:
 		case EAnimatrixAction::ModeLocomotion:
 		case EAnimatrixAction::ModeFace:
 		case EAnimatrixAction::ModeWeapons:
@@ -782,6 +785,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		// The toolbar, its File menu, and the mode it shows
 		IGRWidgetDivision* toolbar = nullptr;
 		IGRWidgetDivision* fileMenu = nullptr;
+		IGRWidgetDivision* keyFramesMenu = nullptr;
 		EAnimatrixMode mode = EAnimatrixMode::Locomotion;
 		IGRWidgetText* makeoverText = nullptr;      // The Face page
 		IGRWidgetText* faceTexts[3] = { nullptr };
@@ -2645,10 +2649,6 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			if (poseYawRow) { poseYawRow->setting = EAnimatrixSetting::PoseBoneYaw; poseYawRow->name = "Yaw"; poseYawRow->hint = GetSettingHint(EAnimatrixSetting::PoseBoneYaw); }
 			poseRollRow = AddSliderRow("Roll", -45.0, 45.0, 0.5, 1.0, "%.1f deg");
 			if (poseRollRow) { poseRollRow->setting = EAnimatrixSetting::PoseBoneRoll; poseRollRow->name = "Roll"; poseRollRow->hint = GetSettingHint(EAnimatrixSetting::PoseBoneRoll); }
-			AddButtonRow("Reset", ERowKind::Choice, {
-				ButtonSpec{ "Reset group", EAnimatrixAction::PoseResetGroup },
-				ButtonSpec{ "Reset all", EAnimatrixAction::PoseResetAll }
-			});
 
 			AddHeader("Named Pose (user-pose.sexml)");
 			{
@@ -2760,12 +2760,13 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		{
 			toolbar = &CreateDivision(frame->ClientArea().Widget());
 			toolbar->Panel().SetDesc("Animatrix-Toolbar");
-			toolbar->Panel().SetConstantWidth(FILE_BUTTON_WIDTH + MODE_TOOL_COUNT * TOOL_WIDTH + 4 + MODE_TOOL_COUNT * BUTTON_GAP).SetConstantHeight(TOOLBAR_HEIGHT).SetLayoutDirection(ELayoutDirection::LeftToRight);
+			toolbar->Panel().SetConstantWidth(FILE_BUTTON_WIDTH + KEYFRAMES_BUTTON_WIDTH + BUTTON_GAP + MODE_TOOL_COUNT * TOOL_WIDTH + 4 + MODE_TOOL_COUNT * BUTTON_GAP).SetConstantHeight(TOOLBAR_HEIGHT).SetLayoutDirection(ELayoutDirection::LeftToRight);
 			toolbar->Panel().SetChildPadding(BUTTON_GAP);
 			toolbar->Panel().SetParentOffset({ 0, 0 });
 			ApplySkin(toolbar->Panel());
 
 			AddButton(toolbar->Widget(), ButtonSpec{ "File", EAnimatrixAction::FileMenu }, FILE_BUTTON_WIDTH);
+			AddButton(toolbar->Widget(), ButtonSpec{ "KeyFrames", EAnimatrixAction::KeyFramesMenu }, KEYFRAMES_BUTTON_WIDTH);
 			auto& locomotion = AddButton(toolbar->Widget(), ButtonSpec{ "Locomotion", EAnimatrixAction::ModeLocomotion }, TOOL_WIDTH);
 			locomotion.SetImagePath(LOCOMOTION_ICON);
 			auto& face = AddButton(toolbar->Widget(), ButtonSpec{ "Face", EAnimatrixAction::ModeFace }, TOOL_WIDTH);
@@ -2805,6 +2806,24 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				AddButton(row.Widget(), item, FILE_MENU_WIDTH - 4);
 			}
 			fileMenu->Panel().SetCollapsed(true);
+
+			// The KeyFrames menu of the toolbar, dropping below the KeyFrames button: Reset Group and Reset All, each confirmed before it resets
+			keyFramesMenu = &CreateDivision(frame->ClientArea().Widget());
+			keyFramesMenu->Panel().SetDesc("Animatrix-KeyFramesMenu");
+			keyFramesMenu->Panel().SetConstantWidth(KEYFRAMES_MENU_WIDTH).SetConstantHeight(2 * FILE_MENU_ROW_HEIGHT + 4).SetLayoutDirection(ELayoutDirection::TopToBottom);
+			keyFramesMenu->Panel().SetParentOffset({ FILE_BUTTON_WIDTH + BUTTON_GAP, TOOLBAR_HEIGHT });
+			keyFramesMenu->Panel().Set(GRAnchorPadding{ 2, 2, 2, 2 });
+			ApplySkin(keyFramesMenu->Panel());
+
+			const ButtonSpec keyFrameItems[2] = { ButtonSpec{ "Reset Group", EAnimatrixAction::PoseResetGroup }, ButtonSpec{ "Reset All", EAnimatrixAction::PoseResetAll } };
+			for (auto& item : keyFrameItems)
+			{
+				auto& row = CreateDivision(keyFramesMenu->Widget());
+				row.Panel().SetExpandToParentHorizontally().SetConstantHeight(FILE_MENU_ROW_HEIGHT).SetLayoutDirection(ELayoutDirection::LeftToRight);
+				MakeBackgroundTransparent(row.Panel());
+				AddButton(row.Widget(), item, KEYFRAMES_MENU_WIDTH - 4);
+			}
+			keyFramesMenu->Panel().SetCollapsed(true);
 		}
 
 		// True if the garment's controls of the clothing panel may be touched in the mode: on a design screen only the garment, or garments, that screen designs
@@ -2908,6 +2927,16 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		bool IsFileMenuOpen() const override
 		{
 			return fileMenu && !fileMenu->Panel().IsCollapsed();
+		}
+
+		void SetKeyFramesMenuOpen(bool isOpen) override
+		{
+			if (keyFramesMenu) keyFramesMenu->Panel().SetCollapsed(!isOpen);
+		}
+
+		bool IsKeyFramesMenuOpen() const override
+		{
+			return keyFramesMenu && !keyFramesMenu->Panel().IsCollapsed();
 		}
 
 		cstr ToolIconPath(EAnimatrixAction action) const override
@@ -3648,6 +3677,10 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				{
 					buttons[i]->SetPressedNoCallback(IsFileMenuOpen());
 				}
+				else if (buttonActions[i] == EAnimatrixAction::KeyFramesMenu)
+				{
+					buttons[i]->SetPressedNoCallback(IsKeyFramesMenuOpen());
+				}
 				else if (buttonActions[i] == EAnimatrixAction::ToggleStageShirt && mode == EAnimatrixMode::Weapons)
 				{
 					buttons[i]->SetPressedNoCallback(weaponShown.showShirt);
@@ -3923,6 +3956,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			if (toolbar && IsInside(toolbar->Panel().AbsRect(), p)) return true;
 			if (clothingPanel && !clothingPanel->Panel().IsCollapsed() && IsInside(clothingPanel->Panel().AbsRect(), p)) return true;
 			if (IsFileMenuOpen() && IsInside(fileMenu->Panel().AbsRect(), p)) return true;
+			if (IsKeyFramesMenuOpen() && IsInside(keyFramesMenu->Panel().AbsRect(), p)) return true;
 
 			if (!panel || panel->Panel().IsCollapsed())
 			{

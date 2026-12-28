@@ -1959,7 +1959,8 @@ namespace
 				ApplyShirtSettings(s);
 				break;
 			}
-			case EAnimatrixAction::FileMenu: gui->SetFileMenuOpen(!gui->IsFileMenuOpen()); break;
+			case EAnimatrixAction::FileMenu: gui->SetKeyFramesMenuOpen(false); gui->SetFileMenuOpen(!gui->IsFileMenuOpen()); break;
+			case EAnimatrixAction::KeyFramesMenu: gui->SetFileMenuOpen(false); gui->SetKeyFramesMenuOpen(!gui->IsKeyFramesMenuOpen()); break;
 			case EAnimatrixAction::FileLoad: gui->SetFileMenuOpen(false); FileLoad(); break;
 			case EAnimatrixAction::FileSave: gui->SetFileMenuOpen(false); FileSave(); break;
 			case EAnimatrixAction::FileExit: gui->SetFileMenuOpen(false); Exit(); break;
@@ -2006,8 +2007,19 @@ namespace
 			case EAnimatrixAction::PoseBonePrev: poseStage->CycleBone(-1); break;
 			case EAnimatrixAction::PoseBoneNext: poseStage->CycleBone(1); break;
 			case EAnimatrixAction::PoseResetBone: poseStage->ResetSelectedBone(); break;
-			case EAnimatrixAction::PoseResetGroup: poseStage->ResetGroupBones(); break;
-			case EAnimatrixAction::PoseResetAll: poseStage->ResetAllBones(); break;
+			case EAnimatrixAction::PoseResetGroup:
+			case EAnimatrixAction::PoseResetAll:
+			{
+				gui->SetKeyFramesMenuOpen(false);
+				bool resetAll = action == EAnimatrixAction::PoseResetAll;
+				cstr question = resetAll ? "Are you sure you want to reset all bones of the pose?" : "Are you sure you want to reset the bones of the current group?";
+				if (platform.plumbing.utilities.QueryYesNo(platform.os.mainWindow, question, "Are You Sure"))
+				{
+					if (resetAll) poseStage->ResetAllBones();
+					else poseStage->ResetGroupBones();
+				}
+				break;
+			}
 			case EAnimatrixAction::PoseToggleRestrictToGroup:
 			{
 				PoseStageTelemetry pt;

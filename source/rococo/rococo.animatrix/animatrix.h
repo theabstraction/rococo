@@ -1613,6 +1613,7 @@ namespace Rococo::Animatrix
 		TabShirt,
 		ResetWalk,       // The walk settings back to those of the preset as it was loaded, live
 		FileMenu,        // Opens or closes the File menu of the toolbar
+		KeyFramesMenu,   // Opens or closes the KeyFrames menu of the toolbar: Reset Group and Reset All
 		FileLoad,        // Locomotion: reloads the preset. Face: puts the selected makeover on her face
 		FileSave,        // Locomotion: saves the preset. Face: saves her face as the selected makeover, or as a new one if (Default) is selected
 		FileExit,        // Closes the app
@@ -2108,6 +2109,8 @@ namespace Rococo::Animatrix
 		[[nodiscard]] virtual EAnimatrixMode Mode() const = 0;
 		virtual void SetFileMenuOpen(bool isOpen) = 0;
 		[[nodiscard]] virtual bool IsFileMenuOpen() const = 0;
+		virtual void SetKeyFramesMenuOpen(bool isOpen) = 0;
+		[[nodiscard]] virtual bool IsKeyFramesMenuOpen() const = 0;
 		// The ping path of the icon of a tool of the toolbar, or nullptr if the action has no icon
 		[[nodiscard]] virtual cstr ToolIconPath(EAnimatrixAction action) const = 0;
 		// Refreshes the Face page, and the face row of the Stage tab
