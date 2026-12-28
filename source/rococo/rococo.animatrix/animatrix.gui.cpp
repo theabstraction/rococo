@@ -595,6 +595,8 @@ namespace
 		case EAnimatrixAction::DummyModeNone:
 		case EAnimatrixAction::DummyModeDummy:
 		case EAnimatrixAction::DummyModeOpponent:
+		case EAnimatrixAction::CombatModeSport:
+		case EAnimatrixAction::CombatModeCombat:
 		case EAnimatrixAction::ToggleKill:
 		case EAnimatrixAction::ToggleWeaponKeyframes:
 		case EAnimatrixAction::WeaponCameraFollow:
@@ -2007,6 +2009,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			assignMorphRows[1]->Panel().SetCollapsed(true);
 			AddSlider("Dummy distance", EAnimatrixSetting::DummyDistance, 0.8, 4.5, 0.05, 2.6, "%.2f m");
 			AddSlider("Aggression", EAnimatrixSetting::Aggression, 0.0, 1.0, 0.05, 0.5, "%.2f");
+			AddButtonRow("Rules", ERowKind::Choice, { ButtonSpec{ "Sport", EAnimatrixAction::CombatModeSport }, ButtonSpec{ "Combat", EAnimatrixAction::CombatModeCombat } });
+			AddSlider("Hit ragdoll", EAnimatrixSetting::CombatHitRagdoll, 0.0, 250.0, 5.0, 0.001, "%.0f ms");
 			AddButtonRow("Dummy motion", ERowKind::Toggle, { ButtonSpec{ "Moving", EAnimatrixAction::ToggleDummyMotion } });
 			cstr dummyNames[3] = { "Target", "Entry", "Eyes" };
 			for (int32 i = 0; i < 3; i++)
@@ -2059,6 +2063,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			else
 			{
 				if (info.isDead) SafeFormat(lines[3], "dead, %s", info.isRagdollAsleep ? "at rest" : "falling");
+				else if (info.isHitRagdoll) SafeFormat(lines[3], "hit ragdoll");
 				else if (info.isKeyframeMode)
 				{
 					if (info.keyframeCount > 0 && info.keyframeIndex >= 0)
@@ -3237,6 +3242,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixSetting::CombatTimeScale: return weaponShown.timeScale;
 			case EAnimatrixSetting::CombatIntentionInterval: return weaponShown.intentionInterval;
 			case EAnimatrixSetting::OpponentIntentionInterval: return weaponShown.opponentIntentionInterval;
+			case EAnimatrixSetting::CombatHitRagdoll: return weaponShown.hitRagdollDuration;
 			case EAnimatrixSetting::WindSpeed: return clothShown.windSpeed;
 			case EAnimatrixSetting::WindYaw: return clothShown.windYaw.degrees;
 			case EAnimatrixSetting::Gustiness: return clothShown.gustiness;
@@ -3686,6 +3692,11 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				{
 					buttons[i]->SetPressedNoCallback(weaponShown.isDummyMoving);
 				}
+				else if (buttonActions[i] == EAnimatrixAction::CombatModeSport || buttonActions[i] == EAnimatrixAction::CombatModeCombat)
+				{
+					bool isCombat = buttonActions[i] == EAnimatrixAction::CombatModeCombat;
+					buttons[i]->SetPressedNoCallback(isCombat ? weaponShown.combatRules == ECombatRulesMode::Combat : weaponShown.combatRules == ECombatRulesMode::Sport);
+				}
 				else if (buttonActions[i] == EAnimatrixAction::DummyModeNone || buttonActions[i] == EAnimatrixAction::DummyModeDummy || buttonActions[i] == EAnimatrixAction::DummyModeOpponent)
 				{
 					ESparringMode buttonMode = buttonActions[i] == EAnimatrixAction::DummyModeNone ? ESparringMode::None : buttonActions[i] == EAnimatrixAction::DummyModeDummy ? ESparringMode::Dummy : ESparringMode::Opponent;
@@ -3812,6 +3823,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixAction::PoseVariationOn: return weaponShown.isPoseVariationOn;
 			case EAnimatrixAction::DummyModeDummy: return weaponShown.dummyMode == ESparringMode::Dummy;
 			case EAnimatrixAction::DummyModeOpponent: return weaponShown.dummyMode == ESparringMode::Opponent;
+			case EAnimatrixAction::CombatModeSport: return weaponShown.combatRules == ECombatRulesMode::Sport;
+			case EAnimatrixAction::CombatModeCombat: return weaponShown.combatRules == ECombatRulesMode::Combat;
 			default: return IsPressed(action, t);
 			}
 		}

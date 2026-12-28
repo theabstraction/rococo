@@ -2249,6 +2249,8 @@ namespace
 			case EAnimatrixAction::DummyModeOpponent: weaponStage->SetDummyMode(ESparringMode::Opponent); break;
 			case EAnimatrixAction::PoseVariationOff: weaponStage->SetPoseVariation(false); break;
 			case EAnimatrixAction::PoseVariationOn: weaponStage->SetPoseVariation(true); break;
+			case EAnimatrixAction::CombatModeSport: weaponStage->SetCombatRulesMode(ECombatRulesMode::Sport); break;
+			case EAnimatrixAction::CombatModeCombat: weaponStage->SetCombatRulesMode(ECombatRulesMode::Combat); break;
 			case EAnimatrixAction::OpponentWeaponNext: weaponStage->CycleOpponentWeapon(1); break;
 			case EAnimatrixAction::OpponentWeaponPrevious: weaponStage->CycleOpponentWeapon(-1); break;
 			case EAnimatrixAction::AssignMorphToMain:
@@ -2830,6 +2832,7 @@ namespace
 			case EAnimatrixSetting::CombatTimeScale: weaponStage->SetTimeScale(value); break;
 			case EAnimatrixSetting::CombatIntentionInterval: weaponStage->SetIntentionInterval(false, value); break;
 			case EAnimatrixSetting::OpponentIntentionInterval: weaponStage->SetIntentionInterval(true, value); break;
+			case EAnimatrixSetting::CombatHitRagdoll: weaponStage->SetHitRagdollDuration(value); break;
 			case EAnimatrixSetting::PoseBonePitch: poseStage->SetSelectedBonePitch(value); break;
 			case EAnimatrixSetting::PoseBoneYaw: poseStage->SetSelectedBoneYaw(value); break;
 			case EAnimatrixSetting::PoseBoneRoll: poseStage->SetSelectedBoneRoll(value); break;

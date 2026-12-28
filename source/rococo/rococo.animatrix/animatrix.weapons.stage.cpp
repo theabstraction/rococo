@@ -567,6 +567,8 @@ namespace
 		Combat::EApproachPhase approachPhase = Combat::EApproachPhase::Idle;
 		Combat::ExchangeCommand exchangeCommand; // What the exchange asked this frame
 		bool isWithdrawing = false;
+		bool isCrosspieceJab = false; // Combat mode close-quarters crosspiece strike using unarmed StraightJab motion with the sword still in hand
+		float tooCloseSeconds = 0.0f; // Continuous simulation time spent inside PairMinRestDistance()
 		float aggression = -1;      // Set by the panel, kept when the scene is built again. Below 0 is the weapons file's
 		float targetDistance = 0;
 		Vec3 aimShift{ 0, 0, 0 };
@@ -601,6 +603,35 @@ namespace
 		float deadSeconds = 0;                // Since she died
 		static constexpr float DEAD_FACE_EASE_SECONDS = 0.4f;
 		bool isDead = false;
+		// Physical combat rules (shared from Root()): Sport stops vulnerable hits dead with no penetration and a 200 ms counterattack window;
+		// Combat allows penetration, imparts swing-power impulse + equal-and-opposite weapon recoil, and enters hit ragdoll for hitRagdollDuration (0..250 ms)
+		ECombatRulesMode combatRules = ECombatRulesMode::Sport;
+		float hitRagdollDuration = 0.100f;
+		static constexpr float COUNTER_ATTACK_WINDOW_SECONDS = 0.200f;
+		static constexpr float RAGDOLL_RECOVER_SECONDS = 0.16f;
+		bool isHitRagdoll = false;
+		float hitRagdollRemaining = 0.0f;
+		int32 hitRagdollHandBone = -1;
+		Matrix4x4 hitRagdollWeaponLocal = Matrix4x4::Identity();
+		std::vector<Matrix4x4> ragdollRecoverFrom;
+		float ragdollRecoverWeight = 0.0f;
+		bool isInCounterAttackWindow = false;
+		float counterAttackWindowRemaining = 0.0f;
+		Vec3 lastCarry{ 0, 0, 0 };
+		Vec3 weaponRecoilOffset{ 0, 0, 0 };
+		Vec3 weaponRecoilVelocity{ 0, 0, 0 };
+		Vec3 unarmedTipWorld{ 0, 0, 0 };
+		Vec3 lastUnarmedTipWorld{ 0, 0, 0 };
+		float unarmedTipDt = 0.0f;
+		bool hasUnarmedTipWorld = false;
+		struct PendingHitRagdoll
+		{
+			bool active = false;
+			Vec3 impulseDir{ 0, 0, 0 };
+			float impulseMagnitude = 0.0f;
+			EBodyPart hitPart = EBodyPart::Torso;
+		};
+		PendingHitRagdoll pendingHitRagdoll;
 		Matrix4x4 posedBodyToWorld = Matrix4x4::Identity(); // Her body's model matrix as last posed, kept while she is dead: the ragdoll is mapped back through it
 		Matrix4x4 weaponWorld = Matrix4x4::Identity();      // Her weapon in the world as last posed, and the frame before, for its velocity as it drops
 		Matrix4x4 lastWeaponWorld = Matrix4x4::Identity();
@@ -777,8 +808,29 @@ namespace
 			return guardChoice >= 0 && guardChoice < guardCount ? &Weapons().guards[guardIndices[guardChoice]] : nullptr;
 		}
 
+		bool HasSwordWithCrosspiece() const
+		{
+			auto* weapon = Weapon();
+			return weapon != nullptr && !weapon->isUnarmed && weapon->crossLength > 0.0f;
+		}
+
+		int32 FindUnarmedJabSwingIndex() const
+		{
+			auto& ws = Weapons();
+			for (int32 i = 0; i < ws.swingCount; i++)
+			{
+				if (ws.swings[i].unarmedMove == EUnarmedMove::StraightJab) return i;
+			}
+			return -1;
+		}
+
 		const SwingSettings* Swing() const
 		{
+			if (isCrosspieceJab)
+			{
+				int32 jabIdx = FindUnarmedJabSwingIndex();
+				if (jabIdx >= 0) return &Weapons().swings[jabIdx];
+			}
 			return swingChoice >= 0 && swingChoice < swingCount ? &Weapons().swings[swingIndices[swingChoice]] : nullptr;
 		}
 
@@ -948,6 +1000,7 @@ namespace
 			deadFaceNodes.clear();
 			deadFaceAppendage = -1;
 			isDead = false;
+			ClearPhysicalCombatState();
 			isWeaponDropped = false;
 			hasWeaponWorld = false;
 		}
@@ -1551,11 +1604,89 @@ namespace
 			return true;
 		}
 
-		// How far apart the two fighters of the Opponent mode start, metres: the dummy's distance
+		const WeaponStage* OtherFighter() const
+		{
+			if (host) return host;
+			return opponent ? (const WeaponStage*)opponent : nullptr;
+		}
+
+		// Forward reach of the held weapon's tip (or unarmed hands) ahead of the fighter's base in a guard stance, metres
+		float WeaponTipAheadAtGuard() const
+		{
+			auto* weapon = Weapon();
+			if (!weapon || weapon->isUnarmed) return 0.42f;
+			float holdAlong = WeaponHoldAlong(*weapon);
+			float bladeBeyondHold = max(0.0f, weapon->length - holdAlong);
+			return 0.35f + bladeBeyondHold;
+		}
+
+		// Closest base-to-base distance at which this fighter's weapon does not penetrate an opponent at rest, metres
+		float WeaponMinRestDistance() const
+		{
+			auto* weapon = Weapon();
+			if (!weapon || weapon->isUnarmed) return min(Weapons().attack.minStandOff, 0.60f);
+			return max(Weapons().attack.minStandOff, WeaponTipAheadAtGuard() + 0.42f);
+		}
+
+		// Preferred guard/standoff distance outside weapon reach, so a fighter steps or lunges in to attack and steps back out, metres
+		float WeaponGuardStandOffDistance() const
+		{
+			auto* weapon = Weapon();
+			if (!weapon || weapon->isUnarmed) return max(1.15f, min(Weapons().exchange.standOffDistance, 1.30f));
+			return max(Weapons().exchange.standOffDistance, WeaponTipAheadAtGuard() + 0.75f);
+		}
+
+		float PairMinRestDistance() const
+		{
+			float d = WeaponMinRestDistance();
+			if (auto* other = OtherFighter()) d = max(d, other->WeaponMinRestDistance());
+			return d;
+		}
+
+		float PairGuardStandOffDistance() const
+		{
+			float d = WeaponGuardStandOffDistance();
+			if (auto* other = OtherFighter()) d = max(d, other->WeaponGuardStandOffDistance());
+			return d;
+		}
+
+		bool IsRestWeaponPenetratingOpponent() const
+		{
+			auto* other = OtherFighter();
+			if (!other || !other->hasDoll || other->isDead || !HeldWeapon()) return false;
+			Vec3 a{ 0, 0, 0 };
+			Vec3 b{ 0, 0, 0 };
+			float r = 0.0f;
+			if (!TryGetWorldRod(OUT a, OUT b, OUT r)) return false;
+			return other->FindBodyContact(a, b, r).gap < 0.02f;
+		}
+
+		void SyncExchangeStandOff()
+		{
+			if (!exchange) return;
+			Combat::ExchangeSettings ex = Weapons().exchange;
+			ex.aggression = exchange->Aggression();
+			ex.standOffDistance = PairGuardStandOffDistance();
+			ex.withdrawDistance = max(ex.withdrawDistance, 0.55f);
+			exchange->SetSettings(ex);
+		}
+
+		void SyncSpacingForWeapons()
+		{
+			SyncExchangeStandOff();
+			if (opponent) opponent->SyncExchangeStandOff();
+			if (!host && dummyMode == ESparringMode::Opponent && dummyDistance < 0.0f)
+			{
+				PlaceFighters();
+			}
+		}
+
+		// How far apart the two fighters of the Opponent mode start, metres: scaled to weapon reach by default, or the slider's distance once set
 		float OpponentDistance() const
 		{
 			auto& s = Weapons().dummy;
-			float d = dummyDistance >= 0 ? dummyDistance : s.distance;
+			float defaultDist = PairGuardStandOffDistance() + 0.30f;
+			float d = dummyDistance >= 0 ? dummyDistance : defaultDist;
 			return clamp(d, s.minDistance, max(s.minDistance, s.maxDistance));
 		}
 
@@ -1598,6 +1729,7 @@ namespace
 			PlaceFighters();
 			o->Activate();
 			opponentWeaponIndex = o->weaponIndex;
+			SyncSpacingForWeapons();
 
 			if (error.length() == 0)
 			{
@@ -1699,7 +1831,7 @@ namespace
 			if (isAttacking)
 			{
 				auto* sw = Swing();
-				cstr swingName = (sw && sw->name.length() > 0) ? sw->name.c_str() : "attack";
+				cstr swingName = isCrosspieceJab ? "Crosspiece Jab" : ((sw && sw->name.length() > 0) ? sw->name.c_str() : "attack");
 				Combat::VulnerableSpot spot;
 				auto* target = Target();
 				cstr spotName = (target && target->TryGetSpot(attackSpot, OUT spot)) ? Combat::VulnerableSpotName(spot.spot) : "target";
@@ -1774,6 +1906,23 @@ namespace
 			}
 		}
 
+		void ClearPhysicalCombatState()
+		{
+			isHitRagdoll = false;
+			hitRagdollRemaining = 0.0f;
+			hitRagdollHandBone = -1;
+			hitRagdollWeaponLocal = Matrix4x4::Identity();
+			ragdollRecoverFrom.clear();
+			ragdollRecoverWeight = 0.0f;
+			isInCounterAttackWindow = false;
+			counterAttackWindowRemaining = 0.0f;
+			weaponRecoilOffset = Vec3{ 0, 0, 0 };
+			weaponRecoilVelocity = Vec3{ 0, 0, 0 };
+			hasUnarmedTipWorld = false;
+			unarmedTipDt = 0.0f;
+			pendingHitRagdoll = PendingHitRagdoll();
+		}
+
 		void StepFighter(float dt)
 		{
 			UpdateTargetView();
@@ -1783,6 +1932,29 @@ namespace
 				UpdateDresser(dt);
 				RecordIntention();
 				return;
+			}
+			if (isHitRagdoll)
+			{
+				StepHitRagdoll(dt);
+				if (isHitRagdoll)
+				{
+					UpdateDresser(dt);
+					RecordIntention();
+					return;
+				}
+			}
+			if (isInCounterAttackWindow)
+			{
+				counterAttackWindowRemaining -= dt;
+				if (counterAttackWindowRemaining <= 0.0f)
+				{
+					isInCounterAttackWindow = false;
+					counterAttackWindowRemaining = 0.0f;
+					if (isSwinging && !isStrikeResolved)
+					{
+						ForceIntoGuard(false);
+					}
+				}
 			}
 			auto* target = Target();
 			// Every interval her eyes pick a spot, perhaps the same, perhaps the one she attacks, and hold on its live position
@@ -3052,7 +3224,15 @@ namespace
 				// A jab that first brings its lead foot back holds the swing at its start until that foot is back
 				float swingPoseSeconds = jabPrepSeconds > 0 ? max(0.0f, swingSeconds - jabPrepSeconds) : swingSeconds;
 				SampleSwing(*swing, swingStart, hasSwingFrom ? &swingFrom : nullptr, hasSwingTo ? &swingTo : nullptr, stance.crouch, swingPoseSeconds, sample);
-				weaponPose = sample.pose;
+				if (isCrosspieceJab)
+				{
+					// Keep the sword in her guard pose so ApplyJabFinalPose + hand tracking drives the crosspiece straight out
+					weaponPose = hasGuardPose ? guardPose : swingStart;
+				}
+				else
+				{
+					weaponPose = sample.pose;
+				}
 				phase = sample.phase;
 				bool lowKickKeyframed = IsUnarmed() && swing->unarmedMove == EUnarmedMove::LowKick && hasLowKickPose;
 				bool roundhouseKeyframed = IsUnarmed() && swing->unarmedMove == EUnarmedMove::RoundhouseKick && hasRoundhousePoses;
@@ -3091,9 +3271,11 @@ namespace
 						rearFootReturnSeconds = 0.001f;
 						jabFromParallelFeet = false;
 					}
+					bool wasCrosspiece = isCrosspieceJab;
+					isCrosspieceJab = false;
 					isSwinging = false;
 					phase = ESwingPhase::None;
-					if (swing->to.length() > 0)
+					if (!wasCrosspiece && swing->to.length() > 0)
 					{
 						int32 choice = GuardChoiceOf(swing->to.c_str());
 						if (choice >= 0) guardChoice = choice;
@@ -3243,6 +3425,7 @@ namespace
 			recoilLunge = lunge;
 			recoilSlide = slide;
 			bool wasAttacking = isAttacking;
+			isCrosspieceJab = false;
 			isSwinging = false;
 			phase = ESwingPhase::None;
 			if (defence) defence->Cancel();
@@ -3935,6 +4118,8 @@ namespace
 			isParryPoseApplied = false;
 			recoilLunge = recoilSlide = 0;
 			isWithdrawing = false;
+			isCrosspieceJab = false;
+			tooCloseSeconds = 0.0f;
 			exchangeCommand = Combat::ExchangeCommand();
 			if (footwork) footwork->Reset(Weapons().fighter.startFootwork);
 			if (fighter) fighter->Reset();
@@ -3966,6 +4151,7 @@ namespace
 
 		void CancelAttack()
 		{
+			isCrosspieceJab = false;
 			isAttacking = false;
 			isAttackLaunched = false;
 			attackClock = 0;
@@ -4003,6 +4189,49 @@ namespace
 
 		// The AI's attack: on the spot her eyes are on, with the attack that suits it (the fighter's pick if it does, else a better one), and the closing of the distance to it,
 		// from which the entry follows. Her eyes stay locked on the spot until the attack is over. False if there is nothing to attack with
+		// Combat mode close-quarters strike: execute the unarmed StraightJab motion with the sword still in hand to strike with the crosspiece
+		bool TryStartCrosspieceJab(IN OUT char(&attackResult)[32])
+		{
+			auto* target = Target();
+			if (!target || !HasSwordWithCrosspiece() || FindUnarmedJabSwingIndex() < 0)
+			{
+				SafeFormat(attackResult, "Failed: no crosspiece jab");
+				return false;
+			}
+			Combat::VulnerableSpotSet upper = Combat::WithSpot(Combat::WithSpot(Combat::WithSpot(Combat::VulnerableSpotSet{}, Combat::EVulnerableSpot::Head), Combat::EVulnerableSpot::Throat), Combat::EVulnerableSpot::Chest);
+			Combat::TargetSpotIndex spotIdx = Combat::PickSpot(*target, Random::NextFloat(attackRng, 0.0f, 1.0f), upper);
+			Combat::VulnerableSpot spot;
+			if (!target->TryGetSpot(spotIdx, OUT spot))
+			{
+				spotIdx = Combat::PickSpot(*target, Random::NextFloat(attackRng, 0.0f, 1.0f), Combat::AnySpots());
+				if (!target->TryGetSpot(spotIdx, OUT spot))
+				{
+					SafeFormat(attackResult, "Failed: no target spot");
+					return false;
+				}
+			}
+
+			isCrosspieceJab = true;
+			attackProfile = -1;
+			attackSpot = spotIdx;
+			isAttacking = true;
+			isAttackLaunched = true;
+			attackClock = 0.0f;
+			auto sense = ApproachSenseOf(spot.worldPosition);
+			targetDistance = Combat::GetDistanceAlongFacing(sense.base, spot.worldPosition, sense.facing);
+			approachPhase = Combat::EApproachPhase::Ready;
+			attackEntry = Combat::EAttackEntry::StandStill;
+			aimShift = Vec3{ 0, 0, 0 };
+			if (gaze) gaze->Lock(attackSpot);
+			gazeSpot = attackSpot;
+			isRiposte = exchangeCommand.isRiposte;
+			if (isRiposte) score.ripostes++;
+			if (exchange) exchange->OnAttackStarted();
+			PlaySwing();
+			SafeFormat(attackResult, "Crosspiece Jab");
+			return true;
+		}
+
 		bool TryStartAttack(int32 candidate, IN OUT char(&attackResult)[32])
 		{
 			attackResult[0] = 0;
@@ -4220,7 +4449,7 @@ namespace
 		{
 			Combat::VulnerableSpot spot;
 			auto* target = Target();
-			if (!target || !target->TryGetSpot(attackSpot, OUT spot) || attackProfile < 0)
+			if (!target || !target->TryGetSpot(attackSpot, OUT spot) || (!isCrosspieceJab && attackProfile < 0))
 			{
 				EndAttack();
 				return;
@@ -4230,10 +4459,17 @@ namespace
 			auto sense = ApproachSenseOf(spot.worldPosition);
 			targetDistance = Combat::GetDistanceAlongFacing(sense.base, spot.worldPosition, sense.facing);
 
-			// The strike meets the spot: raised, lowered or moved aside by at most MaxAimShift, live as the dummy moves
-			Vec3 strike = strikePoints[attackProfile];
-			float most = Weapons().attack.maxAimShift;
-			aimShift = Vec3{ 0, clamp(spot.worldPosition.y - strike.y, -most, most), clamp(spot.worldPosition.z - strike.z, -most, most) };
+			if (isCrosspieceJab)
+			{
+				aimShift = Vec3{ 0, 0, 0 };
+			}
+			else
+			{
+				// The strike meets the spot: raised, lowered or moved aside by at most MaxAimShift, live as the dummy moves
+				Vec3 strike = strikePoints[attackProfile];
+				float most = Weapons().attack.maxAimShift;
+				aimShift = Vec3{ 0, clamp(spot.worldPosition.y - strike.y, -most, most), clamp(spot.worldPosition.z - strike.z, -most, most) };
+			}
 
 			if (isAttackLaunched)
 			{
@@ -4358,11 +4594,27 @@ namespace
 			intentionClock += max(0.0f, dt);
 			canSwitchIntention = intentionClock >= intentionInterval;
 
-			// She may close on the dummy, or the other fighter where it is now, up to her stand off, and go back as far as the floor allows
+			// She may close on the dummy or opponent up to her weapon-scaled rest stand-off when idle, or closer during a committed attack
 			float maxTravel = Weapons().footwork.maxTravel;
-			float post = 0;
-			float standOff = IsUnarmed() ? min(Weapons().attack.minStandOff, 0.60f) : Weapons().attack.minStandOff;
-			float ahead = TryGetTargetPost(OUT post) ? max(0.0f, post - standOff) : maxTravel;
+			float post = 0.0f;
+			bool hasPost = TryGetTargetPost(OUT post);
+			float currentTravel = footwork->Travel();
+			float baseDist = hasPost ? (post - currentTravel) : 1.0e9f;
+			float minRestDist = PairMinRestDistance();
+			float guardStandOff = PairGuardStandOffDistance();
+			bool isTooClose = hasPost && (baseDist < minRestDist || IsRestWeaponPenetratingOpponent());
+			if (isTooClose)
+			{
+				tooCloseSeconds += max(0.0f, dt);
+			}
+			else
+			{
+				tooCloseSeconds = max(0.0f, tooCloseSeconds - 2.0f * max(0.0f, dt));
+			}
+
+			float attackStandOff = (IsUnarmed() || isCrosspieceJab) ? min(Weapons().attack.minStandOff, 0.60f) : Weapons().attack.minStandOff;
+			float standOff = isAttacking ? attackStandOff : minRestDist;
+			float ahead = hasPost ? max(-maxTravel, post - standOff) : maxTravel;
 			footwork->SetTravelLimits(-maxTravel, ahead);
 			bool hasTarget = Target() != nullptr;
 
@@ -4421,32 +4673,88 @@ namespace
 					}
 					else SafeFormat(senseLog.attackResult, "Not called");
 				}
+				constexpr float TOO_CLOSE_RETREAT_SECONDS = 0.45f;
+				bool canRetreat = currentTravel > -maxTravel + 0.05f;
+				bool sustainedTooClose = isTooClose && tooCloseSeconds >= TOO_CLOSE_RETREAT_SECONDS;
+
 				if (canTryStartAttack)
 				{
-					// The wait is over, or a follow up of the sequence is due: the attack goes for the spot she looks at, the fighter's swing as the candidate
-					int32 candidate = decision.move == EFighterMove::Swing ? decision.choice : -1;
-					if (TryStartAttack(candidate, IN OUT senseLog.attackResult))
+					if (isTooClose && !IsUnarmed())
 					{
-						lastMove = EFighterMove::Swing;
-						intentionClock = 0.0f;
-						canSwitchIntention = false;
+						// Never stand and swing a long blade while penetrating at rest
+						bool allowCrosspieceJab = Root().combatRules == ECombatRulesMode::Combat && HasSwordWithCrosspiece();
+						bool preferRetreat = canRetreat && (!allowCrosspieceJab || (sustainedTooClose && Random::NextFloat(attackRng, 0.0f, 1.0f) < 0.80f));
+						if (preferRetreat)
+						{
+							if (footwork->TryStart(EFighterMove::Retreat))
+							{
+								lastMove = EFighterMove::Retreat;
+								intentionClock = 0.0f;
+								canSwitchIntention = false;
+								SafeFormat(senseLog.attackResult, "Retreat (too close)");
+							}
+						}
+						else if (allowCrosspieceJab && TryStartCrosspieceJab(IN OUT senseLog.attackResult))
+						{
+							lastMove = EFighterMove::Swing;
+							intentionClock = 0.0f;
+							canSwitchIntention = false;
+						}
+						else if (canRetreat && footwork->TryStart(EFighterMove::Retreat))
+						{
+							lastMove = EFighterMove::Retreat;
+							intentionClock = 0.0f;
+							canSwitchIntention = false;
+							SafeFormat(senseLog.attackResult, "Retreat (too close)");
+						}
+					}
+					else
+					{
+						// The wait is over, or a follow up of the sequence is due: the attack goes for the spot she looks at, the fighter's swing as the candidate
+						int32 candidate = decision.move == EFighterMove::Swing ? decision.choice : -1;
+						if (TryStartAttack(candidate, IN OUT senseLog.attackResult))
+						{
+							lastMove = EFighterMove::Swing;
+							intentionClock = 0.0f;
+							canSwitchIntention = false;
+						}
 					}
 				}
 				else if (canSwitchIntention)
 				{
+					EFighterMove chosenMove = decision.move;
+					if (isTooClose && canRetreat)
+					{
+						// Sustained close range: generally retreat when choosing the next action
+						bool forceRetreat = (Root().combatRules == ECombatRulesMode::Sport || !HasSwordWithCrosspiece());
+						if (chosenMove == EFighterMove::Advance)
+						{
+							chosenMove = EFighterMove::Retreat;
+						}
+						else if (sustainedTooClose && (forceRetreat || Random::NextFloat(attackRng, 0.0f, 1.0f) < 0.80f))
+						{
+							chosenMove = EFighterMove::Retreat;
+						}
+					}
+					else if (hasPost && baseDist <= guardStandOff && chosenMove == EFighterMove::Advance)
+					{
+						// Hold guard measure outside weapon reach until an attack steps in
+						chosenMove = EFighterMove::Hold;
+					}
+
 					bool switched = false;
-					switch (decision.move)
+					switch (chosenMove)
 					{
 					case EFighterMove::Advance:
 					case EFighterMove::Bob:
 					case EFighterMove::WeaveLeft:
 					case EFighterMove::WeaveRight:
-						if (footwork->TryStart(decision.move)) { lastMove = decision.move; switched = true; }
+						if (footwork->TryStart(chosenMove)) { lastMove = chosenMove; switched = true; }
 						break;
 					case EFighterMove::Retreat:
-						// Between sequences she keeps her measure, and does not wander back out of it
-						if (usesExchange && exchange->Phase() == Combat::EExchangePhase::Waiting && exchange->WaitRemaining() <= 0) break;
-						if (footwork->TryStart(decision.move)) { lastMove = decision.move; switched = true; }
+						// Between sequences she keeps her measure, and does not wander back out of it unless too close
+						if (!isTooClose && usesExchange && exchange->Phase() == Combat::EExchangePhase::Waiting && exchange->WaitRemaining() <= 0) break;
+						if (footwork->TryStart(chosenMove)) { lastMove = chosenMove; switched = true; }
 						break;
 					case EFighterMove::SwitchFootwork:
 						footwork->SetFootwork(footwork->Footwork() == EFootworkSet::Arched ? EFootworkSet::Planted : EFootworkSet::Arched);
@@ -4704,7 +5012,7 @@ namespace
 		UnarmedStrikeState ComputeUnarmedStrikeState(cr_vec3 carry, cr_vec3 aim) const
 		{
 			UnarmedStrikeState s;
-			if (!IsUnarmed() || !isSwinging) return s;
+			if ((!IsUnarmed() && !isCrosspieceJab) || !isSwinging) return s;
 			auto* sw = Swing();
 			if (!sw || sw->unarmedMove == EUnarmedMove::None) return s;
 			float poseSeconds = jabPrepSeconds > 0 ? max(0.0f, swingSeconds - jabPrepSeconds) : swingSeconds;
@@ -4774,7 +5082,24 @@ namespace
 			switch (sw->unarmedMove)
 			{
 			case EUnarmedMove::StraightJab:
-				if (hasJabPose && leadIdx >= 0 && leadIdx < 2 && !jabVariants[leadIdx].empty())
+				{
+					int32 jabArm = leadIdx;
+					if (isCrosspieceJab)
+					{
+						if (auto* wep = Weapon())
+						{
+							float bestAlong = -1.0f;
+							for (int32 gi = 0; gi < wep->gripCount; gi++)
+							{
+								if (wep->grips[gi].along > bestAlong)
+								{
+									bestAlong = wep->grips[gi].along;
+									jabArm = (int32)wep->grips[gi].hand;
+								}
+							}
+						}
+					}
+				if (hasJabPose && jabArm >= 0 && jabArm < 2 && !jabVariants[jabArm].empty())
 				{
 					// Guard to Jab-Final over the jab Duration, then Jab-Final back to the guard over the Recovery. The procedural jab's arm, hip and spine motion is left out, so the blend starts from the guard
 					float approachSec = hasSwingFrom ? max(0.0f, sw->approach) : 0.0f;
@@ -4788,7 +5113,7 @@ namespace
 					{
 						ku = 1.0f - Maths::SmoothStep01(clamp((poseSeconds - contactAt) / rec, 0.0f, 1.0f));
 					}
-					s.punchArm = leadIdx;
+					s.punchArm = jabArm;
 					s.useJabKeyframe = true;
 					s.jabWeight = ku;
 					if (jabBackStep > 0)
@@ -4809,7 +5134,7 @@ namespace
 					}
 					break;
 				}
-				s.punchArm = leadIdx;
+				s.punchArm = jabArm;
 				if (IsAIOn() && TryGetTargetChin(s.chinAim)) s.hasChinAim = true;
 				s.punchWeight = u;
 				s.punchTarget = target;
@@ -4842,6 +5167,7 @@ namespace
 						s.punchStep = 0;
 						s.punchStepLift = 0;
 					}
+				}
 				}
 				break;
 			case EUnarmedMove::Uppercut:
@@ -5780,14 +6106,15 @@ namespace
 			Matrix4x4 handBefore[2] = { Matrix4x4::Identity(), Matrix4x4::Identity() };
 		};
 
-		// Captures each gripping hand's transform in facing space right before ApplyPoseVariation runs
-		HandVariationSnapshot CaptureGrippingHands(const Skinning::ISkeletonPose& pose, cr_m4x4 model, const WeaponSettings* weapon) const
+		// Captures each gripping hand's transform in facing space right before ApplyPoseVariation or a keyframed crosspiece jab runs
+		HandVariationSnapshot CaptureGrippingHands(const Skinning::ISkeletonPose& pose, cr_m4x4 model, const WeaponSettings* weapon, bool ignoreVariation = false, int32 onlyHand = -1) const
 		{
 			HandVariationSnapshot snap;
-			if (!weapon || variationBones.empty() || variationOffsets.size() != variationBones.size()) return snap;
+			if (!weapon || (!ignoreVariation && (variationBones.empty() || variationOffsets.size() != variationBones.size()))) return snap;
 			int32 nBones = pose.BoneCount();
 			for (int32 i = 0; i < 2; i++)
 			{
+				if (onlyHand >= 0 && i != onlyHand) continue;
 				if (!isOnGrip[i]) continue;
 				int32 hb = handBones[i];
 				if (hb < 0 || hb >= nBones) continue;
@@ -5979,6 +6306,13 @@ namespace
 			// The capsules of the body as it is posed for this frame's target weapon, not of the last frame's result: the body is posed once to the
 			// target, without advancing the rig's easing, and its capsules taken, so the collision solve starts from the same state every frame and settles the same way
 			// An AI attack aims its strike at the live spot, by as much as the swing is extended
+			lastCarry = carry;
+			if (dt > 0.0f)
+			{
+				Maths::Physics::StepDampedSpring(weaponRecoilOffset.x, weaponRecoilVelocity.x, 0.0f, 6.0f, 0.85f, 0.0f, dt);
+				Maths::Physics::StepDampedSpring(weaponRecoilOffset.y, weaponRecoilVelocity.y, 0.0f, 6.0f, 0.85f, 0.0f, dt);
+				Maths::Physics::StepDampedSpring(weaponRecoilOffset.z, weaponRecoilVelocity.z, 0.0f, 6.0f, 0.85f, 0.0f, dt);
+			}
 			weaponFrame = Matrix4x4::Translate(carry + aim) * WeaponPoseMatrix(weaponPose);
 			pose->ClearIKCorrections();
 			PoseBody(0.0f, model, true);
@@ -6009,8 +6343,15 @@ namespace
 				weapon = HeldWeapon();
 			}
 
-			// The arms and weapon chase that, the intention, with inertia (disabled in discrete Keyframes mode)
-			if (weapon && IsPhysicsOn() && !isKeyframeMode)
+			// Procedural fallback if a crosspiece jab runs without an authored Jab-Final pose
+			if (weapon && isCrosspieceJab && unarmedState.isActive && !unarmedState.useJabKeyframe && unarmedState.punchWeight > 1.0e-4f)
+			{
+				weaponFrame.SetPosition(weaponFrame.GetPosition() + Vec3{ 0.35f * unarmedState.punchWeight, 0.0f, 0.12f * unarmedState.punchWeight });
+				BringGripsWithinReach(*weapon, weaponFrame, *pose, model);
+			}
+
+			// The arms and weapon chase that, the intention, with inertia (disabled in discrete Keyframes mode and keyframed crosspiece jabs)
+			if (weapon && IsPhysicsOn() && !isKeyframeMode && !isCrosspieceJab)
 			{
 				StepArmPhysics(dt, *weapon, weaponFrame, *pose, model);
 			}
@@ -6020,6 +6361,11 @@ namespace
 				weaponLag = 0;
 				substeps = 0;
 				isMuscleLimited = false;
+				if (weapon && !isKeyframeMode && LengthSq(weaponRecoilOffset) > 1.0e-8f)
+				{
+					weaponFrame.SetPosition(weaponFrame.GetPosition() + weaponRecoilOffset);
+					BringGripsWithinReach(*weapon, weaponFrame, *pose, model);
+				}
 			}
 
 			// The solver's slide, after the intention and the physics pose have both had their say: taken at once when it grows, so the rear hand is never left behind
@@ -6048,7 +6394,17 @@ namespace
 				SolveUnarmedFists(*pose, model);
 				TightenPunchingFist(*pose);
 			}
+			HandVariationSnapshot jabHandSnap;
+			if (weapon && isCrosspieceJab && unarmedState.isActive && unarmedState.useJabKeyframe)
+			{
+				jabHandSnap = CaptureGrippingHands(*pose, model, weapon, true, unarmedState.punchArm);
+			}
 			ApplyJabFinalPose(*pose);
+			if (weapon && isCrosspieceJab && jabHandSnap.count > 0)
+			{
+				AdjustWeaponFrameForVariation(*pose, model, *weapon, jabHandSnap);
+			}
+			BlendRagdollRecovery(*pose, dt);
 			HandVariationSnapshot handSnap = CaptureGrippingHands(*pose, model, weapon);
 			ApplyPoseVariation(*pose);
 			if (weapon && handSnap.count > 0) AdjustWeaponFrameForVariation(*pose, model, *weapon, handSnap);
@@ -6133,6 +6489,23 @@ namespace
 			weaponWorld = placement * weaponFrame;
 			weaponWorldDt = dt;
 			hasWeaponWorld = true;
+			if (!weapon && IsUnarmed() && unarmedState.isActive)
+			{
+				Vec3 ua{ 0, 0, 0 };
+				Vec3 ub{ 0, 0, 0 };
+				float ur = 0.0f;
+				if (TryGetWorldRod(OUT ua, OUT ub, OUT ur))
+				{
+					lastUnarmedTipWorld = hasUnarmedTipWorld ? unarmedTipWorld : ub;
+					unarmedTipWorld = ub;
+					unarmedTipDt = dt;
+					hasUnarmedTipWorld = true;
+				}
+			}
+			else
+			{
+				hasUnarmedTipWorld = false;
+			}
 		}
 
 		// ---- Kill and revive ----
@@ -6165,6 +6538,7 @@ namespace
 				return;
 			}
 
+			ClearPhysicalCombatState();
 			isDead = true;
 			deadSeconds = 0;
 			deadFaceSeed = Random::Next(attackRng);
@@ -6205,6 +6579,7 @@ namespace
 		void Revive()
 		{
 			isDead = false;
+			ClearPhysicalCombatState();
 			if (ragdoll) ragdoll->Stop();
 			ClearDeadFace();
 			isWeaponDropped = false;
@@ -6422,6 +6797,416 @@ namespace
 			return host ? *host : *this;
 		}
 
+		const WeaponStage& Root() const
+		{
+			return host ? *host : *this;
+		}
+
+		// Smoothly eases out the final ragdoll bone corrections as the fighter returns to guard after a Combat-mode hit ragdoll
+		void BlendRagdollRecovery(Skinning::ISkeletonPose& pose, float dt)
+		{
+			if (ragdollRecoverWeight <= 1.0e-4f || ragdollRecoverFrom.empty()) return;
+			if (dt > 0.0f)
+			{
+				ragdollRecoverWeight = max(0.0f, ragdollRecoverWeight - dt / RAGDOLL_RECOVER_SECONDS);
+			}
+			float w = Maths::SmoothStep01(ragdollRecoverWeight);
+			if (w <= 1.0e-4f)
+			{
+				ragdollRecoverFrom.clear();
+				ragdollRecoverWeight = 0.0f;
+				return;
+			}
+			int32 nBones = min(pose.BoneCount(), (int32)ragdollRecoverFrom.size());
+			for (int32 b = 0; b < nBones; b++)
+			{
+				Matrix4x4 targetCorr = Matrix4x4::Identity();
+				if (!pose.TryGetIKCorrection(b, OUT targetCorr)) targetCorr = Matrix4x4::Identity();
+				const Matrix4x4& fromCorr = ragdollRecoverFrom[(size_t)b];
+				Quat qFrom;
+				Quat qTo;
+				Matrix4x4::GetRotationQuat(fromCorr, qFrom);
+				Matrix4x4::GetRotationQuat(targetCorr, qTo);
+				Quat qBlend = InterpolateRotations(qTo, qFrom, w);
+				Matrix4x4 blended = Matrix4x4::Identity();
+				Matrix4x4::FromQuat(qBlend, blended);
+				blended.SetPosition(Lerp(targetCorr.GetPosition(), fromCorr.GetPosition(), w));
+				pose.SetIKCorrection(b, blended);
+			}
+		}
+
+		// Enters brief Combat-mode hit ragdoll driven by the swing impulse, keeping her weapon attached to her primary hand
+		void StartHitRagdoll(cr_vec3 impulseDir, float impulseMagnitude, EBodyPart hitPart)
+		{
+			float duration = Root().hitRagdollDuration;
+			isSwinging = false;
+			phase = ESwingPhase::None;
+			swingSeconds = 0.0f;
+			if (isAttacking) CancelAttack();
+			isWithdrawing = false;
+			if (defence) defence->Cancel();
+			isGuardActive = false;
+			isParryPoseApplied = false;
+			hasParryLine = false;
+			isInCounterAttackWindow = false;
+			counterAttackWindowRemaining = 0.0f;
+
+			auto* pose = BodyPose();
+			if (duration <= 1.0e-4f || !pose || !ragdoll)
+			{
+				ForceIntoGuard(false);
+				return;
+			}
+
+			float wholeSpeed = clamp(impulseMagnitude / 55.0f, 0.18f, 1.8f);
+			float upperSpeed = clamp(impulseMagnitude / 14.0f, 0.45f, 3.6f);
+			float kneeBuckle = 0.35f;
+			if (hitPart == EBodyPart::Pelvis)
+			{
+				wholeSpeed = min(wholeSpeed * 1.25f, 2.0f);
+				upperSpeed *= 0.70f;
+				kneeBuckle = 0.55f;
+			}
+			else if (hitPart == EBodyPart::Thigh || hitPart == EBodyPart::Shin)
+			{
+				upperSpeed *= 0.40f;
+				kneeBuckle = clamp(0.65f + wholeSpeed * 0.6f, 0.65f, 1.4f);
+			}
+
+			Ragdoll::RagdollStart start;
+			start.modelToWorld = posedBodyToWorld;
+			start.velocity = impulseDir * wholeSpeed;
+			start.upperBodyPush = impulseDir * upperSpeed;
+			start.kneeBuckleSpeed = kneeBuckle;
+
+			try
+			{
+				ragdoll->Start(*pose, start);
+			}
+			catch (IException&)
+			{
+				ForceIntoGuard(false);
+				return;
+			}
+
+			isHitRagdoll = true;
+			hitRagdollRemaining = duration;
+			ragdollRecoverWeight = 0.0f;
+			ragdollRecoverFrom.clear();
+
+			// Keep weapon attached to her primary gripping hand during the brief ragdoll
+			hitRagdollHandBone = -1;
+			hitRagdollWeaponLocal = Matrix4x4::Identity();
+			if (auto* weapon = HeldWeapon())
+			{
+				int32 primaryHand = weapon->gripCount > 0 ? (int32)weapon->grips[0].hand : (int32)EWeaponHand::Right;
+				if (primaryHand >= 0 && primaryHand < 2 && handBones[primaryHand] >= 0 && handBones[primaryHand] < pose->BoneCount())
+				{
+					hitRagdollHandBone = handBones[primaryHand];
+					Matrix4x4 handWorld = posedBodyToWorld * pose->GetBoneWorld(hitRagdollHandBone);
+					hitRagdollWeaponLocal = InvertMatrix(handWorld) * (placement * weaponFrame);
+				}
+			}
+		}
+
+		// Steps one frame of Combat-mode hit ragdoll and transitions smoothly back into guard when the timer elapses
+		void StepHitRagdoll(float dt)
+		{
+			auto* pose = BodyPose();
+			if (!pose || !ragdoll)
+			{
+				isHitRagdoll = false;
+				hitRagdollRemaining = 0.0f;
+				return;
+			}
+
+			ragdoll->Advance(dt);
+			ragdoll->Apply(*pose);
+			auto skeleton = API::ForISkeletonComponent::Get(bodyId);
+			if (skeleton) skeleton->MarkPaletteStale();
+			auto body = API::ForIBodyComponent::Get(bodyId);
+			if (body) body->SetModelMatrix(posedBodyToWorld);
+
+			for (int32 i = 0; i < appendageEntityCount; i++)
+			{
+				auto appendage = API::ForIBodyComponent::Get(appendageIds[i]);
+				if (appendage) appendage->SetModelMatrix(posedBodyToWorld);
+				auto appendageSkeleton = API::ForISkeletonComponent::Get(appendageIds[i]);
+				auto* appendagePose = appendageSkeleton ? appendageSkeleton->DollPose() : nullptr;
+				if (appendagePose && !appendageMaps[i].empty())
+				{
+					IK::FollowLeaderPose(*pose, *appendagePose, ArrayInternal<int32>{ appendageMaps[i].data(), appendageMaps[i].size() });
+					appendageSkeleton->MarkPaletteStale();
+				}
+			}
+
+			Matrix4x4 worldToFacing = InvertMatrix(placement);
+			if (hitRagdollHandBone >= 0 && hitRagdollHandBone < pose->BoneCount())
+			{
+				Matrix4x4 heldWorld = posedBodyToWorld * pose->GetBoneWorld(hitRagdollHandBone) * hitRagdollWeaponLocal;
+				weaponFrame = worldToFacing * heldWorld;
+				auto weaponBody = API::ForIBodyComponent::Get(weaponId);
+				if (weaponBody) weaponBody->SetModelMatrix(heldWorld);
+				lastWeaponWorld = weaponWorld;
+				weaponWorld = heldWorld;
+				weaponWorldDt = dt;
+			}
+
+			UpdateCapsules(*pose, worldToFacing * posedBodyToWorld);
+			if (showVolumes)
+			{
+				solve = WeaponSolveResult();
+				BuildVolumesMesh();
+				auto volumesBody = API::ForIBodyComponent::Get(volumesId);
+				if (volumesBody) volumesBody->SetModelMatrix(placement);
+			}
+			dollTarget->Update(*pose, posedBodyToWorld);
+			if (headBone >= 0 && headBone < pose->BoneCount())
+			{
+				headWorldPosition = (posedBodyToWorld * pose->GetBoneWorld(headBone)).GetPosition();
+				hasHeadWorldPosition = true;
+			}
+
+			hitRagdollRemaining -= dt;
+			if (hitRagdollRemaining <= 0.0f)
+			{
+				int32 nBones = pose->BoneCount();
+				ragdollRecoverFrom.assign((size_t)nBones, Matrix4x4::Identity());
+				for (int32 b = 0; b < nBones; b++)
+				{
+					Matrix4x4 corr = Matrix4x4::Identity();
+					if (pose->TryGetIKCorrection(b, OUT corr))
+					{
+						ragdollRecoverFrom[(size_t)b] = corr;
+					}
+				}
+				ragdollRecoverWeight = 1.0f;
+				ragdoll->Stop();
+				isHitRagdoll = false;
+				hitRagdollRemaining = 0.0f;
+				hitRagdollHandBone = -1;
+				// Sync weaponPose from where her hand left the weapon so ForceIntoGuard eases smoothly back to guard
+				weaponPose.hold = weaponFrame.GetPosition() - lastCarry;
+				Matrix4x4::GetRotationQuat(weaponFrame, weaponPose.rotation);
+				simulatedFrame = weaponFrame;
+				lastIntention = weaponFrame;
+				armBody.linearVelocity = Vec3{ 0, 0, 0 };
+				armBody.angularVelocity = Vec3{ 0, 0, 0 };
+				ForceIntoGuard(false);
+			}
+		}
+
+		// Equal and opposite impulse through the attacker's weapon: kicks the rigid-body arm physics (driven onto the limbs by 2-bone IK)
+		// and the damped-spring recoil offset (for manual swings without arm physics or unarmed strikes)
+		void ApplyWeaponRecoilImpulse(cr_vec3 impulseFacing, cr_vec3 contactPointFacing)
+		{
+			if (hasArmBody && armMass.mass > 1.0e-3f)
+			{
+				Vec3 dv = impulseFacing * (1.0f / armMass.mass);
+				float dvLen = Length(dv);
+				constexpr float MAX_RECOIL_SPEED = 5.5f;
+				if (dvLen > MAX_RECOIL_SPEED) dv = dv * (MAX_RECOIL_SPEED / dvLen);
+				armBody.linearVelocity = armBody.linearVelocity + dv;
+
+				Vec3 rCom = contactPointFacing - armBody.position;
+				Vec3 angImpulse = Cross(rCom, impulseFacing);
+				Maths::Physics::SymmetricMatrix3 worldI = Maths::Physics::RotateTensor(armMass.inertia, FrameOfArmBody());
+				float effI = max(0.06f, (worldI.xx + worldI.yy + worldI.zz) / 3.0f);
+				Vec3 dOmega = angImpulse * (1.0f / effI);
+				float omegaLen = Length(dOmega);
+				constexpr float MAX_RECOIL_OMEGA = 10.0f;
+				if (omegaLen > MAX_RECOIL_OMEGA) dOmega = dOmega * (MAX_RECOIL_OMEGA / omegaLen);
+				armBody.angularVelocity = armBody.angularVelocity + dOmega;
+			}
+
+			float springMass = 2.5f;
+			if (auto* w = HeldWeapon()) springMass = max(1.0f, (w->mass > 0 ? w->mass : 1.2f) + Weapons().armPhysics.handMass);
+			Vec3 sv = impulseFacing * (0.45f / springMass);
+			float svLen = Length(sv);
+			if (svLen > 3.0f) sv = sv * (3.0f / svLen);
+			weaponRecoilVelocity = weaponRecoilVelocity + sv;
+
+			if (IsAIOn())
+			{
+				counterTurnRate = clamp(counterTurnRate - impulseFacing.y * 0.15f, -4.0f, 4.0f);
+			}
+		}
+
+		// World linear velocity of the striking weapon (or unarmed limb tip) at a world contact point
+		bool TryGetContactVelocity(cr_vec3 contactWorld, OUT Vec3& velWorld) const
+		{
+			velWorld = Vec3{ 0, 0, 0 };
+			if (HeldWeapon())
+			{
+				if (!hasWeaponWorld || weaponWorldDt <= 1.0e-5f) return false;
+				Vec3 localPt = TransformPosition(InvertMatrix(weaponWorld), contactWorld);
+				Vec3 prevWorld = TransformPosition(lastWeaponWorld, localPt);
+				velWorld = (contactWorld - prevWorld) * (1.0f / weaponWorldDt);
+				return true;
+			}
+			if (hasUnarmedTipWorld && unarmedTipDt > 1.0e-5f)
+			{
+				velWorld = (unarmedTipWorld - lastUnarmedTipWorld) * (1.0f / unarmedTipDt);
+				return true;
+			}
+			return false;
+		}
+
+		// Re-poses the fighter's skeleton, appendages, weapon body, and dresser after weaponFrame was adjusted in Sport mode,
+		// so the rendered frame never shows weapon penetration
+		void ReposeAfterWeaponAdjust()
+		{
+			auto* pose = BodyPose();
+			auto* weapon = HeldWeapon();
+			if (!pose || !rig) return;
+
+			pose->ClearIKCorrections();
+			PoseBody(0.0f, lastModel, false);
+			SolveGrasps(*pose, lastModel, weapon);
+			if (!weapon && IsUnarmed())
+			{
+				SolveUnarmedFists(*pose, lastModel);
+				TightenPunchingFist(*pose);
+			}
+			if (eyeAppendage == -1) AimEyes(*pose, lastModel, 0.0f);
+
+			auto skeleton = API::ForISkeletonComponent::Get(bodyId);
+			if (skeleton) skeleton->MarkPaletteStale();
+
+			Matrix4x4 bodyToWorld = placement * lastModel;
+			auto body = API::ForIBodyComponent::Get(bodyId);
+			if (body) body->SetModelMatrix(bodyToWorld);
+
+			for (int32 i = 0; i < appendageEntityCount; i++)
+			{
+				auto appendage = API::ForIBodyComponent::Get(appendageIds[i]);
+				if (appendage) appendage->SetModelMatrix(bodyToWorld);
+				auto appendageSkeleton = API::ForISkeletonComponent::Get(appendageIds[i]);
+				auto* appendagePose = appendageSkeleton ? appendageSkeleton->DollPose() : nullptr;
+				if (appendagePose && !appendageMaps[i].empty())
+				{
+					appendagePose->ClearIKCorrections();
+					IK::FollowLeaderPose(*pose, *appendagePose, ArrayInternal<int32>{ appendageMaps[i].data(), appendageMaps[i].size() });
+					if (eyeAppendage == i) AimEyes(*appendagePose, lastModel, 0.0f);
+					appendageSkeleton->MarkPaletteStale();
+				}
+			}
+
+			auto weaponBody = API::ForIBodyComponent::Get(weaponId);
+			if (weaponBody) weaponBody->SetModelMatrix(placement * weaponFrame);
+
+			UpdateCapsules(*pose, lastModel);
+			if (showVolumes)
+			{
+				BuildVolumesMesh();
+				auto volumesBody = API::ForIBodyComponent::Get(volumesId);
+				if (volumesBody) volumesBody->SetModelMatrix(placement);
+			}
+
+			dollTarget->Update(*pose, bodyToWorld);
+			posedBodyToWorld = bodyToWorld;
+			weaponWorld = placement * weaponFrame;
+			UpdateDresser(0.0f);
+		}
+
+		// Sport mode pre-render penetration solver: pushes/rotates attacker's weaponFrame cleanly outside all of defender's body capsules
+		// and immediately re-poses the attacker's arms via 2-bone IK before rendering
+		static void ResolveWeaponAgainstOpponent(WeaponStage& attacker, const WeaponStage& defender)
+		{
+			auto* weapon = attacker.HeldWeapon();
+			if (!weapon || defender.capsuleCount <= 0) return;
+
+			Matrix4x4 defenderToAttacker = InvertMatrix(attacker.placement) * defender.placement;
+			BodyCapsule oppCaps[MAX_BODY_CAPSULES];
+			int32 oppCount = min(defender.capsuleCount, (int32)MAX_BODY_CAPSULES);
+			for (int32 i = 0; i < oppCount; i++)
+			{
+				oppCaps[i] = defender.capsules[i];
+				oppCaps[i].a = TransformPosition(defenderToAttacker, defender.capsules[i].a);
+				oppCaps[i].b = TransformPosition(defenderToAttacker, defender.capsules[i].b);
+			}
+
+			constexpr float SPORT_CLEARANCE = 0.005f;
+			constexpr int32 MAX_ITERS = 16;
+			bool adjusted = false;
+
+			for (int32 iter = 0; iter < MAX_ITERS; iter++)
+			{
+				WeaponSegment segs[3];
+				int32 segCount = GetWeaponSegments(*weapon, attacker.weaponFrame, segs, 3);
+				float worstDepth = 0.0f;
+				Vec3 worstNormal{ -1, 0, 0 };
+				Vec3 worstPoint{ 0, 0, 0 };
+
+				for (int32 si = 0; si < segCount; si++)
+				{
+					const auto& s = segs[si];
+					for (int32 ci = 0; ci < oppCount; ci++)
+					{
+						Vec3 onW{ 0, 0, 0 };
+						Vec3 onC{ 0, 0, 0 };
+						Maths::Kinematics::GetClosestPointsOfSegments(s.a, s.b, oppCaps[ci].a, oppCaps[ci].b, OUT onW, OUT onC);
+						Vec3 diff = onW - onC;
+						float dist = Length(diff);
+						float minSep = s.radius + oppCaps[ci].radius + SPORT_CLEARANCE;
+						float depth = minSep - dist;
+						if (depth > worstDepth)
+						{
+							worstDepth = depth;
+							worstPoint = onW;
+							if (!TryNormalize(diff, OUT worstNormal, 1.0e-5f))
+							{
+								worstNormal = Vec3{ -1, 0, 0 };
+							}
+						}
+					}
+				}
+
+				if (worstDepth <= 1.0e-4f) break;
+				adjusted = true;
+
+				Vec3 hold = attacker.weaponFrame.GetPosition();
+				Vec3 lever = worstPoint - hold;
+				float leverLen = Length(lever);
+				Vec3 rotAxis{ 0, 0, 1 };
+				bool canRotate = iter < MAX_ITERS / 2 && leverLen > 0.15f && TryNormalize(Cross(lever, worstNormal), OUT rotAxis, 1.0e-4f);
+				if (canRotate)
+				{
+					float turn = min(0.35f, worstDepth / leverLen);
+					Matrix4x4 rot = Maths::Kinematics::RotationAboutAxis(rotAxis, turn);
+					Vec3 rx{ 0, 0, 0 };
+					Vec3 ry{ 0, 0, 0 };
+					Vec3 rz{ 0, 0, 0 };
+					TransformDirection(rot, Maths::GetColumn(attacker.weaponFrame, 0), rx);
+					TransformDirection(rot, Maths::GetColumn(attacker.weaponFrame, 1), ry);
+					TransformDirection(rot, Maths::GetColumn(attacker.weaponFrame, 2), rz);
+					attacker.weaponFrame = Matrix4x4::Identity();
+					attacker.weaponFrame.row0 = Vec4{ rx.x, ry.x, rz.x, hold.x };
+					attacker.weaponFrame.row1 = Vec4{ rx.y, ry.y, rz.y, hold.y };
+					attacker.weaponFrame.row2 = Vec4{ rx.z, ry.z, rz.z, hold.z };
+				}
+				else
+				{
+					attacker.weaponFrame.SetPosition(hold + worstNormal * worstDepth);
+				}
+			}
+
+			if (adjusted)
+			{
+				if (auto* pose = attacker.BodyPose())
+				{
+					attacker.BringGripsWithinReach(*weapon, attacker.weaponFrame, *pose, attacker.lastModel);
+				}
+				attacker.weaponPose.hold = attacker.weaponFrame.GetPosition() - attacker.lastCarry;
+				Matrix4x4::GetRotationQuat(attacker.weaponFrame, attacker.weaponPose.rotation);
+				attacker.simulatedFrame = attacker.weaponFrame;
+				attacker.lastIntention = attacker.weaponFrame;
+				attacker.armBody.linearVelocity = Vec3{ 0, 0, 0 };
+				attacker.armBody.angularVelocity = Vec3{ 0, 0, 0 };
+				attacker.ReposeAfterWeaponAdjust();
+			}
+		}
+
 		// The rod of her weapon in the world, as posed this frame: butt to point and its radius. When unarmed and swinging, returns the striking forearm/fist or shin/foot segment
 		bool TryGetWorldRod(OUT Vec3& a, OUT Vec3& b, OUT float& radius) const
 		{
@@ -6459,6 +7244,19 @@ namespace
 			}
 			WeaponSegment segments[3];
 			int32 n = GetWeaponSegments(*weapon, placement * weaponFrame, segments, 3);
+			if (isCrosspieceJab && weapon->crossLength > 0.0f)
+			{
+				for (int32 i = 0; i < n; i++)
+				{
+					if (segments[i].part == EWeaponPart::Cross)
+					{
+						a = segments[i].a;
+						b = segments[i].b;
+						radius = max(segments[i].radius, 0.035f);
+						return true;
+					}
+				}
+			}
 			for (int32 i = 0; i < n; i++)
 			{
 				if (segments[i].part == EWeaponPart::Rod)
@@ -6484,27 +7282,69 @@ namespace
 			return isSwinging && !isStrikeResolved && (phase == ESwingPhase::Strike || phase == ESwingPhase::FollowThrough);
 		}
 
-		// The gap from the surface of a weapon, the world segment a-b of the radius, to the capsules of her body, and the part of the nearest. 1e9 if she has none
-		float BodyGapTo(cr_vec3 a, cr_vec3 b, float radius, OUT EBodyPart& part) const
+		struct BodyContactInfo
 		{
-			float best = 1.0e9f;
+			float gap = 1.0e9f;
+			EBodyPart part = EBodyPart::Torso;
+			Vec3 pointOnWeapon{ 0, 0, 0 };
+			Vec3 pointOnCapsule{ 0, 0, 0 };
+			Vec3 outwardNormal{ 1, 0, 0 };
+		};
+
+		// Detailed contact between a world weapon segment a-b (radius) and her body capsules
+		BodyContactInfo FindBodyContact(cr_vec3 a, cr_vec3 b, float radius) const
+		{
+			BodyContactInfo best;
 			for (int32 i = 0; i < capsuleCount; i++)
 			{
 				auto& c = capsules[i];
 				Vec3 ca = TransformPosition(placement, c.a);
 				Vec3 cb = TransformPosition(placement, c.b);
-				float gap = Maths::Kinematics::GetDistanceBetweenSegments(a, b, ca, cb) - c.radius - radius;
-				if (gap < best)
+				Vec3 onW{ 0, 0, 0 };
+				Vec3 onC{ 0, 0, 0 };
+				Maths::Kinematics::GetClosestPointsOfSegments(a, b, ca, cb, OUT onW, OUT onC);
+				Vec3 diff = onW - onC;
+				float dist = Length(diff);
+				float gap = dist - c.radius - radius;
+				if (gap < best.gap)
 				{
-					best = gap;
-					part = c.part;
+					best.gap = gap;
+					best.part = c.part;
+					best.pointOnWeapon = onW;
+					best.pointOnCapsule = onC;
+					if (!TryNormalize(diff, OUT best.outwardNormal, 1.0e-5f))
+					{
+						best.outwardNormal = NormalizeOr(TransformDirection(placement, Vec3{ 1, 0, 0 }), Vec3{ 1, 0, 0 });
+					}
 				}
 			}
 			return best;
 		}
 
+		// Vulnerable areas: head, torso, pelvis, thighs, shins, or any contact within a bound dollTarget vulnerable spot (covering shoulders on UpperArm)
+		bool IsVulnerableContact(EBodyPart part, cr_vec3 contactWorld, float weaponRadius) const
+		{
+			if (part == EBodyPart::Head || part == EBodyPart::Torso || part == EBodyPart::Pelvis || part == EBodyPart::Thigh || part == EBodyPart::Shin)
+			{
+				return true;
+			}
+			if (dollTarget)
+			{
+				for (int32 i = 0; i < dollTarget->SpotCount(); i++)
+				{
+					Combat::VulnerableSpot spot;
+					if (!dollTarget->TryGetSpot(Combat::TargetSpotIndex{ i }, OUT spot)) continue;
+					if (Length(contactWorld - spot.worldPosition) <= spot.radius + weaponRadius + 0.08f)
+					{
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+
 		// One fighter's strike against the other this frame: what the defender sees coming, for her parry next frame, then whether her parry meets it (Parried) or it connects with her body (Hit)
-		static void ResolveStrike(WeaponStage& attacker, WeaponStage& defender)
+		static void ResolveStrike(WeaponStage& attacker, WeaponStage& defender, bool defenderHadAttackInProgress)
 		{
 			defender.defenceSense.isStrikeIncoming = false;
 			defender.defenceSense.incomingDistance = 1.0e9f;
@@ -6515,8 +7355,9 @@ namespace
 			float r = 0;
 			if (!attacker.TryGetWorldRod(OUT a, OUT b, OUT r)) return;
 
-			EBodyPart part = EBodyPart::Torso;
-			float bodyGap = defender.BodyGapTo(a, b, r, OUT part);
+			BodyContactInfo bodyContact = defender.FindBodyContact(a, b, r);
+			float bodyGap = bodyContact.gap;
+			EBodyPart part = bodyContact.part;
 			defender.defenceSense.isStrikeIncoming = true;
 			defender.defenceSense.incomingDistance = bodyGap;
 			Matrix4x4 worldToDefender = InvertMatrix(defender.placement);
@@ -6547,6 +7388,8 @@ namespace
 					if (wasParrying) defender.score.parries++;
 					attacker.score.parried++;
 					attacker.isStrikeResolved = true;
+					attacker.isInCounterAttackWindow = false;
+					attacker.counterAttackWindowRemaining = 0.0f;
 					attacker.ForceIntoGuard(wasGuarding);
 					bool isRiposte = !wasGuarding && defender.exchange && defender.IsAIOn() && !defender.isAttacking;
 					if (isRiposte) defender.exchange->GrantRiposte();
@@ -6555,12 +7398,85 @@ namespace
 				break;
 			case Combat::EStrikeOutcome::Hit:
 				{
-					attacker.isStrikeResolved = true;
-					attacker.score.hits++;
-					defender.score.hitsTaken++;
-					bool hasFailedParry = defender.defence && defender.defence->OnHit();
-					if (hasFailedParry) defender.score.failedParries++;
-					SafeFormat(root.lastEvent, "%s hit %s: %s%s%s", attacker.FighterName(), defender.FighterName(), BodyPartName(part), hasFailedParry ? ", parry failed" : "", attacker.isRiposte ? ", riposte" : "");
+					bool wasCounterAttack = attacker.isInCounterAttackWindow;
+					if (root.combatRules == ECombatRulesMode::Sport)
+					{
+						// Sport mode: prevent weapon penetration before rendering
+						ResolveWeaponAgainstOpponent(attacker, defender);
+						bool isVulnerable = defender.IsVulnerableContact(part, bodyContact.pointOnWeapon, r);
+						if (!isVulnerable)
+						{
+							// Non-vulnerable contact (e.g. forearm): still prevent penetration, do not score a vulnerable-area hit
+							break;
+						}
+						attacker.isStrikeResolved = true;
+						attacker.isInCounterAttackWindow = false;
+						attacker.counterAttackWindowRemaining = 0.0f;
+						attacker.score.hits++;
+						defender.score.hitsTaken++;
+						bool hasFailedParry = defender.defence && defender.defence->OnHit();
+						if (hasFailedParry) defender.score.failedParries++;
+						// Stop the attack dead and return attacker to guard from the adjusted non-penetrating pose
+						attacker.ForceIntoGuard(false);
+						if (!attacker.HeldWeapon())
+						{
+							attacker.unarmedState = UnarmedStrikeState();
+							attacker.ReposeAfterWeaponAdjust();
+						}
+						// If defender already had an attack in progress before being hit, allow 200 ms for it to land; being hit never triggers a new counterattack
+						if (defenderHadAttackInProgress && !defender.isStrikeResolved)
+						{
+							defender.isInCounterAttackWindow = true;
+							defender.counterAttackWindowRemaining = COUNTER_ATTACK_WINDOW_SECONDS;
+						}
+						SafeFormat(root.lastEvent, "%s hit %s (Sport): %s%s%s%s", attacker.FighterName(), defender.FighterName(), BodyPartName(part), hasFailedParry ? ", parry failed" : "", attacker.isRiposte ? ", riposte" : "", wasCounterAttack ? ", counterattack" : "");
+					}
+					else
+					{
+						// Combat mode: penetration occurs, defender receives swing-power impulse + ragdoll, attacker receives equal and opposite impulse through weapon
+						attacker.isStrikeResolved = true;
+						attacker.isInCounterAttackWindow = false;
+						attacker.counterAttackWindowRemaining = 0.0f;
+						attacker.score.hits++;
+						defender.score.hitsTaken++;
+						bool hasFailedParry = defender.defence && defender.defence->OnHit();
+						if (hasFailedParry) defender.score.failedParries++;
+
+						Vec3 velWorld{ 0, 0, 0 };
+						bool hasVel = attacker.TryGetContactVelocity(bodyContact.pointOnWeapon, OUT velWorld);
+						float rawSpeed = hasVel ? Length(velWorld) : 0.0f;
+						Vec3 impulseDir{ 0, 0, 0 };
+						if (rawSpeed > 0.25f)
+						{
+							impulseDir = velWorld * (1.0f / rawSpeed);
+						}
+						else if (!TryNormalize(bodyContact.outwardNormal * -1.0f, OUT impulseDir, 1.0e-5f))
+						{
+							impulseDir = NormalizeOr(TransformDirection(attacker.placement, Vec3{ 1, 0, 0 }), Vec3{ 1, 0, 0 });
+						}
+
+						float strikeMass = 3.5f;
+						if (auto* w = attacker.HeldWeapon())
+						{
+							strikeMass = (w->mass > 0.0f ? w->mass : 1.2f) + attacker.Weapons().armPhysics.handMass;
+						}
+						float impactSpeed = clamp(max(rawSpeed, 2.0f), 1.5f, 14.0f);
+						float impulseMag = strikeMass * impactSpeed;
+
+						// Equal and opposite impulse on the attacker through the weapon
+						Matrix4x4 worldToAttacker = InvertMatrix(attacker.placement);
+						Vec3 attackerImpulseFacing = TransformDirection(worldToAttacker, impulseDir * -impulseMag);
+						Vec3 contactAttackerFacing = TransformPosition(worldToAttacker, bodyContact.pointOnWeapon);
+						attacker.ApplyWeaponRecoilImpulse(attackerImpulseFacing, contactAttackerFacing);
+
+						// Queue defender hit ragdoll until after both fighters' same-frame strikes are resolved
+						defender.pendingHitRagdoll.active = true;
+						defender.pendingHitRagdoll.impulseDir = impulseDir;
+						defender.pendingHitRagdoll.impulseMagnitude = impulseMag;
+						defender.pendingHitRagdoll.hitPart = part;
+
+						SafeFormat(root.lastEvent, "%s hit %s (Combat, %.1f m/s): %s%s%s%s", attacker.FighterName(), defender.FighterName(), impactSpeed, BodyPartName(part), attacker.isCrosspieceJab ? ", crosspiece" : "", hasFailedParry ? ", parry failed" : "", attacker.isRiposte ? ", riposte" : "", wasCounterAttack ? ", counterattack" : "");
+					}
 				}
 				break;
 			default:
@@ -6604,8 +7520,40 @@ namespace
 			}
 			if (opponent && opponent->hasDoll && hasDoll)
 			{
-				ResolveStrike(*this, *opponent);
-				ResolveStrike(*opponent, *this);
+				bool f1Attacking = IsStrikeComing();
+				bool f2Attacking = opponent->IsStrikeComing();
+				pendingHitRagdoll.active = false;
+				opponent->pendingHitRagdoll.active = false;
+				ResolveStrike(*this, *opponent, f2Attacking);
+				ResolveStrike(*opponent, *this, f1Attacking);
+				if (Root().combatRules == ECombatRulesMode::Sport)
+				{
+					auto keepOutAtRest = [](WeaponStage& holder, const WeaponStage& other)
+					{
+						if (holder.isDead || other.isDead || holder.IsStrikeLive() || !holder.HeldWeapon()) return;
+						Vec3 a{ 0, 0, 0 };
+						Vec3 b{ 0, 0, 0 };
+						float r = 0.0f;
+						if (holder.TryGetWorldRod(OUT a, OUT b, OUT r) && other.FindBodyContact(a, b, r).gap < 0.0f)
+						{
+							ResolveWeaponAgainstOpponent(holder, other);
+						}
+					};
+					keepOutAtRest(*this, *opponent);
+					keepOutAtRest(*opponent, *this);
+				}
+				if (pendingHitRagdoll.active && !isDead)
+				{
+					auto p = pendingHitRagdoll;
+					pendingHitRagdoll.active = false;
+					StartHitRagdoll(p.impulseDir, p.impulseMagnitude, p.hitPart);
+				}
+				if (opponent->pendingHitRagdoll.active && !opponent->isDead)
+				{
+					auto p = opponent->pendingHitRagdoll;
+					opponent->pendingHitRagdoll.active = false;
+					opponent->StartHitRagdoll(p.impulseDir, p.impulseMagnitude, p.hitPart);
+				}
 			}
 			else
 			{
@@ -6628,6 +7576,7 @@ namespace
 				PoseAt(0);
 				PoseAt(0);
 			}
+			ClearPhysicalCombatState();
 			// The physics and balance start from the settled stance, at rest
 			hasArmBody = false;
 			counterTurn = counterTurnRate = 0;
@@ -6903,6 +7852,7 @@ namespace
 			approach = Combat::CreateCombatApproach(Weapons().attack.balance);
 			exchange = Combat::CreateCombatExchange(Weapons().exchange);
 			if (aggression >= 0) exchange->SetAggression(aggression);
+			SyncExchangeStandOff();
 			defence = Combat::CreateCombatDefence(Weapons().parry);
 			score = Combat::CombatScore();
 			lastEvent[0] = 0;
@@ -6983,7 +7933,10 @@ namespace
 			isParryPoseApplied = false;
 			isStrikeResolved = false;
 			isGuardTransition = false;
+			isCrosspieceJab = false;
+			tooCloseSeconds = 0.0f;
 			ChooseWeapon(index);
+			Root().SyncSpacingForWeapons();
 			if (isActive) Root().RebuildSceneList();
 			isSnapped = false;
 		}
@@ -7063,8 +8016,8 @@ namespace
 			if (!swing || !hasDoll || isDead) return;
 
 			swingStart = weaponPose;
-			hasSwingFrom = swing->from.length() > 0 && !(guard && Eq(guard->name.c_str(), swing->from.c_str())) && TryGetPoseOfGuard(swing->from.c_str(), swingFrom);
-			hasSwingTo = swing->to.length() > 0 && TryGetPoseOfGuard(swing->to.c_str(), swingTo);
+			hasSwingFrom = !isCrosspieceJab && swing->from.length() > 0 && !(guard && Eq(guard->name.c_str(), swing->from.c_str())) && TryGetPoseOfGuard(swing->from.c_str(), swingFrom);
+			hasSwingTo = !isCrosspieceJab && swing->to.length() > 0 && TryGetPoseOfGuard(swing->to.c_str(), swingTo);
 			swingSeconds = 0;
 			isSwinging = true;
 			isStrikeResolved = false;
@@ -7515,6 +8468,18 @@ namespace
 			timeScale = clamp(scale, 0.0f, 1.0f);
 		}
 
+		void SetCombatRulesMode(ECombatRulesMode mode) override
+		{
+			combatRules = mode;
+			if (opponent) opponent->combatRules = mode;
+		}
+
+		void SetHitRagdollDuration(float seconds) override
+		{
+			hitRagdollDuration = clamp(seconds, 0.0f, 0.250f);
+			if (opponent) opponent->hitRagdollDuration = hitRagdollDuration;
+		}
+
 		void SetIntentionInterval(bool forOpponent, float seconds) override
 		{
 			float clamped = clamp(seconds, 0.03f, 0.30f);
@@ -7671,6 +8636,9 @@ namespace
 			t.isPoseVariationOn = isPoseVariationOn;
 			t.poseVariationRangeDeg = poseVariationRangeDeg;
 			t.poseVariationPeriod = poseVariationPeriod;
+			t.combatRules = Root().combatRules;
+			t.hitRagdollDuration = Root().hitRagdollDuration;
+			t.isHitRagdoll = isHitRagdoll;
 			t.showVolumes = showVolumes;
 			t.showShirt = showShirt;
 			t.contacts = solve.contactCount;

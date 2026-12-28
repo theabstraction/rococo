@@ -992,6 +992,12 @@ namespace Rococo::Animatrix
 		bool isExchangeAttackUnderWay = false;
 	};
 
+	enum class ECombatRulesMode : int32
+	{
+		Sport = 0,
+		Combat = 1
+	};
+
 	struct WeaponTelemetry
 	{
 		bool hasDoll;
@@ -1070,6 +1076,9 @@ namespace Rococo::Animatrix
 		bool isPoseVariationOn = false;           // Pose variation: small random turns of the limb segments on top of the combat pose
 		float poseVariationRangeDeg = 2.0f;       // 1 to 4 degrees, the largest random turn
 		float poseVariationPeriod = 0.25f;        // 0.1 to 0.4 s, how long each random orientation lasts in guard
+		ECombatRulesMode combatRules = ECombatRulesMode::Sport;
+		float hitRagdollDuration = 0.100f;        // 0 to 0.25 s, Combat mode ragdoll duration on hit
+		bool isHitRagdoll = false;                // Fighter 1 is currently in Combat-mode hit ragdoll
 	};
 
 	// The scene of the Weapons mode, its own and apart from the track's IStage: its own doll entities, posed by its own rig, its floor, its weapon, camera and lights. Nothing of the walk runs in it,
@@ -1136,6 +1145,11 @@ namespace Rococo::Animatrix
 		virtual void SetTimeScale(float scale) = 0;
 		// Combat debugger: per-fighter minimum simulation time between AI intention changes, clamped to 0.03..0.30 seconds
 		virtual void SetIntentionInterval(bool forOpponent, float seconds) = 0;
+		// Sport mode stops vulnerable-area hits dead without penetration (with a 200 ms counterattack window for an already-in-progress strike);
+		// Combat mode allows penetration, imparts swing-power impulse + equal-and-opposite weapon recoil, and enters hit ragdoll before returning to guard
+		virtual void SetCombatRulesMode(ECombatRulesMode mode) = 0;
+		// Combat mode hit ragdoll duration in seconds, clamped to 0..0.25
+		virtual void SetHitRagdollDuration(float seconds) = 0;
 		// Returns visible slow-motion intention speech bubbles (0 when time scale >= 0.2)
 		[[nodiscard]] virtual int32 GetIntentionBubbles(CombatIntentionBubble* outBubbles, int32 capacity) const = 0;
 
@@ -1910,7 +1924,9 @@ namespace Rococo::Animatrix
 		WeaponKeyframePrev,
 		WeaponKeyframeNext,
 		PoseVariationOff,
-		PoseVariationOn
+		PoseVariationOn,
+		CombatModeSport,
+		CombatModeCombat
 	};
 
 	// The values the panel's sliders set
@@ -2028,7 +2044,8 @@ namespace Rococo::Animatrix
 		PoseBoneRoll = 109,
 		PoseVariationRange = 110,  // 1 to 4 degrees, the Combat mode pose variation
 		PoseVariationPeriod = 111, // 100 to 400 ms, how long each random orientation lasts in guard
-		Count = 112
+		CombatHitRagdoll = 112,    // 0 to 250 ms, Combat mode hit ragdoll duration before returning to guard
+		Count = 113
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range
