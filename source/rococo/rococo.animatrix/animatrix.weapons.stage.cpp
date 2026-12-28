@@ -20,6 +20,7 @@
 #include <rococo.dolls.skinning.h>
 #include <rococo.dolls.ik.h>
 #include <rococo.dolls.ragdoll.h>
+#include <rococo.dolls.walk.h>
 #include <rococo.random.h>
 #include <vector>
 #include <math.h> // atan2f, expf, powf
@@ -595,6 +596,7 @@ namespace
 
 		// Kill and revive: the ragdoll of her doll (Ragdoll::IDollRagdoll, from the bones of the doll file), and her weapon dropped from her hands, a rod of two particles (Maths::Physics)
 		AutoFree<Ragdoll::IDollRagdoll> ragdoll;
+		AutoFree<IK::IDollWalker> walker;     // Procedural locomotion for stepping/walking out of a Combat-mode hit ragdoll
 		HString ragdollError;                 // Why she has no ragdoll, shown when Kill is pressed
 		// Her dead face: the (FaceNode ...) bones of the doll file's Face appendage, slackened by Face::MakeAnguished while she is dead, eased in over DEAD_FACE_EASE_SECONDS
 		std::vector<Rococo::Face::FacePoseNode> deadFaceNodes;
@@ -608,11 +610,22 @@ namespace
 		ECombatRulesMode combatRules = ECombatRulesMode::Sport;
 		float hitRagdollDuration = 0.100f;
 		static constexpr float COUNTER_ATTACK_WINDOW_SECONDS = 0.200f;
-		static constexpr float RAGDOLL_RECOVER_SECONDS = 0.16f;
+		static constexpr float RAGDOLL_WALK_ENTRY_SECONDS = 0.22f;
 		bool isHitRagdoll = false;
 		float hitRagdollRemaining = 0.0f;
+		float hitRagdollElapsed = 0.0f;
+		int32 hitRagdollMainHand = -1;
 		int32 hitRagdollHandBone = -1;
 		Matrix4x4 hitRagdollWeaponLocal = Matrix4x4::Identity();
+		Vec3 hitRagdollStartPelvis{ 0, 0, 0 };
+		Vec3 hitRagdollImpulseDir{ 0, 0, 0 };
+		float hitRagdollImpulseMag = 0.0f;
+		bool isRagdollWalking = false;
+		float ragdollWalkElapsed = 0.0f;
+		float ragdollWalkDuration = 0.0f;
+		float ragdollWalkSpeed = 0.0f;
+		Vec3 ragdollThrowDirFacing{ -1, 0, 0 };
+		Vec3 ragdollThrowDirWorld{ -1, 0, 0 };
 		std::vector<Matrix4x4> ragdollRecoverFrom;
 		float ragdollRecoverWeight = 0.0f;
 		bool isInCounterAttackWindow = false;
@@ -993,6 +1006,7 @@ namespace
 			Deprecate(weaponId);
 			Deprecate(volumesId);
 			Deprecate(dummyId);
+			walker = nullptr;
 			rig = nullptr;
 			hasDoll = false;
 			isGripSet = false;
@@ -1423,6 +1437,7 @@ namespace
 				BindTargetSpots(bones);
 				hasDoll = true;
 				BuildRagdoll(bones);
+				BuildWalker(bones);
 			}
 			catch (IException& ex)
 			{
@@ -1438,6 +1453,7 @@ namespace
 				appendageEntityCount = 0;
 				deadFaceNodes.clear();
 				deadFaceAppendage = -1;
+				walker = nullptr;
 				rig = nullptr;
 				hasDoll = false;
 			}
@@ -1557,6 +1573,36 @@ namespace
 			}
 		}
 
+		// Procedural walker sharing the fighter's IK rig, used to walk/step backwards out of a hit ragdoll before re-entering guard
+		void BuildWalker(ArrayInternal<Geometry::Bone> bones)
+		{
+			walker = nullptr;
+			if (!rig) return;
+			auto& doll = config.doll;
+			if (doll.leftLeg.length() == 0 || doll.rightLeg.length() == 0) return;
+			try
+			{
+				walker = IK::CreateDollWalker(*rig, bones);
+				walker->SetLegs(doll.leftLeg.c_str(), doll.rightLeg.c_str());
+				if (doll.leftArm.length() > 0 || doll.rightArm.length() > 0)
+				{
+					walker->SetArms(doll.leftArm.c_str(), doll.rightArm.c_str());
+				}
+				IK::WalkSettings ws = walker->GetSettings();
+				ws.speed = 1.40f;
+				ws.backpedalSpeedFraction = 0.80f;
+				ws.strafeSpeedFraction = 0.75f;
+				ws.stepSeconds = 0.42f;
+				ws.acceleration = 4.5f;
+				ws.armSwingMetres = 0.14f;
+				walker->SetSettings(ws);
+			}
+			catch (IException&)
+			{
+				walker = nullptr;
+			}
+		}
+
 		// ---- Her target, and where the fighters stand ----
 
 		// What she attacks and looks at, in her facing space: the dummy, the opponent's doll, or, for the opponent, its host's. Null for none
@@ -1588,6 +1634,16 @@ namespace
 		// Her base on the floor, between her feet, in the world: her travel along her facing from where she was placed
 		Vec3 BaseInWorld() const
 		{
+			if (isHitRagdoll && ragdoll)
+			{
+				Vec3 p = ragdoll->PelvisInWorld();
+				return Vec3{ p.x, p.y, 0.0f };
+			}
+			if (isRagdollWalking && walker)
+			{
+				Vec3 p = TransformPosition(placement, walker->Model().GetPosition());
+				return Vec3{ p.x, p.y, 0.0f };
+			}
 			float travel = footwork && IsAIOn() ? footwork->Travel() : 0.0f;
 			return TransformPosition(placement, Vec3{ travel, 0, 0 });
 		}
@@ -1798,6 +1854,16 @@ namespace
 				SafeFormat(out, "Down (dead)");
 				return;
 			}
+			if (isHitRagdoll)
+			{
+				SafeFormat(out, "Hit (ragdoll)");
+				return;
+			}
+			if (isRagdollWalking)
+			{
+				SafeFormat(out, "Recover (step back)");
+				return;
+			}
 			if (!IsAIOn())
 			{
 				SafeFormat(out, "Manual control");
@@ -1908,10 +1974,22 @@ namespace
 
 		void ClearPhysicalCombatState()
 		{
+			if (walker) walker->Stop();
 			isHitRagdoll = false;
 			hitRagdollRemaining = 0.0f;
+			hitRagdollElapsed = 0.0f;
+			hitRagdollMainHand = -1;
 			hitRagdollHandBone = -1;
 			hitRagdollWeaponLocal = Matrix4x4::Identity();
+			hitRagdollStartPelvis = Vec3{ 0, 0, 0 };
+			hitRagdollImpulseDir = Vec3{ 0, 0, 0 };
+			hitRagdollImpulseMag = 0.0f;
+			isRagdollWalking = false;
+			ragdollWalkElapsed = 0.0f;
+			ragdollWalkDuration = 0.0f;
+			ragdollWalkSpeed = 0.0f;
+			ragdollThrowDirFacing = Vec3{ -1, 0, 0 };
+			ragdollThrowDirWorld = Vec3{ -1, 0, 0 };
 			ragdollRecoverFrom.clear();
 			ragdollRecoverWeight = 0.0f;
 			isInCounterAttackWindow = false;
@@ -1936,7 +2014,17 @@ namespace
 			if (isHitRagdoll)
 			{
 				StepHitRagdoll(dt);
-				if (isHitRagdoll)
+				if (isHitRagdoll || isRagdollWalking)
+				{
+					UpdateDresser(dt);
+					RecordIntention();
+					return;
+				}
+			}
+			if (isRagdollWalking)
+			{
+				StepRagdollWalk(dt);
+				if (isRagdollWalking)
 				{
 					UpdateDresser(dt);
 					RecordIntention();
@@ -6404,7 +6492,6 @@ namespace
 			{
 				AdjustWeaponFrameForVariation(*pose, model, *weapon, jabHandSnap);
 			}
-			BlendRagdollRecovery(*pose, dt);
 			HandVariationSnapshot handSnap = CaptureGrippingHands(*pose, model, weapon);
 			ApplyPoseVariation(*pose);
 			if (weapon && handSnap.count > 0) AdjustWeaponFrameForVariation(*pose, model, *weapon, handSnap);
@@ -6802,13 +6889,75 @@ namespace
 			return host ? *host : *this;
 		}
 
-		// Smoothly eases out the final ragdoll bone corrections as the fighter returns to guard after a Combat-mode hit ragdoll
+		// Dominant (main) gripping hand of a weapon: Right when present (upper grip on two-hand swords and staffs, sole grip on one-hand swords), else the first grip
+		static EWeaponHand MainHandOf(const WeaponSettings& weapon)
+		{
+			for (int32 i = 0; i < weapon.gripCount; i++)
+			{
+				if (weapon.grips[i].hand == EWeaponHand::Right) return EWeaponHand::Right;
+			}
+			return weapon.gripCount > 0 ? weapon.grips[0].hand : EWeaponHand::Right;
+		}
+
+		// Keeps a weapon dragged by the main hand from clipping through the floor (z = 0) by pivoting minimally about the grip
+		static void KeepDraggedWeaponAboveFloor(const WeaponSettings& weapon, cr_vec3 pivotWorld, Matrix4x4& heldWorld)
+		{
+			Vec3 butt = WeaponPointAt(weapon, heldWorld, 0.0f);
+			Vec3 tip = WeaponPointAt(weapon, heldWorld, weapon.length);
+			float floorZ = max(0.015f, weapon.radius);
+			float minZ = min(butt.z, tip.z);
+			if (minZ >= floorZ) return;
+
+			Vec3 lowEnd = butt.z < tip.z ? butt : tip;
+			Vec3 v = lowEnd - pivotWorld;
+			float len = Length(v);
+			float horiz = sqrtf(v.x * v.x + v.y * v.y);
+			if (len <= 0.05f || horiz <= 0.02f) return;
+
+			float targetDz = floorZ - pivotWorld.z;
+			if (targetDz <= v.z) return;
+
+			Vec3 axis{ 0, 0, 0 };
+			if (!TryNormalize(Cross(v, Vec3{ 0, 0, 1 }), OUT axis, 1.0e-5f)) return;
+
+			float sinA = clamp(v.z / len, -1.0f, 1.0f);
+			float sinB = clamp(targetDz / len, -1.0f, 1.0f);
+			float angle = asinf(sinB) - asinf(sinA);
+			if (angle <= 1.0e-4f) return;
+
+			float half = 0.5f * angle;
+			Quat q{ axis * sinf(half), cosf(half) };
+			Matrix4x4 rot = Matrix4x4::Identity();
+			Matrix4x4::FromQuat(q, rot);
+			heldWorld = Matrix4x4::Translate(pivotWorld) * rot * Matrix4x4::Translate(pivotWorld * -1.0f) * heldWorld;
+		}
+
+		// Drags the held weapon along with the fighter's main hand during ragdoll and walking recovery
+		void UpdateDraggedWeapon(const Skinning::ISkeletonPose& pose, cr_m4x4 bodyToWorld, float dt)
+		{
+			if (hitRagdollHandBone < 0 || hitRagdollHandBone >= pose.BoneCount()) return;
+			Matrix4x4 handWorld = bodyToWorld * pose.GetBoneWorld(hitRagdollHandBone);
+			Matrix4x4 heldWorld = handWorld * hitRagdollWeaponLocal;
+			if (auto* weapon = HeldWeapon())
+			{
+				KeepDraggedWeaponAboveFloor(*weapon, handWorld.GetPosition(), heldWorld);
+			}
+			Matrix4x4 worldToFacing = InvertMatrix(placement);
+			weaponFrame = worldToFacing * heldWorld;
+			auto weaponBody = API::ForIBodyComponent::Get(weaponId);
+			if (weaponBody) weaponBody->SetModelMatrix(heldWorld);
+			lastWeaponWorld = weaponWorld;
+			weaponWorld = heldWorld;
+			weaponWorldDt = dt;
+		}
+
+		// Brief ease-out of the final ragdoll bone tilts into the procedural walker's IK pose (never into a guard pose)
 		void BlendRagdollRecovery(Skinning::ISkeletonPose& pose, float dt)
 		{
 			if (ragdollRecoverWeight <= 1.0e-4f || ragdollRecoverFrom.empty()) return;
 			if (dt > 0.0f)
 			{
-				ragdollRecoverWeight = max(0.0f, ragdollRecoverWeight - dt / RAGDOLL_RECOVER_SECONDS);
+				ragdollRecoverWeight = max(0.0f, ragdollRecoverWeight - dt / RAGDOLL_WALK_ENTRY_SECONDS);
 			}
 			float w = Maths::SmoothStep01(ragdollRecoverWeight);
 			if (w <= 1.0e-4f)
@@ -6830,15 +6979,24 @@ namespace
 				Quat qBlend = InterpolateRotations(qTo, qFrom, w);
 				Matrix4x4 blended = Matrix4x4::Identity();
 				Matrix4x4::FromQuat(qBlend, blended);
-				blended.SetPosition(Lerp(targetCorr.GetPosition(), fromCorr.GetPosition(), w));
+				// Only blend root/pelvis vertical offset; non-root bones keep their parent-relative positions
+				Vec3 fromPos = (b == pelvisBone || pose.Parent(b) < 0) ? Vec3{ targetCorr.GetPosition().x, targetCorr.GetPosition().y, fromCorr.GetPosition().z } : fromCorr.GetPosition();
+				blended.SetPosition(Lerp(targetCorr.GetPosition(), fromPos, w));
 				pose.SetIKCorrection(b, blended);
 			}
 		}
 
-		// Enters brief Combat-mode hit ragdoll driven by the swing impulse, keeping her weapon attached to her primary hand
+		// Enters brief Combat-mode hit ragdoll driven by the swing impulse, dragging the weapon along with the main hand
 		void StartHitRagdoll(cr_vec3 impulseDir, float impulseMagnitude, EBodyPart hitPart)
 		{
 			float duration = Root().hitRagdollDuration;
+			if (isRagdollWalking)
+			{
+				if (walker) walker->Stop();
+				isRagdollWalking = false;
+				ragdollWalkElapsed = 0.0f;
+				ragdollWalkDuration = 0.0f;
+			}
 			isSwinging = false;
 			phase = ESwingPhase::None;
 			swingSeconds = 0.0f;
@@ -6846,6 +7004,7 @@ namespace
 			isWithdrawing = false;
 			if (defence) defence->Cancel();
 			isGuardActive = false;
+			isGuardTransition = false;
 			isParryPoseApplied = false;
 			hasParryLine = false;
 			isInCounterAttackWindow = false;
@@ -6891,25 +7050,235 @@ namespace
 
 			isHitRagdoll = true;
 			hitRagdollRemaining = duration;
+			hitRagdollElapsed = 0.0f;
+			hitRagdollStartPelvis = ragdoll->PelvisInWorld();
+			hitRagdollImpulseDir = impulseDir;
+			hitRagdollImpulseMag = impulseMagnitude;
 			ragdollRecoverWeight = 0.0f;
 			ragdollRecoverFrom.clear();
 
-			// Keep weapon attached to her primary gripping hand during the brief ragdoll
+			// Attach the weapon to her main hand so it is dragged along through ragdoll and walking recovery
+			hitRagdollMainHand = -1;
 			hitRagdollHandBone = -1;
 			hitRagdollWeaponLocal = Matrix4x4::Identity();
 			if (auto* weapon = HeldWeapon())
 			{
-				int32 primaryHand = weapon->gripCount > 0 ? (int32)weapon->grips[0].hand : (int32)EWeaponHand::Right;
-				if (primaryHand >= 0 && primaryHand < 2 && handBones[primaryHand] >= 0 && handBones[primaryHand] < pose->BoneCount())
+				int32 mainHand = (int32)MainHandOf(*weapon);
+				if (mainHand >= 0 && mainHand < 2 && handBones[mainHand] >= 0 && handBones[mainHand] < pose->BoneCount())
 				{
-					hitRagdollHandBone = handBones[primaryHand];
+					hitRagdollMainHand = mainHand;
+					hitRagdollHandBone = handBones[mainHand];
 					Matrix4x4 handWorld = posedBodyToWorld * pose->GetBoneWorld(hitRagdollHandBone);
 					hitRagdollWeaponLocal = InvertMatrix(handWorld) * (placement * weaponFrame);
 				}
 			}
 		}
 
-		// Steps one frame of Combat-mode hit ragdoll and transitions smoothly back into guard when the timer elapses
+		// Launches procedural walking recovery along the throw direction instead of snapping back into a guard pose
+		bool StartRagdollWalk(Skinning::ISkeletonPose& pose, cr_vec3 startPosFacing, cr_vec3 throwDirWorld, float launchSpeed)
+		{
+			if (!walker || !rig) return false;
+
+			Matrix4x4 worldToFacing = InvertMatrix(placement);
+			Vec3 dirFacing = TransformDirection(worldToFacing, throwDirWorld);
+			dirFacing.z = 0.0f;
+			dirFacing = NormalizeOr(dirFacing, Vec3{ -1.0f, 0.0f, 0.0f });
+
+			ragdollThrowDirWorld = NormalizeOr(Vec3{ throwDirWorld.x, throwDirWorld.y, 0.0f }, NormalizeOr(TransformDirection(placement, Vec3{ -1, 0, 0 }), Vec3{ -1, 0, 0 }));
+			ragdollThrowDirFacing = dirFacing;
+			ragdollWalkSpeed = clamp(launchSpeed, 0.75f, 1.40f);
+			ragdollWalkDuration = clamp(1.30f + ragdollWalkSpeed * 0.40f, 1.40f, 2.00f);
+			ragdollWalkElapsed = 0.0f;
+
+			float heelDeg = WornHeelSlopeRad() * (180.0f / 3.14159265f);
+			walker->SetHeelPitch(Degrees{ clamp(heelDeg, 0.0f, 45.0f) });
+			walker->SetArmBusy(EWalkSide::Left, false);
+			walker->SetArmBusy(EWalkSide::Right, false);
+
+			pose.ResetPose();
+			pose.ClearIKCorrections();
+			Matrix4x4 startModel = Maths::GetHeadingMatrix(config.doll.modelForward, Degrees{ 0.0f }, Vec3{ startPosFacing.x, startPosFacing.y, 0.0f });
+			try
+			{
+				walker->StartMoving(pose, startModel, nullptr, ragdollThrowDirFacing * ragdollWalkSpeed);
+			}
+			catch (IException&)
+			{
+				return false;
+			}
+
+			isRagdollWalking = true;
+			isGuardActive = false;
+			isGuardTransition = false;
+			return true;
+		}
+
+		// Commits the fighter's walked-out world position to placement, resets footwork to that spot, and enters a guard pose
+		void FinishRagdollWalk(cr_m4x4 finalBodyToWorld)
+		{
+			float halfFloor = max(1.0f, Weapons().arena.floorSize * 0.45f);
+			Vec3 endWorld = finalBodyToWorld.GetPosition();
+			endWorld.x = clamp(endWorld.x, -halfFloor, halfFloor);
+			endWorld.y = clamp(endWorld.y, -halfFloor, halfFloor);
+			endWorld.z = 0.0f;
+
+			Vec3 oldFacing = NormalizeOr(TransformDirection(placement, Vec3{ 1, 0, 0 }), Vec3{ 1, 0, 0 });
+			Vec3 newFacing = oldFacing;
+			if (auto* other = OtherFighter())
+			{
+				Vec3 toOther = other->BaseInWorld() - endWorld;
+				toOther.z = 0.0f;
+				if (Length(toOther) > 0.05f) newFacing = Normalize(toOther);
+			}
+			float yawDeg = atan2f(newFacing.y, newFacing.x) * (180.0f / 3.14159265f);
+			placement = Maths::GetHeadingMatrix(Vec3{ 1, 0, 0 }, Degrees{ yawDeg }, endWorld);
+
+			if (walker) walker->Stop();
+			if (footwork) footwork->Reset(footwork->Footwork());
+			footPose = FootworkPose();
+			lastCarry = Vec3{ 0, 0, 0 };
+
+			isRagdollWalking = false;
+			ragdollWalkElapsed = 0.0f;
+			ragdollWalkDuration = 0.0f;
+			hitRagdollHandBone = -1;
+			hitRagdollMainHand = -1;
+			ragdollRecoverFrom.clear();
+			ragdollRecoverWeight = 0.0f;
+
+			// Re-express the carried weapon in the new facing space so ForceIntoGuard raises it smoothly from where the hand left it
+			weaponFrame = InvertMatrix(placement) * weaponWorld;
+			weaponPose.hold = weaponFrame.GetPosition();
+			Matrix4x4::GetRotationQuat(weaponFrame, weaponPose.rotation);
+			simulatedFrame = weaponFrame;
+			lastIntention = weaponFrame;
+			armBody.linearVelocity = Vec3{ 0, 0, 0 };
+			armBody.angularVelocity = Vec3{ 0, 0, 0 };
+			if (exchange) exchange->Reset();
+			ForceIntoGuard(false);
+		}
+
+		// Steps one frame of locomotion-driven ragdoll recovery: walks along the throw direction (typically backwards while facing the opponent) for 1.4-2.0 s, then enters guard
+		void StepRagdollWalk(float dt)
+		{
+			auto* pose = BodyPose();
+			if (!pose || !rig || !walker)
+			{
+				isRagdollWalking = false;
+				ForceIntoGuard(false);
+				return;
+			}
+
+			ragdollWalkElapsed += max(0.0f, dt);
+
+			// Keep facing the opponent while walking along the direction thrown (so a frontal hit produces backwards steps)
+			Matrix4x4 worldToFacing = InvertMatrix(placement);
+			Vec3 curWorldPos = TransformPosition(placement, walker->Model().GetPosition());
+			Vec3 facingTarget{ 1.0f, 0.0f, 0.0f };
+			if (auto* other = OtherFighter())
+			{
+				Vec3 toOtherWorld = other->BaseInWorld() - curWorldPos;
+				toOtherWorld.z = 0.0f;
+				if (Length(toOtherWorld) > 0.05f)
+				{
+					facingTarget = NormalizeOr(TransformDirection(worldToFacing, toOtherWorld), Vec3{ 1.0f, 0.0f, 0.0f });
+					facingTarget.z = 0.0f;
+					facingTarget = NormalizeOr(facingTarget, Vec3{ 1.0f, 0.0f, 0.0f });
+				}
+			}
+
+			// Walk along the throw direction for the first ~72% of recovery, then decelerate to 0 so the walker settles both feet
+			float halfFloor = max(1.0f, Weapons().arena.floorSize * 0.45f);
+			bool atFloorEdge =
+				(curWorldPos.x >= halfFloor && ragdollThrowDirWorld.x > 0.0f) ||
+				(curWorldPos.x <= -halfFloor && ragdollThrowDirWorld.x < 0.0f) ||
+				(curWorldPos.y >= halfFloor && ragdollThrowDirWorld.y > 0.0f) ||
+				(curWorldPos.y <= -halfFloor && ragdollThrowDirWorld.y < 0.0f);
+
+			float activePhase = ragdollWalkDuration * 0.72f;
+			float desiredSpeed = 0.0f;
+			if (!atFloorEdge && ragdollWalkElapsed < activePhase && activePhase > 1.0e-4f)
+			{
+				float u = clamp(ragdollWalkElapsed / activePhase, 0.0f, 1.0f);
+				desiredSpeed = ragdollWalkSpeed * Lerp(1.0f, 0.55f, u);
+			}
+
+			IK::WalkIntent intent;
+			intent.direction = ragdollThrowDirFacing;
+			intent.speed = desiredSpeed;
+			intent.facing = facingTarget;
+			walker->SetIntent(intent);
+
+			pose->ResetPose();
+			pose->ClearIKCorrections();
+			walker->Advance(dt, *pose, nullptr);
+			Matrix4x4 model = walker->Model();
+			lastModel = model;
+			IK::DollSurroundings surroundings;
+			rig->Solve(*pose, model, dt, surroundings);
+			BlendRagdollRecovery(*pose, dt);
+
+			Matrix4x4 bodyToWorld = placement * model;
+			UpdateDraggedWeapon(*pose, bodyToWorld, dt);
+
+			// Keep the main hand's fingers curled around the dragged weapon while the off-hand swings free
+			auto* weapon = HeldWeapon();
+			if (weapon && hitRagdollMainHand >= 0 && hitRagdollMainHand < 2)
+			{
+				isOnGrip[0] = (hitRagdollMainHand == 0);
+				isOnGrip[1] = (hitRagdollMainHand == 1);
+				SolveGrasps(*pose, model, weapon);
+			}
+			else if (!weapon && IsUnarmed())
+			{
+				SolveUnarmedFists(*pose, model);
+			}
+
+			if (eyeAppendage == -1) AimEyes(*pose, model, dt);
+
+			auto skeleton = API::ForISkeletonComponent::Get(bodyId);
+			if (skeleton) skeleton->MarkPaletteStale();
+			auto body = API::ForIBodyComponent::Get(bodyId);
+			if (body) body->SetModelMatrix(bodyToWorld);
+
+			for (int32 i = 0; i < appendageEntityCount; i++)
+			{
+				auto appendage = API::ForIBodyComponent::Get(appendageIds[i]);
+				if (appendage) appendage->SetModelMatrix(bodyToWorld);
+				auto appendageSkeleton = API::ForISkeletonComponent::Get(appendageIds[i]);
+				auto* appendagePose = appendageSkeleton ? appendageSkeleton->DollPose() : nullptr;
+				if (appendagePose && !appendageMaps[i].empty())
+				{
+					appendagePose->ClearIKCorrections();
+					IK::FollowLeaderPose(*pose, *appendagePose, ArrayInternal<int32>{ appendageMaps[i].data(), appendageMaps[i].size() });
+					if (eyeAppendage == i) AimEyes(*appendagePose, model, dt);
+					appendageSkeleton->MarkPaletteStale();
+				}
+			}
+
+			UpdateCapsules(*pose, model);
+			if (showVolumes)
+			{
+				solve = WeaponSolveResult();
+				BuildVolumesMesh();
+				auto volumesBody = API::ForIBodyComponent::Get(volumesId);
+				if (volumesBody) volumesBody->SetModelMatrix(placement);
+			}
+			dollTarget->Update(*pose, bodyToWorld);
+			posedBodyToWorld = bodyToWorld;
+			if (headBone >= 0 && headBone < pose->BoneCount())
+			{
+				headWorldPosition = (bodyToWorld * pose->GetBoneWorld(headBone)).GetPosition();
+				hasHeadWorldPosition = true;
+			}
+
+			if (ragdollWalkElapsed >= ragdollWalkDuration)
+			{
+				FinishRagdollWalk(bodyToWorld);
+			}
+		}
+
+		// Steps one frame of Combat-mode hit ragdoll, dragging the weapon with the main hand, then launches locomotion walking recovery along the throw direction
 		void StepHitRagdoll(float dt)
 		{
 			auto* pose = BodyPose();
@@ -6920,6 +7289,7 @@ namespace
 				return;
 			}
 
+			hitRagdollElapsed += max(0.0f, dt);
 			ragdoll->Advance(dt);
 			ragdoll->Apply(*pose);
 			auto skeleton = API::ForISkeletonComponent::Get(bodyId);
@@ -6941,16 +7311,7 @@ namespace
 			}
 
 			Matrix4x4 worldToFacing = InvertMatrix(placement);
-			if (hitRagdollHandBone >= 0 && hitRagdollHandBone < pose->BoneCount())
-			{
-				Matrix4x4 heldWorld = posedBodyToWorld * pose->GetBoneWorld(hitRagdollHandBone) * hitRagdollWeaponLocal;
-				weaponFrame = worldToFacing * heldWorld;
-				auto weaponBody = API::ForIBodyComponent::Get(weaponId);
-				if (weaponBody) weaponBody->SetModelMatrix(heldWorld);
-				lastWeaponWorld = weaponWorld;
-				weaponWorld = heldWorld;
-				weaponWorldDt = dt;
-			}
+			UpdateDraggedWeapon(*pose, posedBodyToWorld, dt);
 
 			UpdateCapsules(*pose, worldToFacing * posedBodyToWorld);
 			if (showVolumes)
@@ -6970,6 +7331,39 @@ namespace
 			hitRagdollRemaining -= dt;
 			if (hitRagdollRemaining <= 0.0f)
 			{
+				// Determine the horizontal direction she was actually thrown (pelvis displacement blended with hit impulse)
+				Vec3 pelvisEnd = ragdoll->PelvisInWorld();
+				Vec3 pelvisDelta = pelvisEnd - hitRagdollStartPelvis;
+				pelvisDelta.z = 0.0f;
+				Vec3 impulseFlat{ hitRagdollImpulseDir.x, hitRagdollImpulseDir.y, 0.0f };
+				Vec3 backWorld = NormalizeOr(TransformDirection(placement, Vec3{ -1, 0, 0 }), Vec3{ -1, 0, 0 });
+				Vec3 throwDirWorld = backWorld;
+				float pelvisMove = Length(pelvisDelta);
+				float impulseLen = Length(impulseFlat);
+				if (pelvisMove > 0.02f && impulseLen > 1.0e-4f)
+				{
+					Vec3 pDir = pelvisDelta * (1.0f / pelvisMove);
+					Vec3 iDir = impulseFlat * (1.0f / impulseLen);
+					throwDirWorld = NormalizeOr(pDir * 0.7f + iDir * 0.3f, pDir);
+				}
+				else if (pelvisMove > 0.02f)
+				{
+					throwDirWorld = pelvisDelta * (1.0f / pelvisMove);
+				}
+				else if (impulseLen > 1.0e-4f)
+				{
+					throwDirWorld = impulseFlat * (1.0f / impulseLen);
+				}
+
+				Vec3 startPelvisFacing = TransformPosition(worldToFacing, hitRagdollStartPelvis);
+				Vec3 endPelvisFacing = TransformPosition(worldToFacing, pelvisEnd);
+				Vec3 baseFacing = TransformPosition(worldToFacing, posedBodyToWorld.GetPosition());
+				Vec3 startPosFacing{ baseFacing.x + (endPelvisFacing.x - startPelvisFacing.x), baseFacing.y + (endPelvisFacing.y - startPelvisFacing.y), 0.0f };
+
+				float pelvisSpeed = hitRagdollElapsed > 0.02f ? (pelvisMove / hitRagdollElapsed) : 0.0f;
+				float impulseSpeed = clamp(hitRagdollImpulseMag / 42.0f, 0.75f, 1.35f);
+				float launchSpeed = clamp(max(pelvisSpeed * 0.85f, impulseSpeed), 0.75f, 1.40f);
+
 				int32 nBones = pose->BoneCount();
 				ragdollRecoverFrom.assign((size_t)nBones, Matrix4x4::Identity());
 				for (int32 b = 0; b < nBones; b++)
@@ -6984,15 +7378,24 @@ namespace
 				ragdoll->Stop();
 				isHitRagdoll = false;
 				hitRagdollRemaining = 0.0f;
-				hitRagdollHandBone = -1;
-				// Sync weaponPose from where her hand left the weapon so ForceIntoGuard eases smoothly back to guard
-				weaponPose.hold = weaponFrame.GetPosition() - lastCarry;
-				Matrix4x4::GetRotationQuat(weaponFrame, weaponPose.rotation);
-				simulatedFrame = weaponFrame;
-				lastIntention = weaponFrame;
-				armBody.linearVelocity = Vec3{ 0, 0, 0 };
-				armBody.angularVelocity = Vec3{ 0, 0, 0 };
-				ForceIntoGuard(false);
+
+				if (StartRagdollWalk(*pose, startPosFacing, throwDirWorld, launchSpeed))
+				{
+					// Solve the walker pose immediately on the transition frame so the skeleton never flashes the reset bind pose
+					StepRagdollWalk(0.0f);
+				}
+				else
+				{
+					hitRagdollHandBone = -1;
+					hitRagdollMainHand = -1;
+					weaponPose.hold = weaponFrame.GetPosition() - lastCarry;
+					Matrix4x4::GetRotationQuat(weaponFrame, weaponPose.rotation);
+					simulatedFrame = weaponFrame;
+					lastIntention = weaponFrame;
+					armBody.linearVelocity = Vec3{ 0, 0, 0 };
+					armBody.angularVelocity = Vec3{ 0, 0, 0 };
+					ForceIntoGuard(false);
+				}
 			}
 		}
 
