@@ -606,7 +606,7 @@ namespace
 		static constexpr float DEAD_FACE_EASE_SECONDS = 0.4f;
 		bool isDead = false;
 		// Physical combat rules (shared from Root()): Sport stops vulnerable hits dead with no penetration and a 200 ms counterattack window;
-		// Combat allows penetration, imparts swing-power impulse + equal-and-opposite weapon recoil, and enters hit ragdoll for hitRagdollDuration (0..250 ms)
+		// Combat allows penetration, imparts swing-power impulse + equal-and-opposite weapon recoil, and enters hit ragdoll for hitRagdollDuration (0..2000 ms)
 		ECombatRulesMode combatRules = ECombatRulesMode::Sport;
 		float hitRagdollDuration = 0.100f;
 		static constexpr float COUNTER_ATTACK_WINDOW_SECONDS = 0.200f;
@@ -8879,7 +8879,7 @@ namespace
 
 		void SetHitRagdollDuration(float seconds) override
 		{
-			hitRagdollDuration = clamp(seconds, 0.0f, 0.250f);
+			hitRagdollDuration = clamp(seconds, 0.0f, 2.0f);
 			if (opponent) opponent->hitRagdollDuration = hitRagdollDuration;
 		}
 

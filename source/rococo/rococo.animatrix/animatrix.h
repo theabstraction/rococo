@@ -1077,7 +1077,7 @@ namespace Rococo::Animatrix
 		float poseVariationRangeDeg = 2.0f;       // 1 to 4 degrees, the largest random turn
 		float poseVariationPeriod = 0.25f;        // 0.1 to 0.4 s, how long each random orientation lasts in guard
 		ECombatRulesMode combatRules = ECombatRulesMode::Sport;
-		float hitRagdollDuration = 0.100f;        // 0 to 0.25 s, Combat mode ragdoll duration on hit
+		float hitRagdollDuration = 0.100f;        // 0 to 2 s, Combat mode ragdoll duration on hit
 		bool isHitRagdoll = false;                // Fighter 1 is currently in Combat-mode hit ragdoll
 	};
 
@@ -1148,7 +1148,7 @@ namespace Rococo::Animatrix
 		// Sport mode stops vulnerable-area hits dead without penetration (with a 200 ms counterattack window for an already-in-progress strike);
 		// Combat mode allows penetration, imparts swing-power impulse + equal-and-opposite weapon recoil, and enters hit ragdoll before returning to guard
 		virtual void SetCombatRulesMode(ECombatRulesMode mode) = 0;
-		// Combat mode hit ragdoll duration in seconds, clamped to 0..0.25
+		// Combat mode hit ragdoll duration in seconds, clamped to 0..2
 		virtual void SetHitRagdollDuration(float seconds) = 0;
 		// Returns visible slow-motion intention speech bubbles (0 when time scale >= 0.2)
 		[[nodiscard]] virtual int32 GetIntentionBubbles(CombatIntentionBubble* outBubbles, int32 capacity) const = 0;
@@ -2044,7 +2044,7 @@ namespace Rococo::Animatrix
 		PoseBoneRoll = 109,
 		PoseVariationRange = 110,  // 1 to 4 degrees, the Combat mode pose variation
 		PoseVariationPeriod = 111, // 100 to 400 ms, how long each random orientation lasts in guard
-		CombatHitRagdoll = 112,    // 0 to 250 ms, Combat mode hit ragdoll duration before returning to guard
+		CombatHitRagdoll = 112,    // 0 to 2000 ms, Combat mode hit ragdoll duration before returning to guard
 		Count = 113
 	};
 
