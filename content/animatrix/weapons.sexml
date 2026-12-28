@@ -170,10 +170,10 @@
 )
 
 // Occasional high kick with the rear leg to head height
-(Swing (Name HighKick) (#List Weapons Unarmed) (From KickboxingGuard) (To KickboxingGuard) (Approach 0.0) (Duration 0.60) (Recovery 0.42) (Lunge 0.08) (Kind Cut) (Targets "Head Throat") (Reach 0.98) (UnarmedMove HighKick) (Frequency 0.22) :
-	(Key (Time 0.18) (Phase WindUp) (#Vec3 Hold 0.14 -0.46 1.08) (#Vec3 Point 0.4 -0.7 0.5) (#Vec3 Edge 0 0 1))
-	(Key (Time 0.36) (Phase Strike) (#Vec3 Hold 0.88 0.14 1.50) (#Vec3 Point 0.8 0.3 0.5) (#Vec3 Edge 0 0 1))
-	(Key (Time 0.50) (Phase FollowThrough) (#Vec3 Hold 0.68 0.26 1.38) (#Vec3 Point 0.5 0.7 0.4) (#Vec3 Edge 0 0 1))
+(Swing (Name HighKick) (#List Weapons Unarmed) (From KickboxingGuard) (To KickboxingGuard) (Approach 0.0) (Duration 0.10) (Recovery 0.20) (Lunge 0.08) (Kind Cut) (Targets "Head Throat") (Reach 0.98) (UnarmedMove HighKick) (Frequency 0.22) :
+	(Key (Time 0.03) (Phase WindUp) (#Vec3 Hold 0.14 -0.46 1.08) (#Vec3 Point 0.4 -0.7 0.5) (#Vec3 Edge 0 0 1))
+	(Key (Time 0.06) (Phase Strike) (#Vec3 Hold 0.88 0.14 1.50) (#Vec3 Point 0.8 0.3 0.5) (#Vec3 Edge 0 0 1))
+	(Key (Time 0.0833) (Phase FollowThrough) (#Vec3 Hold 0.68 0.26 1.38) (#Vec3 Point 0.5 0.7 0.4) (#Vec3 Edge 0 0 1))
 )
 
 (Arena (CameraDistance 3.0) (CameraHeight 1.1) (CameraYaw 50) (CameraPitch 8) (FloorSize 8) (Clearance 0.02) (SolverIterations 8) (HandClearance 0.1) (CameraFollowHz 0.8))

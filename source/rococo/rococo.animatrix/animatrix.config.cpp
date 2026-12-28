@@ -2024,7 +2024,9 @@ namespace Rococo::Animatrix
 	{ "Fighter 2 AI dt", "Minimum simulation time between AI intention changes for Fighter 2 (30 to 300 ms). Scales with combat time scale so slow motion does not make the AI react faster." },
 	{ "Pitch", "Flexion / extension rotation of the selected bone in degrees, clamped to the bone's anatomical constraints." },
 	{ "Yaw", "Twist / turn rotation of the selected bone in degrees, clamped to the bone's anatomical constraints." },
-	{ "Roll", "Sideways tilt / abduction rotation of the selected bone in degrees, clamped to the bone's anatomical constraints." }
+	{ "Roll", "Sideways tilt / abduction rotation of the selected bone in degrees, clamped to the bone's anatomical constraints." },
+	{ "Variation range", "Pose variation in Combat mode: the largest random turn, 1 to 4 degrees, given to each limb segment of the arms, legs, spine and head, never the pelvis." },
+	{ "Variation period", "Pose variation in Combat mode: how long, 100 to 400 ms, each random orientation lasts while she guards before a new one is chosen." }
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");

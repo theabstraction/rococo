@@ -2007,6 +2007,17 @@ namespace
 			case EAnimatrixAction::PoseBonePrev: poseStage->CycleBone(-1); break;
 			case EAnimatrixAction::PoseBoneNext: poseStage->CycleBone(1); break;
 			case EAnimatrixAction::PoseResetBone: poseStage->ResetSelectedBone(); break;
+			case EAnimatrixAction::PoseHandGripCylinder:
+			case EAnimatrixAction::PoseHandFlatPalm:
+			{
+				PoseStageTelemetry handInfo;
+				poseStage->GetTelemetry(OUT handInfo);
+				if (handInfo.group == EPoseBoneGroup::LeftHand || handInfo.group == EPoseBoneGroup::RightHand)
+				{
+					poseStage->SetHandPose(handInfo.group == EPoseBoneGroup::LeftHand ? 0 : 1, action == EAnimatrixAction::PoseHandGripCylinder);
+				}
+				break;
+			}
 			case EAnimatrixAction::PoseResetGroup:
 			case EAnimatrixAction::PoseResetAll:
 			{
@@ -2236,6 +2247,8 @@ namespace
 			case EAnimatrixAction::DummyModeNone: weaponStage->SetDummyMode(ESparringMode::None); break;
 			case EAnimatrixAction::DummyModeDummy: weaponStage->SetDummyMode(ESparringMode::Dummy); break;
 			case EAnimatrixAction::DummyModeOpponent: weaponStage->SetDummyMode(ESparringMode::Opponent); break;
+			case EAnimatrixAction::PoseVariationOff: weaponStage->SetPoseVariation(false); break;
+			case EAnimatrixAction::PoseVariationOn: weaponStage->SetPoseVariation(true); break;
 			case EAnimatrixAction::OpponentWeaponNext: weaponStage->CycleOpponentWeapon(1); break;
 			case EAnimatrixAction::OpponentWeaponPrevious: weaponStage->CycleOpponentWeapon(-1); break;
 			case EAnimatrixAction::AssignMorphToMain:
@@ -2810,6 +2823,8 @@ namespace
 			case EAnimatrixSetting::Speed: stage->SetTargetSpeed(value); break;
 			case EAnimatrixSetting::BodyTransparency: stage->SetBodyTransparency(value); break;
 			case EAnimatrixSetting::SwingSpeed: weaponStage->SetSwingSpeed(value); break;
+			case EAnimatrixSetting::PoseVariationRange: weaponStage->SetPoseVariationRange(value); break;
+			case EAnimatrixSetting::PoseVariationPeriod: weaponStage->SetPoseVariationPeriod(value * 0.001f); break;
 			case EAnimatrixSetting::DummyDistance: weaponStage->SetDummyDistance(value); break;
 			case EAnimatrixSetting::Aggression: weaponStage->SetAggression(value); break;
 			case EAnimatrixSetting::CombatTimeScale: weaponStage->SetTimeScale(value); break;

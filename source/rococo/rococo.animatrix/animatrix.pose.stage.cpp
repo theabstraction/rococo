@@ -1662,6 +1662,386 @@ namespace Rococo::Animatrix
 				return count;
 			}
 
+			// ---- Hand poses of the Key Frames editor: the selected hand's fingers and thumb set to a grip round a 1 cm cylinder, or to a flat palm ----
+
+			static constexpr int32 MAX_POSE_FINGERS = 5;
+			static constexpr int32 MAX_POSE_PHALANGES = 4;
+
+			struct PoseFingerChain
+			{
+				int32 bones[MAX_POSE_PHALANGES] = { -1, -1, -1, -1 };
+				int32 count = 0;
+				Vec3 tipLocal{ 0, 0, 0 }; // The tip of the last phalanx in the last bone's own bind space
+			};
+
+			static Vec3 RotateVector(const Matrix4x4& r, cr_vec3 v)
+			{
+				return Vec3{ r.row0.x * v.x + r.row0.y * v.y + r.row0.z * v.z, r.row1.x * v.x + r.row1.y * v.y + r.row1.z * v.z, r.row2.x * v.x + r.row2.y * v.y + r.row2.z * v.z };
+			}
+
+			// Reads the bone names of one chain, separated by spaces, commas or tabs, up to a semicolon or the end, and returns the position after it
+			static cstr ParsePoseFingerChain(cstr p, ArrayInternal<Geometry::Bone> bones, PoseFingerChain& chain)
+			{
+				chain.count = 0;
+				while (*p && *p != ';')
+				{
+					while (*p == ' ' || *p == ',' || *p == '\t') p++;
+					cstr start = p;
+					while (*p && *p != ' ' && *p != ',' && *p != '\t' && *p != ';') p++;
+					size_t len = (size_t)(p - start);
+					if (len > 0 && len < 128 && chain.count < MAX_POSE_PHALANGES)
+					{
+						char token[128];
+						memcpy(token, start, len);
+						token[len] = 0;
+						int32 idx = FindBoneByName(bones, token);
+						if (idx >= 0) chain.bones[chain.count++] = idx;
+					}
+				}
+				if (*p == ';') p++;
+				return p;
+			}
+
+			// Turns bone b and its descendants, as posed so far, about the bone's origin by the model space rotation turn
+			void TurnPosedBone(int32 b, const Matrix4x4& turn, std::vector<Matrix4x4>& posedR, std::vector<Vec3>& posedO) const
+			{
+				int32 nBones = (int32)posedR.size();
+				Vec3 pivot = posedO[(size_t)b];
+				for (int32 d = 0; d < nBones; d++)
+				{
+					bool isSelf = d == b;
+					int32 cur = boneParents[(size_t)d];
+					int32 guard = 0;
+					while (!isSelf && cur >= 0 && cur < nBones && guard++ < nBones)
+					{
+						if (cur == b) { isSelf = true; break; }
+						cur = boneParents[(size_t)cur];
+					}
+					if (!isSelf) continue;
+					posedR[(size_t)d] = turn * posedR[(size_t)d];
+					if (d != b) posedO[(size_t)d] = pivot + RotateVector(turn, posedO[(size_t)d] - pivot);
+				}
+			}
+
+			// The far end of phalanx j of the chain as posed: the origin of the next bone, or the tip of the last
+			Vec3 PosedPhalanxEnd(const PoseFingerChain& c, int32 j, const std::vector<Matrix4x4>& posedR, const std::vector<Vec3>& posedO) const
+			{
+				if (j + 1 < c.count) return posedO[(size_t)c.bones[j + 1]];
+				int32 last = c.bones[c.count - 1];
+				return posedO[(size_t)last] + RotateVector(posedR[(size_t)last], c.tipLocal);
+			}
+
+			// Turns bone b the shortest way so that the direction fromDir, as posed, points along toDir
+			void AlignPosedDirection(int32 b, cr_vec3 fromDir, cr_vec3 toDir, std::vector<Matrix4x4>& posedR, std::vector<Vec3>& posedO) const
+			{
+				Vec3 u{ 0, 0, 0 };
+				Vec3 v{ 0, 0, 0 };
+				if (!TryNormalize(fromDir, u) || !TryNormalize(toDir, v)) return;
+				Vec3 axis{ 0, 0, 0 };
+				float angle = acosf(clamp(Dot(u, v), -1.0f, 1.0f));
+				if (angle < 1.0e-5f) return;
+				if (!TryNormalize(Cross(u, v), axis))
+				{
+					// Opposite directions: turn half a circle about any axis across u
+					Vec3 helper = fabsf(u.z) < 0.9f ? Vec3{ 0, 0, 1 } : Vec3{ 1, 0, 0 };
+					if (!TryNormalize(Cross(u, helper), axis)) return;
+				}
+				TurnPosedBone(b, RotationAboutAxis(axis, Radians{ angle }), posedR, posedO);
+			}
+
+			// Sets the finger and thumb bones of the left (handIndex 0) or right (1) hand to a hand pose, as Key Frames pitch/yaw/roll.
+			// gripCylinder: each joint closes about its flexion axis until its phalanx, a capsule of the finger radius, touches a cylinder 1 cm in diameter
+			// whose axis is perpendicular to the lower arm and lies across the palm, on the palm side, as a rod held in the hand. The thumb first swings across the palm.
+			// Otherwise the flat palm: every finger and thumb joint is straightened, the root phalanx laid into the plane of the palm, keeping its spread
+			void SetHandPose(int32 handIndex, bool gripCylinder) override
+			{
+				if (!hasDoll || handIndex < 0 || handIndex > 1) return;
+				auto skeleton = API::ForISkeletonComponent::Get(bodyId);
+				auto* pose = skeleton ? skeleton->DollPose() : nullptr;
+				if (!pose) return;
+
+				int32 nBones = pose->BoneCount();
+				if (nBones <= 0 || (int32)boneAngles.size() < nBones) return;
+
+				auto& doll = config.doll;
+				auto& h = doll.weaponRig.hands[handIndex];
+
+				std::vector<int32> armChain;
+				ArrayInternal<Geometry::Bone> skelBones{ nullptr, 0 };
+				{
+					auto* subModel = skeleton->DollSubModel();
+					if (!subModel) return;
+					skelBones = subModel->GetBoneArray();
+					ParseChain(skelBones, (handIndex == 0 ? doll.leftArm : doll.rightArm).c_str(), armChain);
+				}
+				if (armChain.size() < 2)
+				{
+					statusText = "The doll has no arm chain for this hand";
+					return;
+				}
+				int32 handBone = armChain.back();
+				int32 forearmBone = armChain[armChain.size() - 2];
+
+				auto bones = skelBones;
+				PoseFingerChain fingers[MAX_POSE_FINGERS];
+				int32 fingerCount = 0;
+				PoseFingerChain thumb;
+				bool hasThumb = false;
+				if (h.isDefined)
+				{
+					cstr cursor = h.fingers.c_str();
+					while (*cursor && fingerCount < MAX_POSE_FINGERS)
+					{
+						PoseFingerChain chain;
+						cursor = ParsePoseFingerChain(cursor, bones, chain);
+						if (chain.count > 0) fingers[fingerCount++] = chain;
+					}
+					if (h.thumb.length() > 0)
+					{
+						ParsePoseFingerChain(h.thumb.c_str(), bones, thumb);
+						hasThumb = thumb.count > 0;
+					}
+				}
+				if (fingerCount < 1)
+				{
+					statusText = "The doll file gives no finger chains (WeaponHand Fingers) for this hand";
+					return;
+				}
+
+				std::vector<Matrix4x4> bindR((size_t)nBones, Matrix4x4::Identity());
+				std::vector<Vec3> bindO((size_t)nBones, Vec3{ 0, 0, 0 });
+				for (int32 i = 0; i < nBones; i++)
+				{
+					bindR[(size_t)i] = ExtractPureRotation(pose->GetBindWorld(i));
+					bindO[(size_t)i] = pose->BindOrigin(i);
+				}
+
+				// The palm frame from the finger bones at the bind pose, as the weapon grips build it
+				const PoseFingerChain& first = fingers[0];
+				const PoseFingerChain& last = fingers[fingerCount - 1];
+				const PoseFingerChain& middle = fingers[fingerCount >= 3 ? 1 : 0];
+				Vec3 indexBase = bindO[(size_t)first.bones[0]];
+				Vec3 littleBase = bindO[(size_t)last.bones[0]];
+				Vec3 middleBase = bindO[(size_t)middle.bones[0]];
+				Vec3 middleNext = middle.count > 1 ? bindO[(size_t)middle.bones[1]] : middleBase + (middleBase - bindO[(size_t)handBone]);
+
+				Vec3 knuckleLine{ 1, 0, 0 };
+				if (fingerCount < 2 || !TryNormalize(littleBase - indexBase, knuckleLine))
+				{
+					Vec3 palmInModel = RotateVector(bindR[(size_t)handBone], h.palmNormal);
+					if (!TryNormalize(Cross(middleNext - middleBase, palmInModel), knuckleLine))
+					{
+						statusText = "The finger bones of this hand do not give a palm frame";
+						return;
+					}
+				}
+
+				Vec3 along = middleNext - middleBase;
+				along = along - knuckleLine * Dot(along, knuckleLine);
+				Vec3 fingerDirection{ 0, 0, 0 };
+				if (!TryNormalize(along, fingerDirection))
+				{
+					statusText = "The finger bones of this hand do not give a finger direction";
+					return;
+				}
+
+				// Which face is the palm: the configured PalmNormal, else the side the fingers bend to at rest
+				Vec3 palmNormal = Cross(knuckleLine, fingerDirection);
+				Vec3 palmInModel = RotateVector(bindR[(size_t)handBone], h.palmNormal);
+				float side = Dot(palmNormal, palmInModel);
+				if (fabsf(side) < 0.1f * Length(palmInModel))
+				{
+					Vec3 middleEnd = bindO[(size_t)middle.bones[middle.count - 1]];
+					side = Dot(palmNormal, middleEnd - middleBase - fingerDirection * Dot(middleEnd - middleBase, fingerDirection));
+				}
+				if (side < 0.0f) palmNormal = palmNormal * -1.0f;
+
+				// The tips of the last phalanges, in their own bone space
+				auto setTip = [&](PoseFingerChain& c)
+				{
+					int32 lastBone = c.bones[c.count - 1];
+					Vec3 o = bindO[(size_t)lastBone];
+					Vec3 before = c.count > 1 ? bindO[(size_t)c.bones[c.count - 2]] : bindO[(size_t)handBone];
+					Vec3 end = o + (o - before) * h.tipLength;
+					Vec3 tipModel = end - o;
+					Matrix4x4 toBone = Transpose3x3(bindR[(size_t)lastBone]);
+					c.tipLocal = RotateVector(toBone, tipModel);
+				};
+				for (int32 f = 0; f < fingerCount; f++) setTip(fingers[f]);
+				if (hasThumb) setTip(thumb);
+
+				std::vector<Matrix4x4> posedR = bindR;
+				std::vector<Vec3> posedO = bindO;
+
+				if (gripCylinder)
+				{
+					constexpr float CYLINDER_RADIUS = 0.005f; // 1 cm diameter
+
+					// The cylinder axis is perpendicular to the lower arm and lies across the palm
+					Vec3 lowerArm{ 0, 0, 0 };
+					Vec3 cylinderAxis{ 0, 0, 0 };
+					if (!TryNormalize(bindO[(size_t)handBone] - bindO[(size_t)forearmBone], lowerArm) || !TryNormalize(Cross(lowerArm, palmNormal), cylinderAxis))
+					{
+						cylinderAxis = knuckleLine;
+					}
+					if (Dot(cylinderAxis, knuckleLine) < 0.0f) cylinderAxis = cylinderAxis * -1.0f;
+
+					// Under the middle of the palm, the grip inset towards the wrist from the knuckles, and the palm depth plus the cylinder radius off the palm
+					Vec3 knuckleMiddle = fingerCount >= 2 ? (indexBase + littleBase) * 0.5f : indexBase;
+					Vec3 cylinderPoint = knuckleMiddle - fingerDirection * h.gripInset + palmNormal * (h.palmDepth + CYLINDER_RADIUS);
+
+					auto closeChain = [&](PoseFingerChain& c, const Degrees (&limits)[3], bool isThumb)
+					{
+						for (int32 j = 0; j < c.count; j++)
+						{
+							int32 bone = c.bones[j];
+							Vec3 o = posedO[(size_t)bone];
+							Vec3 end = PosedPhalanxEnd(c, j, posedR, posedO);
+
+							Vec3 axis{ 0, 0, 0 };
+							if (isThumb)
+							{
+								Vec3 onAxis = cylinderPoint + cylinderAxis * Dot(o - cylinderPoint, cylinderAxis);
+								if (!TryNormalize(Cross(end - o, onAxis - o), axis)) continue;
+							}
+							else
+							{
+								// Turning about (phalanx x palm normal) moves the far end of the phalanx towards the palm
+								if (!TryNormalize(Cross(end - o, palmNormal), axis)) continue;
+							}
+
+							Maths::Kinematics::HingeCylinderProblem problem;
+							problem.pivot = o;
+							problem.unitAxis = axis;
+							problem.segmentStart = o + (end - o) * 0.25f; // The knuckle itself is inside the palm, which the cylinder lies against
+							problem.segmentEnd = end;
+							problem.segmentRadius = h.fingerRadius;
+							problem.cylinderPoint = cylinderPoint;
+							problem.cylinderDirection = cylinderAxis;
+							problem.cylinderRadius = CYLINDER_RADIUS;
+							problem.minRadians = 0;
+							problem.maxRadians = Radians(limits[j < 3 ? j : 2]).radians;
+							auto solution = Maths::Kinematics::SolveHingeTouchingCylinder(problem);
+							if (solution.radians > 0 && (!isThumb || solution.touches))
+							{
+								TurnPosedBone(bone, RotationAboutAxis(axis, Radians{ solution.radians }), posedR, posedO);
+							}
+						}
+					};
+
+					for (int32 f = 0; f < fingerCount; f++)
+					{
+						closeChain(fingers[f], h.fingerFlex, false);
+					}
+
+					if (hasThumb)
+					{
+						// Swing the base of the thumb across the palm, so the thumb runs round the cylinder rather than along it
+						int32 root = thumb.bones[0];
+						Vec3 o = posedO[(size_t)root];
+						Vec3 tip = PosedPhalanxEnd(thumb, thumb.count - 1, posedR, posedO);
+						Vec3 u{ 0, 0, 0 };
+						Vec3 round{ 0, 0, 0 };
+						Vec3 axis{ 0, 0, 0 };
+						if (TryNormalize(tip - o, u) && TryNormalize(u - cylinderAxis * Dot(u, cylinderAxis), round) && TryNormalize(Cross(u, round), axis))
+						{
+							float angle = min(acosf(clamp(Dot(u, round), -1.0f, 1.0f)), Radians(h.thumbOpposition).radians);
+							Vec3 swung = Maths::Kinematics::RotatePointAboutAxis(tip, o, axis, angle);
+							Vec3 lineA = cylinderPoint - cylinderAxis * 10.0f;
+							Vec3 lineB = cylinderPoint + cylinderAxis * 10.0f;
+							float before = Maths::Kinematics::GetDistanceFromPointToSegment(tip, lineA, lineB);
+							float after = Maths::Kinematics::GetDistanceFromPointToSegment(swung, lineA, lineB);
+							if (after <= before + 0.001f && angle > 0.0f)
+							{
+								TurnPosedBone(root, RotationAboutAxis(axis, Radians{ angle }), posedR, posedO);
+							}
+						}
+						closeChain(thumb, h.thumbFlex, true);
+					}
+				}
+				else
+				{
+					auto straightenChain = [&](PoseFingerChain& c)
+					{
+						Vec3 previousDir{ 0, 0, 0 };
+						for (int32 j = 0; j < c.count; j++)
+						{
+							int32 bone = c.bones[j];
+							Vec3 o = posedO[(size_t)bone];
+							Vec3 dir = PosedPhalanxEnd(c, j, posedR, posedO) - o;
+							Vec3 desired = previousDir;
+							if (j == 0)
+							{
+								// The root phalanx laid into the plane of the palm, keeping the way it points across the palm
+								desired = dir - palmNormal * Dot(dir, palmNormal);
+								Vec3 flat{ 0, 0, 0 };
+								if (!TryNormalize(desired, flat)) desired = fingerDirection;
+							}
+							AlignPosedDirection(bone, dir, desired, posedR, posedO);
+							previousDir = PosedPhalanxEnd(c, j, posedR, posedO) - posedO[(size_t)bone];
+						}
+					};
+					for (int32 f = 0; f < fingerCount; f++) straightenChain(fingers[f]);
+					if (hasThumb) straightenChain(thumb);
+				}
+
+				// Posed world rotations to Key Frames angles, each bone relative to its nearest posed ancestor, as a capture does
+				std::vector<uint8> isPosedBone((size_t)nBones, 0);
+				for (int32 g = 0; g < (int32)EPoseBoneGroup::Count; g++)
+				{
+					for (int32 b : groupBones[g])
+					{
+						if (b >= 0 && b < nBones) isPosedBone[(size_t)b] = 1;
+					}
+				}
+
+				Vec3 fwd = NormalizeOr(config.doll.modelForward, Vec3{ 1, 0, 0 });
+				Vec3 up{ 0.0f, 0.0f, 1.0f };
+				Vec3 pitchAxis = NormalizeOr(Cross(fwd, up), Vec3{ 0, -1, 0 });
+
+				int32 widenedCount = 0;
+				auto storeChain = [&](const PoseFingerChain& c)
+				{
+					for (int32 j = 0; j < c.count; j++)
+					{
+						int32 i = c.bones[j];
+						int32 anc = boneParents[(size_t)i];
+						int32 guard = 0;
+						while (anc >= 0 && anc < nBones && !isPosedBone[(size_t)anc] && guard++ < nBones)
+						{
+							anc = boneParents[(size_t)anc];
+						}
+
+						const Matrix4x4& Wi = posedR[(size_t)i];
+						const Matrix4x4& Bi = bindR[(size_t)i];
+						Matrix4x4 rModel = Matrix4x4::Identity();
+						if (anc >= 0 && anc < nBones)
+						{
+							const Matrix4x4& Wa = posedR[(size_t)anc];
+							const Matrix4x4& Ba = bindR[(size_t)anc];
+							rModel = Ba * (Transpose3x3(Wa) * (Wi * Transpose3x3(Bi)));
+						}
+						else
+						{
+							rModel = Wi * Transpose3x3(Bi);
+						}
+
+						BonePoseAngles a = ExtractPitchYawRoll(rModel, fwd, up, pitchAxis);
+						boneAngles[(size_t)i] = a;
+						if (WidenLimitsForAngle(boneLimits[(size_t)i], a)) widenedCount++;
+					}
+				};
+				for (int32 f = 0; f < fingerCount; f++) storeChain(fingers[f]);
+				if (hasThumb) storeChain(thumb);
+
+				ApplyPoseToSkeleton();
+
+				char msg[200];
+				SafeFormat(msg, "%s hand: %s%s", handIndex == 0 ? "Left" : "Right", gripCylinder ? "grip round a 1 cm cylinder" : "flat palm, fingers straightened", widenedCount > 0 ? " (limits widened)" : "");
+				statusText = msg;
+			}
+
+
 		public:
 			PoseStage(Platform& _platform) : platform(_platform)
 			{

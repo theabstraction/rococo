@@ -796,6 +796,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		enum { WEAPON_LINES = 29 };
 		IGRWidgetText* weaponTexts[WEAPON_LINES] = { nullptr };
 		IGRWidgetDivision* opponentWeaponRow = nullptr; // Shown in the Opponent mode only
+		IGRWidgetDivision* handPoseRow = nullptr;       // Key Frames: shown while the Left Hand or Right Hand group is selected
 		IGRWidgetDivision* assignMorphRows[2] = { nullptr, nullptr }; // The Assign morph buttons of the main fighter and of the opponent, shown in the Opponent mode only
 		IGRWidgetButton* killButton = nullptr;          // Kill, or Revive while she is dead
 		bool isKillTitleRevive = false;
@@ -1969,6 +1970,9 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddSlider("Swing speed", EAnimatrixSetting::SwingSpeed, 0.1, 2.0, 0.05, 1.0, "x%.2f");
 			AddButtonRow("View", ERowKind::Toggle, { ButtonSpec{ "Volumes", EAnimatrixAction::ToggleWeaponVolumes }, ButtonSpec{ "Reset view", EAnimatrixAction::WeaponViewReset } });
 			AddComboRow("Camera", { ButtonSpec{ "Follow", EAnimatrixAction::WeaponCameraFollow }, ButtonSpec{ "Free", EAnimatrixAction::WeaponCameraFree } });
+			AddComboRow("Pose variation", { ButtonSpec{ "Off", EAnimatrixAction::PoseVariationOff }, ButtonSpec{ "On", EAnimatrixAction::PoseVariationOn } });
+			AddSlider("Variation range", EAnimatrixSetting::PoseVariationRange, 1.0, 4.0, 0.1, 2.0, "%.1f deg");
+			AddSlider("Variation period", EAnimatrixSetting::PoseVariationPeriod, 100.0, 400.0, 10.0, 250.0, "%.0f ms");
 			AddButtonRow("Clothing", ERowKind::Toggle, { ButtonSpec{ "Tights", EAnimatrixAction::ToggleStageTights }, ButtonSpec{ "Bodywear", EAnimatrixAction::ToggleStageBodywear } });
 			AddButtonRow("Fighter", ERowKind::Toggle, { ButtonSpec{ "AI", EAnimatrixAction::ToggleWeaponAI }, ButtonSpec{ "Kill", EAnimatrixAction::ToggleKill } });
 			killButton = buttonCount > 0 && buttonActions[buttonCount - 1] == EAnimatrixAction::ToggleKill ? buttons[buttonCount - 1] : nullptr;
@@ -2640,6 +2644,13 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				ButtonSpec{ "Next >", EAnimatrixAction::PoseBoneNext },
 				ButtonSpec{ "Reset bone", EAnimatrixAction::PoseResetBone }
 			});
+			// Shown only while the Left Hand or Right Hand group is selected: sets that hand's fingers and thumb
+			AddButtonRow("Hand pose", ERowKind::Choice, {
+				ButtonSpec{ "Grip 1 cm cylinder", EAnimatrixAction::PoseHandGripCylinder },
+				ButtonSpec{ "Flat palm", EAnimatrixAction::PoseHandFlatPalm }
+			});
+			handPoseRow = lastRow;
+			handPoseRow->Panel().SetCollapsed(true);
 			poseLimitsText = &AddReadOnly("Limits");
 
 			AddHeader("Joint Rotation (Constrained)");
@@ -2707,6 +2718,11 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		void UpdatePosePage(const PoseStageTelemetry& info) override
 		{
 			poseShown = info;
+			if (handPoseRow)
+			{
+				bool handSelected = info.group == EPoseBoneGroup::LeftHand || info.group == EPoseBoneGroup::RightHand;
+				if (handPoseRow->Panel().IsCollapsed() == handSelected) handPoseRow->Panel().SetCollapsed(!handSelected);
+			}
 
 			char buf[160];
 			if (info.groupBoneCount > 0 && info.selectedBoneIndexInGroup >= 0)
@@ -3214,6 +3230,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixSetting::Speed: return t.targetSpeed;
 			case EAnimatrixSetting::BodyTransparency: return t.bodyTransparency;
 			case EAnimatrixSetting::SwingSpeed: return weaponShown.swingSpeed > 0 ? weaponShown.swingSpeed : 1.0;
+			case EAnimatrixSetting::PoseVariationRange: return weaponShown.poseVariationRangeDeg;
+			case EAnimatrixSetting::PoseVariationPeriod: return weaponShown.poseVariationPeriod * 1000.0f;
 			case EAnimatrixSetting::DummyDistance: return weaponShown.dummyDistance > 0 ? weaponShown.dummyDistance : 2.6;
 			case EAnimatrixSetting::Aggression: return weaponShown.aggression;
 			case EAnimatrixSetting::CombatTimeScale: return weaponShown.timeScale;
@@ -3790,6 +3808,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixAction::WeaponCameraFollow: return !weaponShown.isFreeCamera;
 			case EAnimatrixAction::WeaponCameraFree: return weaponShown.isFreeCamera;
 			case EAnimatrixAction::DummyModeNone: return weaponShown.dummyMode == ESparringMode::None;
+			case EAnimatrixAction::PoseVariationOff: return !weaponShown.isPoseVariationOn;
+			case EAnimatrixAction::PoseVariationOn: return weaponShown.isPoseVariationOn;
 			case EAnimatrixAction::DummyModeDummy: return weaponShown.dummyMode == ESparringMode::Dummy;
 			case EAnimatrixAction::DummyModeOpponent: return weaponShown.dummyMode == ESparringMode::Opponent;
 			default: return IsPressed(action, t);

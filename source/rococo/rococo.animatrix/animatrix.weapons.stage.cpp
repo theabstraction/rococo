@@ -47,6 +47,7 @@ namespace
 	constexpr cstr USER_POSE_PING = "!models/poses/user/user-pose.sexml";
 	constexpr cstr LOW_KICK_POSE_NAME = "Low_kick";
 	constexpr cstr HIGH_KICK_POSE_NAME = "High-Kick-Better";
+	constexpr cstr JAB_FINAL_POSE_NAME = "Jab-Final";
 	constexpr cstr ROUNDHOUSE_PREP_POSE_NAME = "roundhouse-prep";
 	constexpr cstr ROUNDHOUSE_MID_POSE_NAME = "roundhouse-prep-to-final";
 	constexpr cstr ROUNDHOUSE_FINAL_POSE_NAME = "roundhouse-final";
@@ -374,6 +375,8 @@ namespace
 			Vec3 chinAim{ 0, 0, 0 };        // The chin, in her facing space
 			bool straightRearPunch = false; // The rear-hand strike from a stance with the lead foot ahead: a straight rear-hand punch, not an upward uppercut
 			bool useLowKickKeyframe = false; // Single-keyframe Low_kick loaded from user-pose.sexml
+			bool useJabKeyframe = false;     // Single-keyframe Jab-Final loaded from user-pose.sexml, blended in by its saved local rotations
+			float jabWeight = 0.0f;          // 0 = guard, 1 = Jab-Final
 			bool useHighKickKeyframe = false; // Single-keyframe High-Kick-Better loaded from user-pose.sexml, its kicking leg driven by the saved local rotations
 			bool useRoundhouseKeyframes = false; // Authored roundhouse keyframes (roundhouse-prep, optional roundhouse-prep-to-final, roundhouse-final) from user-pose.sexml
 			int32 roundhouseFromFrame = 0;       // 0 = prep, 1 = prep-to-final, 2 = final
@@ -413,6 +416,8 @@ namespace
 
 		bool hasLowKickPose = false;
 		LowKickKeyframeVariant lowKickVariants[2]; // Indexed by combat kicking leg: 0 = left, 1 = right
+		bool hasJabPose = false;
+		std::vector<AuthoredBoneRotation> jabVariants[2]; // Jab-Final saved local rotations, indexed by combat jabbing arm: 0 = left, 1 = right
 		bool hasHighKickPose = false;
 		LowKickKeyframeVariant highKickVariants[2]; // High-Kick-Better, indexed by combat kicking leg: 0 = left, 1 = right
 		bool hasRoundhousePoses = false;   // Both roundhouse-prep and roundhouse-final loaded
@@ -620,6 +625,27 @@ namespace
 		float eyePitches[2] = { 0, 0 };
 		bool hasHeadChain = false;
 		int32 headBone = -1;
+		int32 pelvisBone = -1;
+
+		// Pose variation (Combat mode): small random turns of each limb segment on top of the combat pose
+
+		bool isPoseVariationOn = false;          // Off until chosen, so combat is unchanged
+
+		float poseVariationRangeDeg = 2.0f;      // 1 to 4 degrees, the largest random turn of a limb segment
+
+		float poseVariationPeriod = 0.25f;       // 0.1 to 0.4 s, how long each random orientation lasts in guard
+
+		Random::RandomMT variationRng;
+
+		std::vector<int32> variationBones;
+
+		std::vector<Quat> variationOffsets;
+
+		float variationGuardClock = 0.0f;
+
+		int32 variationHeldKey = -1;
+
+		bool variationWasSwinging = false;
 
 		// Combat debugger: simulation time scale (0..1), per-fighter AI intention interval (30..300 ms in simulation time), and slow-motion speech bubble state
 		float timeScale = 1.0f;
@@ -2058,6 +2084,9 @@ namespace
 			LoadLowKickKeyframe(bones);
 			LoadRoundhouseKeyframes(bones);
 			LoadHighKickKeyframe(bones);
+			LoadJabFinalPose(bones);
+			pelvisBone = FindBoneIndex(bones, LastBoneOf(doll.pelvis.c_str()).c_str());
+			CollectVariationBones(bones);
 		}
 
 		void LoadLowKickKeyframe(ArrayInternal<Geometry::Bone> bones)
@@ -2323,6 +2352,184 @@ namespace
 			bodyPose->ResetPose();
 			bodyPose->ClearIKCorrections();
 			hasPose = variants[0].isValid && variants[1].isValid;
+		}
+
+		// Jab-Final: every saved bone's local rotation, for the jabbing arm on the left (0) or on the right (1), mirrored when the saved pose punches with the other arm
+		void LoadJabFinalPose(ArrayInternal<Geometry::Bone> bones)
+		{
+			hasJabPose = false;
+			jabVariants[0].clear();
+			jabVariants[1].clear();
+
+			auto bodySkeleton = API::ForISkeletonComponent::Get(bodyId);
+			auto* bodyPose = bodySkeleton ? bodySkeleton->DollPose() : nullptr;
+			if (!bodyPose) return;
+
+			struct SavedBoneAngle
+			{
+				HString boneName;
+				float pitchDeg = 0.0f;
+				float yawDeg = 0.0f;
+				float rollDeg = 0.0f;
+			};
+			std::vector<SavedBoneAngle> savedBones;
+
+			try
+			{
+				WideFilePath sysPath;
+				platform.os.installation.ConvertPingPathToSysPath(USER_POSE_PING, OUT sysPath);
+				if (!IO::IsFileExistant(sysPath))
+				{
+					return;
+				}
+
+				OS::LoadSXMLBySysPath(sysPath, [&savedBones](const Rococo::Sex::SEXML::ISEXMLDirectiveList& top)
+				{
+					for (size_t i = 0; i < top.NumberOfDirectives(); i++)
+					{
+						auto& root = top[i];
+						if (!EqI(root.FQName(), "UserPoses")) continue;
+
+						for (size_t p = 0; p < root.NumberOfChildren(); p++)
+						{
+							auto& pd = root.GetChild(p);
+							if (!EqI(pd.FQName(), "Pose")) continue;
+							const auto* nameAttr = pd.FindAttributeByName("Name");
+							if (!nameAttr) continue;
+							HString poseName = TrimPoseString(Rococo::Sex::SEXML::AsString(nameAttr->Value()).c_str());
+							if (!EqI(poseName.c_str(), JAB_FINAL_POSE_NAME)) continue;
+
+							savedBones.clear();
+							for (size_t c = 0; c < pd.NumberOfChildren(); c++)
+							{
+								auto& bd = pd.GetChild(c);
+								if (!EqI(bd.FQName(), "Bone")) continue;
+								const auto* bnAttr = bd.FindAttributeByName("Name");
+								if (!bnAttr) continue;
+								SavedBoneAngle ba;
+								ba.boneName = TrimPoseString(Rococo::Sex::SEXML::AsString(bnAttr->Value()).c_str());
+								if (ba.boneName.length() == 0) continue;
+								ba.pitchDeg = ParsePoseFloatAttr(bd, "Pitch", 0.0f);
+								ba.yawDeg = ParsePoseFloatAttr(bd, "Yaw", 0.0f);
+								ba.rollDeg = ParsePoseFloatAttr(bd, "Roll", 0.0f);
+								savedBones.push_back(ba);
+							}
+							break;
+						}
+					}
+				});
+			}
+			catch (IException&)
+			{
+				return;
+			}
+
+			if (savedBones.empty()) return;
+
+			int32 nBones = bodyPose->BoneCount();
+			Vec3 fwd = NormalizeOr(config.doll.modelForward, Vec3{ 1, 0, 0 });
+			Vec3 up{ 0.0f, 0.0f, 1.0f };
+			Vec3 pitchAxis = NormalizeOr(Cross(fwd, up), Vec3{ 0, -1, 0 });
+
+			// Model-agnostic left/right mirror map by bind-origin reflection across the (fwd, up) midline plane, as the authored kicks mirror
+			float midSide = 0.0f;
+			if (hipBones[0] >= 0 && hipBones[0] < nBones && hipBones[1] >= 0 && hipBones[1] < nBones)
+			{
+				midSide = 0.5f * (Dot(bodyPose->BindOrigin(hipBones[0]), pitchAxis) + Dot(bodyPose->BindOrigin(hipBones[1]), pitchAxis));
+			}
+			std::vector<int32> mirrorMap((size_t)nBones, -1);
+			for (int32 i = 0; i < nBones; i++)
+			{
+				Vec3 p = bodyPose->BindOrigin(i);
+				float side = Dot(p, pitchAxis) - midSide;
+				if (fabsf(side) < 0.004f)
+				{
+					mirrorMap[(size_t)i] = i;
+					continue;
+				}
+				Vec3 pMir = p - pitchAxis * (2.0f * side);
+				int32 best = i;
+				float bestDist = 0.025f;
+				for (int32 j = 0; j < nBones; j++)
+				{
+					if (j == i) continue;
+					float d = Length(bodyPose->BindOrigin(j) - pMir);
+					if (d < bestDist)
+					{
+						bestDist = d;
+						best = j;
+					}
+				}
+				mirrorMap[(size_t)i] = best;
+			}
+
+			auto applySavedBones = [&](bool mirror, std::vector<AuthoredBoneRotation>* outRotations)
+			{
+				bodyPose->ResetPose();
+				bodyPose->ClearIKCorrections();
+				if (outRotations) outRotations->clear();
+
+				for (const auto& ba : savedBones)
+				{
+					int32 bi = FindBoneIndex(bones, ba.boneName.c_str());
+					if (bi < 0 || bi >= nBones) continue;
+
+					float pitchDeg = ba.pitchDeg;
+					float yawDeg = ba.yawDeg;
+					float rollDeg = ba.rollDeg;
+					if (mirror)
+					{
+						bi = mirrorMap[(size_t)bi];
+						if (bi < 0 || bi >= nBones) continue;
+						yawDeg = -yawDeg;
+						rollDeg = -rollDeg;
+					}
+
+					Matrix4x4 rLocal = Matrix4x4::Identity();
+					if (fabsf(pitchDeg) >= 1.0e-4f || fabsf(yawDeg) >= 1.0e-4f || fabsf(rollDeg) >= 1.0e-4f)
+					{
+						Matrix4x4 rPitch = PoseRotationAboutAxis(pitchAxis, Degrees{ pitchDeg }.ToRadians());
+						Matrix4x4 rYaw = PoseRotationAboutAxis(up, Degrees{ yawDeg }.ToRadians());
+						Matrix4x4 rRoll = PoseRotationAboutAxis(fwd, Degrees{ rollDeg }.ToRadians());
+						Matrix4x4 rModel = rPitch * (rYaw * rRoll);
+
+						Matrix4x4 bindR = PoseExtractPureRotation(bodyPose->GetBindWorld(bi));
+						Matrix4x4 bindRT = PoseTranspose3x3(bindR);
+						rLocal = bindRT * (rModel * bindR);
+					}
+					bodyPose->SetRotation(bi, rLocal);
+
+					if (outRotations)
+					{
+						AuthoredBoneRotation abr;
+						abr.bone = bi;
+						Matrix4x4::GetRotationQuat(rLocal, abr.localRotation);
+						outRotations->push_back(abr);
+					}
+				}
+			};
+
+			// Which arm the saved pose punches with: the hand further forward of its shoulder, along her forward, in her facing space
+			applySavedBones(false, nullptr);
+			Matrix4x4 heading0 = Maths::GetHeadingMatrix(config.doll.modelForward, Degrees{ 0 }, Vec3{ 0, 0, 0 });
+			float forwardReach[2] = { 0.0f, 0.0f };
+			for (int32 side = 0; side < 2; side++)
+			{
+				if (shoulderBones[side] < 0 || handBones[side] < 0) continue;
+				Vec3 shoulderPos = (heading0 * bodyPose->GetBoneWorld(shoulderBones[side])).GetPosition();
+				Vec3 handPos = (heading0 * bodyPose->GetBoneWorld(handBones[side])).GetPosition();
+				forwardReach[side] = handPos.x - shoulderPos.x;
+			}
+			int32 authoredArm = forwardReach[1] > forwardReach[0] ? 1 : 0;
+
+			for (int32 armIdx = 0; armIdx < 2; armIdx++)
+			{
+				applySavedBones(armIdx != authoredArm, &jabVariants[armIdx]);
+			}
+
+			bodyPose->ResetPose();
+			bodyPose->ClearIKCorrections();
+			hasJabPose = !jabVariants[0].empty() && !jabVariants[1].empty();
 		}
 
 		const LowKickKeyframeVariant* RoundhouseKeyframeVariant(int32 leg, int32 frameIndex) const
@@ -4577,6 +4784,41 @@ namespace
 			switch (sw->unarmedMove)
 			{
 			case EUnarmedMove::StraightJab:
+				if (hasJabPose && leadIdx >= 0 && leadIdx < 2 && !jabVariants[leadIdx].empty())
+				{
+					// Guard to Jab-Final over the jab Duration, then Jab-Final back to the guard over the Recovery. The procedural jab's arm, hip and spine motion is left out, so the blend starts from the guard
+					float approachSec = hasSwingFrom ? max(0.0f, sw->approach) : 0.0f;
+					float contactAt = approachSec + dur;
+					float ku = 0.0f;
+					if (poseSeconds <= contactAt)
+					{
+						ku = Maths::SmoothStep01(clamp((poseSeconds - approachSec) / dur, 0.0f, 1.0f));
+					}
+					else
+					{
+						ku = 1.0f - Maths::SmoothStep01(clamp((poseSeconds - contactAt) / rec, 0.0f, 1.0f));
+					}
+					s.punchArm = leadIdx;
+					s.useJabKeyframe = true;
+					s.jabWeight = ku;
+					if (jabBackStep > 0)
+					{
+						// The lead foot brought back behind the rear foot first still steps back, and comes forward to the stance as the jab goes out
+						s.punchStepLeg = leadIdx;
+						if (swingSeconds < jabPrepSeconds)
+						{
+							float prepU = Maths::SmoothStep01(swingSeconds / max(0.01f, jabPrepSeconds));
+							s.punchStep = -jabBackStep * prepU;
+							s.punchStepLift = 0.04f * sinf(3.14159265f * clamp(prepU, 0.0f, 1.0f));
+						}
+						else if (poseSeconds <= dur)
+						{
+							s.punchStep = -jabBackStep * (1.0f - ku);
+							s.punchStepLift = 0.04f * sinf(3.14159265f * clamp(ku, 0.0f, 1.0f));
+						}
+					}
+					break;
+				}
 				s.punchArm = leadIdx;
 				if (IsAIOn() && TryGetTargetChin(s.chinAim)) s.hasChinAim = true;
 				s.punchWeight = u;
@@ -5287,8 +5529,233 @@ namespace
 
 		}
 
+		// Pose variation: the limb segments it turns. The arms, the legs, the clavicles, the spine and the head chain, and the bones between them, but never the pelvis and never the fingers
+		void CollectVariationBones(ArrayInternal<Geometry::Bone> bones)
+		{
+			variationBones.clear();
+			auto bodySkeleton = API::ForISkeletonComponent::Get(bodyId);
+			auto* bodyPose = bodySkeleton ? bodySkeleton->DollPose() : nullptr;
+			if (!bodyPose) return;
+			int32 nBones = bodyPose->BoneCount();
+			auto& doll = config.doll;
+			std::vector<char> marked((size_t)nBones, 0);
+
+			auto markChain = [&](cstr chain)
+			{
+				cstr p = chain;
+				while (p && *p)
+				{
+					while (*p == ' ' || *p == ',' || *p == '\t') p++;
+					cstr start = p;
+					while (*p && *p != ' ' && *p != ',' && *p != '\t') p++;
+					if (p > start)
+					{
+						char name[128] = { 0 };
+						size_t n = (size_t)(p - start);
+						if (n < sizeof(name))
+						{
+							memcpy(name, start, n);
+							int32 bi = FindBoneIndex(bones, name);
+							if (bi >= 0 && bi < nBones) marked[(size_t)bi] = 1;
+						}
+					}
+				}
+			};
+
+			markChain(doll.leftArm.c_str());
+			markChain(doll.rightArm.c_str());
+			markChain(doll.leftLeg.c_str());
+			markChain(doll.rightLeg.c_str());
+			markChain(doll.spine.c_str());
+			markChain(doll.gaze.headChain.c_str());
+			for (int32 i = 0; i < 2; i++)
+			{
+				markChain(doll.weaponRig.hands[i].clavicle.c_str());
+			}
+
+			// Bones between the marked ones, such as a spine bone the spine chain leaves out, up to but not including the pelvis
+			for (int32 i = 0; i < nBones; i++)
+			{
+				if (!marked[(size_t)i]) continue;
+				int32 cur = bodyPose->Parent(i);
+				while (cur >= 0 && cur < nBones && cur != pelvisBone && !marked[(size_t)cur])
+				{
+					marked[(size_t)cur] = 1;
+					cur = bodyPose->Parent(cur);
+				}
+			}
+
+			for (int32 i = 0; i < nBones; i++)
+			{
+				if (marked[(size_t)i] && i != pelvisBone) variationBones.push_back(i);
+			}
+		}
+
+		void RollPoseVariation()
+		{
+			int32 n = (int32)variationBones.size();
+			variationOffsets.assign((size_t)n, Quat{ { 0.0f, 0.0f, 0.0f }, 1.0f });
+			for (int32 i = 0; i < n; i++)
+			{
+				Vec3 axis = Random::NextNormalVector(variationRng);
+				if (!TryNormalize(axis, axis)) axis = Vec3{ 0, 0, 1 };
+				float degrees = Random::NextFloat(variationRng, 0.0f, clamp(poseVariationRangeDeg, 1.0f, 4.0f));
+				Matrix4x4 m = PoseRotationAboutAxis(axis, Degrees{ degrees }.ToRadians());
+				Matrix4x4::GetRotationQuat(m, variationOffsets[(size_t)i]);
+			}
+		}
+
+		const WeaponStage& VariationSettings() const
+		{
+			return host ? *host : *this;
+		}
+
+		// Advances the variation clock and picks the offsets. Guard: a new random orientation every period. A swing: one orientation per key frame of the swing, chosen when the swing reaches it.
+		// Discrete combat keyframes: one orientation per shown keyframe. None of this touches the stance, the guard transition or the swing clock
+		void UpdatePoseVariation(float dt)
+		{
+			const WeaponStage& s = VariationSettings();
+			if (!s.isPoseVariationOn || isDead || variationBones.empty())
+			{
+				variationOffsets.clear();
+				variationWasSwinging = false;
+				variationGuardClock = 0.0f;
+				return;
+			}
+
+			if (isKeyframeMode)
+			{
+				int32 key = 1000 + keyframeIndex * 16 + swingChoice;
+				if (key != variationHeldKey || variationOffsets.empty())
+				{
+					variationHeldKey = key;
+					RollPoseVariation();
+				}
+				variationWasSwinging = false;
+				return;
+			}
+
+			if (isSwinging)
+			{
+				auto* sw = Swing();
+				int32 segment = 0;
+				if (sw)
+				{
+					float approachSec = hasSwingFrom ? max(0.0f, sw->approach) : 0.0f;
+					float swingT = swingSeconds - approachSec;
+					for (int32 k = 0; k < sw->keyCount; k++)
+					{
+						if (swingT >= sw->keys[k].time) segment = k + 1;
+					}
+					if (swingT > max(0.0f, sw->duration)) segment = sw->keyCount + 1; // The recovery
+				}
+				int32 key = segment;
+				if (!variationWasSwinging || key != variationHeldKey || variationOffsets.empty())
+				{
+					variationHeldKey = key;
+					RollPoseVariation();
+				}
+				variationWasSwinging = true;
+				variationGuardClock = 0.0f;
+				return;
+			}
+
+			// Guard, including a guard to guard transition, which carries on undisturbed while the offset changes
+			if (variationWasSwinging || variationOffsets.empty())
+			{
+				variationWasSwinging = false;
+				variationGuardClock = 0.0f;
+				RollPoseVariation();
+				return;
+			}
+			float period = clamp(s.poseVariationPeriod, 0.1f, 0.4f);
+			variationGuardClock += max(0.0f, dt);
+			int32 guardRolls = 0;
+			while (variationGuardClock >= period && guardRolls < 8)
+			{
+				variationGuardClock -= period;
+				RollPoseVariation();
+				guardRolls++;
+			}
+			if (variationGuardClock >= period) variationGuardClock = 0.0f;
+		}
+
+		// Turns each limb segment by its small random offset, on top of the pose combat gave it. The pelvis is never in the list
+		void ApplyPoseVariation(Skinning::ISkeletonPose& pose)
+		{
+			if (variationOffsets.size() != variationBones.size()) return;
+			int32 nBones = pose.BoneCount();
+			for (size_t i = 0; i < variationBones.size(); i++)
+			{
+				int32 bone = variationBones[i];
+				if (bone < 0 || bone >= nBones || bone == pelvisBone) continue;
+				Quat current = DisplayedLocalRotation(pose, bone);
+				Matrix4x4 currentM = Matrix4x4::Identity();
+				Matrix4x4 offsetM = Matrix4x4::Identity();
+				Matrix4x4::FromQuat(current, currentM);
+				Matrix4x4::FromQuat(variationOffsets[i], offsetM);
+				Quat turned;
+				Matrix4x4::GetRotationQuat(currentM * offsetM, turned);
+				SetDisplayedLocalRotation(pose, bone, turned);
+			}
+		}
+
+		// The bind-pose local rotation of a bone, from the bind world transforms
+		Matrix4x4 BindLocalRotation(const Skinning::ISkeletonPose& pose, int32 bone) const
+		{
+			Matrix4x4 bindWorld = PoseExtractPureRotation(pose.GetBindWorld(bone));
+			int32 parent = pose.Parent(bone);
+			if (parent < 0) return bindWorld;
+			Matrix4x4 parentBind = PoseExtractPureRotation(pose.GetBindWorld(parent));
+			return PoseTranspose3x3(parentBind) * bindWorld;
+		}
+
+		// The rotation a bone has now relative to its bind pose, IK correction included
+		Quat DisplayedLocalRotation(const Skinning::ISkeletonPose& pose, int32 bone) const
+		{
+			Matrix4x4 bindLocal = BindLocalRotation(pose, bone);
+			Matrix4x4 local = PoseExtractPureRotation(pose.GetBoneLocal(bone));
+			Matrix4x4 correction = Matrix4x4::Identity();
+			if (pose.TryGetIKCorrection(bone, OUT correction))
+			{
+				local = local * PoseExtractPureRotation(correction);
+			}
+			Quat q;
+			Matrix4x4::GetRotationQuat(PoseTranspose3x3(bindLocal) * local, q);
+			return q;
+		}
+
+		// Gives a bone a rotation relative to its bind pose, dropping its IK correction so the rig's solve does not stay on top of it
+		void SetDisplayedLocalRotation(Skinning::ISkeletonPose& pose, int32 bone, const Quat& rotation) const
+		{
+			Matrix4x4 r = Matrix4x4::Identity();
+			Matrix4x4::FromQuat(rotation, r);
+			pose.SetRotation(bone, r);
+			pose.SetIKCorrection(bone, Matrix4x4::Identity());
+		}
+
+		// The authored jab: each saved bone of Jab-Final, the pelvis excepted, turns from where the guard posed it towards its saved local rotation by the jab weight
+		void ApplyJabFinalPose(Skinning::ISkeletonPose& pose)
+		{
+			if (!unarmedState.isActive || !unarmedState.useJabKeyframe || !hasJabPose) return;
+			int32 arm = unarmedState.punchArm;
+			if (arm < 0 || arm > 1) return;
+			float ku = clamp(unarmedState.jabWeight, 0.0f, 1.0f);
+			if (ku <= 1.0e-4f) return;
+			int32 nBones = pose.BoneCount();
+			for (const auto& br : jabVariants[arm])
+			{
+				if (br.bone < 0 || br.bone >= nBones) continue;
+				if (br.bone == pelvisBone) continue;
+				Quat from = DisplayedLocalRotation(pose, br.bone);
+				Quat q = InterpolateRotations(from, br.localRotation, ku);
+				SetDisplayedLocalRotation(pose, br.bone, q);
+			}
+		}
+
 		void PoseDoll(float dt)
 		{
+			UpdatePoseVariation(dt);
 			auto* pose = BodyPose();
 			auto* weapon = HeldWeapon();
 			if (!pose || !rig) return;
@@ -5407,6 +5874,8 @@ namespace
 				SolveUnarmedFists(*pose, model);
 				TightenPunchingFist(*pose);
 			}
+			ApplyJabFinalPose(*pose);
+			ApplyPoseVariation(*pose);
 			UpdateBalance(dt, model);
 
 			if (eyeAppendage == -1) AimEyes(*pose, model, dt);
@@ -6046,6 +6515,15 @@ namespace
 				pushKey(fromPose, start, ESwingPhase::Approach, true, "Approach");
 			}
 
+			if (IsUnarmed() && swing->unarmedMove == EUnarmedMove::StraightJab && hasJabPose)
+			{
+				float dur = max(0.05f, swing->duration);
+				float rec = max(0.05f, swing->recovery);
+				pushKey(hasTo ? toPose : startGuard, start + dur, ESwingPhase::Strike, true, "Jab-Final");
+				pushKey(hasTo ? toPose : startGuard, start + dur + rec, ESwingPhase::Recovery, false, "Recovery");
+				return n;
+			}
+
 			if (IsUnarmed() && swing->unarmedMove == EUnarmedMove::LowKick && hasLowKickPose)
 			{
 				float dur = max(0.05f, swing->duration);
@@ -6464,6 +6942,35 @@ namespace
 			}
 			if (defence) defence->Cancel();
 		}
+
+		void SetPoseVariation(bool isOn) override
+
+		{
+
+			isPoseVariationOn = isOn;
+
+		}
+
+
+
+		void SetPoseVariationRange(float degrees) override
+
+		{
+
+			poseVariationRangeDeg = clamp(degrees, 1.0f, 4.0f);
+
+		}
+
+
+
+		void SetPoseVariationPeriod(float seconds) override
+
+		{
+
+			poseVariationPeriod = clamp(seconds, 0.1f, 0.4f);
+
+		}
+
 
 		void SetSwingSpeed(float speed) override
 		{
@@ -6985,6 +7492,9 @@ namespace
 			t.phase = phase;
 			t.swingSeconds = swingSeconds;
 			t.swingSpeed = swingSpeed;
+			t.isPoseVariationOn = isPoseVariationOn;
+			t.poseVariationRangeDeg = poseVariationRangeDeg;
+			t.poseVariationPeriod = poseVariationPeriod;
 			t.showVolumes = showVolumes;
 			t.showShirt = showShirt;
 			t.contacts = solve.contactCount;

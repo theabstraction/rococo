@@ -1067,6 +1067,9 @@ namespace Rococo::Animatrix
 		int32 keyframeIndex = -1;                 // 0-based index of the shown attack keyframe, or -1
 		int32 keyframeCount = 0;                  // Number of discrete keyframes for the selected combat attack
 		cstr keyframeLabel = "";                  // Short label/phase of the shown keyframe
+		bool isPoseVariationOn = false;           // Pose variation: small random turns of the limb segments on top of the combat pose
+		float poseVariationRangeDeg = 2.0f;       // 1 to 4 degrees, the largest random turn
+		float poseVariationPeriod = 0.25f;        // 0.1 to 0.4 s, how long each random orientation lasts in guard
 	};
 
 	// The scene of the Weapons mode, its own and apart from the track's IStage: its own doll entities, posed by its own rig, its floor, its weapon, camera and lights. Nothing of the walk runs in it,
@@ -1098,6 +1101,9 @@ namespace Rococo::Animatrix
 		// The live skeleton pose of the main combat fighter body, or nullptr if none
 		[[nodiscard]] virtual const Dolls::Skinning::ISkeletonPose* GetBodyPose() const = 0;
 		virtual void SetSwingSpeed(float speed) = 0;
+		virtual void SetPoseVariation(bool isOn) = 0;
+		virtual void SetPoseVariationRange(float degrees) = 0;
+		virtual void SetPoseVariationPeriod(float seconds) = 0;
 		virtual void SetShowVolumes(bool isShown) = 0;
 		virtual void SetShowShirt(bool isShown) = 0;
 		// The tailored shirt's fit and sleeve colour, as on the runner. Changing the fit re-drafts and re-skins the shirt (and turns it on); changing the sleeve colour alone recolours it
@@ -1477,6 +1483,8 @@ namespace Rococo::Animatrix
 		virtual void ResetSelectedBone() = 0;
 		virtual void ResetGroupBones() = 0;
 		virtual void ResetAllBones() = 0;
+		// Sets the fingers and thumb of the left (handIndex 0) or right (1) hand: a grip round a 1 cm cylinder across the palm, or a flat palm with the fingers straightened
+		virtual void SetHandPose(int32 handIndex, bool gripCylinder) = 0;
 
 		virtual void SetRestrictToGroup(bool restrict) = 0;
 		virtual void SetShowBones(bool show) = 0;
@@ -1883,6 +1891,8 @@ namespace Rococo::Animatrix
 		PoseBonePrev,
 		PoseBoneNext,
 		PoseResetBone,
+		PoseHandGripCylinder,
+		PoseHandFlatPalm,
 		PoseResetGroup,
 		PoseResetAll,
 		PoseToggleRestrictToGroup,
@@ -1898,7 +1908,9 @@ namespace Rococo::Animatrix
 		CapturePoseToKeyFrames,
 		ToggleWeaponKeyframes,
 		WeaponKeyframePrev,
-		WeaponKeyframeNext
+		WeaponKeyframeNext,
+		PoseVariationOff,
+		PoseVariationOn
 	};
 
 	// The values the panel's sliders set
@@ -2014,7 +2026,9 @@ namespace Rococo::Animatrix
 		PoseBonePitch = 107,
 		PoseBoneYaw = 108,
 		PoseBoneRoll = 109,
-		Count = 110
+		PoseVariationRange = 110,  // 1 to 4 degrees, the Combat mode pose variation
+		PoseVariationPeriod = 111, // 100 to 400 ms, how long each random orientation lasts in guard
+		Count = 112
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range
