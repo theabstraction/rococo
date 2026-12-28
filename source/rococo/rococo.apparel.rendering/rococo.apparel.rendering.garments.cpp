@@ -717,6 +717,11 @@ namespace
 				geometry->WriteDrawCorners(settings, sink);
 				mb.End(true, false);
 				mb.SetShadowCasting(to_fstring(meshName.c_str()), true);
+				// The mesh keeps its name, and so its id, when the soles are made again, and a mesh id keeps the special shaders it was given.
+				// After sabatons, which are skinned on the GPU, the CPU-posed shoes would still be drawn with the skinned vertex shaders, which skin them a second time
+				// by the bone palette and leave them off the feet. So the shoes are given back the object shaders, which draw the posed corners as they are
+				mb.SetSpecialAmbientShader(to_fstring(meshName.c_str()), "!shaders/compiled/object.vs"_fstring, "!shaders/compiled/g.object.ps"_fstring, false);
+				mb.SetSpecialSpotlightShader(to_fstring(meshName.c_str()), "!shaders/compiled/object.vs"_fstring, "!shaders/compiled/g.object.ps"_fstring, false);
 			}
 			AABB bounds;
 			hasMesh = mb.TryGetByName(meshName.c_str(), meshId, bounds);
