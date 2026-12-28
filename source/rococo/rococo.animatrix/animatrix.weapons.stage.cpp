@@ -269,6 +269,7 @@ namespace
 			int32 kickLeg = -1;
 			int32 supportLeg = -1;
 			float kickWeight = 0.0f;
+			float kickExtension = 0.0f;
 			Vec3 kickTarget{ 0, 0, 0 };
 			float supportFootPivotDeg = 0.0f;
 			float hipYawDeg = 0.0f;
@@ -278,6 +279,11 @@ namespace
 			float spineLeanDeg = 0.0f;
 			float spineRollLeftDeg = 0.0f;
 			float rearArmCounter = 0.0f;
+			float punchLock = 0.0f;        // 0 to 1: how far the punching arm is locked straight, full from the strike on
+			float punchChestTurnDeg = 0.0f; // How far the punch has turned her chest from the guard, degrees, to her left positive: the defensive arm turns with it
+			int32 punchStepLeg = -1;       // The leg on the punching side, which steps forward as the hips turn, or -1
+			float punchStep = 0.0f;        // How far that foot has stepped forward, metres
+			float punchStepLift = 0.0f;    // How high that foot is lifted while it steps, metres
 		};
 		UnarmedStrikeState unarmedState;
 		struct CapsuleBones { int32 from = -1; int32 to = -1; };
@@ -308,6 +314,9 @@ namespace
 		float builtGripSlide = 0;   // The solver's extra slide the weapon mesh was built with
 		float heldGripSlide = 0;    // The solver's extra slide in use, following what the solver asks for: at once when it asks for more, eased when it asks for less
 		float lunge = 0;            // How far a swing has carried her forward, metres, added to her model and her feet
+		bool isStaffLungeStep = false; // A staff thrust: the lunge is a step of the lead foot, the rear foot stays planted, and her body follows by a share
+		float lungeLeadLift = 0;    // How high the lead foot is lifted while it steps out and back in a staff lunge, metres
+		float lungeCrouch = 0;      // How far her pelvis sinks in a staff lunge, metres, so the rear leg, its foot planted, can reach back
 		WeaponPose swingStart;
 		WeaponPose swingFrom;
 		WeaponPose swingTo;
@@ -1063,6 +1072,8 @@ namespace
 				strikeKeyTimes[profileCount] = bestTime;
 				p.commitSeconds = max(0.05f, sw.approach + bestTime);
 				p.recoverySeconds = max(0.05f, sw.duration - bestTime + sw.recovery);
+				bool isUnarmedKick = weapon->isUnarmed && (sw.unarmedMove == EUnarmedMove::LowKick || sw.unarmedMove == EUnarmedMove::RoundhouseKick || sw.unarmedMove == EUnarmedMove::HighKick);
+				p.canLunge = !isUnarmedKick;
 				attackProfiles[profileCount++] = p;
 			}
 		}
@@ -2342,15 +2353,29 @@ namespace
 			lunge = 0;
 			swingExtension = 0;
 			float newSlide = 0;
+			float lungeF = 0;
 			if (isSwinging && swing)
 			{
 				float toEnd = (hasSwingFrom ? max(0.0f, swing->approach) : 0.0f) + max(0.0f, swing->duration);
 				float recovery = max(0.001f, swing->recovery);
 				float f = swingSeconds < toEnd ? (toEnd > 0 ? swingSeconds / toEnd : 1.0f) : 1.0f - (swingSeconds - toEnd) / recovery;
 				f = Maths::SmoothStep01(f);
+				lungeF = f;
 				lunge = max(0.0f, swing->lunge) * f;
 				swingExtension = f;
 				newSlide = max(0.0f, swing->slide) * f;
+
+				// A punch does not carry her forward: her feet stay where they are, and the hip twist brings the shoulder and the locked arm forward
+				bool isPunch = IsUnarmed() && (swing->unarmedMove == EUnarmedMove::StraightJab || swing->unarmedMove == EUnarmedMove::Uppercut);
+				if (isPunch) lunge = 0;
+
+				// A staff thrust lunges by stepping the lead foot forward, the rear foot planted
+				auto* heldForLunge = Weapon();
+				isStaffLungeStep = heldForLunge && !heldForLunge->isUnarmed && heldForLunge->material == EWeaponMaterial::Wood && swing->slide > 0;
+			}
+			else if (!(isGuardTransition && !isSwinging))
+			{
+				isStaffLungeStep = false;
 			}
 
 			// A parried swing's lunge and slide ease out over the guard she is forced into, so her body does not jump back
@@ -2359,11 +2384,15 @@ namespace
 				float rest = 1.0f - guardU;
 				lunge = max(lunge, recoilLunge * rest);
 				newSlide = max(newSlide, recoilSlide * rest);
+				if (recoilLunge > 0 && lunge < recoilLunge) lungeF = clamp(lunge / recoilLunge, 0.0f, 1.0f);
 			}
 			else
 			{
 				recoilLunge = recoilSlide = 0;
 			}
+			lungeLeadLift = isStaffLungeStep ? 0.06f * 4.0f * lungeF * (1.0f - lungeF) : 0.0f;
+			lungeCrouch = isStaffLungeStep ? 0.22f * lungeF : 0.0f;
+
 			slide = newSlide;
 			if (fabsf(slide - builtSlide) > 1.0e-4f)
 			{
@@ -3126,6 +3155,19 @@ namespace
 			if (wasAttacking && exchange) exchange->OnAttackEnded();
 		}
 
+		Combat::CombatBalanceSettings AttackBalanceFor(int32 profileIndex) const
+		{
+			Combat::CombatBalanceSettings b = Weapons().attack.balance;
+			if (IsUnarmed() && profileIndex >= 0 && profileIndex < profileCount)
+			{
+				const auto& sw = Weapons().swings[swingIndices[attackProfiles[profileIndex].id]];
+				bool isKick = sw.unarmedMove == EUnarmedMove::LowKick || sw.unarmedMove == EUnarmedMove::RoundhouseKick || sw.unarmedMove == EUnarmedMove::HighKick;
+				b.stepDistance = min(b.stepDistance, isKick ? 0.18f : 0.25f);
+				b.lungeDistance = isKick ? 0.0f : min(b.lungeDistance, max(0.0f, sw.lunge));
+			}
+			return b;
+		}
+
 		// The AI's attack: on the spot her eyes are on, with the attack that suits it (the fighter's pick if it does, else a better one), and the closing of the distance to it,
 		// from which the entry follows. Her eyes stay locked on the spot until the attack is over. False if there is nothing to attack with
 		bool TryStartAttack(int32 candidate, IN OUT char(&attackResult)[32])
@@ -3248,14 +3290,15 @@ namespace
 
 			attackProfile = k;
 			swingChoice = attackProfiles[k].id;
-			approach->SetSettings(Weapons().attack.balance);
+			Combat::CombatBalanceSettings attackBalance = AttackBalanceFor(k);
+			approach->SetSettings(attackBalance);
 			approach->Start(attackProfiles[k], sense);
 			isAttacking = true;
 			isAttackLaunched = false;
 			attackClock = 0;
 			targetDistance = distance;
 			approachPhase = approach->Phase();
-			attackEntry = Combat::ChooseAttackEntry(distance, attackProfiles[k], Weapons().attack.balance);
+			attackEntry = Combat::ChooseAttackEntry(distance, attackProfiles[k], attackBalance);
 			if (gaze) gaze->Lock(attackSpot);
 			gazeSpot = attackSpot;
 			isRiposte = exchangeCommand.isRiposte;
@@ -3328,16 +3371,15 @@ namespace
 				return;
 			}
 
-			// Unarmed strikes are short. If the approach has closed to punching range, or has spent long enough
-			// closing, throw the punch or kick from where she stands instead of waiting on a charge that never commits.
+			// Unarmed strikes are short: throw from where she stands only once she has closed into actual standing strike range.
 			if (IsUnarmed() && attackProfile >= 0 && Swing())
 			{
 				float reach = attackProfiles[attackProfile].strikeReach;
-				float lungeDistance = Weapons().attack.balance.lungeDistance;
 				float tol = Weapons().attack.balance.rangeTolerance;
-				bool inPunchRange = targetDistance <= reach + lungeDistance + tol;
-				if (inPunchRange || attackClock > 1.6f)
+				bool inStrikeRange = targetDistance <= reach + tol;
+				if (inStrikeRange)
 				{
+					if (footwork) footwork->SetCharge(0, 0, false);
 					PlaySwing();
 					isAttackLaunched = true;
 					if (approach) approach->Cancel();
@@ -3423,7 +3465,7 @@ namespace
 			if (!IsAIOn())
 			{
 				footPose = FootworkPose();
-				if (isAttacking) CancelAttack();
+				if (isAttacking) EndAttack();
 				if (gaze) gaze->Lock(Combat::TargetSpotIndex::Invalid());
 				isWithdrawing = false;
 				return;
@@ -3432,7 +3474,7 @@ namespace
 			// Her opponent is dead: she attacks no more, and holds her guard where she stands
 			if (host && host->isDead)
 			{
-				if (isAttacking) CancelAttack();
+				if (isAttacking) EndAttack();
 				isWithdrawing = false;
 				if (gaze) gaze->Lock(Combat::TargetSpotIndex::Invalid());
 				footwork->Update(dt, footPose);
@@ -3446,7 +3488,7 @@ namespace
 			// She may close on the dummy, or the other fighter where it is now, up to her stand off, and go back as far as the floor allows
 			float maxTravel = Weapons().footwork.maxTravel;
 			float post = 0;
-			float standOff = IsUnarmed() ? min(Weapons().attack.minStandOff, 0.68f) : Weapons().attack.minStandOff;
+			float standOff = IsUnarmed() ? min(Weapons().attack.minStandOff, 0.60f) : Weapons().attack.minStandOff;
 			float ahead = TryGetTargetPost(OUT post) ? max(0.0f, post - standOff) : maxTravel;
 			footwork->SetTravelLimits(-maxTravel, ahead);
 			bool hasTarget = Target() != nullptr;
@@ -3808,13 +3850,50 @@ namespace
 			}
 			float strikePeak = swingSeconds <= dur ? sinf(tNorm * 3.14159265f) : 0.0f;
 
+			// A punch's hip turn: in by the strike key, held through the follow-through, and out over the recovery with the arm
+			float approachSecondsForPunch = hasSwingFrom ? max(0.0f, sw->approach) : 0.0f;
+			float strikeAt = approachSecondsForPunch + 0.55f * dur;
+			for (int32 k = 0; k < sw->keyCount; k++)
+			{
+				if (sw->keys[k].phase == ESwingPhase::Strike)
+				{
+					strikeAt = approachSecondsForPunch + clamp(sw->keys[k].time, 0.0f, dur);
+					break;
+				}
+			}
+			float punchDrive = 0.0f;
+			if (swingSeconds <= dur)
+			{
+				punchDrive = Maths::SmoothStep01(swingSeconds / max(0.01f, strikeAt));
+			}
+			else
+			{
+				punchDrive = 1.0f - Maths::SmoothStep01(clamp((swingSeconds - dur) / rec, 0.0f, 1.0f));
+			}
+
 			bool isLeftLead = stance.lead == EWeaponHand::Left;
 			float leadSign = isLeftLead ? 1.0f : -1.0f;
 			int32 leadIdx = isLeftLead ? 0 : 1;
 			int32 rearIdx = 1 - leadIdx;
 
-			Vec3 target = weaponPose.hold + carry + aim;
-			if (!isLeftLead) target.y = -target.y;
+			Vec3 hold = weaponPose.hold;
+			// A kick's keys are the foot. After the last key the weapon hold returns to the guard, which is up by the hands,
+			// so using it as the ankle target lifts the kicking leg into a high chamber instead of putting the foot down.
+			// Keep the last key, and let the kick weight bring the foot back to the stance over the recovery.
+			bool isKickMove = sw->unarmedMove == EUnarmedMove::LowKick || sw->unarmedMove == EUnarmedMove::RoundhouseKick || sw->unarmedMove == EUnarmedMove::HighKick;
+			if (isKickMove && sw->keyCount > 0)
+			{
+				const auto& lastKey = sw->keys[sw->keyCount - 1];
+				float approachSeconds = hasSwingFrom ? max(0.0f, sw->approach) : 0.0f;
+				float lastKeyTime = approachSeconds + clamp(lastKey.time, 0.0f, max(0.0f, sw->duration));
+				if (swingSeconds > lastKeyTime)
+				{
+					hold = lastKey.hold;
+					hold.z -= stance.crouch;
+				}
+			}
+			if (!isLeftLead) hold.y = -hold.y;
+			Vec3 target = hold + carry + aim;
 
 			s.isActive = true;
 			s.move = sw->unarmedMove;
@@ -3824,8 +3903,15 @@ namespace
 				s.punchArm = leadIdx;
 				s.punchWeight = u;
 				s.punchTarget = target;
-				s.spineTwistDeg = -18.0f * leadSign * strikePeak;
-				s.spineLeanDeg = 5.0f * strikePeak;
+				// The lead hip turns the lead shoulder forward: a turn to her right for a left lead
+				s.hipYawDeg = -26.0f * leadSign * punchDrive;
+				s.spineTwistDeg = -14.0f * leadSign * punchDrive;
+				s.spineLeanDeg = 5.0f * punchDrive;
+				s.punchLock = punchDrive;
+				s.punchChestTurnDeg = s.hipYawDeg + s.spineTwistDeg;
+				s.punchStepLeg = leadIdx;
+				s.punchStep = 0.16f * punchDrive;
+				s.punchStepLift = 0.035f * sinf(3.14159265f * clamp(punchDrive, 0.0f, 1.0f));
 				break;
 			case EUnarmedMove::Uppercut:
 				s.punchArm = rearIdx;
@@ -3839,25 +3925,35 @@ namespace
 				{
 					s.crouchDelta = -0.03f * strikePeak;
 				}
-				s.hipYawDeg = 22.0f * leadSign * strikePeak;
-				s.spineTwistDeg = 20.0f * leadSign * strikePeak;
-				s.spineLeanDeg = -4.0f * strikePeak;
+				// The rear hip turns the rear shoulder forward
+				s.hipYawDeg = 32.0f * leadSign * punchDrive;
+				s.spineTwistDeg = 20.0f * leadSign * punchDrive;
+				s.spineLeanDeg = -4.0f * punchDrive;
+				s.punchLock = punchDrive;
+				s.punchChestTurnDeg = s.hipYawDeg + s.spineTwistDeg;
+				s.punchStepLeg = rearIdx;
+				s.punchStep = 0.12f * punchDrive;
+				s.punchStepLift = 0.035f * sinf(3.14159265f * clamp(punchDrive, 0.0f, 1.0f));
 				break;
 			case EUnarmedMove::LowKick:
 				s.kickLeg = rearIdx;
 				s.supportLeg = leadIdx;
 				s.kickWeight = u;
+				s.kickExtension = strikePeak;
 				s.kickTarget = target;
-				s.supportFootPivotDeg = 35.0f * leadSign * u;
-				s.hipYawDeg = 30.0f * leadSign * u;
-				s.pelvisShiftY = 0.06f * leadSign * u;
-				s.spineRollLeftDeg = 8.0f * leadSign * u;
+				s.supportFootPivotDeg = 65.0f * leadSign * u;
+				s.hipYawDeg = 62.0f * leadSign * u;
+				s.pelvisShiftY = 0.10f * leadSign * u;
+				s.spineTwistDeg = -22.0f * leadSign * u;
+				s.spineRollLeftDeg = 18.0f * leadSign * u;
+				s.spineLeanDeg = -5.0f * u;
 				s.rearArmCounter = u;
 				break;
 			case EUnarmedMove::RoundhouseKick:
 				s.kickLeg = rearIdx;
 				s.supportLeg = leadIdx;
 				s.kickWeight = u;
+				s.kickExtension = strikePeak;
 				s.kickTarget = target;
 				s.supportFootPivotDeg = 55.0f * leadSign * u;
 				s.hipYawDeg = 48.0f * leadSign * u;
@@ -3870,6 +3966,7 @@ namespace
 				s.kickLeg = rearIdx;
 				s.supportLeg = leadIdx;
 				s.kickWeight = u;
+				s.kickExtension = strikePeak;
 				s.kickTarget = target;
 				s.supportFootPivotDeg = 65.0f * leadSign * u;
 				s.hipYawDeg = 58.0f * leadSign * u;
@@ -3883,6 +3980,12 @@ namespace
 				break;
 			}
 			return s;
+		}
+
+		// How far the swing's lunge carries her body forward. A staff lunge steps the lead foot by the lunge and her body follows by a share of it
+		float BodyLunge() const
+		{
+			return isStaffLungeStep ? lunge * 0.45f : lunge;
 		}
 
 		// Poses her legs, spine and arms for the weapon frame, and solves the rig. A preview does not advance the easing of the rig
@@ -3911,7 +4014,19 @@ namespace
 					footYaw = Degrees{ footYaw.degrees + unarmedState.supportFootPivotDeg };
 				}
 				Matrix4x4 bindFoot = pose->GetBindWorld(footBones[i]);
-				Vec3 ankle{ foot.x + lunge, foot.y, bindFoot.GetPosition().z };
+				// A staff lunge steps the lead foot forward and leaves the rear foot planted; otherwise the swing's lunge carries both feet with her
+				float footLunge = isStaffLungeStep ? (isLead ? lunge : 0.0f) : lunge;
+				Vec3 ankle{ foot.x + footLunge, foot.y, bindFoot.GetPosition().z };
+				if (isStaffLungeStep && isLead)
+				{
+					ankle.z += lungeLeadLift;
+				}
+				// A punch: the foot on the punching side steps forward from the stance as the hips turn, and the other foot stays
+				if (unarmedState.isActive && unarmedState.punchStepLeg == i)
+				{
+					ankle.x += unarmedState.punchStep;
+					ankle.z += unarmedState.punchStepLift;
+				}
 				if (isAI)
 				{
 					// The footwork: the travel and the step of each foot, each foot further out to its own side, the lift of a stepping foot and the heels raised on the balls of the feet
@@ -3931,6 +4046,17 @@ namespace
 					Vec3 kickAnkle = Lerp(ankle, unarmedState.kickTarget, kw);
 					Vec3 fromHip = kickAnkle - hipPos;
 					float dist = Length(fromHip);
+					if (unarmedState.move == EUnarmedMove::LowKick && dist > 1.0e-4f)
+					{
+						float minReach = legLengths[i] * (0.78f + 0.17f * unarmedState.kickExtension);
+						if (dist < minReach)
+						{
+							float targetDist = Lerp(dist, minReach, kw);
+							kickAnkle = hipPos + fromHip * (targetDist / dist);
+							fromHip = kickAnkle - hipPos;
+							dist = Length(fromHip);
+						}
+					}
 					float maxReach = legLengths[i] * 0.96f;
 					if (dist > maxReach && dist > 1.0e-4f)
 					{
@@ -3940,10 +4066,12 @@ namespace
 					ankle = kickAnkle;
 					float kickSideSign = i == 0 ? 1.0f : -1.0f;
 					footYaw = Degrees{ footYaw.degrees - kickSideSign * 55.0f * kw };
-					localFootPitch = max(localFootPitch, 0.55f * kw);
+					localFootPitch = max(localFootPitch, (unarmedState.move == EUnarmedMove::LowKick ? 0.75f : 0.55f) * kw);
 					Vec3 aheadKick{ Cos(Radians(footYaw)), Sin(Radians(footYaw)), 0 };
 					Vec3 stancePole = ankle + Vec3{ 0, 0, 0.45f } + aheadKick * stance.kneePole;
-					Vec3 roundPole = (hipPos + ankle) * 0.5f + Vec3{ 0.18f, kickSideSign * 0.42f, 0.24f };
+					Vec3 roundPole = unarmedState.move == EUnarmedMove::LowKick
+						? ((hipPos + ankle) * 0.5f + Vec3{ 0.32f, kickSideSign * 0.22f, 0.04f })
+						: ((hipPos + ankle) * 0.5f + Vec3{ 0.18f, kickSideSign * 0.42f, 0.24f });
 					pole = Lerp(stancePole, roundPole, kw);
 				}
 				if (!preview)
@@ -4084,22 +4212,59 @@ namespace
 						Vec3 guardTarget = isLeadArm
 							? (shoulder + forward * 0.34f + sideAxis * 0.02f + Vec3{ 0.0f, 0.0f, -0.02f })
 							: (shoulder + forward * 0.24f - sideAxis * 0.05f + Vec3{ 0.0f, 0.0f, -0.01f });
-						if (!isLeadArm && unarmedState.rearArmCounter > 1.0e-4f)
+						Vec3 handFingers = Normalize(Vec3{ 0.25f, -sideSign * 0.25f, 0.94f });
+						Vec3 handPalm = Normalize(Vec3{ -0.35f, -sideSign * 0.92f, 0.15f });
+						if (unarmedState.isActive && unarmedState.kickLeg >= 0 && unarmedState.rearArmCounter > 1.0e-4f)
 						{
-							guardTarget = guardTarget + sideAxis * (0.14f * unarmedState.rearArmCounter) + Vec3{ -0.06f * unarmedState.rearArmCounter, 0.0f, -0.16f * unarmedState.rearArmCounter };
+							float kw = unarmedState.rearArmCounter;
+							if (isLeadArm)
+							{
+								Vec3 highGuard = shoulder + forward * 0.24f - sideAxis * 0.06f + Vec3{ 0.0f, 0.0f, 0.06f };
+								guardTarget = Lerp(guardTarget, highGuard, kw);
+							}
+							else
+							{
+								Vec3 lowFrame = shoulder + forward * 0.34f - sideAxis * 0.04f + Vec3{ 0.0f, 0.0f, -0.20f };
+								guardTarget = Lerp(guardTarget, lowFrame, kw);
+								handFingers = Normalize(Lerp(handFingers, Normalize(Vec3{ 0.85f, -sideSign * 0.15f, -0.50f }), kw));
+								handPalm = Normalize(Lerp(handPalm, Normalize(Vec3{ 0.50f, -sideSign * 0.30f, 0.81f }), kw));
+							}
+						}
+
+						// The defensive arm of a punch stays in its guard relative to the chest, so it turns with the body instead of
+						// staying put in facing space while the chest twists into it
+						bool isDefensivePunchArm = unarmedState.isActive && unarmedState.punchArm >= 0 && unarmedState.punchArm != i && fabsf(unarmedState.punchChestTurnDeg) > 1.0e-3f;
+						if (isDefensivePunchArm)
+						{
+							float turn = unarmedState.punchChestTurnDeg * 3.14159265f / 180.0f;
+							float c = cosf(turn);
+							float sn = sinf(turn);
+							Vec3 offset = guardTarget - shoulder;
+							guardTarget = shoulder + Vec3{ offset.x * c - offset.y * sn, offset.x * sn + offset.y * c, offset.z };
+							handFingers = Vec3{ handFingers.x * c - handFingers.y * sn, handFingers.x * sn + handFingers.y * c, handFingers.z };
+							handPalm = Vec3{ handPalm.x * c - handPalm.y * sn, handPalm.x * sn + handPalm.y * c, handPalm.z };
 						}
 
 						Vec3 handTarget = guardTarget;
-						Vec3 handFingers = Normalize(Vec3{ 0.25f, -sideSign * 0.25f, 0.94f });
-						Vec3 handPalm = Normalize(Vec3{ -0.35f, -sideSign * 0.92f, 0.15f });
 						Vec3 elbowPole = (shoulder + handTarget) * 0.5f + sideAxis * 0.16f + Vec3{ 0.0f, 0.0f, -0.28f };
+						if (isDefensivePunchArm)
+						{
+							float turn = unarmedState.punchChestTurnDeg * 3.14159265f / 180.0f;
+							float c = cosf(turn);
+							float sn = sinf(turn);
+							Vec3 poleOffset = elbowPole - shoulder;
+							elbowPole = shoulder + Vec3{ poleOffset.x * c - poleOffset.y * sn, poleOffset.x * sn + poleOffset.y * c, poleOffset.z };
+						}
 
 						if (unarmedState.isActive && unarmedState.punchArm == i && unarmedState.punchWeight > 1.0e-4f)
 						{
 							float pw = unarmedState.punchWeight;
 							// Drive the fist forward from the shoulder to nearly full reach. The swing's weapon hold stays near the guard
 							// for much of a punch, and using it as the fist target left the arm in the guard.
-							float reach = armLengths[i] * 0.94f;
+							// At the point of contact the punching arm is locked: the jab goes out to nearly the full length of the arm
+							float lock = clamp(unarmedState.punchLock, 0.0f, 1.0f);
+							bool isJab = unarmedState.move == EUnarmedMove::StraightJab;
+							float reach = armLengths[i] * (isJab ? Lerp(0.94f, 0.99f, lock) : 0.94f);
 							Vec3 punch = shoulder + forward * reach;
 							if (unarmedState.move == EUnarmedMove::Uppercut)
 							{
@@ -4116,7 +4281,7 @@ namespace
 							handTarget = Lerp(guardTarget, punch, pw);
 							Vec3 fromShoulder = handTarget - shoulder;
 							float dist = Length(fromShoulder);
-							float maxReach = armLengths[i] * 0.96f;
+							float maxReach = armLengths[i] * (isJab ? Lerp(0.96f, 0.995f, lock) : 0.96f);
 							if (dist > maxReach && dist > 1.0e-4f)
 							{
 								handTarget = shoulder + fromShoulder * (maxReach / dist);
@@ -4172,7 +4337,7 @@ namespace
 			unarmedState = ComputeUnarmedStrikeState(carry, aim);
 			Degrees counter = Radians{ counterTurn };
 			Degrees hipYaw{ stance.hipYaw.degrees + counter.degrees + unarmedState.hipYawDeg };
-			Matrix4x4 model = Maths::GetHeadingMatrix(doll.modelForward, hipYaw, Vec3{ lunge + carry.x + balanceShift.x, carry.y + balanceShift.y + unarmedState.pelvisShiftY, -stance.crouch - unarmedState.crouchDelta + carry.z });
+			Matrix4x4 model = Maths::GetHeadingMatrix(doll.modelForward, hipYaw, Vec3{ BodyLunge() + carry.x + balanceShift.x, carry.y + balanceShift.y + unarmedState.pelvisShiftY, -stance.crouch - unarmedState.crouchDelta - lungeCrouch + carry.z });
 			lastModel = model;
 
 			// The capsules of the body as it is posed for this frame's target weapon, not of the last frame's result: the body is posed once to the
@@ -4363,7 +4528,7 @@ namespace
 			isSwinging = false;
 			phase = ESwingPhase::None;
 			swingSeconds = 0;
-			CancelAttack();
+			EndAttack();
 			isWithdrawing = false;
 			if (defence) defence->Cancel();
 			defenceSense = Combat::DefenceSense();
@@ -4965,7 +5130,7 @@ namespace
 		// Her weapon, or the opponent's: the new weapon's guards and swings, its attack under way and its parry dropped, and its guard taken at once
 		void ChangeWeapon(int32 index)
 		{
-			if (isAttacking) CancelAttack();
+			if (isAttacking) EndAttack();
 			if (defence) defence->Cancel();
 			isGuardActive = false;
 			isParryPoseApplied = false;
