@@ -46,6 +46,7 @@ namespace
 	constexpr float GUARD_TRANSITION_SECONDS = 0.35f;       // The shortest guard to guard transition, a smoothstep from rest to rest
 	constexpr cstr USER_POSE_PING = "!models/poses/user/user-pose.sexml";
 	constexpr cstr LOW_KICK_POSE_NAME = "Low_kick";
+	constexpr cstr HIGH_KICK_POSE_NAME = "High-Kick-Better";
 	constexpr cstr ROUNDHOUSE_PREP_POSE_NAME = "roundhouse-prep";
 	constexpr cstr ROUNDHOUSE_MID_POSE_NAME = "roundhouse-prep-to-final";
 	constexpr cstr ROUNDHOUSE_FINAL_POSE_NAME = "roundhouse-final";
@@ -373,6 +374,7 @@ namespace
 			Vec3 chinAim{ 0, 0, 0 };        // The chin, in her facing space
 			bool straightRearPunch = false; // The rear-hand strike from a stance with the lead foot ahead: a straight rear-hand punch, not an upward uppercut
 			bool useLowKickKeyframe = false; // Single-keyframe Low_kick loaded from user-pose.sexml
+			bool useHighKickKeyframe = false; // Single-keyframe High-Kick-Better loaded from user-pose.sexml, its kicking leg driven by the saved local rotations
 			bool useRoundhouseKeyframes = false; // Authored roundhouse keyframes (roundhouse-prep, optional roundhouse-prep-to-final, roundhouse-final) from user-pose.sexml
 			int32 roundhouseFromFrame = 0;       // 0 = prep, 1 = prep-to-final, 2 = final
 			int32 roundhouseToFrame = 0;         // Neighbouring authored frame to blend towards (0, 1, or 2)
@@ -411,6 +413,8 @@ namespace
 
 		bool hasLowKickPose = false;
 		LowKickKeyframeVariant lowKickVariants[2]; // Indexed by combat kicking leg: 0 = left, 1 = right
+		bool hasHighKickPose = false;
+		LowKickKeyframeVariant highKickVariants[2]; // High-Kick-Better, indexed by combat kicking leg: 0 = left, 1 = right
 		bool hasRoundhousePoses = false;   // Both roundhouse-prep and roundhouse-final loaded
 		bool hasRoundhouseMidPose = false; // Optional roundhouse-prep-to-final loaded
 		LowKickKeyframeVariant roundhousePrepVariants[2];  // Indexed by combat kicking leg: 0 = left, 1 = right
@@ -2053,11 +2057,17 @@ namespace
 
 			LoadLowKickKeyframe(bones);
 			LoadRoundhouseKeyframes(bones);
+			LoadHighKickKeyframe(bones);
 		}
 
 		void LoadLowKickKeyframe(ArrayInternal<Geometry::Bone> bones)
 		{
 			LoadAuthoredKickPose(bones, LOW_KICK_POSE_NAME, hasLowKickPose, lowKickVariants);
+		}
+
+		void LoadHighKickKeyframe(ArrayInternal<Geometry::Bone> bones)
+		{
+			LoadAuthoredKickPose(bones, HIGH_KICK_POSE_NAME, hasHighKickPose, highKickVariants);
 		}
 
 		void LoadRoundhouseKeyframes(ArrayInternal<Geometry::Bone> bones)
@@ -2327,6 +2337,13 @@ namespace
 		{
 			int32 leg = unarmedState.kickLeg;
 			if (leg < 0 || leg > 1) return nullptr;
+			if (unarmedState.useHighKickKeyframe)
+			{
+				// The high kick drives its kicking leg by the saved High-Kick-Better local rotations, as the roundhouse does between its authored frames
+				scratch = highKickVariants[leg];
+				scratch.useDirectKickLeg = scratch.hasKickLegRotations;
+				return &scratch;
+			}
 			if (!unarmedState.useRoundhouseKeyframes)
 			{
 				return &lowKickVariants[leg];
@@ -2842,7 +2859,8 @@ namespace
 				phase = sample.phase;
 				bool lowKickKeyframed = IsUnarmed() && swing->unarmedMove == EUnarmedMove::LowKick && hasLowKickPose;
 				bool roundhouseKeyframed = IsUnarmed() && swing->unarmedMove == EUnarmedMove::RoundhouseKick && hasRoundhousePoses;
-				if ((lowKickKeyframed || roundhouseKeyframed) && !sample.isFinished)
+				bool highKickKeyframed = IsUnarmed() && swing->unarmedMove == EUnarmedMove::HighKick && hasHighKickPose;
+				if ((lowKickKeyframed || roundhouseKeyframed || highKickKeyframed) && !sample.isFinished)
 				{
 					float approachSec = hasSwingFrom ? max(0.0f, swing->approach) : 0.0f;
 					float durSec = max(0.05f, swing->duration);
@@ -2937,7 +2955,7 @@ namespace
 
 				// A punch does not carry her forward: her feet stay where they are, and the hip twist brings the shoulder and the locked arm forward
 				bool isPunch = IsUnarmed() && (swing->unarmedMove == EUnarmedMove::StraightJab || swing->unarmedMove == EUnarmedMove::Uppercut);
-				if (isPunch || (IsUnarmed() && swing->unarmedMove == EUnarmedMove::LowKick && hasLowKickPose) || (IsUnarmed() && swing->unarmedMove == EUnarmedMove::RoundhouseKick && hasRoundhousePoses)) lunge = 0;
+				if (isPunch || (IsUnarmed() && swing->unarmedMove == EUnarmedMove::LowKick && hasLowKickPose) || (IsUnarmed() && swing->unarmedMove == EUnarmedMove::RoundhouseKick && hasRoundhousePoses) || (IsUnarmed() && swing->unarmedMove == EUnarmedMove::HighKick && hasHighKickPose)) lunge = 0;
 
 				// A staff thrust lunges by stepping the lead foot forward, the rear foot planted
 				auto* heldForLunge = Weapon();
@@ -4734,6 +4752,28 @@ namespace
 				s.rearArmCounter = u;
 				break;
 			case EUnarmedMove::HighKick:
+				if (hasHighKickPose && highKickVariants[rearIdx].isValid)
+				{
+					// Guard to High-Kick-Better over the swing Duration, then High-Kick-Better back to the guard over the Recovery
+					float approachSec = hasSwingFrom ? max(0.0f, sw->approach) : 0.0f;
+					float contactAt = approachSec + dur;
+					float ku = 0.0f;
+					if (poseSeconds <= contactAt)
+					{
+						ku = Maths::SmoothStep01(clamp((poseSeconds - approachSec) / dur, 0.0f, 1.0f));
+					}
+					else
+					{
+						ku = 1.0f - Maths::SmoothStep01(clamp((poseSeconds - contactAt) / rec, 0.0f, 1.0f));
+					}
+					s.kickLeg = rearIdx;
+					s.supportLeg = leadIdx;
+					s.kickWeight = ku;
+					s.kickExtension = ku;
+					s.useHighKickKeyframe = true;
+					s.lowKickWeight = ku;
+					break;
+				}
 				s.kickLeg = rearIdx;
 				s.supportLeg = leadIdx;
 				s.kickWeight = u;
@@ -4768,7 +4808,7 @@ namespace
 			if (!pose || !rig) return;
 			pose->ResetPose();
 
-			const bool authoredKickActive = unarmedState.isActive && (unarmedState.useLowKickKeyframe || unarmedState.useRoundhouseKeyframes) && unarmedState.kickLeg >= 0 && unarmedState.kickLeg < 2 && (unarmedState.useRoundhouseKeyframes ? hasRoundhousePoses : lowKickVariants[unarmedState.kickLeg].isValid);
+			const bool authoredKickActive = unarmedState.isActive && (unarmedState.useLowKickKeyframe || unarmedState.useRoundhouseKeyframes || unarmedState.useHighKickKeyframe) && unarmedState.kickLeg >= 0 && unarmedState.kickLeg < 2 && (unarmedState.useHighKickKeyframe ? highKickVariants[unarmedState.kickLeg].isValid : (unarmedState.useRoundhouseKeyframes ? hasRoundhousePoses : lowKickVariants[unarmedState.kickLeg].isValid));
 			LowKickKeyframeVariant authoredKickScratch;
 			const LowKickKeyframeVariant* authoredKick = authoredKickActive ? AuthoredKickKeyframe(OUT authoredKickScratch) : nullptr;
 			const bool useLowKickKF = authoredKick != nullptr && unarmedState.lowKickWeight > 1.0e-4f;
@@ -4785,7 +4825,7 @@ namespace
 					Matrix4x4::FromQuat(q, rMat);
 					pose->SetRotation(br.bone, rMat);
 				}
-				if (unarmedState.useRoundhouseKeyframes && kf.hasKickLegRotations)
+				if ((unarmedState.useRoundhouseKeyframes || unarmedState.useHighKickKeyframe) && kf.hasKickLegRotations)
 				{
 					int32 kl = unarmedState.kickLeg;
 					int32 kickBones[3] = { hipBones[kl], kneeBones[kl], footBones[kl] };
@@ -5262,7 +5302,7 @@ namespace
 			Degrees counter = Radians{ counterTurn };
 			Degrees hipYaw{ stance.hipYaw.degrees + counter.degrees + unarmedState.hipYawDeg };
 			Vec3 modelPos{ BodyLunge() + carry.x + balanceShift.x, carry.y + balanceShift.y + unarmedState.pelvisShiftY, -stance.crouch - unarmedState.crouchDelta - lungeCrouch + carry.z };
-			if (unarmedState.isActive && (unarmedState.useLowKickKeyframe || unarmedState.useRoundhouseKeyframes) && unarmedState.kickLeg >= 0 && unarmedState.kickLeg < 2 && unarmedState.supportLeg >= 0 && unarmedState.supportLeg < 2 && (unarmedState.useRoundhouseKeyframes ? hasRoundhousePoses : lowKickVariants[unarmedState.kickLeg].isValid))
+			if (unarmedState.isActive && (unarmedState.useLowKickKeyframe || unarmedState.useRoundhouseKeyframes || unarmedState.useHighKickKeyframe) && unarmedState.kickLeg >= 0 && unarmedState.kickLeg < 2 && unarmedState.supportLeg >= 0 && unarmedState.supportLeg < 2 && (unarmedState.useHighKickKeyframe ? highKickVariants[unarmedState.kickLeg].isValid : (unarmedState.useRoundhouseKeyframes ? hasRoundhousePoses : lowKickVariants[unarmedState.kickLeg].isValid)))
 			{
 				int32 sup = unarmedState.supportLeg;
 				bool isLeftLead = stance.lead == EWeaponHand::Left;
@@ -6015,6 +6055,15 @@ namespace
 				return n;
 			}
 
+			if (IsUnarmed() && swing->unarmedMove == EUnarmedMove::HighKick && hasHighKickPose)
+			{
+				float dur = max(0.05f, swing->duration);
+				float rec = max(0.05f, swing->recovery);
+				pushKey(hasTo ? toPose : startGuard, start + dur, ESwingPhase::Strike, true, "High-Kick-Better");
+				pushKey(hasTo ? toPose : startGuard, start + dur + rec, ESwingPhase::Recovery, false, "Recovery");
+				return n;
+			}
+
 			if (IsUnarmed() && swing->unarmedMove == EUnarmedMove::RoundhouseKick && hasRoundhousePoses)
 			{
 				float dur = max(0.05f, swing->duration);
@@ -6106,7 +6155,7 @@ namespace
 				newSlide = max(0.0f, swing->slide) * f;
 
 				bool isPunch = IsUnarmed() && (swing->unarmedMove == EUnarmedMove::StraightJab || swing->unarmedMove == EUnarmedMove::Uppercut);
-				if (isPunch || (IsUnarmed() && swing->unarmedMove == EUnarmedMove::LowKick && hasLowKickPose) || (IsUnarmed() && swing->unarmedMove == EUnarmedMove::RoundhouseKick && hasRoundhousePoses)) lunge = 0.0f;
+				if (isPunch || (IsUnarmed() && swing->unarmedMove == EUnarmedMove::LowKick && hasLowKickPose) || (IsUnarmed() && swing->unarmedMove == EUnarmedMove::RoundhouseKick && hasRoundhousePoses) || (IsUnarmed() && swing->unarmedMove == EUnarmedMove::HighKick && hasHighKickPose)) lunge = 0.0f;
 
 				auto* heldForLunge = Weapon();
 				isStaffLungeStep = heldForLunge && !heldForLunge->isUnarmed && heldForLunge->material == EWeaponMaterial::Wood && swing->slide > 0;
