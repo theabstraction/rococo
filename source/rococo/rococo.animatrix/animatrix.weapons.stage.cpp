@@ -5539,7 +5539,7 @@ namespace
 
 		}
 
-		// Pose variation: the limb segments it turns. The arms, the legs, the clavicles, the spine and the head chain, and the bones between them, but never the pelvis and never the fingers
+		// Pose variation: the limb segments it turns. The arms, the legs, the clavicles and the spine, and the bones between them, but never the pelvis, never the neck/head chain and never the fingers
 		void CollectVariationBones(ArrayInternal<Geometry::Bone> bones)
 		{
 			variationBones.clear();
@@ -5549,8 +5549,9 @@ namespace
 			int32 nBones = bodyPose->BoneCount();
 			auto& doll = config.doll;
 			std::vector<char> marked((size_t)nBones, 0);
+			std::vector<char> headExcluded((size_t)nBones, 0);
 
-			auto markChain = [&](cstr chain)
+			auto markChainInto = [&](cstr chain, std::vector<char>& dest)
 			{
 				cstr p = chain;
 				while (p && *p)
@@ -5566,29 +5567,47 @@ namespace
 						{
 							memcpy(name, start, n);
 							int32 bi = FindBoneIndex(bones, name);
-							if (bi >= 0 && bi < nBones) marked[(size_t)bi] = 1;
+							if (bi >= 0 && bi < nBones) dest[(size_t)bi] = 1;
 						}
 					}
 				}
 			};
 
-			markChain(doll.leftArm.c_str());
-			markChain(doll.rightArm.c_str());
-			markChain(doll.leftLeg.c_str());
-			markChain(doll.rightLeg.c_str());
-			markChain(doll.spine.c_str());
-			markChain(doll.gaze.headChain.c_str());
+			markChainInto(doll.leftArm.c_str(), marked);
+			markChainInto(doll.rightArm.c_str(), marked);
+			markChainInto(doll.leftLeg.c_str(), marked);
+			markChainInto(doll.rightLeg.c_str(), marked);
+			markChainInto(doll.spine.c_str(), marked);
 			for (int32 i = 0; i < 2; i++)
 			{
-				markChain(doll.weaponRig.hands[i].clavicle.c_str());
+				markChainInto(doll.weaponRig.hands[i].clavicle.c_str(), marked);
 			}
+
+			// Exclude the head chain (neck and head) and any descendants of it
+			markChainInto(doll.gaze.headChain.c_str(), headExcluded);
+			if (headBone >= 0 && headBone < nBones) headExcluded[(size_t)headBone] = 1;
+			std::vector<char> excluded = headExcluded;
+			for (int32 i = 0; i < nBones; i++)
+			{
+				int32 cur = bodyPose->Parent(i);
+				while (cur >= 0 && cur < nBones)
+				{
+					if (headExcluded[(size_t)cur])
+					{
+						excluded[(size_t)i] = 1;
+						break;
+					}
+					cur = bodyPose->Parent(cur);
+				}
+			}
+			if (pelvisBone >= 0 && pelvisBone < nBones) excluded[(size_t)pelvisBone] = 1;
 
 			// Bones between the marked ones, such as a spine bone the spine chain leaves out, up to but not including the pelvis
 			for (int32 i = 0; i < nBones; i++)
 			{
-				if (!marked[(size_t)i]) continue;
+				if (!marked[(size_t)i] || excluded[(size_t)i]) continue;
 				int32 cur = bodyPose->Parent(i);
-				while (cur >= 0 && cur < nBones && cur != pelvisBone && !marked[(size_t)cur])
+				while (cur >= 0 && cur < nBones && !excluded[(size_t)cur] && !marked[(size_t)cur])
 				{
 					marked[(size_t)cur] = 1;
 					cur = bodyPose->Parent(cur);
@@ -5597,7 +5616,7 @@ namespace
 
 			for (int32 i = 0; i < nBones; i++)
 			{
-				if (marked[(size_t)i] && i != pelvisBone) variationBones.push_back(i);
+				if (marked[(size_t)i] && !excluded[(size_t)i]) variationBones.push_back(i);
 			}
 		}
 

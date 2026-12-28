@@ -1671,6 +1671,7 @@ namespace Rococo::Animatrix
 			{
 				int32 bones[MAX_POSE_PHALANGES] = { -1, -1, -1, -1 };
 				int32 count = 0;
+				Vec3 flexLocal[MAX_POSE_PHALANGES] = { Vec3{ 1, 0, 0 }, Vec3{ 1, 0, 0 }, Vec3{ 1, 0, 0 }, Vec3{ 1, 0, 0 } }; // Each phalanx's flexion axis in its own bind space
 				Vec3 tipLocal{ 0, 0, 0 }; // The tip of the last phalanx in the last bone's own bind space
 			};
 
@@ -1857,19 +1858,29 @@ namespace Rococo::Animatrix
 				}
 				if (side < 0.0f) palmNormal = palmNormal * -1.0f;
 
-				// The tips of the last phalanges, in their own bone space
-				auto setTip = [&](PoseFingerChain& c)
+				// The tips of the last phalanges, and each phalanx's bind-pose flexion axis, in their own bone space
+				auto setChainGeometry = [&](PoseFingerChain& c)
 				{
 					int32 lastBone = c.bones[c.count - 1];
-					Vec3 o = bindO[(size_t)lastBone];
+					Vec3 lastO = bindO[(size_t)lastBone];
 					Vec3 before = c.count > 1 ? bindO[(size_t)c.bones[c.count - 2]] : bindO[(size_t)handBone];
-					Vec3 end = o + (o - before) * h.tipLength;
-					Vec3 tipModel = end - o;
-					Matrix4x4 toBone = Transpose3x3(bindR[(size_t)lastBone]);
-					c.tipLocal = RotateVector(toBone, tipModel);
+					Vec3 tipModel = (lastO - before) * h.tipLength;
+					c.tipLocal = RotateVector(Transpose3x3(bindR[(size_t)lastBone]), tipModel);
+
+					for (int32 j = 0; j < c.count; j++)
+					{
+						int32 b = c.bones[j];
+						Vec3 o = bindO[(size_t)b];
+						Vec3 end = j + 1 < c.count ? bindO[(size_t)c.bones[j + 1]] : o + tipModel;
+						// Turning about (phalanx x palm normal) at the bind pose moves the far end towards the palm
+						Vec3 axis{ 0, 0, 0 };
+						if (!TryNormalize(Cross(end - o, palmNormal), axis)) axis = knuckleLine;
+						Vec3 axisLocal = RotateVector(Transpose3x3(bindR[(size_t)b]), axis);
+						c.flexLocal[j] = NormalizeOr(axisLocal, Vec3{ 1, 0, 0 });
+					}
 				};
-				for (int32 f = 0; f < fingerCount; f++) setTip(fingers[f]);
-				if (hasThumb) setTip(thumb);
+				for (int32 f = 0; f < fingerCount; f++) setChainGeometry(fingers[f]);
+				if (hasThumb) setChainGeometry(thumb);
 
 				std::vector<Matrix4x4> posedR = bindR;
 				std::vector<Vec3> posedO = bindO;
@@ -1907,8 +1918,9 @@ namespace Rococo::Animatrix
 							}
 							else
 							{
-								// Turning about (phalanx x palm normal) moves the far end of the phalanx towards the palm
-								if (!TryNormalize(Cross(end - o, palmNormal), axis)) continue;
+								// Rotate the bind-pose flexion axis with the phalanx so later joints keep curling towards the palm past 90 degrees
+								axis = RotateVector(posedR[(size_t)bone], c.flexLocal[j]);
+								if (!TryNormalize(axis, axis)) continue;
 							}
 
 							Maths::Kinematics::HingeCylinderProblem problem;
@@ -2031,6 +2043,22 @@ namespace Rococo::Animatrix
 						if (WidenLimitsForAngle(boneLimits[(size_t)i], a)) widenedCount++;
 					}
 				};
+				// Clear earlier angles on descendants of the hand (such as metacarpals) so the bind-based solve is not skewed by them
+				for (int32 d = 0; d < nBones; d++)
+				{
+					if (d == handBone) continue;
+					int32 cur = boneParents[(size_t)d];
+					int32 guard = 0;
+					while (cur >= 0 && cur < nBones && guard++ < nBones)
+					{
+						if (cur == handBone)
+						{
+							boneAngles[(size_t)d] = BonePoseAngles{};
+							break;
+						}
+						cur = boneParents[(size_t)cur];
+					}
+				}
 				for (int32 f = 0; f < fingerCount; f++) storeChain(fingers[f]);
 				if (hasThumb) storeChain(thumb);
 
