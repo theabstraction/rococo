@@ -405,7 +405,7 @@ namespace
 			Quat kickHipRotation{ { 0.0f, 0.0f, 0.0f }, 1.0f };
 			Quat kickKneeRotation{ { 0.0f, 0.0f, 0.0f }, 1.0f };
 			Quat kickFootRotation{ { 0.0f, 0.0f, 0.0f }, 1.0f };
-			bool useDirectKickLeg = false; // Set on roundhouse-prep-to-final -> roundhouse-final so the kicking leg interpolates its saved local rotations directly
+			bool useDirectKickLeg = false; // Set on roundhouse-prep -> roundhouse-prep-to-final and roundhouse-prep-to-final -> roundhouse-final so the kicking leg interpolates its saved local rotations directly
 			std::vector<AuthoredBoneRotation> nonLimbRotations;
 		};
 
@@ -2339,17 +2339,17 @@ namespace
 			if (fromIdx == toIdx) return &from;
 
 			float blend = clamp(unarmedState.roundhouseBlend, 0.0f, 1.0f);
-			bool directMidToFinal = (fromIdx == 1 && toIdx == 2) && from.hasKickLegRotations && to.hasKickLegRotations;
+			bool directKickSegment = ((fromIdx == 0 && toIdx == 1) || (fromIdx == 1 && toIdx == 2)) && from.hasKickLegRotations && to.hasKickLegRotations;
 			if (blend <= 1.0e-5f)
 			{
-				if (!directMidToFinal) return &from;
+				if (!directKickSegment) return &from;
 				scratch = from;
 				scratch.useDirectKickLeg = true;
 				return &scratch;
 			}
 			if (blend >= 1.0f - 1.0e-5f)
 			{
-				if (!directMidToFinal) return &to;
+				if (!directKickSegment) return &to;
 				scratch = to;
 				scratch.useDirectKickLeg = true;
 				return &scratch;
@@ -2379,7 +2379,7 @@ namespace
 				scratch.kickKneeRotation = InterpolateRotations(from.kickKneeRotation, to.kickKneeRotation, blend);
 				scratch.kickFootRotation = InterpolateRotations(from.kickFootRotation, to.kickFootRotation, blend);
 			}
-			scratch.useDirectKickLeg = directMidToFinal;
+			scratch.useDirectKickLeg = directKickSegment;
 
 			// The saved rotations of the bones that are not limbs, turned from the earlier frame towards the later frame. A bone saved in only one frame turns from or to its bind rotation
 			Quat idQ;

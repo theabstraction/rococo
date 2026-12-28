@@ -3057,6 +3057,15 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			cursor = me.cursorPos;
 			hasCursor = true;
 
+			// A press anywhere but in the pose name box ends typing there, so the camera keys work again. GR itself leaves the focus on an edit box until Enter moves it
+			if (me.HasFlag(MouseEvent::LDown) || me.HasFlag(MouseEvent::RDown) || me.HasFlag(MouseEvent::MDown))
+			{
+				if (IsEditingText() && !IsInside(poseNameEdit->Panel().AbsRect(), cursor))
+				{
+					platform.graphics.GR.SetFocus(-1);
+				}
+			}
+
 			if (me.HasFlag(MouseEvent::LDown))
 			{
 				draggedSlider = SliderAt(cursor);

@@ -54,6 +54,8 @@ namespace
 	enum : uint16
 	{
 		KEY_TAB = 0x09,
+		KEY_ENTER = 0x0D,
+		KEY_ESCAPE = 0x1B,
 		KEY_SPACE = 0x20,
 		KEY_LEFT = 0x25,
 		KEY_RIGHT = 0x27,
@@ -3734,6 +3736,11 @@ namespace
 				{
 					auto routing = platform.graphics.GR_Custodian.RouteKeyboardEvent(key, platform.graphics.GR);
 					UNUSED(routing);
+				}
+				// Enter or Escape ends typing in the pose name box, even if Enter found nothing else to move the focus to
+				if (key.IsUp() && (key.VKey == KEY_ENTER || key.VKey == KEY_ESCAPE) && gui->IsEditingText())
+				{
+					platform.graphics.GR.SetFocus(-1);
 				}
 				return;
 			}
