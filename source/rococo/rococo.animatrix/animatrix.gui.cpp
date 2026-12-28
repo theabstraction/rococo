@@ -783,7 +783,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		HString lastMakeover;
 
 		// The Weapons page, and what the weapon stage last showed
-		enum { WEAPON_LINES = 21 };
+		enum { WEAPON_LINES = 29 };
 		IGRWidgetText* weaponTexts[WEAPON_LINES] = { nullptr };
 		IGRWidgetDivision* opponentWeaponRow = nullptr; // Shown in the Opponent mode only
 		IGRWidgetDivision* assignMorphRows[2] = { nullptr, nullptr }; // The Assign morph buttons of the main fighter and of the opponent, shown in the Opponent mode only
@@ -1969,8 +1969,16 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddSlider("Fighter 2 AI dt", EAnimatrixSetting::OpponentIntentionInterval, 30.0, 300.0, 1.0, 0.001, "%.0f ms");
 			weaponTexts[17] = &AddReadOnly("F1 sense");
 			weaponTexts[18] = &AddReadOnly("F1 choices");
-			weaponTexts[19] = &AddReadOnly("F2 sense");
-			weaponTexts[20] = &AddReadOnly("F2 choices");
+			weaponTexts[19] = &AddReadOnly("F1 attack");
+			weaponTexts[20] = &AddReadOnly("F1 state");
+			weaponTexts[21] = &AddReadOnly("F1 feet");
+			weaponTexts[22] = &AddReadOnly("F1 exch");
+			weaponTexts[23] = &AddReadOnly("F2 sense");
+			weaponTexts[24] = &AddReadOnly("F2 choices");
+			weaponTexts[25] = &AddReadOnly("F2 attack");
+			weaponTexts[26] = &AddReadOnly("F2 state");
+			weaponTexts[27] = &AddReadOnly("F2 feet");
+			weaponTexts[28] = &AddReadOnly("F2 exch");
 			EndPage();
 		}
 
@@ -2072,17 +2080,19 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			}
 			SafeFormat(lines[15], "%s, %s", Dolls::Combat::DefencePhaseName(info.defence), info.isGuardActive ? "guard active" : "no active guard");
 			SafeFormat(lines[16], "%s", info.lastEvent && *info.lastEvent ? info.lastEvent : "-");
-			auto formatFighterSense = [](char(&senseBuf)[160], char(&choiceBuf)[160], bool isPresent, const FighterSenseLog& log)
+			auto formatFighterSense = [](char(&senseBuf)[160], char(&choiceBuf)[160], char(&attackBuf)[160], bool isPresent, const FighterSenseLog& log)
 			{
 				if (!isPresent)
 				{
 					SafeFormat(senseBuf, "no opponent");
 					SafeFormat(choiceBuf, "-");
+					SafeFormat(attackBuf, "-");
 				}
 				else if (log.updates == 0)
 				{
 					SafeFormat(senseBuf, "(not reached)");
 					SafeFormat(choiceBuf, "-");
+					SafeFormat(attackBuf, "-");
 				}
 				else
 				{
@@ -2095,10 +2105,33 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 					{
 						SafeFormat(choiceBuf, "swg:%d grd:%d -> %s", log.sense.swingChoices, log.sense.guardChoices, FighterMoveName(log.decision.move));
 					}
+					SafeFormat(attackBuf, "%s", log.attackResult[0] ? log.attackResult : "-");
 				}
 			};
-			formatFighterSense(lines[17], lines[18], true, info.fighterSense);
-			formatFighterSense(lines[19], lines[20], info.hasOpponent, info.opponentSense);
+			auto formatFighterState = [](char(&stateBuf)[160], char(&feetBuf)[160], char(&exchBuf)[160], bool isPresent, const FighterAttackStateLog& s)
+			{
+				if (!isPresent)
+				{
+					SafeFormat(stateBuf, "-");
+					SafeFormat(feetBuf, "-");
+					SafeFormat(exchBuf, "-");
+					return;
+				}
+				SafeFormat(stateBuf, "atk:%d lnch:%d swg:%d wdr:%d", s.isAttacking ? 1 : 0, s.isAttackLaunched ? 1 : 0, s.isSwinging ? 1 : 0, s.isWithdrawing ? 1 : 0);
+				SafeFormat(feetBuf, "busy:%d chg:%d brk:%d", s.isFootworkBusy ? 1 : 0, s.isCharging ? 1 : 0, s.isBraking ? 1 : 0);
+				if (s.hasExchange)
+				{
+					SafeFormat(exchBuf, "%s may:%d uw:%d", Dolls::Combat::ExchangePhaseName(s.exchangePhase), s.mayStartAttack ? 1 : 0, s.isExchangeAttackUnderWay ? 1 : 0);
+				}
+				else
+				{
+					SafeFormat(exchBuf, "none");
+				}
+			};
+			formatFighterSense(lines[17], lines[18], lines[19], true, info.fighterSense);
+			formatFighterState(lines[20], lines[21], lines[22], true, info.fighterState);
+			formatFighterSense(lines[23], lines[24], lines[25], info.hasOpponent, info.opponentSense);
+			formatFighterState(lines[26], lines[27], lines[28], info.hasOpponent, info.opponentState);
 			for (int32 i = 0; i < WEAPON_LINES; i++)
 			{
 				if (i == 7) continue; // The keys, set once

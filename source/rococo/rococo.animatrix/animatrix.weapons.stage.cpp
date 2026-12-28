@@ -3128,10 +3128,25 @@ namespace
 
 		// The AI's attack: on the spot her eyes are on, with the attack that suits it (the fighter's pick if it does, else a better one), and the closing of the distance to it,
 		// from which the entry follows. Her eyes stay locked on the spot until the attack is over. False if there is nothing to attack with
-		bool TryStartAttack(int32 candidate)
+		bool TryStartAttack(int32 candidate, IN OUT char(&attackResult)[32])
 		{
+			attackResult[0] = 0;
 			auto* target = Target();
-			if (!target || !approach || profileCount <= 0) return false;
+			if (!target)
+			{
+				SafeFormat(attackResult, "Failed: no target");
+				return false;
+			}
+			if (!approach)
+			{
+				SafeFormat(attackResult, "Failed: no approach");
+				return false;
+			}
+			if (profileCount <= 0)
+			{
+				SafeFormat(attackResult, "Failed: no attack profiles");
+				return false;
+			}
 			Combat::VulnerableSpot spot;
 			attackSpot = gazeSpot;
 			if (IsBucklerGuardActive() && exchangeCommand.isRiposte && hasParryLine)
@@ -3163,6 +3178,7 @@ namespace
 				if (!target->TryGetSpot(attackSpot, OUT spot))
 				{
 					attackSpot = Combat::TargetSpotIndex::Invalid();
+					SafeFormat(attackResult, "Failed: no target spot");
 					return false;
 				}
 			}
@@ -3204,6 +3220,7 @@ namespace
 			if (k < 0)
 			{
 				attackSpot = Combat::TargetSpotIndex::Invalid();
+				SafeFormat(attackResult, "Failed: no attack for spot");
 				return false;
 			}
 
@@ -3244,6 +3261,7 @@ namespace
 			isRiposte = exchangeCommand.isRiposte;
 			if (isRiposte) score.ripostes++;
 			if (exchange) exchange->OnAttackStarted();
+			SafeFormat(attackResult, "Attack Started");
 			return true;
 		}
 
@@ -3472,11 +3490,27 @@ namespace
 				bool usesExchange = exchange && hasTarget && profileCount > 0;
 				// No attack while she is on her way into a guard, as when her strike was parried; a riposte goes at once, whatever her feet are doing
 				bool areFeetFree = !footwork->IsBusy() || exchangeCommand.isRiposte;
-				if (canSwitchIntention && usesExchange && exchangeCommand.mayStartAttack && areFeetFree && !isSwinging && !isGuardTransition)
+				bool canTryStartAttack = canSwitchIntention && usesExchange && exchangeCommand.mayStartAttack && areFeetFree && !isSwinging && !isGuardTransition;
+				if (!canTryStartAttack)
+				{
+					if (!exchange) SafeFormat(senseLog.attackResult, "Not called: no exchange");
+					else if (!hasTarget) SafeFormat(senseLog.attackResult, "Not called: no target");
+					else if (profileCount <= 0) SafeFormat(senseLog.attackResult, "Not called: no profiles");
+					else if (!exchangeCommand.mayStartAttack) SafeFormat(senseLog.attackResult, "Not called: exchange wait");
+					else if (!areFeetFree) SafeFormat(senseLog.attackResult, "Not called: feet busy");
+					else if (isSwinging) SafeFormat(senseLog.attackResult, "Not called: swinging");
+					else if (isGuardTransition) SafeFormat(senseLog.attackResult, "Not called: guard change");
+					else if (!canSwitchIntention)
+					{
+						if (!senseLog.attackResult[0]) SafeFormat(senseLog.attackResult, "Not called: AI dt wait");
+					}
+					else SafeFormat(senseLog.attackResult, "Not called");
+				}
+				if (canTryStartAttack)
 				{
 					// The wait is over, or a follow up of the sequence is due: the attack goes for the spot she looks at, the fighter's swing as the candidate
 					int32 candidate = decision.move == EFighterMove::Swing ? decision.choice : -1;
-					if (TryStartAttack(candidate))
+					if (TryStartAttack(candidate, IN OUT senseLog.attackResult))
 					{
 						lastMove = EFighterMove::Swing;
 						intentionClock = 0.0f;
@@ -5536,6 +5570,28 @@ namespace
 			t.opponentIntentionInterval = opponent ? opponent->intentionInterval : opponentIntentionInterval;
 			t.fighterSense = senseLog;
 			t.opponentSense = opponent ? opponent->senseLog : FighterSenseLog();
+			t.fighterState = BuildAttackStateLog();
+			t.opponentState = opponent ? opponent->BuildAttackStateLog() : FighterAttackStateLog();
+		}
+
+		FighterAttackStateLog BuildAttackStateLog() const
+		{
+			FighterAttackStateLog s;
+			s.isAttacking = isAttacking;
+			s.isAttackLaunched = isAttackLaunched;
+			s.isSwinging = isSwinging;
+			s.isWithdrawing = isWithdrawing;
+			s.isFootworkBusy = footwork && footwork->IsBusy();
+			s.isCharging = footPose.isCharging;
+			s.isBraking = footPose.isBraking;
+			s.hasExchange = exchange != nullptr;
+			if (exchange)
+			{
+				s.exchangePhase = exchange->Phase();
+				s.mayStartAttack = exchangeCommand.mayStartAttack;
+				s.isExchangeAttackUnderWay = exchange->IsAttackUnderWay();
+			}
+			return s;
 		}
 	};
 }

@@ -267,6 +267,7 @@ namespace Rococo::Dolls::Combat
 		// She parried an opponent who was not in guard: any wait or withdrawal is over and she may attack at once, the command saying isRiposte. Nothing if an attack of hers is under way
 		virtual void GrantRiposte() = 0;
 		[[nodiscard]] virtual EExchangePhase Phase() const = 0;
+		[[nodiscard]] virtual bool IsAttackUnderWay() const = 0;
 		[[nodiscard]] virtual float WaitRemaining() const = 0;  // Of the wait between sequences, seconds
 		[[nodiscard]] virtual int32 AttacksInSequence() const = 0; // Started in this sequence
 		[[nodiscard]] virtual int32 SequenceLength() const = 0;    // The attacks this sequence has

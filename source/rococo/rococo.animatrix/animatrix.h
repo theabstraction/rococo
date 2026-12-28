@@ -968,7 +968,24 @@ namespace Rococo::Animatrix
 	{
 		Dolls::Weapons::FighterSense sense;
 		Dolls::Weapons::FighterDecision decision;
+		char attackResult[32] = { 0 }; // Result of TryStartAttack, or why it was not called
 		uint64 updates = 0; // Incremented each time the logger point is reached
+	};
+
+	// Live attack, footwork and exchange state of one fighter, updated every frame from telemetry
+	struct FighterAttackStateLog
+	{
+		bool isAttacking = false;
+		bool isAttackLaunched = false;
+		bool isSwinging = false;
+		bool isWithdrawing = false;
+		bool isFootworkBusy = false;
+		bool isCharging = false;
+		bool isBraking = false;
+		bool hasExchange = false;
+		Dolls::Combat::EExchangePhase exchangePhase = Dolls::Combat::EExchangePhase::Waiting;
+		bool mayStartAttack = false;
+		bool isExchangeAttackUnderWay = false;
 	};
 
 	struct WeaponTelemetry
@@ -1040,6 +1057,8 @@ namespace Rococo::Animatrix
 		float opponentIntentionInterval = 0.10f;  // Fighter 2 minimum simulation time between AI intention changes, seconds
 		FighterSenseLog fighterSense;             // Fighter 1 live FighterSense log from AdvanceFighter
 		FighterSenseLog opponentSense;            // Fighter 2 live FighterSense log from AdvanceFighter
+		FighterAttackStateLog fighterState;       // Fighter 1 live attack, footwork and exchange state
+		FighterAttackStateLog opponentState;      // Fighter 2 live attack, footwork and exchange state
 	};
 
 	// The scene of the Weapons mode, its own and apart from the track's IStage: its own doll entities, posed by its own rig, its floor, its weapon, camera and lights. Nothing of the walk runs in it,

@@ -621,6 +621,11 @@ namespace Rococo::Dolls::Combat
 			return phase;
 		}
 
+		bool IsAttackUnderWay() const override
+		{
+			return isAttackUnderWay;
+		}
+
 		float WaitRemaining() const override
 		{
 			return phase == EExchangePhase::Waiting ? waitLeft : 0.0f;
