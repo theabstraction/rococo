@@ -156,10 +156,10 @@
 )
 
 // Low kick with the rear leg into the opponent's legs
-(Swing (Name LowKick) (#List Weapons Unarmed) (From KickboxingGuard) (To KickboxingGuard) (Approach 0.0) (Duration 0.48) (Recovery 0.34) (Lunge 0.08) (Kind Cut) (Targets "LeftLeg RightLeg Groin") (Reach 0.94) (UnarmedMove LowKick) :
-	(Key (Time 0.14) (Phase WindUp) (#Vec3 Hold 0.34 -0.58 0.56) (#Vec3 Point 0.6 -0.8 0) (#Vec3 Edge 0 0 1))
-	(Key (Time 0.28) (Phase Strike) (#Vec3 Hold 0.92 0.08 0.74) (#Vec3 Point 0.9 0.4 0) (#Vec3 Edge 0 0 1))
-	(Key (Time 0.40) (Phase FollowThrough) (#Vec3 Hold 0.80 0.24 0.68) (#Vec3 Point 0.7 0.7 0) (#Vec3 Edge 0 0 1))
+(Swing (Name LowKick) (#List Weapons Unarmed) (From KickboxingGuard) (To KickboxingGuard) (Approach 0.0) (Duration 0.16) (Recovery 0.48) (Lunge 0.08) (Kind Cut) (Targets "LeftLeg RightLeg Groin") (Reach 0.94) (UnarmedMove LowKick) :
+	(Key (Time 0.046667) (Phase WindUp) (#Vec3 Hold 0.34 -0.58 0.56) (#Vec3 Point 0.6 -0.8 0) (#Vec3 Edge 0 0 1))
+	(Key (Time 0.093333) (Phase Strike) (#Vec3 Hold 0.92 0.08 0.74) (#Vec3 Point 0.9 0.4 0) (#Vec3 Edge 0 0 1))
+	(Key (Time 0.133333) (Phase FollowThrough) (#Vec3 Hold 0.80 0.24 0.68) (#Vec3 Point 0.7 0.7 0) (#Vec3 Edge 0 0 1))
 )
 
 // Roundhouse kick with the rear leg across the torso
