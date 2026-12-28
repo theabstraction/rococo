@@ -2263,35 +2263,25 @@ namespace
 					outKickLeg->hasKickLegRotations = (kickLegIdx >= 0 && kickLegIdx < 2 && hipBones[kickLegIdx] >= 0 && kneeBones[kickLegIdx] >= 0 && footBones[kickLegIdx] >= 0);
 				}
 
+				PoseLocalAxes localAxes = DetectPoseLocalAxes(*bodyPose, config.doll.modelForward);
 				for (const auto& ba : savedBones)
 				{
-					int32 bi = FindBoneIndex(bones, ba.boneName.c_str());
+					int32 srcBi = FindBoneIndex(bones, ba.boneName.c_str());
+					if (srcBi < 0 || srcBi >= nBones) continue;
+
+					int32 bi = mirror ? mirrorMap[(size_t)srcBi] : srcBi;
 					if (bi < 0 || bi >= nBones) continue;
 
-					float pitchDeg = ba.pitchDeg;
-					float yawDeg = ba.yawDeg;
-					float rollDeg = ba.rollDeg;
-					if (mirror)
-					{
-						bi = mirrorMap[(size_t)bi];
-						if (bi < 0 || bi >= nBones) continue;
-						yawDeg = -yawDeg;
-						rollDeg = -rollDeg;
-					}
-
-					if (fabsf(pitchDeg) < 1.0e-4f && fabsf(yawDeg) < 1.0e-4f && fabsf(rollDeg) < 1.0e-4f)
+					if (fabsf(ba.pitchDeg) < 1.0e-4f && fabsf(ba.yawDeg) < 1.0e-4f && fabsf(ba.rollDeg) < 1.0e-4f)
 					{
 						continue;
 					}
 
-					Matrix4x4 rPitch = PoseRotationAboutAxis(pitchAxis, Degrees{ pitchDeg }.ToRadians());
-					Matrix4x4 rYaw = PoseRotationAboutAxis(up, Degrees{ yawDeg }.ToRadians());
-					Matrix4x4 rRoll = PoseRotationAboutAxis(fwd, Degrees{ rollDeg }.ToRadians());
-					Matrix4x4 rModel = rPitch * (rYaw * rRoll);
-
-					Matrix4x4 bindR = PoseExtractPureRotation(bodyPose->GetBindWorld(bi));
-					Matrix4x4 bindRT = PoseTranspose3x3(bindR);
-					Matrix4x4 rLocal = bindRT * (rModel * bindR);
+					Matrix4x4 rLocal = ComposeLocalBoneRotation(localAxes, ba.pitchDeg, ba.yawDeg, ba.rollDeg);
+					if (mirror)
+					{
+						rLocal = MirrorLocalBoneRotation(*bodyPose, srcBi, bi, rLocal, pitchAxis);
+					}
 					bodyPose->SetRotation(bi, rLocal);
 
 					if (outKickLeg && outKickLeg->hasKickLegRotations)
@@ -2479,33 +2469,23 @@ namespace
 				bodyPose->ClearIKCorrections();
 				if (outRotations) outRotations->clear();
 
+				PoseLocalAxes localAxes = DetectPoseLocalAxes(*bodyPose, config.doll.modelForward);
 				for (const auto& ba : savedBones)
 				{
-					int32 bi = FindBoneIndex(bones, ba.boneName.c_str());
+					int32 srcBi = FindBoneIndex(bones, ba.boneName.c_str());
+					if (srcBi < 0 || srcBi >= nBones) continue;
+
+					int32 bi = mirror ? mirrorMap[(size_t)srcBi] : srcBi;
 					if (bi < 0 || bi >= nBones) continue;
 
-					float pitchDeg = ba.pitchDeg;
-					float yawDeg = ba.yawDeg;
-					float rollDeg = ba.rollDeg;
-					if (mirror)
-					{
-						bi = mirrorMap[(size_t)bi];
-						if (bi < 0 || bi >= nBones) continue;
-						yawDeg = -yawDeg;
-						rollDeg = -rollDeg;
-					}
-
 					Matrix4x4 rLocal = Matrix4x4::Identity();
-					if (fabsf(pitchDeg) >= 1.0e-4f || fabsf(yawDeg) >= 1.0e-4f || fabsf(rollDeg) >= 1.0e-4f)
+					if (fabsf(ba.pitchDeg) >= 1.0e-4f || fabsf(ba.yawDeg) >= 1.0e-4f || fabsf(ba.rollDeg) >= 1.0e-4f)
 					{
-						Matrix4x4 rPitch = PoseRotationAboutAxis(pitchAxis, Degrees{ pitchDeg }.ToRadians());
-						Matrix4x4 rYaw = PoseRotationAboutAxis(up, Degrees{ yawDeg }.ToRadians());
-						Matrix4x4 rRoll = PoseRotationAboutAxis(fwd, Degrees{ rollDeg }.ToRadians());
-						Matrix4x4 rModel = rPitch * (rYaw * rRoll);
-
-						Matrix4x4 bindR = PoseExtractPureRotation(bodyPose->GetBindWorld(bi));
-						Matrix4x4 bindRT = PoseTranspose3x3(bindR);
-						rLocal = bindRT * (rModel * bindR);
+						rLocal = ComposeLocalBoneRotation(localAxes, ba.pitchDeg, ba.yawDeg, ba.rollDeg);
+						if (mirror)
+						{
+							rLocal = MirrorLocalBoneRotation(*bodyPose, srcBi, bi, rLocal, pitchAxis);
+						}
 					}
 					bodyPose->SetRotation(bi, rLocal);
 

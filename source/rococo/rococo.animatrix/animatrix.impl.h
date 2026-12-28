@@ -253,4 +253,25 @@ namespace Rococo::Animatrix
 		// Builds (or rebuilds) the overlay mesh of the skinned shirt, named meshName, into overlayEntityId
 		void BuildSkinnedShirtOverlayMesh(Platform& platform, cstr meshName, const Apparel::ISkinnedShirtGeometry& shirt, Components::ROID& overlayEntityId);
 	}
+
+	// ---- animatrix.pose.stage.cpp: model-agnostic bone-local pitch/yaw/roll axes shared with Combat ----
+
+	// Unit local axes of a skeleton's bind bone frames:
+	// yawAxis is the bone's long (twist) axis, pitchAxis is the flexion hinge axis, rollAxis is the remaining orthogonal axis.
+	// Composed as rLocal = RotationAboutAxis(pitchAxis, pitch) * RotationAboutAxis(rollAxis, roll) * RotationAboutAxis(yawAxis, yaw), so yaw stays on the bone long axis.
+	struct PoseLocalAxes
+	{
+		Vec3 pitchAxis{ 0.0f, 0.0f, 1.0f };
+		Vec3 yawAxis{ 0.0f, 1.0f, 0.0f };
+		Vec3 rollAxis{ 1.0f, 0.0f, 0.0f };
+	};
+
+	[[nodiscard]] PoseLocalAxes DetectPoseLocalAxes(const Dolls::Skinning::ISkeletonPose& pose, cr_vec3 modelForward);
+	[[nodiscard]] Matrix4x4 ComposeLocalBoneRotation(const PoseLocalAxes& axes, float pitchDeg, float yawDeg, float rollDeg);
+	[[nodiscard]] Matrix4x4 MirrorLocalBoneRotation(
+		const Dolls::Skinning::ISkeletonPose& pose,
+		int32 srcBone,
+		int32 dstBone,
+		const Matrix4x4& srcLocalRotation,
+		cr_vec3 mirrorNormal);
 }

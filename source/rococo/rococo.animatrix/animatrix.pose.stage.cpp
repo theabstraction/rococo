@@ -151,7 +151,7 @@ namespace Rococo::Animatrix
 			case EBoneRole::Clavicle:      return { -25.0f,  25.0f,  -25.0f,  25.0f, -20.0f,  20.0f };
 			case EBoneRole::UpperArmLeft:  return { -60.0f, 165.0f, -120.0f, 120.0f, -45.0f, 165.0f };
 			case EBoneRole::UpperArmRight: return { -60.0f, 165.0f, -120.0f, 120.0f, -165.0f, 45.0f };
-			case EBoneRole::Forearm:       return {   0.0f, 145.0f,  -90.0f,  90.0f, -15.0f,  15.0f };
+			case EBoneRole::Forearm:       return { -145.0f, 145.0f, -120.0f, 120.0f, -15.0f,  15.0f };
 			case EBoneRole::Hand:          return { -75.0f,  75.0f,  -45.0f,  45.0f, -35.0f,  35.0f };
 			case EBoneRole::Finger:        return { -35.0f,  95.0f,  -45.0f,  45.0f, -95.0f,  95.0f };
 			case EBoneRole::ThighLeft:     return { -35.0f, 125.0f,  -45.0f,  45.0f, -25.0f, 145.0f };
@@ -229,34 +229,56 @@ namespace Rococo::Animatrix
 			return t;
 		}
 
-		// Inverse of rModel = RotationAboutAxis(pitchAxis, P) * RotationAboutAxis(up, Y) * RotationAboutAxis(fwd, R)
-		// Uses the right-handed orthonormal basis E = [pitchAxis, up, -fwd], where E^T * rModel * E = Rx(P) * Ry(Y) * Rz(-R)
-		BonePoseAngles ExtractPitchYawRoll(const Matrix4x4& rModel, cr_vec3 fwd, cr_vec3 up, cr_vec3 pitchAxis)
+		Vec3 LocalAxisVector(int32 axisIndex)
 		{
-			Vec3 e0 = pitchAxis;
-			Vec3 e1 = up;
-			Vec3 e2 = -fwd;
+			if (axisIndex == 0) return Vec3{ 1.0f, 0.0f, 0.0f };
+			if (axisIndex == 1) return Vec3{ 0.0f, 1.0f, 0.0f };
+			return Vec3{ 0.0f, 0.0f, 1.0f };
+		}
+
+		Vec3 RotationColumn(const Matrix4x4& r, int32 col)
+		{
+			if (col == 0) return Vec3{ r.row0.x, r.row1.x, r.row2.x };
+			if (col == 1) return Vec3{ r.row0.y, r.row1.y, r.row2.y };
+			return Vec3{ r.row0.z, r.row1.z, r.row2.z };
+		}
+
+		// Inverse of rLocal = RotationAboutAxis(axes.pitchAxis, P) * RotationAboutAxis(axes.rollAxis, R) * RotationAboutAxis(axes.yawAxis, Y)
+		// Yaw is applied last, so changing yaw always turns the bone about its own long axis.
+		BonePoseAngles ExtractLocalPitchYawRoll(const Matrix4x4& rLocal, const PoseLocalAxes& axes)
+		{
+			Vec3 c0 = axes.rollAxis;
+			Vec3 c1 = axes.yawAxis;
+			Vec3 c2 = axes.pitchAxis;
+			float det = Dot(Cross(c0, c1), c2);
+			float signR = det >= 0.0f ? 1.0f : -1.0f;
+			c0 = c0 * signR;
 
 			Matrix4x4 E = Matrix4x4::Identity();
-			E.row0 = Vec4{ e0.x, e1.x, e2.x, 0.0f };
-			E.row1 = Vec4{ e0.y, e1.y, e2.y, 0.0f };
-			E.row2 = Vec4{ e0.z, e1.z, e2.z, 0.0f };
+			E.row0 = Vec4{ c0.x, c1.x, c2.x, 0.0f };
+			E.row1 = Vec4{ c0.y, c1.y, c2.y, 0.0f };
+			E.row2 = Vec4{ c0.z, c1.z, c2.z, 0.0f };
 
-			Matrix4x4 M = Transpose3x3(E) * (rModel * E);
-			float sY = clamp(M.row0.z, -1.0f, 1.0f);
-			float yawRad = asinf(sY);
+			Matrix4x4 M = Transpose3x3(E) * (rLocal * E);
+			Vec3 v{ M.row0.y, M.row1.y, M.row2.y };
+			float rollRad = asinf(clamp(v.z, -1.0f, 1.0f));
 			float pitchRad = 0.0f;
-			float rollRad = 0.0f;
-			if (fabsf(sY) < 0.99999f)
+			float yawRad = 0.0f;
+			if (fabsf(cosf(rollRad)) > 1.0e-5f)
 			{
-				pitchRad = atan2f(-M.row1.z, M.row2.z);
-				rollRad = atan2f(M.row0.y, M.row0.x);
+				pitchRad = atan2f(-v.x, v.y);
+				Matrix4x4 unpitch = RotationAboutAxis(Vec3{ 0.0f, 0.0f, 1.0f }, Radians{ -pitchRad });
+				Matrix4x4 unrolled = RotationAboutAxis(Vec3{ 1.0f, 0.0f, 0.0f }, Radians{ -rollRad });
+				Matrix4x4 yawOnly = unrolled * (unpitch * M);
+				yawRad = atan2f(yawOnly.row0.z, yawOnly.row0.x);
 			}
 			else
 			{
-				rollRad = 0.0f;
-				pitchRad = atan2f(M.row2.y, M.row1.y);
+				pitchRad = 0.0f;
+				Matrix4x4 yawOnly = RotationAboutAxis(Vec3{ 1.0f, 0.0f, 0.0f }, Radians{ -rollRad }) * M;
+				yawRad = atan2f(-yawOnly.row2.x, yawOnly.row0.x);
 			}
+			rollRad *= signR;
 
 			BonePoseAngles out;
 			out.pitchDeg = Degrees(Radians{ pitchRad }).degrees;
@@ -463,6 +485,7 @@ namespace Rococo::Animatrix
 			bool isViewPlaced = false;
 
 			// Skeleton & bone groups (100% model-agnostic)
+			PoseLocalAxes localAxes;
 			std::vector<HString> boneNames;
 			std::vector<int32> boneParents;
 			std::vector<EBoneRole> boneRoles;
@@ -584,6 +607,7 @@ namespace Rococo::Animatrix
 			// Builds the 10 bone groups and anatomical constraints from the skeleton and doll chains alone
 			void ClassifyBones(const Skinning::ISkeletonPose& pose, ArrayInternal<Geometry::Bone> bones)
 			{
+				localAxes = DetectPoseLocalAxes(pose, config.doll.modelForward);
 				int32 nBones = pose.BoneCount();
 				boneNames.clear();
 				boneParents.clear();
@@ -1029,10 +1053,6 @@ namespace Rococo::Animatrix
 				pose->ResetPose();
 				pose->ClearIKCorrections();
 
-				Vec3 fwd = NormalizeOr(config.doll.modelForward, Vec3{ 1, 0, 0 });
-				Vec3 up{ 0.0f, 0.0f, 1.0f };
-				Vec3 pitchAxis = NormalizeOr(Cross(fwd, up), Vec3{ 0, -1, 0 });
-
 				int32 nBones = pose->BoneCount();
 				for (int32 i = 0; i < nBones && i < (int32)boneAngles.size(); i++)
 				{
@@ -1042,14 +1062,7 @@ namespace Rococo::Animatrix
 						continue;
 					}
 
-					Matrix4x4 rPitch = RotationAboutAxis(pitchAxis, Degrees{ a.pitchDeg }.ToRadians());
-					Matrix4x4 rYaw = RotationAboutAxis(up, Degrees{ a.yawDeg }.ToRadians());
-					Matrix4x4 rRoll = RotationAboutAxis(fwd, Degrees{ a.rollDeg }.ToRadians());
-					Matrix4x4 rModel = rPitch * (rYaw * rRoll);
-
-					Matrix4x4 bindR = ExtractPureRotation(pose->GetBindWorld(i));
-					Matrix4x4 bindRT = Transpose3x3(bindR);
-					Matrix4x4 rLocal = bindRT * (rModel * bindR);
+					Matrix4x4 rLocal = ComposeLocalBoneRotation(localAxes, a.pitchDeg, a.yawDeg, a.rollDeg);
 					pose->SetRotation(i, rLocal);
 				}
 				skeleton->MarkPaletteStale();
@@ -1536,10 +1549,6 @@ namespace Rococo::Animatrix
 				RestoreDefaultLimits();
 				for (auto& a : boneAngles) a = BonePoseAngles{};
 
-				Vec3 fwd = NormalizeOr(config.doll.modelForward, Vec3{ 1, 0, 0 });
-				Vec3 up{ 0.0f, 0.0f, 1.0f };
-				Vec3 pitchAxis = NormalizeOr(Cross(fwd, up), Vec3{ 0, -1, 0 });
-
 				int32 capturedCount = 0;
 				int32 widenedCount = 0;
 				int32 limitCount = min(nBones, srcCount);
@@ -1557,19 +1566,19 @@ namespace Rococo::Animatrix
 
 					const Matrix4x4& Wi = pendingCapture.boneWorldRot[(size_t)i];
 					const Matrix4x4& Bi = pendingCapture.bindWorldRot[(size_t)i];
-					Matrix4x4 rModel = Matrix4x4::Identity();
+					Matrix4x4 rLocal = Matrix4x4::Identity();
 					if (anc >= 0 && anc < limitCount)
 					{
 						const Matrix4x4& Wa = pendingCapture.boneWorldRot[(size_t)anc];
 						const Matrix4x4& Ba = pendingCapture.bindWorldRot[(size_t)anc];
-						rModel = Ba * (Transpose3x3(Wa) * (Wi * Transpose3x3(Bi)));
+						rLocal = Transpose3x3(Bi) * (Ba * (Transpose3x3(Wa) * Wi));
 					}
 					else
 					{
-						rModel = Wi * Transpose3x3(Bi);
+						rLocal = Transpose3x3(Bi) * Wi;
 					}
 
-					BonePoseAngles a = ExtractPitchYawRoll(rModel, fwd, up, pitchAxis);
+					BonePoseAngles a = ExtractLocalPitchYawRoll(rLocal, localAxes);
 					boneAngles[(size_t)i] = a;
 					if (WidenLimitsForAngle(boneLimits[(size_t)i], a)) widenedCount++;
 					if (fabsf(a.pitchDeg) >= 1.0e-3f || fabsf(a.yawDeg) >= 1.0e-3f || fabsf(a.rollDeg) >= 1.0e-3f)
@@ -2007,10 +2016,6 @@ namespace Rococo::Animatrix
 					}
 				}
 
-				Vec3 fwd = NormalizeOr(config.doll.modelForward, Vec3{ 1, 0, 0 });
-				Vec3 up{ 0.0f, 0.0f, 1.0f };
-				Vec3 pitchAxis = NormalizeOr(Cross(fwd, up), Vec3{ 0, -1, 0 });
-
 				int32 widenedCount = 0;
 				auto storeChain = [&](const PoseFingerChain& c)
 				{
@@ -2026,19 +2031,19 @@ namespace Rococo::Animatrix
 
 						const Matrix4x4& Wi = posedR[(size_t)i];
 						const Matrix4x4& Bi = bindR[(size_t)i];
-						Matrix4x4 rModel = Matrix4x4::Identity();
+						Matrix4x4 rLocal = Matrix4x4::Identity();
 						if (anc >= 0 && anc < nBones)
 						{
 							const Matrix4x4& Wa = posedR[(size_t)anc];
 							const Matrix4x4& Ba = bindR[(size_t)anc];
-							rModel = Ba * (Transpose3x3(Wa) * (Wi * Transpose3x3(Bi)));
+							rLocal = Transpose3x3(Bi) * (Ba * (Transpose3x3(Wa) * Wi));
 						}
 						else
 						{
-							rModel = Wi * Transpose3x3(Bi);
+							rLocal = Transpose3x3(Bi) * Wi;
 						}
 
-						BonePoseAngles a = ExtractPitchYawRoll(rModel, fwd, up, pitchAxis);
+						BonePoseAngles a = ExtractLocalPitchYawRoll(rLocal, localAxes);
 						boneAngles[(size_t)i] = a;
 						if (WidenLimitsForAngle(boneLimits[(size_t)i], a)) widenedCount++;
 					}
@@ -2579,6 +2584,124 @@ namespace Rococo::Animatrix
 				delete this;
 			}
 		};
+	}
+
+	PoseLocalAxes DetectPoseLocalAxes(const Dolls::Skinning::ISkeletonPose& pose, cr_vec3 modelForward)
+	{
+		PoseLocalAxes result;
+		int32 nBones = pose.BoneCount();
+		if (nBones <= 0) return result;
+
+		Vec3 fwd = NormalizeOr(modelForward, Vec3{ 1.0f, 0.0f, 0.0f });
+		Vec3 up{ 0.0f, 0.0f, 1.0f };
+		Vec3 modelPitchAxis = NormalizeOr(Cross(fwd, up), Vec3{ 0.0f, -1.0f, 0.0f });
+
+		std::vector<Matrix4x4> bindR((size_t)nBones, Matrix4x4::Identity());
+		for (int32 i = 0; i < nBones; i++)
+		{
+			bindR[(size_t)i] = ExtractPureRotation(pose.GetBindWorld(i));
+		}
+
+		int32 longVotes[3] = { 0, 0, 0 };
+		for (int32 i = 0; i < nBones; i++)
+		{
+			int32 p = pose.Parent(i);
+			if (p < 0 || p >= nBones) continue;
+			Vec3 worldOff = pose.BindOrigin(i) - pose.BindOrigin(p);
+			float dist = Length(worldOff);
+			if (dist <= 0.01f) continue;
+
+			Vec3 d = worldOff * (1.0f / dist);
+			const Matrix4x4& pr = bindR[(size_t)p];
+			float ax[3] = {
+				fabsf(Dot(RotationColumn(pr, 0), d)),
+				fabsf(Dot(RotationColumn(pr, 1), d)),
+				fabsf(Dot(RotationColumn(pr, 2), d))
+			};
+			int32 best = (ax[0] >= ax[1] && ax[0] >= ax[2]) ? 0 : (ax[1] >= ax[2] ? 1 : 2);
+			if (ax[best] > 0.85f)
+			{
+				longVotes[best]++;
+			}
+		}
+
+		int32 yawIdx = 1;
+		if (longVotes[0] > 0 || longVotes[1] > 0 || longVotes[2] > 0)
+		{
+			yawIdx = (longVotes[0] >= longVotes[1] && longVotes[0] >= longVotes[2]) ? 0 : (longVotes[1] >= longVotes[2] ? 1 : 2);
+		}
+
+		int32 rem[2] = { 0, 0 };
+		int32 remCount = 0;
+		for (int32 k = 0; k < 3; k++)
+		{
+			if (k != yawIdx && remCount < 2)
+			{
+				rem[remCount++] = k;
+			}
+		}
+
+		float score0 = 0.0f;
+		float score1 = 0.0f;
+		float fallback0 = 0.0f;
+		float fallback1 = 0.0f;
+		float totalW = 0.0f;
+		for (int32 i = 0; i < nBones; i++)
+		{
+			const Matrix4x4& r = bindR[(size_t)i];
+			Vec3 cYaw = RotationColumn(r, yawIdx);
+			Vec3 cA = RotationColumn(r, rem[0]);
+			Vec3 cB = RotationColumn(r, rem[1]);
+			float sA = fabsf(Dot(cA, modelPitchAxis)) + fabsf(Dot(cB, fwd));
+			float sB = fabsf(Dot(cB, modelPitchAxis)) + fabsf(Dot(cA, fwd));
+			float w = fabsf(Dot(cYaw, up));
+			totalW += w;
+			score0 += w * sA;
+			score1 += w * sB;
+			fallback0 += sA;
+			fallback1 += sB;
+		}
+
+		bool pickFirst = (totalW > 1.0e-3f) ? (score0 >= score1) : (fallback0 >= fallback1);
+		int32 pitchIdx = pickFirst ? rem[0] : rem[1];
+		int32 rollIdx = pickFirst ? rem[1] : rem[0];
+
+		result.pitchAxis = LocalAxisVector(pitchIdx);
+		result.yawAxis = LocalAxisVector(yawIdx);
+		result.rollAxis = LocalAxisVector(rollIdx);
+		return result;
+	}
+
+	Matrix4x4 ComposeLocalBoneRotation(const PoseLocalAxes& axes, float pitchDeg, float yawDeg, float rollDeg)
+	{
+		if (fabsf(pitchDeg) < 1.0e-4f && fabsf(yawDeg) < 1.0e-4f && fabsf(rollDeg) < 1.0e-4f)
+		{
+			return Matrix4x4::Identity();
+		}
+		Matrix4x4 rPitch = RotationAboutAxis(axes.pitchAxis, Degrees{ pitchDeg }.ToRadians());
+		Matrix4x4 rYaw = RotationAboutAxis(axes.yawAxis, Degrees{ yawDeg }.ToRadians());
+		Matrix4x4 rRoll = RotationAboutAxis(axes.rollAxis, Degrees{ rollDeg }.ToRadians());
+		return rPitch * (rRoll * rYaw);
+	}
+
+	Matrix4x4 MirrorLocalBoneRotation(
+		const Dolls::Skinning::ISkeletonPose& pose,
+		int32 srcBone,
+		int32 dstBone,
+		const Matrix4x4& srcLocalRotation,
+		cr_vec3 mirrorNormal)
+	{
+		Vec3 n = NormalizeOr(mirrorNormal, Vec3{ 0.0f, -1.0f, 0.0f });
+		Matrix4x4 S = Matrix4x4::Identity();
+		S.row0 = Vec4{ 1.0f - 2.0f * n.x * n.x, -2.0f * n.x * n.y, -2.0f * n.x * n.z, 0.0f };
+		S.row1 = Vec4{ -2.0f * n.y * n.x, 1.0f - 2.0f * n.y * n.y, -2.0f * n.y * n.z, 0.0f };
+		S.row2 = Vec4{ -2.0f * n.z * n.x, -2.0f * n.z * n.y, 1.0f - 2.0f * n.z * n.z, 0.0f };
+
+		Matrix4x4 bindRSrc = ExtractPureRotation(pose.GetBindWorld(srcBone));
+		Matrix4x4 rModelSrc = bindRSrc * (srcLocalRotation * Transpose3x3(bindRSrc));
+		Matrix4x4 rModelMir = S * (rModelSrc * S);
+		Matrix4x4 bindRDst = ExtractPureRotation(pose.GetBindWorld(dstBone));
+		return Transpose3x3(bindRDst) * (rModelMir * bindRDst);
 	}
 
 	IPoseStage* CreatePoseStage(Platform& platform)

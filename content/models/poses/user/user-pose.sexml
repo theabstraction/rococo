@@ -6,16 +6,16 @@
 		(RestrictToGroup false) :
 		(Bone
 			(Name "pelvis")
-			(Pitch -5)
-			(Yaw 47.5)
-			(Roll 0)
+			(Pitch -4.334)
+			(Yaw 47.48)
+			(Roll -1.513)
 		) // Bone
 
 		(Bone
 			(Name "spine_01")
-			(Pitch 14.5)
-			(Yaw -8)
-			(Roll 0)
+			(Pitch 14.62)
+			(Yaw -7.797)
+			(Roll 1.794)
 		) // Bone
 
 		(Bone
@@ -41,261 +41,261 @@
 
 		(Bone
 			(Name "neck_01")
-			(Pitch 9.5)
-			(Yaw -41.5)
-			(Roll -5.5)
+			(Pitch 8.971)
+			(Yaw -41.63)
+			(Roll 4.093)
 		) // Bone
 
 		(Bone
 			(Name "clavicle_l")
-			(Pitch 7)
-			(Yaw -2.5)
-			(Roll -1.5)
+			(Pitch -3.546)
+			(Yaw -6.581)
+			(Roll -1.3)
 		) // Bone
 
 		(Bone
 			(Name "upperarm_l")
-			(Pitch 65.4)
-			(Yaw -7.483)
-			(Roll -65.49)
+			(Pitch -86.01)
+			(Yaw -38.75)
+			(Roll -41.32)
 		) // Bone
 
 		(Bone
 			(Name "lowerarm_l")
-			(Pitch 54.36)
-			(Yaw -34.44)
-			(Roll -65.49)
+			(Pitch -71.33)
+			(Yaw -36.35)
+			(Roll -39.68)
 		) // Bone
 
 		(Bone
 			(Name "hand_l")
-			(Pitch 12.73)
-			(Yaw 5.532)
-			(Roll 17.57)
+			(Pitch -21.14)
+			(Yaw -1.065)
+			(Roll -5.709)
 		) // Bone
 
 		(Bone
 			(Name "pinky_01_l")
-			(Pitch 17.16)
-			(Yaw -20.72)
-			(Roll -89.94)
+			(Pitch 90)
+			(Yaw 1.104)
+			(Roll -1.105)
 		) // Bone
 
 		(Bone
 			(Name "pinky_02_l")
-			(Pitch 2.248)
-			(Yaw -10.89)
-			(Roll -33.76)
+			(Pitch 35.28)
+			(Yaw 0.2188)
+			(Roll -0.68)
 		) // Bone
 
 		(Bone
 			(Name "ring_01_l")
-			(Pitch 22.84)
-			(Yaw -30.37)
-			(Roll -89.72)
+			(Pitch 90)
+			(Yaw 8.089)
+			(Roll -8.093)
 		) // Bone
 
 		(Bone
 			(Name "ring_02_l")
-			(Pitch 0.7685)
-			(Yaw -9.83)
-			(Roll -23.21)
+			(Pitch 24.88)
+			(Yaw 0.813)
+			(Roll -3.687)
 		) // Bone
 
 		(Bone
 			(Name "ring_03_l")
-			(Pitch 3.001)
-			(Yaw -15.01)
-			(Roll -36.79)
+			(Pitch 39.07)
+			(Yaw 2.432)
+			(Roll -5.318)
 		) // Bone
 
 		(Bone
 			(Name "middle_01_l")
-			(Pitch 26.94)
-			(Yaw -40.97)
-			(Roll -85.22)
+			(Pitch 86.85)
+			(Yaw 13.6)
+			(Roll -14.35)
 		) // Bone
 
 		(Bone
 			(Name "middle_02_l")
-			(Pitch -0.3537)
-			(Yaw -7.652)
-			(Roll -12.85)
+			(Pitch 14.47)
+			(Yaw 0.4963)
+			(Roll -3.897)
 		) // Bone
 
 		(Bone
 			(Name "middle_03_l")
-			(Pitch 17.72)
-			(Yaw -33.07)
-			(Roll -73.54)
+			(Pitch 76.13)
+			(Yaw 12.64)
+			(Roll -13.98)
 		) // Bone
 
 		(Bone
 			(Name "index_01_l")
-			(Pitch 8.609)
-			(Yaw -34.69)
-			(Roll -48.04)
+			(Pitch 54.76)
+			(Yaw 10.22)
+			(Roll -19.58)
 		) // Bone
 
 		(Bone
 			(Name "index_02_l")
-			(Pitch 17.79)
-			(Yaw -36.99)
-			(Roll -69.73)
+			(Pitch 72.93)
+			(Yaw 17.26)
+			(Roll -23.21)
 		) // Bone
 
 		(Bone
 			(Name "index_03_l")
-			(Pitch -0.5792)
-			(Yaw -6.17)
-			(Roll -8.859)
+			(Pitch 9.916)
+			(Yaw 0.6895)
+			(Roll -4.374)
 		) // Bone
 
 		(Bone
 			(Name "clavicle_r")
-			(Pitch 1.5)
-			(Yaw 6.5)
-			(Roll 2)
+			(Pitch -6.655)
+			(Yaw -0.5935)
+			(Roll -1.911)
 		) // Bone
 
 		(Bone
 			(Name "upperarm_r")
-			(Pitch 5.642)
-			(Yaw 4.017)
-			(Roll 6.743)
+			(Pitch -6.569)
+			(Yaw -0.3971)
+			(Roll -6.911)
 		) // Bone
 
 		(Bone
 			(Name "lowerarm_r")
-			(Pitch 62.34)
-			(Yaw -43.19)
-			(Roll 48.09)
+			(Pitch -44.5)
+			(Yaw -83.3)
+			(Roll 16.29)
 		) // Bone
 
 		(Bone
 			(Name "hand_r")
-			(Pitch 21.42)
-			(Yaw -24.8)
-			(Roll -18.37)
+			(Pitch -29.77)
+			(Yaw -15.66)
+			(Roll 6.733)
 		) // Bone
 
 		(Bone
 			(Name "pinky_01_r")
-			(Pitch 17.16)
-			(Yaw 20.72)
-			(Roll 89.94)
+			(Pitch 90)
+			(Yaw 1.104)
+			(Roll -1.105)
 		) // Bone
 
 		(Bone
 			(Name "pinky_02_r")
-			(Pitch 2.249)
-			(Yaw 10.89)
-			(Roll 33.76)
+			(Pitch 35.28)
+			(Yaw 0.2195)
+			(Roll -0.6808)
 		) // Bone
 
 		(Bone
 			(Name "ring_01_r")
-			(Pitch 22.85)
-			(Yaw 30.37)
-			(Roll 89.72)
+			(Pitch 90)
+			(Yaw 8.099)
+			(Roll -8.096)
 		) // Bone
 
 		(Bone
 			(Name "ring_02_r")
-			(Pitch 0.769)
-			(Yaw 9.83)
-			(Roll 23.21)
+			(Pitch 24.88)
+			(Yaw 0.8133)
+			(Roll -3.687)
 		) // Bone
 
 		(Bone
 			(Name "ring_03_r")
-			(Pitch 3.001)
-			(Yaw 15)
-			(Roll 36.79)
+			(Pitch 39.07)
+			(Yaw 2.426)
+			(Roll -5.325)
 		) // Bone
 
 		(Bone
 			(Name "middle_01_r")
-			(Pitch 26.94)
-			(Yaw 40.96)
-			(Roll 85.22)
+			(Pitch 86.85)
+			(Yaw 13.6)
+			(Roll -14.36)
 		) // Bone
 
 		(Bone
 			(Name "middle_02_r")
-			(Pitch -0.3534)
-			(Yaw 7.652)
-			(Roll 12.85)
+			(Pitch 14.47)
+			(Yaw 0.4964)
+			(Roll -3.898)
 		) // Bone
 
 		(Bone
 			(Name "middle_03_r")
-			(Pitch 17.72)
-			(Yaw 33.07)
-			(Roll 73.54)
+			(Pitch 76.13)
+			(Yaw 12.64)
+			(Roll -13.98)
 		) // Bone
 
 		(Bone
 			(Name "index_01_r")
-			(Pitch 8.611)
-			(Yaw 34.69)
-			(Roll 48.04)
+			(Pitch 54.76)
+			(Yaw 10.22)
+			(Roll -19.58)
 		) // Bone
 
 		(Bone
 			(Name "index_02_r")
-			(Pitch 17.79)
-			(Yaw 36.99)
-			(Roll 69.73)
+			(Pitch 72.93)
+			(Yaw 17.26)
+			(Roll -23.21)
 		) // Bone
 
 		(Bone
 			(Name "index_03_r")
-			(Pitch -0.5789)
-			(Yaw 6.17)
-			(Roll 8.859)
+			(Pitch 9.916)
+			(Yaw 0.6896)
+			(Roll -4.375)
 		) // Bone
 
 		(Bone
 			(Name "thigh_r")
-			(Pitch 67)
-			(Yaw -4)
-			(Roll -61)
+			(Pitch 60.77)
+			(Yaw 15.74)
+			(Roll 54.54)
 		) // Bone
 
 		(Bone
 			(Name "calf_r")
-			(Pitch 0)
-			(Yaw 7)
-			(Roll 3)
+			(Pitch -0.4428)
+			(Yaw -7.121)
+			(Roll -2.69)
 		) // Bone
 
 		(Bone
 			(Name "foot_r")
-			(Pitch -45)
-			(Yaw 1.544)
-			(Roll 32.96)
+			(Pitch -49.51)
+			(Yaw -0.8407)
+			(Roll -26.63)
 		) // Bone
 
 		(Bone
 			(Name "thigh_l")
-			(Pitch 28)
-			(Yaw -6.5)
-			(Roll -16)
+			(Pitch 24.36)
+			(Yaw -5.304)
+			(Roll -19.15)
 		) // Bone
 
 		(Bone
 			(Name "calf_l")
-			(Pitch -30.82)
-			(Yaw 37.62)
-			(Roll -9.797)
+			(Pitch -27.08)
+			(Yaw 37.27)
+			(Roll -5.554)
 		) // Bone
 
 		(Bone
 			(Name "foot_l")
-			(Pitch 9.164)
-			(Yaw -2.511)
-			(Roll 17.41)
+			(Pitch 12.37)
+			(Yaw -2.321)
+			(Roll 15.82)
 		) // Bone
 
 	) // Pose
@@ -306,303 +306,303 @@
 		(RestrictToGroup false) :
 		(Bone
 			(Name "pelvis")
-			(Pitch -1)
-			(Yaw -6)
-			(Roll 0)
+			(Pitch -0.9888)
+			(Yaw -5.996)
+			(Roll 0.2145)
 		) // Bone
 
 		(Bone
 			(Name "spine_01")
-			(Pitch 1)
-			(Yaw -35)
-			(Roll -1)
+			(Pitch 2.737)
+			(Yaw -34.46)
+			(Roll 6.611)
 		) // Bone
 
 		(Bone
 			(Name "spine_02")
-			(Pitch -1)
-			(Yaw -13.5)
-			(Roll 0)
+			(Pitch -0.844)
+			(Yaw -13.44)
+			(Roll 1.324)
 		) // Bone
 
 		(Bone
 			(Name "spine_03")
-			(Pitch -1.5)
-			(Yaw 5.5)
-			(Roll 0)
+			(Pitch -1.517)
+			(Yaw 5.488)
+			(Roll 0.3663)
 		) // Bone
 
 		(Bone
 			(Name "spine_04")
-			(Pitch -1.5)
-			(Yaw 5.5)
-			(Roll 0)
+			(Pitch -1.555)
+			(Yaw 5.373)
+			(Roll 1.175)
 		) // Bone
 
 		(Bone
 			(Name "neck_01")
-			(Pitch 4.5)
-			(Yaw 24.5)
-			(Roll 0.03045)
+			(Pitch 5.569)
+			(Yaw 24)
+			(Roll -5.053)
 		) // Bone
 
 		(Bone
 			(Name "neck_02")
-			(Pitch 1.915)
-			(Yaw -0.6686)
-			(Roll 0.03754)
+			(Pitch 1.916)
+			(Yaw -0.6479)
+			(Roll 0.1692)
 		) // Bone
 
 		(Bone
 			(Name "head")
 			(Pitch 2.873)
 			(Yaw -1.004)
-			(Roll 0.003415)
+			(Roll 0.00341)
 		) // Bone
 
 		(Bone
 			(Name "upperarm_l")
-			(Pitch 65.37)
-			(Yaw -12.37)
-			(Roll -57.52)
+			(Pitch -78.66)
+			(Yaw -29.5)
+			(Roll -35.62)
 		) // Bone
 
 		(Bone
 			(Name "lowerarm_l")
-			(Pitch 53.91)
-			(Yaw -23.46)
-			(Roll -71.7)
+			(Pitch -75.34)
+			(Yaw -50.49)
+			(Roll -35.77)
 		) // Bone
 
 		(Bone
 			(Name "hand_l")
-			(Pitch 16.56)
-			(Yaw -0.05564)
-			(Roll 15.71)
+			(Pitch -19.28)
+			(Yaw -2.117)
+			(Roll -12.4)
 		) // Bone
 
 		(Bone
 			(Name "pinky_01_l")
-			(Pitch 17.16)
-			(Yaw -20.72)
-			(Roll -89.94)
+			(Pitch 90)
+			(Yaw 1.104)
+			(Roll -1.105)
 		) // Bone
 
 		(Bone
 			(Name "pinky_02_l")
-			(Pitch 2.248)
-			(Yaw -10.89)
-			(Roll -33.76)
+			(Pitch 35.28)
+			(Yaw 0.2188)
+			(Roll -0.68)
 		) // Bone
 
 		(Bone
 			(Name "ring_01_l")
-			(Pitch 22.84)
-			(Yaw -30.37)
-			(Roll -89.72)
+			(Pitch 90)
+			(Yaw 8.089)
+			(Roll -8.093)
 		) // Bone
 
 		(Bone
 			(Name "ring_02_l")
-			(Pitch 0.7685)
-			(Yaw -9.83)
-			(Roll -23.21)
+			(Pitch 24.88)
+			(Yaw 0.813)
+			(Roll -3.687)
 		) // Bone
 
 		(Bone
 			(Name "ring_03_l")
-			(Pitch 3.001)
-			(Yaw -15.01)
-			(Roll -36.79)
+			(Pitch 39.07)
+			(Yaw 2.432)
+			(Roll -5.318)
 		) // Bone
 
 		(Bone
 			(Name "middle_01_l")
-			(Pitch 26.94)
-			(Yaw -40.97)
-			(Roll -85.22)
+			(Pitch 86.85)
+			(Yaw 13.6)
+			(Roll -14.35)
 		) // Bone
 
 		(Bone
 			(Name "middle_02_l")
-			(Pitch -0.3537)
-			(Yaw -7.652)
-			(Roll -12.85)
+			(Pitch 14.47)
+			(Yaw 0.4963)
+			(Roll -3.897)
 		) // Bone
 
 		(Bone
 			(Name "middle_03_l")
-			(Pitch 17.72)
-			(Yaw -33.07)
-			(Roll -73.54)
+			(Pitch 76.13)
+			(Yaw 12.64)
+			(Roll -13.98)
 		) // Bone
 
 		(Bone
 			(Name "index_01_l")
-			(Pitch 8.609)
-			(Yaw -34.69)
-			(Roll -48.04)
+			(Pitch 54.76)
+			(Yaw 10.22)
+			(Roll -19.58)
 		) // Bone
 
 		(Bone
 			(Name "index_02_l")
-			(Pitch 17.79)
-			(Yaw -36.99)
-			(Roll -69.73)
+			(Pitch 72.93)
+			(Yaw 17.26)
+			(Roll -23.21)
 		) // Bone
 
 		(Bone
 			(Name "index_03_l")
-			(Pitch -0.5792)
-			(Yaw -6.17)
-			(Roll -8.859)
+			(Pitch 9.916)
+			(Yaw 0.6895)
+			(Roll -4.374)
 		) // Bone
 
 		(Bone
 			(Name "clavicle_r")
-			(Pitch 9)
-			(Yaw 8)
-			(Roll -20)
+			(Pitch -6.155)
+			(Yaw -8.823)
+			(Roll 20.84)
 		) // Bone
 
 		(Bone
 			(Name "upperarm_r")
-			(Pitch 21.5)
-			(Yaw 24)
-			(Roll 12.16)
+			(Pitch -29.45)
+			(Yaw 6.356)
+			(Roll -11.21)
 		) // Bone
 
 		(Bone
 			(Name "lowerarm_r")
-			(Pitch 76.07)
-			(Yaw -35.08)
-			(Roll 50.85)
+			(Pitch -62.24)
+			(Yaw -76.88)
+			(Roll 21.58)
 		) // Bone
 
 		(Bone
 			(Name "hand_r")
-			(Pitch 21.69)
-			(Yaw -24.12)
-			(Roll -19.07)
+			(Pitch -30.28)
+			(Yaw -15.13)
+			(Roll 6.111)
 		) // Bone
 
 		(Bone
 			(Name "pinky_01_r")
-			(Pitch 17.16)
-			(Yaw 20.72)
-			(Roll 89.94)
+			(Pitch 90)
+			(Yaw 1.104)
+			(Roll -1.105)
 		) // Bone
 
 		(Bone
 			(Name "pinky_02_r")
-			(Pitch 2.249)
-			(Yaw 10.89)
-			(Roll 33.76)
+			(Pitch 35.28)
+			(Yaw 0.2195)
+			(Roll -0.6808)
 		) // Bone
 
 		(Bone
 			(Name "ring_01_r")
-			(Pitch 22.85)
-			(Yaw 30.37)
-			(Roll 89.72)
+			(Pitch 90)
+			(Yaw 8.099)
+			(Roll -8.096)
 		) // Bone
 
 		(Bone
 			(Name "ring_02_r")
-			(Pitch 0.769)
-			(Yaw 9.83)
-			(Roll 23.21)
+			(Pitch 24.88)
+			(Yaw 0.8133)
+			(Roll -3.687)
 		) // Bone
 
 		(Bone
 			(Name "ring_03_r")
-			(Pitch 3.001)
-			(Yaw 15)
-			(Roll 36.79)
+			(Pitch 39.07)
+			(Yaw 2.426)
+			(Roll -5.325)
 		) // Bone
 
 		(Bone
 			(Name "middle_01_r")
-			(Pitch 26.94)
-			(Yaw 40.96)
-			(Roll 85.22)
+			(Pitch 86.85)
+			(Yaw 13.6)
+			(Roll -14.36)
 		) // Bone
 
 		(Bone
 			(Name "middle_02_r")
-			(Pitch -0.3534)
-			(Yaw 7.652)
-			(Roll 12.85)
+			(Pitch 14.47)
+			(Yaw 0.4964)
+			(Roll -3.898)
 		) // Bone
 
 		(Bone
 			(Name "middle_03_r")
-			(Pitch 17.72)
-			(Yaw 33.07)
-			(Roll 73.54)
+			(Pitch 76.13)
+			(Yaw 12.64)
+			(Roll -13.98)
 		) // Bone
 
 		(Bone
 			(Name "index_01_r")
-			(Pitch 8.611)
-			(Yaw 34.69)
-			(Roll 48.04)
+			(Pitch 54.76)
+			(Yaw 10.22)
+			(Roll -19.58)
 		) // Bone
 
 		(Bone
 			(Name "index_02_r")
-			(Pitch 17.79)
-			(Yaw 36.99)
-			(Roll 69.73)
+			(Pitch 72.93)
+			(Yaw 17.26)
+			(Roll -23.21)
 		) // Bone
 
 		(Bone
 			(Name "index_03_r")
-			(Pitch -0.5789)
-			(Yaw 6.17)
-			(Roll 8.859)
+			(Pitch 9.916)
+			(Yaw 0.6896)
+			(Roll -4.375)
 		) // Bone
 
 		(Bone
 			(Name "thigh_r")
-			(Pitch 9)
-			(Yaw -4)
-			(Roll -62.5)
+			(Pitch 14.54)
+			(Yaw 2.553)
+			(Roll 60.97)
 		) // Bone
 
 		(Bone
 			(Name "calf_r")
-			(Pitch -68)
-			(Yaw 7)
-			(Roll 12.5)
+			(Pitch -69.99)
+			(Yaw -4.415)
+			(Roll -2.504)
 		) // Bone
 
 		(Bone
 			(Name "foot_r")
-			(Pitch -5.058)
-			(Yaw -0.08504)
-			(Roll 24.03)
+			(Pitch -8.864)
+			(Yaw -1.381)
+			(Roll -22.98)
 		) // Bone
 
 		(Bone
 			(Name "thigh_l")
-			(Pitch 30.34)
-			(Yaw 0.3308)
-			(Roll -6.107)
+			(Pitch 29.45)
+			(Yaw 2.63)
+			(Roll -9.982)
 		) // Bone
 
 		(Bone
 			(Name "calf_l")
-			(Pitch -37.2)
-			(Yaw 39.92)
-			(Roll -15.77)
+			(Pitch -29.92)
+			(Yaw 39.96)
+			(Roll -9.619)
 		) // Bone
 
 		(Bone
 			(Name "foot_l")
-			(Pitch 8.36)
-			(Yaw -2.128)
-			(Roll 15.49)
+			(Pitch 11.11)
+			(Yaw -1.911)
+			(Roll 14.06)
 		) // Bone
 
 	) // Pose
@@ -613,303 +613,303 @@
 		(RestrictToGroup false) :
 		(Bone
 			(Name "pelvis")
-			(Pitch -1)
-			(Yaw 25)
-			(Roll 0)
+			(Pitch -0.8078)
+			(Yaw 24.99)
+			(Roll -0.8674)
 		) // Bone
 
 		(Bone
 			(Name "spine_01")
-			(Pitch 1)
-			(Yaw 15)
-			(Roll -1)
+			(Pitch 1.674)
+			(Yaw 14.42)
+			(Roll -4.282)
 		) // Bone
 
 		(Bone
 			(Name "spine_02")
-			(Pitch -1)
-			(Yaw -13.5)
-			(Roll 0)
+			(Pitch -0.844)
+			(Yaw -13.44)
+			(Roll 1.324)
 		) // Bone
 
 		(Bone
 			(Name "spine_03")
-			(Pitch -1.5)
-			(Yaw 5.5)
-			(Roll 0)
+			(Pitch -1.517)
+			(Yaw 5.488)
+			(Roll 0.3663)
 		) // Bone
 
 		(Bone
 			(Name "spine_04")
-			(Pitch -1.5)
-			(Yaw 5.5)
-			(Roll 0)
+			(Pitch -1.555)
+			(Yaw 5.373)
+			(Roll 1.175)
 		) // Bone
 
 		(Bone
 			(Name "neck_01")
-			(Pitch 1.5)
-			(Yaw -43)
-			(Roll 10.5)
+			(Pitch 11.76)
+			(Yaw -41.57)
+			(Roll 16.01)
 		) // Bone
 
 		(Bone
 			(Name "neck_02")
-			(Pitch 1.915)
-			(Yaw -0.6686)
-			(Roll 0.03754)
+			(Pitch 1.916)
+			(Yaw -0.6479)
+			(Roll 0.1692)
 		) // Bone
 
 		(Bone
 			(Name "head")
 			(Pitch 2.873)
 			(Yaw -1.004)
-			(Roll 0.003415)
+			(Roll 0.00341)
 		) // Bone
 
 		(Bone
 			(Name "upperarm_l")
-			(Pitch 65.37)
-			(Yaw -12.37)
-			(Roll -57.52)
+			(Pitch -78.66)
+			(Yaw -29.5)
+			(Roll -35.62)
 		) // Bone
 
 		(Bone
 			(Name "lowerarm_l")
-			(Pitch 53.91)
-			(Yaw -23.46)
-			(Roll -71.7)
+			(Pitch -75.34)
+			(Yaw -50.49)
+			(Roll -35.77)
 		) // Bone
 
 		(Bone
 			(Name "hand_l")
-			(Pitch 16.56)
-			(Yaw -0.05564)
-			(Roll 15.71)
+			(Pitch -19.28)
+			(Yaw -2.117)
+			(Roll -12.4)
 		) // Bone
 
 		(Bone
 			(Name "pinky_01_l")
-			(Pitch 17.16)
-			(Yaw -20.72)
-			(Roll -89.94)
+			(Pitch 90)
+			(Yaw 1.104)
+			(Roll -1.105)
 		) // Bone
 
 		(Bone
 			(Name "pinky_02_l")
-			(Pitch 2.248)
-			(Yaw -10.89)
-			(Roll -33.76)
+			(Pitch 35.28)
+			(Yaw 0.2188)
+			(Roll -0.68)
 		) // Bone
 
 		(Bone
 			(Name "ring_01_l")
-			(Pitch 22.84)
-			(Yaw -30.37)
-			(Roll -89.72)
+			(Pitch 90)
+			(Yaw 8.089)
+			(Roll -8.093)
 		) // Bone
 
 		(Bone
 			(Name "ring_02_l")
-			(Pitch 0.7685)
-			(Yaw -9.83)
-			(Roll -23.21)
+			(Pitch 24.88)
+			(Yaw 0.813)
+			(Roll -3.687)
 		) // Bone
 
 		(Bone
 			(Name "ring_03_l")
-			(Pitch 3.001)
-			(Yaw -15.01)
-			(Roll -36.79)
+			(Pitch 39.07)
+			(Yaw 2.432)
+			(Roll -5.318)
 		) // Bone
 
 		(Bone
 			(Name "middle_01_l")
-			(Pitch 26.94)
-			(Yaw -40.97)
-			(Roll -85.22)
+			(Pitch 86.85)
+			(Yaw 13.6)
+			(Roll -14.35)
 		) // Bone
 
 		(Bone
 			(Name "middle_02_l")
-			(Pitch -0.3537)
-			(Yaw -7.652)
-			(Roll -12.85)
+			(Pitch 14.47)
+			(Yaw 0.4963)
+			(Roll -3.897)
 		) // Bone
 
 		(Bone
 			(Name "middle_03_l")
-			(Pitch 17.72)
-			(Yaw -33.07)
-			(Roll -73.54)
+			(Pitch 76.13)
+			(Yaw 12.64)
+			(Roll -13.98)
 		) // Bone
 
 		(Bone
 			(Name "index_01_l")
-			(Pitch 8.609)
-			(Yaw -34.69)
-			(Roll -48.04)
+			(Pitch 54.76)
+			(Yaw 10.22)
+			(Roll -19.58)
 		) // Bone
 
 		(Bone
 			(Name "index_02_l")
-			(Pitch 17.79)
-			(Yaw -36.99)
-			(Roll -69.73)
+			(Pitch 72.93)
+			(Yaw 17.26)
+			(Roll -23.21)
 		) // Bone
 
 		(Bone
 			(Name "index_03_l")
-			(Pitch -0.5792)
-			(Yaw -6.17)
-			(Roll -8.859)
+			(Pitch 9.916)
+			(Yaw 0.6895)
+			(Roll -4.374)
 		) // Bone
 
 		(Bone
 			(Name "clavicle_r")
-			(Pitch 9)
-			(Yaw 8)
-			(Roll -20)
+			(Pitch -6.155)
+			(Yaw -8.823)
+			(Roll 20.84)
 		) // Bone
 
 		(Bone
 			(Name "upperarm_r")
-			(Pitch 21.5)
-			(Yaw 24)
-			(Roll 12.16)
+			(Pitch -29.45)
+			(Yaw 6.356)
+			(Roll -11.21)
 		) // Bone
 
 		(Bone
 			(Name "lowerarm_r")
-			(Pitch 76.07)
-			(Yaw -35.08)
-			(Roll 50.85)
+			(Pitch -62.24)
+			(Yaw -76.88)
+			(Roll 21.58)
 		) // Bone
 
 		(Bone
 			(Name "hand_r")
-			(Pitch 21.69)
-			(Yaw -24.12)
-			(Roll -19.07)
+			(Pitch -30.28)
+			(Yaw -15.13)
+			(Roll 6.111)
 		) // Bone
 
 		(Bone
 			(Name "pinky_01_r")
-			(Pitch 17.16)
-			(Yaw 20.72)
-			(Roll 89.94)
+			(Pitch 90)
+			(Yaw 1.104)
+			(Roll -1.105)
 		) // Bone
 
 		(Bone
 			(Name "pinky_02_r")
-			(Pitch 2.249)
-			(Yaw 10.89)
-			(Roll 33.76)
+			(Pitch 35.28)
+			(Yaw 0.2195)
+			(Roll -0.6808)
 		) // Bone
 
 		(Bone
 			(Name "ring_01_r")
-			(Pitch 22.85)
-			(Yaw 30.37)
-			(Roll 89.72)
+			(Pitch 90)
+			(Yaw 8.099)
+			(Roll -8.096)
 		) // Bone
 
 		(Bone
 			(Name "ring_02_r")
-			(Pitch 0.769)
-			(Yaw 9.83)
-			(Roll 23.21)
+			(Pitch 24.88)
+			(Yaw 0.8133)
+			(Roll -3.687)
 		) // Bone
 
 		(Bone
 			(Name "ring_03_r")
-			(Pitch 3.001)
-			(Yaw 15)
-			(Roll 36.79)
+			(Pitch 39.07)
+			(Yaw 2.426)
+			(Roll -5.325)
 		) // Bone
 
 		(Bone
 			(Name "middle_01_r")
-			(Pitch 26.94)
-			(Yaw 40.96)
-			(Roll 85.22)
+			(Pitch 86.85)
+			(Yaw 13.6)
+			(Roll -14.36)
 		) // Bone
 
 		(Bone
 			(Name "middle_02_r")
-			(Pitch -0.3534)
-			(Yaw 7.652)
-			(Roll 12.85)
+			(Pitch 14.47)
+			(Yaw 0.4964)
+			(Roll -3.898)
 		) // Bone
 
 		(Bone
 			(Name "middle_03_r")
-			(Pitch 17.72)
-			(Yaw 33.07)
-			(Roll 73.54)
+			(Pitch 76.13)
+			(Yaw 12.64)
+			(Roll -13.98)
 		) // Bone
 
 		(Bone
 			(Name "index_01_r")
-			(Pitch 8.611)
-			(Yaw 34.69)
-			(Roll 48.04)
+			(Pitch 54.76)
+			(Yaw 10.22)
+			(Roll -19.58)
 		) // Bone
 
 		(Bone
 			(Name "index_02_r")
-			(Pitch 17.79)
-			(Yaw 36.99)
-			(Roll 69.73)
+			(Pitch 72.93)
+			(Yaw 17.26)
+			(Roll -23.21)
 		) // Bone
 
 		(Bone
 			(Name "index_03_r")
-			(Pitch -0.5789)
-			(Yaw 6.17)
-			(Roll 8.859)
+			(Pitch 9.916)
+			(Yaw 0.6896)
+			(Roll -4.375)
 		) // Bone
 
 		(Bone
 			(Name "thigh_r")
-			(Pitch 17)
-			(Yaw 45)
-			(Roll -119)
+			(Pitch 143.4)
+			(Yaw -99.03)
+			(Roll 35.61)
 		) // Bone
 
 		(Bone
 			(Name "calf_r")
-			(Pitch 10)
-			(Yaw 0.5)
-			(Roll 8)
+			(Pitch 8.717)
+			(Yaw -0.353)
+			(Roll -9.324)
 		) // Bone
 
 		(Bone
 			(Name "foot_r")
-			(Pitch -45)
-			(Yaw -30)
-			(Roll 6)
+			(Pitch -41.97)
+			(Yaw 32.33)
+			(Roll -0.4424)
 		) // Bone
 
 		(Bone
 			(Name "thigh_l")
-			(Pitch 30.34)
-			(Yaw 0.3308)
-			(Roll -6.107)
+			(Pitch 29.45)
+			(Yaw 2.63)
+			(Roll -9.982)
 		) // Bone
 
 		(Bone
 			(Name "calf_l")
-			(Pitch -37.2)
-			(Yaw 39.92)
-			(Roll -15.77)
+			(Pitch -29.92)
+			(Yaw 39.96)
+			(Roll -9.619)
 		) // Bone
 
 		(Bone
 			(Name "foot_l")
-			(Pitch 8.36)
-			(Yaw -2.128)
-			(Roll 15.49)
+			(Pitch 11.11)
+			(Yaw -1.911)
+			(Roll 14.06)
 		) // Bone
 
 	) // Pose
@@ -920,303 +920,303 @@
 		(RestrictToGroup false) :
 		(Bone
 			(Name "pelvis")
-			(Pitch -0.5)
-			(Yaw 17.5)
-			(Roll 0)
+			(Pitch -0.4051)
+			(Yaw 17.49)
+			(Roll -0.6172)
 		) // Bone
 
 		(Bone
 			(Name "spine_01")
-			(Pitch 1)
-			(Yaw -18.5)
-			(Roll 3.5)
+			(Pitch 2.693)
+			(Yaw -17.37)
+			(Roll 7.343)
 		) // Bone
 
 		(Bone
 			(Name "spine_02")
-			(Pitch -1)
-			(Yaw -13.5)
-			(Roll 0)
+			(Pitch -0.844)
+			(Yaw -13.44)
+			(Roll 1.324)
 		) // Bone
 
 		(Bone
 			(Name "spine_03")
-			(Pitch -1.5)
-			(Yaw 5.5)
-			(Roll 0)
+			(Pitch -1.517)
+			(Yaw 5.488)
+			(Roll 0.3663)
 		) // Bone
 
 		(Bone
 			(Name "spine_04")
-			(Pitch -1.5)
-			(Yaw 5.5)
-			(Roll 0)
+			(Pitch -1.555)
+			(Yaw 5.373)
+			(Roll 1.175)
 		) // Bone
 
 		(Bone
 			(Name "neck_01")
-			(Pitch -0.5)
-			(Yaw 10)
-			(Roll 0.03045)
+			(Pitch -0.3232)
+			(Yaw 9.78)
+			(Roll -2.096)
 		) // Bone
 
 		(Bone
 			(Name "neck_02")
-			(Pitch 1.915)
-			(Yaw -0.6686)
-			(Roll 0.03754)
+			(Pitch 1.916)
+			(Yaw -0.6479)
+			(Roll 0.1692)
 		) // Bone
 
 		(Bone
 			(Name "head")
 			(Pitch 2.873)
 			(Yaw -1.004)
-			(Roll 0.003415)
+			(Roll 0.00341)
 		) // Bone
 
 		(Bone
 			(Name "upperarm_l")
-			(Pitch 65.37)
-			(Yaw -12.37)
-			(Roll -57.52)
+			(Pitch -78.66)
+			(Yaw -29.5)
+			(Roll -35.62)
 		) // Bone
 
 		(Bone
 			(Name "lowerarm_l")
-			(Pitch 53.91)
-			(Yaw -23.46)
-			(Roll -71.7)
+			(Pitch -75.34)
+			(Yaw -50.49)
+			(Roll -35.77)
 		) // Bone
 
 		(Bone
 			(Name "hand_l")
-			(Pitch 16.56)
-			(Yaw -0.05564)
-			(Roll 15.71)
+			(Pitch -19.28)
+			(Yaw -2.117)
+			(Roll -12.4)
 		) // Bone
 
 		(Bone
 			(Name "pinky_01_l")
-			(Pitch 17.16)
-			(Yaw -20.72)
-			(Roll -89.94)
+			(Pitch 90)
+			(Yaw 1.104)
+			(Roll -1.105)
 		) // Bone
 
 		(Bone
 			(Name "pinky_02_l")
-			(Pitch 2.248)
-			(Yaw -10.89)
-			(Roll -33.76)
+			(Pitch 35.28)
+			(Yaw 0.2188)
+			(Roll -0.68)
 		) // Bone
 
 		(Bone
 			(Name "ring_01_l")
-			(Pitch 22.84)
-			(Yaw -30.37)
-			(Roll -89.72)
+			(Pitch 90)
+			(Yaw 8.089)
+			(Roll -8.093)
 		) // Bone
 
 		(Bone
 			(Name "ring_02_l")
-			(Pitch 0.7685)
-			(Yaw -9.83)
-			(Roll -23.21)
+			(Pitch 24.88)
+			(Yaw 0.813)
+			(Roll -3.687)
 		) // Bone
 
 		(Bone
 			(Name "ring_03_l")
-			(Pitch 3.001)
-			(Yaw -15.01)
-			(Roll -36.79)
+			(Pitch 39.07)
+			(Yaw 2.432)
+			(Roll -5.318)
 		) // Bone
 
 		(Bone
 			(Name "middle_01_l")
-			(Pitch 26.94)
-			(Yaw -40.97)
-			(Roll -85.22)
+			(Pitch 86.85)
+			(Yaw 13.6)
+			(Roll -14.35)
 		) // Bone
 
 		(Bone
 			(Name "middle_02_l")
-			(Pitch -0.3537)
-			(Yaw -7.652)
-			(Roll -12.85)
+			(Pitch 14.47)
+			(Yaw 0.4963)
+			(Roll -3.897)
 		) // Bone
 
 		(Bone
 			(Name "middle_03_l")
-			(Pitch 17.72)
-			(Yaw -33.07)
-			(Roll -73.54)
+			(Pitch 76.13)
+			(Yaw 12.64)
+			(Roll -13.98)
 		) // Bone
 
 		(Bone
 			(Name "index_01_l")
-			(Pitch 8.609)
-			(Yaw -34.69)
-			(Roll -48.04)
+			(Pitch 54.76)
+			(Yaw 10.22)
+			(Roll -19.58)
 		) // Bone
 
 		(Bone
 			(Name "index_02_l")
-			(Pitch 17.79)
-			(Yaw -36.99)
-			(Roll -69.73)
+			(Pitch 72.93)
+			(Yaw 17.26)
+			(Roll -23.21)
 		) // Bone
 
 		(Bone
 			(Name "index_03_l")
-			(Pitch -0.5792)
-			(Yaw -6.17)
-			(Roll -8.859)
+			(Pitch 9.916)
+			(Yaw 0.6895)
+			(Roll -4.374)
 		) // Bone
 
 		(Bone
 			(Name "clavicle_r")
-			(Pitch 9)
-			(Yaw 8)
-			(Roll -20)
+			(Pitch -6.155)
+			(Yaw -8.823)
+			(Roll 20.84)
 		) // Bone
 
 		(Bone
 			(Name "upperarm_r")
-			(Pitch 21.5)
-			(Yaw 24)
-			(Roll 12.16)
+			(Pitch -29.45)
+			(Yaw 6.356)
+			(Roll -11.21)
 		) // Bone
 
 		(Bone
 			(Name "lowerarm_r")
-			(Pitch 76.07)
-			(Yaw -35.08)
-			(Roll 50.85)
+			(Pitch -62.24)
+			(Yaw -76.88)
+			(Roll 21.58)
 		) // Bone
 
 		(Bone
 			(Name "hand_r")
-			(Pitch 21.69)
-			(Yaw -24.12)
-			(Roll -19.07)
+			(Pitch -30.28)
+			(Yaw -15.13)
+			(Roll 6.111)
 		) // Bone
 
 		(Bone
 			(Name "pinky_01_r")
-			(Pitch 17.16)
-			(Yaw 20.72)
-			(Roll 89.94)
+			(Pitch 90)
+			(Yaw 1.104)
+			(Roll -1.105)
 		) // Bone
 
 		(Bone
 			(Name "pinky_02_r")
-			(Pitch 2.249)
-			(Yaw 10.89)
-			(Roll 33.76)
+			(Pitch 35.28)
+			(Yaw 0.2195)
+			(Roll -0.6808)
 		) // Bone
 
 		(Bone
 			(Name "ring_01_r")
-			(Pitch 22.85)
-			(Yaw 30.37)
-			(Roll 89.72)
+			(Pitch 90)
+			(Yaw 8.099)
+			(Roll -8.096)
 		) // Bone
 
 		(Bone
 			(Name "ring_02_r")
-			(Pitch 0.769)
-			(Yaw 9.83)
-			(Roll 23.21)
+			(Pitch 24.88)
+			(Yaw 0.8133)
+			(Roll -3.687)
 		) // Bone
 
 		(Bone
 			(Name "ring_03_r")
-			(Pitch 3.001)
-			(Yaw 15)
-			(Roll 36.79)
+			(Pitch 39.07)
+			(Yaw 2.426)
+			(Roll -5.325)
 		) // Bone
 
 		(Bone
 			(Name "middle_01_r")
-			(Pitch 26.94)
-			(Yaw 40.96)
-			(Roll 85.22)
+			(Pitch 86.85)
+			(Yaw 13.6)
+			(Roll -14.36)
 		) // Bone
 
 		(Bone
 			(Name "middle_02_r")
-			(Pitch -0.3534)
-			(Yaw 7.652)
-			(Roll 12.85)
+			(Pitch 14.47)
+			(Yaw 0.4964)
+			(Roll -3.898)
 		) // Bone
 
 		(Bone
 			(Name "middle_03_r")
-			(Pitch 17.72)
-			(Yaw 33.07)
-			(Roll 73.54)
+			(Pitch 76.13)
+			(Yaw 12.64)
+			(Roll -13.98)
 		) // Bone
 
 		(Bone
 			(Name "index_01_r")
-			(Pitch 8.611)
-			(Yaw 34.69)
-			(Roll 48.04)
+			(Pitch 54.76)
+			(Yaw 10.22)
+			(Roll -19.58)
 		) // Bone
 
 		(Bone
 			(Name "index_02_r")
-			(Pitch 17.79)
-			(Yaw 36.99)
-			(Roll 69.73)
+			(Pitch 72.93)
+			(Yaw 17.26)
+			(Roll -23.21)
 		) // Bone
 
 		(Bone
 			(Name "index_03_r")
-			(Pitch -0.5789)
-			(Yaw 6.17)
-			(Roll 8.859)
+			(Pitch 9.916)
+			(Yaw 0.6896)
+			(Roll -4.375)
 		) // Bone
 
 		(Bone
 			(Name "thigh_r")
-			(Pitch 65.5)
-			(Yaw 33)
-			(Roll -64)
+			(Pitch 110.6)
+			(Yaw -40.65)
+			(Roll 44.7)
 		) // Bone
 
 		(Bone
 			(Name "calf_r")
-			(Pitch -26.5)
-			(Yaw 7)
-			(Roll 12)
+			(Pitch -29.12)
+			(Yaw -7.812)
+			(Roll -7.284)
 		) // Bone
 
 		(Bone
 			(Name "foot_r")
-			(Pitch -5.058)
-			(Yaw -0.08504)
-			(Roll 24.03)
+			(Pitch -8.864)
+			(Yaw -1.381)
+			(Roll -22.98)
 		) // Bone
 
 		(Bone
 			(Name "thigh_l")
-			(Pitch 30.34)
-			(Yaw 0.3308)
-			(Roll -5)
+			(Pitch 29.56)
+			(Yaw 2.671)
+			(Roll -8.881)
 		) // Bone
 
 		(Bone
 			(Name "calf_l")
-			(Pitch -37.2)
-			(Yaw 39.92)
-			(Roll -15.77)
+			(Pitch -29.92)
+			(Yaw 39.96)
+			(Roll -9.619)
 		) // Bone
 
 		(Bone
 			(Name "foot_l")
-			(Pitch 8.36)
-			(Yaw -2.128)
-			(Roll 15.49)
+			(Pitch 11.11)
+			(Yaw -1.911)
+			(Roll 14.06)
 		) // Bone
 
 	) // Pose
@@ -1227,351 +1227,351 @@
 		(RestrictToGroup false) :
 		(Bone
 			(Name "pelvis")
-			(Pitch 1)
+			(Pitch 3.017)
 			(Yaw 89)
-			(Roll 0)
+			(Roll -2.053)
 		) // Bone
 
 		(Bone
 			(Name "spine_01")
-			(Pitch 3)
-			(Yaw -11)
-			(Roll -25)
+			(Pitch -2.728)
+			(Yaw -17.43)
+			(Roll -21.18)
 		) // Bone
 
 		(Bone
 			(Name "spine_02")
-			(Pitch 4)
-			(Yaw -11)
-			(Roll -4.5)
+			(Pitch 3.236)
+			(Yaw -11.41)
+			(Roll -3.311)
 		) // Bone
 
 		(Bone
 			(Name "spine_03")
-			(Pitch -1.5)
-			(Yaw 5.5)
-			(Roll 0)
+			(Pitch -1.517)
+			(Yaw 5.488)
+			(Roll 0.3663)
 		) // Bone
 
 		(Bone
 			(Name "spine_04")
-			(Pitch -1.5)
-			(Yaw 5.5)
-			(Roll 0)
+			(Pitch -1.555)
+			(Yaw 5.373)
+			(Roll 1.175)
 		) // Bone
 
 		(Bone
 			(Name "neck_01")
-			(Pitch 0)
-			(Yaw -45)
-			(Roll 5)
+			(Pitch 7)
+			(Yaw -43.89)
+			(Roll 12.19)
 		) // Bone
 
 		(Bone
 			(Name "neck_02")
-			(Pitch 1.94)
-			(Yaw -0.6481)
-			(Roll 0.03608)
+			(Pitch 1.941)
+			(Yaw -0.6281)
+			(Roll 0.1637)
 		) // Bone
 
 		(Bone
 			(Name "head")
-			(Pitch -15.5)
+			(Pitch -15.09)
 			(Yaw -24)
-			(Roll 1)
+			(Roll 0.9135)
 		) // Bone
 
 		(Bone
 			(Name "clavicle_l")
-			(Pitch 18.5)
-			(Yaw -25)
-			(Roll 2.5)
+			(Pitch -25.7)
+			(Yaw -13.73)
+			(Roll 9.319)
 		) // Bone
 
 		(Bone
 			(Name "upperarm_l")
-			(Pitch 67)
-			(Yaw 11)
-			(Roll -38)
+			(Pitch -71.11)
+			(Yaw -48.66)
+			(Roll -16.16)
 		) // Bone
 
 		(Bone
 			(Name "lowerarm_l")
-			(Pitch 34.5)
-			(Yaw -52.5)
-			(Roll -73)
+			(Pitch -58.14)
+			(Yaw -31.72)
+			(Roll -69.49)
 		) // Bone
 
 		(Bone
 			(Name "hand_l")
-			(Pitch -15.5)
-			(Yaw -45)
-			(Roll 35)
+			(Pitch 15.86)
+			(Yaw 50.16)
+			(Roll -24.89)
 		) // Bone
 
 		(Bone
 			(Name "pinky_01_l")
-			(Pitch 17.16)
-			(Yaw -20.72)
-			(Roll -89.94)
+			(Pitch 90)
+			(Yaw 1.104)
+			(Roll -1.105)
 		) // Bone
 
 		(Bone
 			(Name "pinky_02_l")
-			(Pitch 2.248)
-			(Yaw -10.89)
-			(Roll -33.76)
+			(Pitch 35.28)
+			(Yaw 0.2188)
+			(Roll -0.68)
 		) // Bone
 
 		(Bone
 			(Name "ring_01_l")
-			(Pitch 22.84)
-			(Yaw -30.37)
-			(Roll -89.72)
+			(Pitch 90)
+			(Yaw 8.089)
+			(Roll -8.093)
 		) // Bone
 
 		(Bone
 			(Name "ring_02_l")
-			(Pitch 0.7685)
-			(Yaw -9.83)
-			(Roll -23.21)
+			(Pitch 24.88)
+			(Yaw 0.813)
+			(Roll -3.687)
 		) // Bone
 
 		(Bone
 			(Name "ring_03_l")
-			(Pitch 3.001)
-			(Yaw -15.01)
-			(Roll -36.79)
+			(Pitch 39.07)
+			(Yaw 2.432)
+			(Roll -5.318)
 		) // Bone
 
 		(Bone
 			(Name "middle_01_l")
-			(Pitch 26.94)
-			(Yaw -40.97)
-			(Roll -85.22)
+			(Pitch 86.85)
+			(Yaw 13.6)
+			(Roll -14.35)
 		) // Bone
 
 		(Bone
 			(Name "middle_02_l")
-			(Pitch -0.3537)
-			(Yaw -7.652)
-			(Roll -12.85)
+			(Pitch 14.47)
+			(Yaw 0.4963)
+			(Roll -3.897)
 		) // Bone
 
 		(Bone
 			(Name "middle_03_l")
-			(Pitch 17.72)
-			(Yaw -33.07)
-			(Roll -73.54)
+			(Pitch 76.13)
+			(Yaw 12.64)
+			(Roll -13.98)
 		) // Bone
 
 		(Bone
 			(Name "index_01_l")
-			(Pitch 8.609)
-			(Yaw -34.69)
-			(Roll -48.04)
+			(Pitch 54.76)
+			(Yaw 10.22)
+			(Roll -19.58)
 		) // Bone
 
 		(Bone
 			(Name "index_02_l")
-			(Pitch 17.79)
-			(Yaw -36.99)
-			(Roll -69.73)
+			(Pitch 72.93)
+			(Yaw 17.26)
+			(Roll -23.21)
 		) // Bone
 
 		(Bone
 			(Name "index_03_l")
-			(Pitch -0.5791)
-			(Yaw -6.17)
-			(Roll -8.859)
+			(Pitch 9.916)
+			(Yaw 0.6896)
+			(Roll -4.374)
 		) // Bone
 
 		(Bone
 			(Name "upperarm_r")
-			(Pitch -38.5)
-			(Yaw -3)
-			(Roll 45)
+			(Pitch 49.89)
+			(Yaw 22.61)
+			(Roll -33.5)
 		) // Bone
 
 		(Bone
 			(Name "lowerarm_r")
-			(Pitch 0)
-			(Yaw -33.63)
-			(Roll 36.91)
+			(Pitch 8.781)
+			(Yaw -46.53)
+			(Roll -11.82)
 		) // Bone
 
 		(Bone
 			(Name "hand_r")
-			(Pitch 20.1)
-			(Yaw -27.2)
-			(Roll -15.67)
+			(Pitch -27.74)
+			(Yaw -17.5)
+			(Roll 9.014)
 		) // Bone
 
 		(Bone
 			(Name "pinky_01_r")
-			(Pitch 17.16)
-			(Yaw 20.72)
-			(Roll 89.94)
+			(Pitch 90)
+			(Yaw 1.104)
+			(Roll -1.105)
 		) // Bone
 
 		(Bone
 			(Name "pinky_02_r")
-			(Pitch 2.249)
-			(Yaw 10.89)
-			(Roll 33.76)
+			(Pitch 35.28)
+			(Yaw 0.2195)
+			(Roll -0.6808)
 		) // Bone
 
 		(Bone
 			(Name "ring_01_r")
-			(Pitch 22.85)
-			(Yaw 30.37)
-			(Roll 89.72)
+			(Pitch 90)
+			(Yaw 8.099)
+			(Roll -8.096)
 		) // Bone
 
 		(Bone
 			(Name "ring_02_r")
-			(Pitch 0.769)
-			(Yaw 9.83)
-			(Roll 23.21)
+			(Pitch 24.88)
+			(Yaw 0.8133)
+			(Roll -3.687)
 		) // Bone
 
 		(Bone
 			(Name "ring_03_r")
-			(Pitch 3.001)
-			(Yaw 15)
-			(Roll 36.79)
+			(Pitch 39.07)
+			(Yaw 2.426)
+			(Roll -5.325)
 		) // Bone
 
 		(Bone
 			(Name "middle_01_r")
-			(Pitch 26.94)
-			(Yaw 40.96)
-			(Roll 85.22)
+			(Pitch 86.85)
+			(Yaw 13.6)
+			(Roll -14.36)
 		) // Bone
 
 		(Bone
 			(Name "middle_02_r")
-			(Pitch -0.3534)
-			(Yaw 7.652)
-			(Roll 12.85)
+			(Pitch 14.47)
+			(Yaw 0.4964)
+			(Roll -3.898)
 		) // Bone
 
 		(Bone
 			(Name "middle_03_r")
-			(Pitch 17.72)
-			(Yaw 33.07)
-			(Roll 73.54)
+			(Pitch 76.13)
+			(Yaw 12.64)
+			(Roll -13.98)
 		) // Bone
 
 		(Bone
 			(Name "index_01_r")
-			(Pitch 8.611)
-			(Yaw 34.69)
-			(Roll 48.04)
+			(Pitch 54.76)
+			(Yaw 10.22)
+			(Roll -19.58)
 		) // Bone
 
 		(Bone
 			(Name "index_02_r")
-			(Pitch 17.79)
-			(Yaw 36.99)
-			(Roll 69.73)
+			(Pitch 72.93)
+			(Yaw 17.26)
+			(Roll -23.21)
 		) // Bone
 
 		(Bone
 			(Name "index_03_r")
-			(Pitch -0.5789)
-			(Yaw 6.17)
-			(Roll 8.859)
+			(Pitch 9.916)
+			(Yaw 0.6896)
+			(Roll -4.375)
 		) // Bone
 
 		(Bone
 			(Name "thigh_r")
-			(Pitch -28)
-			(Yaw 1)
-			(Roll -97)
+			(Pitch 115.8)
+			(Yaw -133.4)
+			(Roll 75.98)
 		) // Bone
 
 		(Bone
 			(Name "calf_r")
-			(Pitch -122)
-			(Yaw -77)
-			(Roll 107)
+			(Pitch -17.37)
+			(Yaw 92.57)
+			(Roll -14.84)
 		) // Bone
 
 		(Bone
 			(Name "foot_r")
-			(Pitch -13.5)
-			(Yaw 0)
-			(Roll 2.5)
+			(Pitch -13.72)
+			(Yaw 0.2207)
+			(Roll -0.4997)
 		) // Bone
 
 		(Bone
 			(Name "thigh_l")
-			(Pitch -4)
-			(Yaw -2.5)
-			(Roll -3.5)
+			(Pitch -4.503)
+			(Yaw -2.75)
+			(Roll -2.808)
 		) // Bone
 
 		(Bone
 			(Name "calf_l")
-			(Pitch 0)
-			(Yaw 41.5)
-			(Roll -13)
+			(Pitch 5.743)
+			(Yaw 41.83)
+			(Roll -12.79)
 		) // Bone
 
 		(Bone
 			(Name "foot_l")
-			(Pitch 10.52)
-			(Yaw -2.73)
-			(Roll 17)
+			(Pitch 13.69)
+			(Yaw -2.498)
+			(Roll 15.21)
 		) // Bone
 
 	) // Pose
 
 	(Pose
 		(Name "Jab-Final")
-		(Group LeftHand)
+		(Group LeftArm)
 		(RestrictToGroup false) :
 		(Bone
 			(Name "spine_01")
-			(Pitch -1.5)
-			(Yaw 4.268)
-			(Roll 0)
+			(Pitch -1.465)
+			(Yaw 4.159)
+			(Roll -0.9595)
 		) // Bone
 
 		(Bone
 			(Name "spine_02")
-			(Pitch -1.5)
-			(Yaw 4.268)
-			(Roll 0)
+			(Pitch -1.484)
+			(Yaw 4.247)
+			(Roll -0.4222)
 		) // Bone
 
 		(Bone
 			(Name "spine_03")
-			(Pitch -1.5)
-			(Yaw 4.268)
-			(Roll 0)
+			(Pitch -1.511)
+			(Yaw 4.259)
+			(Roll 0.2844)
 		) // Bone
 
 		(Bone
 			(Name "spine_04")
-			(Pitch -1.5)
-			(Yaw 4.268)
-			(Roll 0)
+			(Pitch -1.533)
+			(Yaw 4.169)
+			(Roll 0.9126)
 		) // Bone
 
 		(Bone
 			(Name "neck_01")
-			(Pitch 0.9695)
-			(Yaw 0.4932)
-			(Roll -0.04051)
+			(Pitch 0.9703)
+			(Yaw 0.4732)
+			(Roll -0.1449)
 		) // Bone
 
 		(Bone
 			(Name "neck_02")
-			(Pitch 1.939)
-			(Yaw 0.9887)
-			(Roll -0.04832)
+			(Pitch 1.941)
+			(Yaw 0.9595)
+			(Roll -0.2432)
 		) // Bone
 
 		(Bone
@@ -1582,353 +1582,360 @@
 		) // Bone
 
 		(Bone
+			(Name "clavicle_l")
+			(Pitch 0.5)
+			(Yaw -1)
+			(Roll -1.5)
+		) // Bone
+
+		(Bone
 			(Name "upperarm_l")
-			(Pitch 66.5)
-			(Yaw -48)
-			(Roll -9)
+			(Pitch -77.4)
+			(Yaw 3.5)
+			(Roll 11.5)
 		) // Bone
 
 		(Bone
 			(Name "lowerarm_l")
-			(Pitch -38)
-			(Yaw -22)
-			(Roll 19.5)
+			(Pitch 15.5)
+			(Yaw 31.5)
+			(Roll -11.93)
 		) // Bone
 
 		(Bone
 			(Name "hand_l")
-			(Pitch 9)
-			(Yaw 10.5)
-			(Roll 9.5)
+			(Pitch -8.5)
+			(Yaw -45)
+			(Roll 1)
 		) // Bone
 
 		(Bone
 			(Name "pinky_metacarpal_l")
-			(Pitch 6)
-			(Yaw 0)
-			(Roll 0)
+			(Pitch -0.4195)
+			(Yaw -2.565)
+			(Roll -5.418)
 		) // Bone
 
 		(Bone
 			(Name "pinky_01_l")
-			(Pitch 7.083)
-			(Yaw -16.8)
-			(Roll -56.37)
+			(Pitch 58.01)
+			(Yaw 0.5158)
+			(Roll -0.9347)
 		) // Bone
 
 		(Bone
 			(Name "pinky_02_l")
-			(Pitch 7.712)
-			(Yaw -16.95)
-			(Roll -59.17)
+			(Pitch 60.67)
+			(Yaw 0.6046)
+			(Roll -1.027)
 		) // Bone
 
 		(Bone
 			(Name "pinky_03_l")
-			(Pitch 3.34)
-			(Yaw -12.62)
-			(Roll -40.03)
+			(Pitch 41.66)
+			(Yaw 0.3513)
+			(Roll -0.7634)
 		) // Bone
 
 		(Bone
 			(Name "ring_metacarpal_l")
-			(Pitch -2)
-			(Yaw 0)
-			(Roll 0)
+			(Pitch 0.3811)
+			(Yaw 1.122)
+			(Roll 1.608)
 		) // Bone
 
 		(Bone
 			(Name "ring_01_l")
-			(Pitch 19.14)
-			(Yaw -29.65)
-			(Roll -81.39)
+			(Pitch 82.66)
+			(Yaw 7.062)
+			(Roll -8.029)
 		) // Bone
 
 		(Bone
 			(Name "ring_02_l")
-			(Pitch 6.636)
-			(Yaw -19.63)
-			(Roll -51.35)
+			(Pitch 53.72)
+			(Yaw 3.57)
+			(Roll -7.036)
 		) // Bone
 
 		(Bone
 			(Name "ring_03_l")
-			(Pitch 15.96)
-			(Yaw -25.04)
-			(Roll -78.82)
+			(Pitch 79.89)
+			(Yaw 7.901)
+			(Roll -7.923)
 		) // Bone
 
 		(Bone
 			(Name "thumb_01_l")
-			(Pitch -15.5)
-			(Yaw 10)
-			(Roll 0.03168)
+			(Pitch 17.26)
+			(Yaw -3.959)
+			(Roll 5.786)
 		) // Bone
 
 		(Bone
 			(Name "thumb_02_l")
-			(Pitch -11.5)
-			(Yaw -45)
-			(Roll -30.5)
+			(Pitch 18.06)
+			(Yaw 11.88)
+			(Roll -55.53)
 		) // Bone
 
 		(Bone
 			(Name "thumb_03_l")
-			(Pitch -35)
-			(Yaw 35)
-			(Roll 8.5)
+			(Pitch 47.61)
+			(Yaw -19.41)
+			(Roll 19.43)
 		) // Bone
 
 		(Bone
 			(Name "middle_metacarpal_l")
-			(Pitch -9.5)
-			(Yaw 0)
-			(Roll 0)
+			(Pitch 2.892)
+			(Yaw 5.31)
+			(Roll 7.198)
 		) // Bone
 
 		(Bone
 			(Name "middle_01_l")
-			(Pitch 29.25)
-			(Yaw -41.36)
-			(Roll -89.21)
+			(Pitch 90)
+			(Yaw 14.37)
+			(Roll -14.37)
 		) // Bone
 
 		(Bone
 			(Name "middle_02_l")
-			(Pitch 11.58)
-			(Yaw -29.75)
-			(Roll -59.93)
+			(Pitch 63.64)
+			(Yaw 8.549)
+			(Roll -13.73)
 		) // Bone
 
 		(Bone
 			(Name "middle_03_l")
-			(Pitch 19.65)
-			(Yaw -33.77)
-			(Roll -77.56)
+			(Pitch 79.67)
+			(Yaw 13.55)
+			(Roll -14.11)
 		) // Bone
 
 		(Bone
 			(Name "index_metacarpal_l")
-			(Pitch -14)
-			(Yaw 0)
-			(Roll 0)
+			(Pitch 6.419)
+			(Yaw 5.952)
+			(Roll 10.61)
 		) // Bone
 
 		(Bone
 			(Name "index_01_l")
-			(Pitch 31.89)
-			(Yaw -45.96)
-			(Roll -88.89)
+			(Pitch 90)
+			(Yaw 23.53)
+			(Roll -23.53)
 		) // Bone
 
 		(Bone
 			(Name "index_02_l")
-			(Pitch 29.66)
-			(Yaw -40.24)
-			(Roll -91.28)
+			(Pitch 91.68)
+			(Yaw 24.85)
+			(Roll -24.15)
 		) // Bone
 
 		(Bone
 			(Name "index_03_l")
-			(Pitch -0.5668)
-			(Yaw -5.634)
-			(Roll -8.091)
+			(Pitch 9.054)
+			(Yaw 0.6008)
+			(Roll -4.001)
 		) // Bone
 
 		(Bone
 			(Name "upperarm_r")
-			(Pitch 31.81)
-			(Yaw 17.35)
-			(Roll 19.6)
+			(Pitch -35.9)
+			(Yaw -4.936)
+			(Roll -15.17)
 		) // Bone
 
 		(Bone
 			(Name "lowerarm_r")
-			(Pitch 96.4)
-			(Yaw 30.11)
-			(Roll 59.73)
+			(Pitch -97.96)
+			(Yaw -22.05)
+			(Roll -10.34)
 		) // Bone
 
 		(Bone
 			(Name "hand_r")
-			(Pitch 8)
-			(Yaw -8.435)
-			(Roll -24.22)
+			(Pitch -25.68)
+			(Yaw 5.228)
+			(Roll -1.348)
 		) // Bone
 
 		(Bone
 			(Name "pinky_metacarpal_r")
-			(Pitch 8)
-			(Yaw 0)
-			(Roll 0)
+			(Pitch -0.6145)
+			(Yaw -3.434)
+			(Roll -7.219)
 		) // Bone
 
 		(Bone
 			(Name "pinky_01_r")
-			(Pitch 7.084)
-			(Yaw 16.8)
-			(Roll 56.37)
+			(Pitch 58.01)
+			(Yaw 0.5165)
+			(Roll -0.9354)
 		) // Bone
 
 		(Bone
 			(Name "pinky_02_r")
-			(Pitch 7.713)
-			(Yaw 16.95)
-			(Roll 59.17)
+			(Pitch 60.67)
+			(Yaw 0.6055)
+			(Roll -1.027)
 		) // Bone
 
 		(Bone
 			(Name "pinky_03_r")
-			(Pitch 3.341)
-			(Yaw 12.62)
-			(Roll 40.03)
+			(Pitch 41.66)
+			(Yaw 0.3522)
+			(Roll -0.764)
 		) // Bone
 
 		(Bone
 			(Name "ring_metacarpal_r")
-			(Pitch -1)
-			(Yaw 0)
-			(Roll 0)
+			(Pitch 0.1945)
+			(Yaw 0.5621)
+			(Roll 0.8029)
 		) // Bone
 
 		(Bone
 			(Name "ring_01_r")
-			(Pitch 19.14)
-			(Yaw 29.65)
-			(Roll 81.39)
+			(Pitch 82.66)
+			(Yaw 7.062)
+			(Roll -8.029)
 		) // Bone
 
 		(Bone
 			(Name "ring_02_r")
-			(Pitch 6.675)
-			(Yaw 19.66)
-			(Roll 51.48)
+			(Pitch 53.85)
+			(Yaw 3.585)
+			(Roll -7.054)
 		) // Bone
 
 		(Bone
 			(Name "ring_03_r")
-			(Pitch 15.96)
-			(Yaw 25.04)
-			(Roll 78.82)
+			(Pitch 79.89)
+			(Yaw 7.901)
+			(Roll -7.923)
 		) // Bone
 
 		(Bone
 			(Name "thumb_01_r")
-			(Pitch -8.5)
-			(Yaw -0.07266)
-			(Roll -0.03169)
+			(Pitch 8.315)
+			(Yaw -0.279)
+			(Roll -1.724)
 		) // Bone
 
 		(Bone
 			(Name "thumb_02_r")
-			(Pitch 8)
-			(Yaw -23.62)
-			(Roll -24.92)
+			(Pitch 4.878)
+			(Yaw -0.4404)
+			(Roll 33.59)
 		) // Bone
 
 		(Bone
 			(Name "thumb_03_r")
-			(Pitch -35)
-			(Yaw 0)
-			(Roll 0)
+			(Pitch 34.45)
+			(Yaw 4.16)
+			(Roll -6.129)
 		) // Bone
 
 		(Bone
 			(Name "middle_metacarpal_r")
-			(Pitch -7.5)
-			(Yaw 0)
-			(Roll 0)
+			(Pitch 2.336)
+			(Yaw 4.218)
+			(Roll 5.661)
 		) // Bone
 
 		(Bone
 			(Name "middle_01_r")
-			(Pitch 29.26)
-			(Yaw 41.36)
-			(Roll 89.21)
+			(Pitch 90)
+			(Yaw 14.38)
+			(Roll -14.38)
 		) // Bone
 
 		(Bone
 			(Name "middle_02_r")
-			(Pitch 11.58)
-			(Yaw 29.75)
-			(Roll 59.94)
+			(Pitch 63.65)
+			(Yaw 8.546)
+			(Roll -13.73)
 		) // Bone
 
 		(Bone
 			(Name "middle_03_r")
-			(Pitch 19.66)
-			(Yaw 33.77)
-			(Roll 77.56)
+			(Pitch 79.67)
+			(Yaw 13.56)
+			(Roll -14.11)
 		) // Bone
 
 		(Bone
 			(Name "index_metacarpal_r")
-			(Pitch -11.5)
-			(Yaw 0)
-			(Roll 0)
+			(Pitch 5.343)
+			(Yaw 4.967)
+			(Roll 8.668)
 		) // Bone
 
 		(Bone
 			(Name "index_01_r")
-			(Pitch 31.89)
-			(Yaw 45.96)
-			(Roll 88.89)
+			(Pitch 90)
+			(Yaw 23.53)
+			(Roll -23.53)
 		) // Bone
 
 		(Bone
 			(Name "index_02_r")
-			(Pitch 29.66)
-			(Yaw 40.24)
-			(Roll 91.28)
+			(Pitch 91.68)
+			(Yaw 24.85)
+			(Roll -24.15)
 		) // Bone
 
 		(Bone
 			(Name "index_03_r")
-			(Pitch -0.5666)
-			(Yaw 5.634)
-			(Roll 8.092)
+			(Pitch 9.054)
+			(Yaw 0.6003)
+			(Roll -4.002)
 		) // Bone
 
 		(Bone
 			(Name "thigh_r")
-			(Pitch 5.518)
-			(Yaw 1.404)
-			(Roll -16.37)
+			(Pitch 8.246)
+			(Yaw -1.114)
+			(Roll 15.36)
 		) // Bone
 
 		(Bone
 			(Name "calf_r")
-			(Pitch -31.49)
-			(Yaw -0.2084)
-			(Roll 11.36)
+			(Pitch -32.82)
+			(Yaw -0.3386)
+			(Roll -6.43)
 		) // Bone
 
 		(Bone
 			(Name "foot_r")
-			(Pitch 24.65)
-			(Yaw -0.5018)
-			(Roll 6.234)
+			(Pitch 23.59)
+			(Yaw 0.8661)
+			(Roll -9.757)
 		) // Bone
 
 		(Bone
 			(Name "thigh_l")
-			(Pitch 28)
-			(Yaw -8.181)
-			(Roll 24.55)
+			(Pitch 34.33)
+			(Yaw -6.309)
+			(Roll 20.23)
 		) // Bone
 
 		(Bone
 			(Name "calf_l")
-			(Pitch -51.57)
-			(Yaw 28.26)
-			(Roll -31.98)
+			(Pitch -40.56)
+			(Yaw 30.09)
+			(Roll -23.46)
 		) // Bone
 
 		(Bone
 			(Name "foot_l")
-			(Pitch 4.483)
-			(Yaw -0.2014)
-			(Roll 0.04038)
+			(Pitch 4.44)
+			(Yaw -0.1951)
+			(Roll -0.6175)
 		) // Bone
 
 	) // Pose
