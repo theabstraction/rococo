@@ -2026,7 +2026,7 @@ namespace Rococo::Animatrix
 	{ "Yaw", "Twist / turn rotation of the selected bone in degrees, clamped to the bone's anatomical constraints." },
 	{ "Roll", "Sideways tilt / abduction rotation of the selected bone in degrees, clamped to the bone's anatomical constraints." },
 	{ "Variation range", "Pose variation in Combat mode: the largest random turn, 1 to 4 degrees, given to each limb segment of the arms, legs, spine and head, never the pelvis." },
-	{ "Variation period", "Pose variation in Combat mode: how long, 100 to 400 ms, each random orientation lasts while she guards before a new one is chosen." }
+	{ "Variation period", "Pose variation in Combat mode: the time, 100 to 400 ms, taken to blend smoothly from the current random orientation to the next one. In guard the next one is chosen when the blend ends." }
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");

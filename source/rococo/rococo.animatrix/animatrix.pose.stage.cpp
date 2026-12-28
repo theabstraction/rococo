@@ -1752,7 +1752,8 @@ namespace Rococo::Animatrix
 			// Sets the finger and thumb bones of the left (handIndex 0) or right (1) hand to a hand pose, as Key Frames pitch/yaw/roll.
 			// gripCylinder: each joint closes about its flexion axis until its phalanx, a capsule of the finger radius, touches a cylinder 1 cm in diameter
 			// whose axis is perpendicular to the lower arm and lies across the palm, on the palm side, as a rod held in the hand. The thumb first swings across the palm.
-			// Otherwise the flat palm: every finger and thumb joint is straightened, the root phalanx laid into the plane of the palm, keeping its spread
+			// Otherwise the flat palm: every finger and thumb joint is straightened, and each finger and the thumb laid along the finger direction,
+			// in the plane of the palm, so the fingers lie close together and the thumb is extended beside them rather than out to the side
 			void SetHandPose(int32 handIndex, bool gripCylinder) override
 			{
 				if (!hasDoll || handIndex < 0 || handIndex > 1) return;
@@ -1972,10 +1973,9 @@ namespace Rococo::Animatrix
 							Vec3 desired = previousDir;
 							if (j == 0)
 							{
-								// The root phalanx laid into the plane of the palm, keeping the way it points across the palm
-								desired = dir - palmNormal * Dot(dir, palmNormal);
-								Vec3 flat{ 0, 0, 0 };
-								if (!TryNormalize(desired, flat)) desired = fingerDirection;
+								// The root phalanx laid along the finger direction, in the plane of the palm, so the fingers are not left splayed
+								// as they are at the bind pose, and the thumb does not stay out to the side
+								desired = fingerDirection;
 							}
 							AlignPosedDirection(bone, dir, desired, posedR, posedO);
 							previousDir = PosedPhalanxEnd(c, j, posedR, posedO) - posedO[(size_t)bone];

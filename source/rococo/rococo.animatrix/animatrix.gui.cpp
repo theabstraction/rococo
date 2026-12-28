@@ -1971,8 +1971,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddButtonRow("View", ERowKind::Toggle, { ButtonSpec{ "Volumes", EAnimatrixAction::ToggleWeaponVolumes }, ButtonSpec{ "Reset view", EAnimatrixAction::WeaponViewReset } });
 			AddComboRow("Camera", { ButtonSpec{ "Follow", EAnimatrixAction::WeaponCameraFollow }, ButtonSpec{ "Free", EAnimatrixAction::WeaponCameraFree } });
 			AddComboRow("Pose variation", { ButtonSpec{ "Off", EAnimatrixAction::PoseVariationOff }, ButtonSpec{ "On", EAnimatrixAction::PoseVariationOn } });
-			AddSlider("Variation range", EAnimatrixSetting::PoseVariationRange, 1.0, 4.0, 0.1, 2.0, "%.1f deg");
-			AddSlider("Variation period", EAnimatrixSetting::PoseVariationPeriod, 100.0, 400.0, 10.0, 250.0, "%.0f ms");
+			AddSlider("Variation range", EAnimatrixSetting::PoseVariationRange, 1.0, 4.0, 0.1, 1.0, "%.1f deg");
+			AddSlider("Variation period", EAnimatrixSetting::PoseVariationPeriod, 100.0, 400.0, 10.0, 1.0, "%.0f ms");
 			AddButtonRow("Clothing", ERowKind::Toggle, { ButtonSpec{ "Tights", EAnimatrixAction::ToggleStageTights }, ButtonSpec{ "Bodywear", EAnimatrixAction::ToggleStageBodywear } });
 			AddButtonRow("Fighter", ERowKind::Toggle, { ButtonSpec{ "AI", EAnimatrixAction::ToggleWeaponAI }, ButtonSpec{ "Kill", EAnimatrixAction::ToggleKill } });
 			killButton = buttonCount > 0 && buttonActions[buttonCount - 1] == EAnimatrixAction::ToggleKill ? buttons[buttonCount - 1] : nullptr;

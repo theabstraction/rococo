@@ -639,7 +639,17 @@ namespace
 
 		std::vector<int32> variationBones;
 
-		std::vector<Quat> variationOffsets;
+		std::vector<Quat> variationOffsets;   // The offset shown now, blended between variants
+
+		std::vector<Quat> variationBlendFrom; // The offset shown when the current blend started
+
+		std::vector<Quat> variationTargets;   // The variant the current blend goes to
+
+		float variationBlendElapsed = 0.0f;
+
+		float variationBlendSeconds = 0.25f;  // The period when the current blend started
+
+		bool isVariationBlending = false;
 
 		float variationGuardClock = 0.0f;
 
@@ -5591,17 +5601,18 @@ namespace
 			}
 		}
 
+		// Chooses a new random variant for each limb segment, into variationTargets
 		void RollPoseVariation()
 		{
 			int32 n = (int32)variationBones.size();
-			variationOffsets.assign((size_t)n, Quat{ { 0.0f, 0.0f, 0.0f }, 1.0f });
+			variationTargets.assign((size_t)n, Quat{ { 0.0f, 0.0f, 0.0f }, 1.0f });
 			for (int32 i = 0; i < n; i++)
 			{
 				Vec3 axis = Random::NextNormalVector(variationRng);
 				if (!TryNormalize(axis, axis)) axis = Vec3{ 0, 0, 1 };
 				float degrees = Random::NextFloat(variationRng, 0.0f, clamp(poseVariationRangeDeg, 1.0f, 4.0f));
 				Matrix4x4 m = PoseRotationAboutAxis(axis, Degrees{ degrees }.ToRadians());
-				Matrix4x4::GetRotationQuat(m, variationOffsets[(size_t)i]);
+				Matrix4x4::GetRotationQuat(m, variationTargets[(size_t)i]);
 			}
 		}
 
@@ -5610,18 +5621,88 @@ namespace
 			return host ? *host : *this;
 		}
 
-		// Advances the variation clock and picks the offsets. Guard: a new random orientation every period. A swing: one orientation per key frame of the swing, chosen when the swing reaches it.
+		// Starts a blend from the offset shown now to a newly chosen variant. The blend lasts the Variation period as it is now,
+		// and keeps that length if the slider moves while it runs, so the shown offset never jumps
+		void BeginVariationBlend(float period)
+		{
+			int32 n = (int32)variationBones.size();
+			variationBlendFrom.assign((size_t)n, Quat{ { 0.0f, 0.0f, 0.0f }, 1.0f });
+			if (variationOffsets.size() == (size_t)n)
+			{
+				variationBlendFrom = variationOffsets;
+			}
+			else
+			{
+				variationOffsets = variationBlendFrom;
+			}
+			RollPoseVariation();
+			variationBlendElapsed = 0.0f;
+			variationBlendSeconds = clamp(period, 0.1f, 0.4f);
+			isVariationBlending = true;
+		}
+
+		// Advances the blend with a smoothstep, so each limb leaves and reaches its offsets gently.
+		// inGuard: when the blend finishes, the next variant is chosen and blended to over the current period, carrying any time left over
+		void AdvanceVariationBlend(float dt, float period, bool inGuard)
+		{
+			int32 n = (int32)variationBones.size();
+			if (variationBlendFrom.size() != (size_t)n || variationTargets.size() != (size_t)n || variationOffsets.size() != (size_t)n)
+			{
+				BeginVariationBlend(period);
+			}
+
+			variationBlendElapsed += max(0.0f, dt);
+			int32 blends = 0;
+			while (isVariationBlending && variationBlendElapsed >= variationBlendSeconds && blends < 8)
+			{
+				float leftover = variationBlendElapsed - variationBlendSeconds;
+				variationOffsets = variationTargets;
+				isVariationBlending = false;
+				blends++;
+				if (!inGuard) break;
+				BeginVariationBlend(period);
+				variationBlendElapsed = leftover;
+			}
+			if (blends >= 8 && variationBlendElapsed >= variationBlendSeconds)
+			{
+				variationBlendElapsed = 0.0f;
+			}
+
+			if (isVariationBlending)
+			{
+				float u = variationBlendSeconds > 1.0e-6f ? clamp(variationBlendElapsed / variationBlendSeconds, 0.0f, 1.0f) : 1.0f;
+				float smooth = u * u * (3.0f - 2.0f * u);
+				for (int32 i = 0; i < n; i++)
+				{
+					variationOffsets[(size_t)i] = InterpolateRotations(variationBlendFrom[(size_t)i], variationTargets[(size_t)i], smooth);
+				}
+			}
+		}
+
+		void ClearPoseVariation()
+		{
+			variationOffsets.clear();
+			variationBlendFrom.clear();
+			variationTargets.clear();
+			variationBlendElapsed = 0.0f;
+			isVariationBlending = false;
+			variationWasSwinging = false;
+			variationGuardClock = 0.0f;
+		}
+
+		// Advances the variation blends and picks the variants. Guard: when a blend to a variant finishes, the next variant is chosen and blended to over the period.
+		// A swing or a shown keyframe: one variant per key frame, blended to from the offset shown when the swing reaches it, then held.
 		// Discrete combat keyframes: one orientation per shown keyframe. None of this touches the stance, the guard transition or the swing clock
 		void UpdatePoseVariation(float dt)
 		{
 			const WeaponStage& s = VariationSettings();
 			if (!s.isPoseVariationOn || isDead || variationBones.empty())
 			{
-				variationOffsets.clear();
-				variationWasSwinging = false;
-				variationGuardClock = 0.0f;
+				ClearPoseVariation();
 				return;
 			}
+
+			float period = clamp(s.poseVariationPeriod, 0.1f, 0.4f);
 
 			if (isKeyframeMode)
 			{
@@ -5629,9 +5710,10 @@ namespace
 				if (key != variationHeldKey || variationOffsets.empty())
 				{
 					variationHeldKey = key;
-					RollPoseVariation();
+					BeginVariationBlend(period);
 				}
 				variationWasSwinging = false;
+				AdvanceVariationBlend(dt, period, false);
 				return;
 			}
 
@@ -5653,31 +5735,22 @@ namespace
 				if (!variationWasSwinging || key != variationHeldKey || variationOffsets.empty())
 				{
 					variationHeldKey = key;
-					RollPoseVariation();
+					BeginVariationBlend(period);
 				}
 				variationWasSwinging = true;
 				variationGuardClock = 0.0f;
+				AdvanceVariationBlend(dt, period, false);
 				return;
 			}
 
-			// Guard, including a guard to guard transition, which carries on undisturbed while the offset changes
+			// Guard, including a guard to guard transition, which carries on undisturbed while the offset blends
 			if (variationWasSwinging || variationOffsets.empty())
 			{
 				variationWasSwinging = false;
 				variationGuardClock = 0.0f;
-				RollPoseVariation();
-				return;
+				BeginVariationBlend(period);
 			}
-			float period = clamp(s.poseVariationPeriod, 0.1f, 0.4f);
-			variationGuardClock += max(0.0f, dt);
-			int32 guardRolls = 0;
-			while (variationGuardClock >= period && guardRolls < 8)
-			{
-				variationGuardClock -= period;
-				RollPoseVariation();
-				guardRolls++;
-			}
-			if (variationGuardClock >= period) variationGuardClock = 0.0f;
+			AdvanceVariationBlend(dt, period, true);
 		}
 
 		// Turns each limb segment by its small random offset, on top of the pose combat gave it. The pelvis is never in the list
@@ -5698,6 +5771,108 @@ namespace
 				Matrix4x4::GetRotationQuat(currentM * offsetM, turned);
 				SetDisplayedLocalRotation(pose, bone, turned);
 			}
+		}
+
+		struct HandVariationSnapshot
+		{
+			int32 count = 0;
+			int32 handBone[2] = { -1, -1 };
+			float along[2] = { 0.0f, 0.0f };
+			Matrix4x4 handBefore[2] = { Matrix4x4::Identity(), Matrix4x4::Identity() };
+		};
+
+		// Captures each gripping hand's transform in facing space right before ApplyPoseVariation runs
+		HandVariationSnapshot CaptureGrippingHands(const Skinning::ISkeletonPose& pose, cr_m4x4 model, const WeaponSettings* weapon) const
+		{
+			HandVariationSnapshot snap;
+			if (!weapon || variationBones.empty() || variationOffsets.size() != variationBones.size()) return snap;
+			int32 nBones = pose.BoneCount();
+			for (int32 i = 0; i < 2; i++)
+			{
+				if (!isOnGrip[i]) continue;
+				int32 hb = handBones[i];
+				if (hb < 0 || hb >= nBones) continue;
+				const WeaponGrip* grip = nullptr;
+				for (int32 j = 0; j < weapon->gripCount; j++)
+				{
+					if (weapon->grips[j].hand == (EWeaponHand)i) grip = &weapon->grips[j];
+				}
+				if (!grip) continue;
+				snap.handBone[snap.count] = hb;
+				snap.along[snap.count] = grip->along;
+				snap.handBefore[snap.count] = model * pose.GetBoneWorld(hb);
+				snap.count++;
+			}
+			return snap;
+		}
+
+		// Moves weaponFrame to follow the hand motion introduced by ApplyPoseVariation.
+		// One gripping hand carries the weapon rigidly; two gripping hands align the shaft through both moved grip points.
+		void AdjustWeaponFrameForVariation(const Skinning::ISkeletonPose& pose, cr_m4x4 model, const WeaponSettings& weapon, const HandVariationSnapshot& snap)
+		{
+			if (snap.count <= 0) return;
+
+			Matrix4x4 delta[2] = { Matrix4x4::Identity(), Matrix4x4::Identity() };
+			for (int32 k = 0; k < snap.count; k++)
+			{
+				Matrix4x4 handAfter = model * pose.GetBoneWorld(snap.handBone[k]);
+				delta[k] = handAfter * InvertMatrix(snap.handBefore[k]);
+			}
+
+			if (snap.count == 1)
+			{
+				weaponFrame = delta[0] * weaponFrame;
+				return;
+			}
+
+			Vec3 g0Before = WeaponPointAt(weapon, weaponFrame, snap.along[0]);
+			Vec3 g1Before = WeaponPointAt(weapon, weaponFrame, snap.along[1]);
+			Vec3 g0After{ 0, 0, 0 };
+			Vec3 g1After{ 0, 0, 0 };
+			TransformPosition(delta[0], g0Before, g0After);
+			TransformPosition(delta[1], g1Before, g1After);
+
+			float alongSpan = snap.along[1] - snap.along[0];
+			Vec3 oldZ = Maths::GetColumn(weaponFrame, 2);
+			Vec3 newZ{ 0, 0, 1 };
+			if (fabsf(alongSpan) > 1.0e-4f)
+			{
+				Vec3 span = (g1After - g0After) * (alongSpan > 0.0f ? 1.0f : -1.0f);
+				if (!TryNormalize(span, newZ))
+				{
+					TransformDirection(delta[0], oldZ, newZ);
+					newZ = NormalizeOr(newZ, Vec3{ 0, 0, 1 });
+				}
+			}
+			else
+			{
+				TransformDirection(delta[0], oldZ, newZ);
+				newZ = NormalizeOr(newZ, Vec3{ 0, 0, 1 });
+			}
+
+			Vec3 oldX = Maths::GetColumn(weaponFrame, 0);
+			Vec3 x0{ 0, 0, 0 };
+			Vec3 x1{ 0, 0, 0 };
+			TransformDirection(delta[0], oldX, x0);
+			TransformDirection(delta[1], oldX, x1);
+			Vec3 avgX = x0 + x1;
+			Vec3 newX = avgX - newZ * Dot(avgX, newZ);
+			if (!TryNormalize(newX, newX))
+			{
+				newX = x0 - newZ * Dot(x0, newZ);
+				if (!TryNormalize(newX, newX))
+				{
+					Vec3 fallback = fabsf(newZ.z) < 0.9f ? Vec3{ 0, 0, 1 } : Vec3{ 1, 0, 0 };
+					newX = NormalizeOr(fallback - newZ * Dot(fallback, newZ), Vec3{ 1, 0, 0 });
+				}
+			}
+			Vec3 newY = Cross(newZ, newX);
+
+			float midAlong = 0.5f * (snap.along[0] + snap.along[1]);
+			float holdAlong = WeaponHoldAlong(weapon);
+			Vec3 midAfter = (g0After + g1After) * 0.5f;
+			Vec3 newHold = midAfter + newZ * (holdAlong - midAlong);
+			weaponFrame = Maths::FrameFromAxes(newX, newY, newZ, newHold);
 		}
 
 		// The bind-pose local rotation of a bone, from the bind world transforms
@@ -5875,7 +6050,9 @@ namespace
 				TightenPunchingFist(*pose);
 			}
 			ApplyJabFinalPose(*pose);
+			HandVariationSnapshot handSnap = CaptureGrippingHands(*pose, model, weapon);
 			ApplyPoseVariation(*pose);
+			if (weapon && handSnap.count > 0) AdjustWeaponFrameForVariation(*pose, model, *weapon, handSnap);
 			UpdateBalance(dt, model);
 
 			if (eyeAppendage == -1) AimEyes(*pose, model, dt);
