@@ -119,6 +119,7 @@ namespace
 		AutoFree<IClothStage> clothStage;   // The scene of the Cloth mode, its own and apart from the others
 		AutoFree<IShoeStage> shoeStage;     // The scene of the Shoe Design mode, close-up lower leg and shoe inspector
 		AutoFree<IGarmentStage> garmentStages[(int32)Apparel::EGarmentStudioKind::Count]; // Shirt, Trousers, Shirt & Trousers, and Tights debugging stages
+		AutoFree<IPoseStage> poseStage;      // The scene of the Key Frames pose editor mode
 
 		static bool IsGarmentMode(EAnimatrixMode m)
 		{
@@ -225,6 +226,7 @@ namespace
 			garmentStages[(int32)Apparel::EGarmentStudioKind::Outfit] = CreateGarmentStage(platform, Apparel::EGarmentStudioKind::Outfit);
 			garmentStages[(int32)Apparel::EGarmentStudioKind::Tights] = CreateGarmentStage(platform, Apparel::EGarmentStudioKind::Tights);
 			garmentStages[(int32)Apparel::EGarmentStudioKind::Bodywear] = CreateGarmentStage(platform, Apparel::EGarmentStudioKind::Bodywear);
+			poseStage = CreatePoseStage(platform);
 			gui = CreateAnimatrixGui(platform, *this);
 
 			// The cloth of the Cloth mode is a material of HV's, !textures/hv/materials/hi-rez/fabric.sexml, which is in the cooked assets, as mhost takes it
@@ -567,6 +569,8 @@ namespace
 			if (mode == EAnimatrixMode::ShoeDesign) shoeStage->Activate();
 			for (int32 i = 0; i < (int32)Apparel::EGarmentStudioKind::Count; i++) garmentStages[i]->Build(config);
 			if (auto* gs = ActiveGarmentStage()) gs->Activate();
+			poseStage->Build(config);
+			if (mode == EAnimatrixMode::KeyFramePose) poseStage->Activate();
 			char verb[128];
 			SafeFormat(verb, "%s: %s", why, isRebuilt ? "stage rebuilt from" : "walk applied live from");
 			ReportDollError(verb);
@@ -1086,6 +1090,10 @@ namespace
 			{
 				gs->Update(dt);
 			}
+			else if (mode == EAnimatrixMode::KeyFramePose)
+			{
+				poseStage->Update(dt);
+			}
 			else
 			{
 				stage->Update(dt);
@@ -1147,6 +1155,17 @@ namespace
 					gs->MoveView(forward, right, up, speed, realSeconds);
 				}
 			}
+			else if (mode == EAnimatrixMode::KeyFramePose)
+			{
+				float forward = (freeForwardKey ? 1.0f : 0.0f) - (freeBackKey ? 1.0f : 0.0f);
+				float right = (freeRightKey ? 1.0f : 0.0f) - (freeLeftKey ? 1.0f : 0.0f);
+				float up = (freeUpKey ? 1.0f : 0.0f) - (freeDownKey ? 1.0f : 0.0f);
+				if (forward != 0 || right != 0 || up != 0)
+				{
+					float speed = 1.0f * (isShiftHeld ? FREE_CAMERA_FAST_MULTIPLIER : 1.0f);
+					poseStage->MoveView(forward, right, up, speed, realSeconds);
+				}
+			}
 
 			float direction = (turnLeftKeys != 0 ? 1.0f : 0.0f) - (turnRightKeys != 0 ? 1.0f : 0.0f);
 			if (direction != 0)
@@ -1156,6 +1175,7 @@ namespace
 				else if (mode == EAnimatrixMode::Cloth) clothStage->RotateViewBy(turn);
 				else if (mode == EAnimatrixMode::ShoeDesign) shoeStage->RotateViewBy(turn);
 				else if (auto* gs = ActiveGarmentStage()) gs->RotateViewBy(turn);
+				else if (mode == EAnimatrixMode::KeyFramePose) poseStage->RotateViewBy(turn);
 				else stage->RotateViewBy(turn);
 			}
 		}
@@ -1198,6 +1218,9 @@ namespace
 			st.paintColour = paintColour;
 			st.paintedTriangleCount = (int32)paintedTriangles[(int32)Apparel::EGarmentPaintTarget::Shoes].size();
 			gui->UpdateShoeDesignPage(st);
+			PoseStageTelemetry pt;
+			poseStage->GetTelemetry(pt);
+			gui->UpdatePosePage(pt);
 			for (int32 i = 0; i < (int32)Apparel::EGarmentStudioKind::Count; i++)
 			{
 				GarmentDesignTelemetry gt;
@@ -1967,6 +1990,64 @@ namespace
 			case EAnimatrixAction::ModeOutfitDesign: SetMode(EAnimatrixMode::OutfitDesign); break;
 			case EAnimatrixAction::ModeTightsDesign: SetMode(EAnimatrixMode::TightsDesign); break;
 			case EAnimatrixAction::ModeBodywearDesign: SetMode(EAnimatrixMode::BodywearDesign); break;
+			case EAnimatrixAction::ModeKeyFramePose: SetMode(EAnimatrixMode::KeyFramePose); break;
+			case EAnimatrixAction::PoseGroupFullBody: poseStage->SetBoneGroup(EPoseBoneGroup::FullBody); break;
+			case EAnimatrixAction::PoseGroupHeadNeck: poseStage->SetBoneGroup(EPoseBoneGroup::HeadNeck); break;
+			case EAnimatrixAction::PoseGroupLeftArm: poseStage->SetBoneGroup(EPoseBoneGroup::LeftArm); break;
+			case EAnimatrixAction::PoseGroupRightArm: poseStage->SetBoneGroup(EPoseBoneGroup::RightArm); break;
+			case EAnimatrixAction::PoseGroupLeftHand: poseStage->SetBoneGroup(EPoseBoneGroup::LeftHand); break;
+			case EAnimatrixAction::PoseGroupRightHand: poseStage->SetBoneGroup(EPoseBoneGroup::RightHand); break;
+			case EAnimatrixAction::PoseGroupLeftLeg: poseStage->SetBoneGroup(EPoseBoneGroup::LeftLeg); break;
+			case EAnimatrixAction::PoseGroupRightLeg: poseStage->SetBoneGroup(EPoseBoneGroup::RightLeg); break;
+			case EAnimatrixAction::PoseGroupLeftToes: poseStage->SetBoneGroup(EPoseBoneGroup::LeftToes); break;
+			case EAnimatrixAction::PoseGroupRightToes: poseStage->SetBoneGroup(EPoseBoneGroup::RightToes); break;
+			case EAnimatrixAction::PoseBonePrev: poseStage->CycleBone(-1); break;
+			case EAnimatrixAction::PoseBoneNext: poseStage->CycleBone(1); break;
+			case EAnimatrixAction::PoseResetBone: poseStage->ResetSelectedBone(); break;
+			case EAnimatrixAction::PoseResetGroup: poseStage->ResetGroupBones(); break;
+			case EAnimatrixAction::PoseResetAll: poseStage->ResetAllBones(); break;
+			case EAnimatrixAction::PoseToggleRestrictToGroup:
+			{
+				PoseStageTelemetry pt;
+				poseStage->GetTelemetry(pt);
+				poseStage->SetRestrictToGroup(!pt.restrictToGroup);
+				break;
+			}
+			case EAnimatrixAction::PoseToggleBones:
+			{
+				PoseStageTelemetry pt;
+				poseStage->GetTelemetry(pt);
+				poseStage->SetShowBones(!pt.showBones);
+				break;
+			}
+			case EAnimatrixAction::PoseToggleSeeThrough:
+			{
+				PoseStageTelemetry pt;
+				poseStage->GetTelemetry(pt);
+				poseStage->SetBodyTranslucent(!pt.bodyTranslucent);
+				break;
+			}
+			case EAnimatrixAction::PoseFocusGroup: poseStage->FocusActiveGroup(); ReleaseCameraKeys(); break;
+			case EAnimatrixAction::PoseViewReset: poseStage->ResetView(); ReleaseCameraKeys(); break;
+			case EAnimatrixAction::PoseSavedPrev: poseStage->CycleSavedPose(-1); break;
+			case EAnimatrixAction::PoseSavedNext: poseStage->CycleSavedPose(1); break;
+			case EAnimatrixAction::PoseNew: poseStage->NewPose(); break;
+			case EAnimatrixAction::PoseSave:
+			{
+				char poseNameBuf[128] = {};
+				gui->GetPoseNameText(OUT poseNameBuf, (int32)sizeof(poseNameBuf));
+				char msg[320] = {};
+				poseStage->SaveCurrentPose(poseNameBuf, OUT msg, sizeof(msg));
+				SetStatus("%s", msg);
+				break;
+			}
+			case EAnimatrixAction::PoseDelete:
+			{
+				char msg[320] = {};
+				poseStage->DeleteSelectedPose(OUT msg, sizeof(msg));
+				SetStatus("%s", msg);
+				break;
+			}
 			case EAnimatrixAction::GarmentViewReset: if (auto* gs = ActiveGarmentStage()) { gs->ResetView(); ReleaseCameraKeys(); } break;
 			case EAnimatrixAction::GarmentBodyOpaque: if (auto* gs = ActiveGarmentStage()) gs->SetBodyMode(Apparel::ELegDisplayMode::Opaque); break;
 			case EAnimatrixAction::GarmentBodyTranslucent: if (auto* gs = ActiveGarmentStage()) gs->SetBodyMode(Apparel::ELegDisplayMode::Translucent); break;
@@ -2063,6 +2144,50 @@ namespace
 			case EAnimatrixAction::SwingNext: weaponStage->CycleSwing(1); break;
 			case EAnimatrixAction::SwingPrevious: weaponStage->CycleSwing(-1); break;
 			case EAnimatrixAction::SwingPlay: weaponStage->PlaySwing(); break;
+			case EAnimatrixAction::ToggleWeaponKeyframes:
+			{
+				WeaponTelemetry wt{};
+				weaponStage->GetTelemetry(wt);
+				weaponStage->SetKeyframeMode(!wt.isKeyframeMode);
+				break;
+			}
+			case EAnimatrixAction::WeaponKeyframePrev: weaponStage->CycleKeyframe(-1); break;
+			case EAnimatrixAction::WeaponKeyframeNext: weaponStage->CycleKeyframe(1); break;
+			case EAnimatrixAction::CapturePoseToKeyFrames:
+			{
+				const Dolls::Skinning::ISkeletonPose* srcPose = nullptr;
+				cstr sourceLabel = "";
+				if (mode == EAnimatrixMode::Locomotion)
+				{
+					srcPose = stage->GetBodyPose();
+					sourceLabel = "Locomotion";
+				}
+				else if (mode == EAnimatrixMode::Weapons)
+				{
+					srcPose = weaponStage->GetBodyPose();
+					sourceLabel = "Combat";
+				}
+				if (!srcPose)
+				{
+					SetStatus("No live character pose to capture");
+				}
+				else
+				{
+					char msg[320] = {};
+					if (poseStage->CaptureFromPose(*srcPose, sourceLabel, OUT msg, sizeof(msg)))
+					{
+						SetMode(EAnimatrixMode::KeyFramePose);
+						PoseStageTelemetry pt;
+						poseStage->GetTelemetry(pt);
+						SetStatus("%s", pt.statusText.length() > 0 ? pt.statusText.c_str() : msg);
+					}
+					else
+					{
+						SetStatus("%s", msg);
+					}
+				}
+				break;
+			}
 			case EAnimatrixAction::ToggleWeaponVolumes:
 				{
 					WeaponTelemetry wt{};
@@ -2676,6 +2801,9 @@ namespace
 			case EAnimatrixSetting::CombatTimeScale: weaponStage->SetTimeScale(value); break;
 			case EAnimatrixSetting::CombatIntentionInterval: weaponStage->SetIntentionInterval(false, value); break;
 			case EAnimatrixSetting::OpponentIntentionInterval: weaponStage->SetIntentionInterval(true, value); break;
+			case EAnimatrixSetting::PoseBonePitch: poseStage->SetSelectedBonePitch(value); break;
+			case EAnimatrixSetting::PoseBoneYaw: poseStage->SetSelectedBoneYaw(value); break;
+			case EAnimatrixSetting::PoseBoneRoll: poseStage->SetSelectedBoneRoll(value); break;
 			case EAnimatrixSetting::WindSpeed: clothStage->SetWindSpeed(value); break;
 			case EAnimatrixSetting::WindYaw: clothStage->SetWindYaw(Degrees{ value }); break;
 			case EAnimatrixSetting::Gustiness: clothStage->SetGustiness(value); break;
@@ -2954,6 +3082,8 @@ namespace
 			if (mode == EAnimatrixMode::ShoeDesign) shoeStage->Activate();
 			for (int32 i = 0; i < (int32)Apparel::EGarmentStudioKind::Count; i++) garmentStages[i]->Build(config);
 			if (auto* gs = ActiveGarmentStage()) gs->Activate();
+			poseStage->Build(config);
+			if (mode == EAnimatrixMode::KeyFramePose) poseStage->Activate();
 		}
 
 		// The doll was built afresh: her face is bound to its new mesh, keeping the makeover she wore, and the face view is put back if it was on
@@ -3049,6 +3179,15 @@ namespace
 			if (IsGarmentMode(oldMode) && oldMode != mode)
 			{
 				garmentStages[GarmentKindIndex(oldMode)]->Deactivate();
+				if (!IsGarmentMode(mode) && mode != EAnimatrixMode::ShoeDesign && mode != EAnimatrixMode::Cloth && mode != EAnimatrixMode::Weapons && mode != EAnimatrixMode::KeyFramePose)
+				{
+					stage->ActivateScene();
+				}
+			}
+
+			if (oldMode == EAnimatrixMode::KeyFramePose && mode != EAnimatrixMode::KeyFramePose)
+			{
+				poseStage->Deactivate();
 				if (!IsGarmentMode(mode) && mode != EAnimatrixMode::ShoeDesign && mode != EAnimatrixMode::Cloth && mode != EAnimatrixMode::Weapons)
 				{
 					stage->ActivateScene();
@@ -3089,6 +3228,11 @@ namespace
 				if (mode == EAnimatrixMode::TightsDesign) gs->SetTightsSettings(t.tights);
 				if (mode == EAnimatrixMode::BodywearDesign) gs->SetBodywearSettings(t.bodywear);
 				gs->Activate();
+			}
+
+			if (mode == EAnimatrixMode::KeyFramePose && oldMode != EAnimatrixMode::KeyFramePose)
+			{
+				poseStage->Activate();
 			}
 			UpdateHighlight();
 		}
@@ -3191,6 +3335,14 @@ namespace
 			else if (mode == EAnimatrixMode::Cloth)
 			{
 				SetStatus("The Cloth mode has nothing to save: its wind and fabric are set by the sliders");
+			}
+			else if (mode == EAnimatrixMode::KeyFramePose)
+			{
+				char poseNameBuf[128] = {};
+				gui->GetPoseNameText(OUT poseNameBuf, (int32)sizeof(poseNameBuf));
+				char msg[320] = {};
+				poseStage->SaveCurrentPose(poseNameBuf, OUT msg, sizeof(msg));
+				SetStatus("%s", msg);
 			}
 			else
 			{
@@ -3576,6 +3728,16 @@ namespace
 				isShiftHeld = !key.IsUp();
 			}
 
+			if (gui->IsEditingText())
+			{
+				if (platform.graphics.GR.IsVisible())
+				{
+					auto routing = platform.graphics.GR_Custodian.RouteKeyboardEvent(key, platform.graphics.GR);
+					UNUSED(routing);
+				}
+				return;
+			}
+
 			// The free camera of the Weapons mode moves while W A S D and the Up and Down arrows are held. They are tracked in every mode, so a key let go in another mode is not left held
 			{
 				bool* held = nullptr;
@@ -3628,6 +3790,26 @@ namespace
 				{
 				case KEY_SPACE: action = EAnimatrixAction::SwingPlay; break;
 				case KEY_R: action = EAnimatrixAction::WeaponViewReset; break;
+				case KEY_F5: action = EAnimatrixAction::ReloadConfig; break;
+				case KEY_TAB: action = EAnimatrixAction::TogglePanel; break;
+				default: break;
+				}
+
+				if (action != EAnimatrixAction::None)
+				{
+					bool isRepeat = (key.Flags & 0x4000) != 0;
+					if (!key.IsUp() && !isRepeat)
+					{
+						Execute(action);
+					}
+					return;
+				}
+			}
+			else if (mode == EAnimatrixMode::KeyFramePose)
+			{
+				switch (key.VKey)
+				{
+				case KEY_R: action = EAnimatrixAction::PoseViewReset; break;
 				case KEY_F5: action = EAnimatrixAction::ReloadConfig; break;
 				case KEY_TAB: action = EAnimatrixAction::TogglePanel; break;
 				default: break;
@@ -3774,6 +3956,7 @@ namespace
 				{
 					if (mode == EAnimatrixMode::ShoeDesign) shoeStage->ClickAt(me.cursorPos);
 					else if (auto* gs = ActiveGarmentStage()) gs->ClickAt(me.cursorPos);
+					else if (mode == EAnimatrixMode::KeyFramePose) poseStage->ClickAt(me.cursorPos);
 				}
 			}
 
@@ -3821,7 +4004,7 @@ namespace
 					applyActivePaint(me.cursorPos, false);
 				}
 			}
-			else if ((mode == EAnimatrixMode::ShoeDesign || IsGarmentMode(mode)) && me.HasFlag(MouseEvent::LDown) && !isOverPanel)
+			else if ((mode == EAnimatrixMode::ShoeDesign || IsGarmentMode(mode) || mode == EAnimatrixMode::KeyFramePose) && me.HasFlag(MouseEvent::LDown) && !isOverPanel)
 			{
 				isShoePress = true;
 				shoePressPos = me.cursorPos;
@@ -3843,6 +4026,7 @@ namespace
 				else if (mode == EAnimatrixMode::Cloth) clothStage->DragView(me.dx, me.dy);
 				else if (mode == EAnimatrixMode::ShoeDesign) shoeStage->DragView(me.dx, me.dy);
 				else if (auto* gs = ActiveGarmentStage()) gs->DragView(me.dx, me.dy);
+				else if (mode == EAnimatrixMode::KeyFramePose) poseStage->DragView(me.dx, me.dy);
 				else stage->DragView(me.dx, me.dy);
 			}
 
@@ -3854,6 +4038,7 @@ namespace
 				else if (mode == EAnimatrixMode::Cloth) clothStage->ZoomBy(clicks);
 				else if (mode == EAnimatrixMode::ShoeDesign) shoeStage->ZoomBy(clicks);
 				else if (auto* gs = ActiveGarmentStage()) gs->ZoomBy(clicks);
+				else if (mode == EAnimatrixMode::KeyFramePose) poseStage->ZoomBy(clicks);
 				else stage->ZoomBy(clicks);
 			}
 		}

@@ -284,6 +284,9 @@ namespace
 			int32 punchStepLeg = -1;       // The leg on the punching side, which steps forward as the hips turn, or -1
 			float punchStep = 0.0f;        // How far that foot has stepped forward, metres
 			float punchStepLift = 0.0f;    // How high that foot is lifted while it steps, metres
+			bool hasChinAim = false;       // AI jab: the fist aims for the target's chin
+			Vec3 chinAim{ 0, 0, 0 };        // The chin, in her facing space
+			bool straightRearPunch = false; // The rear-hand strike from a stance with the lead foot ahead: a straight rear-hand punch, not an upward uppercut
 		};
 		UnarmedStrikeState unarmedState;
 		struct CapsuleBones { int32 from = -1; int32 to = -1; };
@@ -307,6 +310,19 @@ namespace
 		Matrix4x4 weaponFrame = Matrix4x4::Identity();
 		bool isSwinging = false;
 		float swingSeconds = 0;
+		bool isKeyframeMode = false;
+		int32 keyframeIndex = 0;
+		int32 keyframeCount = 0;
+		cstr keyframeLabel = "";
+		float jabPrepSeconds = 0;   // A jab whose lead foot starts ahead of the rear foot: seconds spent first stepping that foot back, before the swing itself begins
+		float jabBackStep = 0;      // How far that lead foot steps back, metres, to just behind the line of the rear foot
+		float rearFootHeld = 0;     // How far the rear foot stays forward of the stance, metres, after a rear-hand strike brought it up level with the lead foot
+		float rearFootReturn = 0;   // The held advance being eased back to the stance, metres
+		float rearFootReturnSeconds = 0; // Time into that return
+		float rearStrikeAdvance = 0; // How far a rear-hand strike under way brings the rear foot forward, metres, to level with the lead foot
+		bool jabFromParallelFeet = false; // The jab under way started with the feet near parallel, after a rear-hand strike
+		float rearFootHoldSeconds = 0; // How long the rear foot has stayed forward since its strike ended, waiting for the follow-up jab
+		static constexpr float JAB_PARALLEL_TOLERANCE = 0.08f; // Feet this close along the facing count as near parallel
 		float swingSpeed = 1.0f;
 		float slide = 0;            // How far the weapon has slid forward through her hands, metres
 		float gripSlide = 0;        // Extra slide, metres, that a staff's solver adds so that a grip held high is not left behind its shoulder
@@ -317,6 +333,7 @@ namespace
 		bool isStaffLungeStep = false; // A staff thrust: the lunge is a step of the lead foot, the rear foot stays planted, and her body follows by a share
 		float lungeLeadLift = 0;    // How high the lead foot is lifted while it steps out and back in a staff lunge, metres
 		float lungeCrouch = 0;      // How far her pelvis sinks in a staff lunge, metres, so the rear leg, its foot planted, can reach back
+		float staffLegLunge = 0;    // How far the lead foot of a staff lunge has stepped, metres: the same travel as the lunge, out and back in half the time
 		WeaponPose swingStart;
 		WeaponPose swingFrom;
 		WeaponPose swingTo;
@@ -2223,6 +2240,27 @@ namespace
 
 		void AdvanceWeaponPose(float dt)
 		{
+			// The rear foot brought forward by a rear-hand strike goes back to the stance if no follow-up jab comes, and a return eases it back
+			if (rearFootReturnSeconds > 0)
+			{
+				rearFootReturnSeconds += max(0.0f, dt);
+				if (rearFootReturnSeconds >= 0.25f)
+				{
+					rearFootReturnSeconds = 0;
+					rearFootReturn = 0;
+				}
+			}
+			if (rearFootHeld > 0 && !isSwinging)
+			{
+				rearFootHoldSeconds += max(0.0f, dt);
+				if (rearFootHoldSeconds > 1.5f)
+				{
+					rearFootReturn = rearFootHeld;
+					rearFootHeld = 0;
+					rearFootReturnSeconds = 0.001f;
+					rearFootHoldSeconds = 0;
+				}
+			}
 			// Her parry: it can start only from an active guard, on what the resolution of the strikes saw coming at her last frame. The guard's own easing goes on beneath it
 			defenceSense.isGuardActive = isGuardActive;
 			Combat::DefenceSense gatedDefence = defenceSense;
@@ -2304,12 +2342,28 @@ namespace
 			if (isSwinging && swing)
 			{
 				SwingSample sample;
-				SampleSwing(*swing, swingStart, hasSwingFrom ? &swingFrom : nullptr, hasSwingTo ? &swingTo : nullptr, stance.crouch, swingSeconds, sample);
+				// A jab that first brings its lead foot back holds the swing at its start until that foot is back
+				float swingPoseSeconds = jabPrepSeconds > 0 ? max(0.0f, swingSeconds - jabPrepSeconds) : swingSeconds;
+				SampleSwing(*swing, swingStart, hasSwingFrom ? &swingFrom : nullptr, hasSwingTo ? &swingTo : nullptr, stance.crouch, swingPoseSeconds, sample);
 				weaponPose = sample.pose;
 				phase = sample.phase;
 				swingSeconds += dt * swingSpeed;
 				if (sample.isFinished)
 				{
+					if (rearStrikeAdvance > 0)
+					{
+						rearFootHeld = rearStrikeAdvance;
+						rearFootHoldSeconds = 0;
+						rearStrikeAdvance = 0;
+					}
+					if (jabFromParallelFeet && rearFootHeld > 0)
+					{
+						// The follow-up jab is over: the rear foot goes back to the stance
+						rearFootReturn = rearFootHeld;
+						rearFootHeld = 0;
+						rearFootReturnSeconds = 0.001f;
+						jabFromParallelFeet = false;
+					}
 					isSwinging = false;
 					phase = ESwingPhase::None;
 					if (swing->to.length() > 0)
@@ -2354,11 +2408,15 @@ namespace
 			swingExtension = 0;
 			float newSlide = 0;
 			float lungeF = 0;
+			float staffLegF = 0;
 			if (isSwinging && swing)
 			{
 				float toEnd = (hasSwingFrom ? max(0.0f, swing->approach) : 0.0f) + max(0.0f, swing->duration);
 				float recovery = max(0.001f, swing->recovery);
 				float f = swingSeconds < toEnd ? (toEnd > 0 ? swingSeconds / toEnd : 1.0f) : 1.0f - (swingSeconds - toEnd) / recovery;
+				// The staff leg lunge moves twice as fast: out in the first half of the approach and swing, and back in the first half of the recovery
+				staffLegF = swingSeconds < toEnd ? (toEnd > 0 ? swingSeconds / (0.5f * toEnd) : 1.0f) : 1.0f - (swingSeconds - toEnd) / (0.5f * recovery);
+				staffLegF = Maths::SmoothStep01(clamp(staffLegF, 0.0f, 1.0f));
 				f = Maths::SmoothStep01(f);
 				lungeF = f;
 				lunge = max(0.0f, swing->lunge) * f;
@@ -2385,11 +2443,14 @@ namespace
 				lunge = max(lunge, recoilLunge * rest);
 				newSlide = max(newSlide, recoilSlide * rest);
 				if (recoilLunge > 0 && lunge < recoilLunge) lungeF = clamp(lunge / recoilLunge, 0.0f, 1.0f);
+				staffLegF = lungeF;
 			}
 			else
 			{
 				recoilLunge = recoilSlide = 0;
 			}
+			if (isStaffLungeStep && isSwinging) lungeF = staffLegF;
+			staffLegLunge = isStaffLungeStep ? (isSwinging && swing ? max(0.0f, swing->lunge) * lungeF : lunge) : lunge;
 			lungeLeadLift = isStaffLungeStep ? 0.06f * 4.0f * lungeF * (1.0f - lungeF) : 0.0f;
 			lungeCrouch = isStaffLungeStep ? 0.22f * lungeF : 0.0f;
 
@@ -2841,6 +2902,51 @@ namespace
 			}
 		}
 
+		// The punching hand closes from the loose guard into a tight fist as the punch goes out, and opens back to the loose guard over the recovery.
+		// The defensive hand keeps the loose guard. Only the unarmed hands: weapon grips are closed by SolveGrasps
+		void TightenPunchingFist(Skinning::ISkeletonPose& pose)
+		{
+			if (!unarmedState.isActive || unarmedState.punchArm < 0 || unarmedState.punchArm > 1) return;
+			float tight = clamp(unarmedState.punchWeight, 0.0f, 1.0f);
+			if (tight <= 1.0e-4f) return;
+			int32 i = unarmedState.punchArm;
+			auto& hr = handRigs[i];
+			if (!hr.isBuilt) return;
+
+			// Extra bend of each finger joint on top of the loose guard, degrees, root first: the fingers curl fully into the palm
+			const float extraFlex[3] = { 50.0f, 70.0f, 45.0f };
+			for (int32 f = 0; f < hr.fingerCount; f++)
+			{
+				const FingerChain& c = hr.fingers[f];
+				for (int32 j = 0; j < c.count; j++)
+				{
+					int32 bone = c.bones[j];
+					Matrix4x4 world = pose.GetBoneWorld(bone);
+					Vec3 axis{ 0, 0, 0 };
+					TransformDirection(world, c.flexAxes[j], axis);
+					if (!TryNormalize(axis, axis)) continue;
+					float degrees = extraFlex[j < 3 ? j : 2] * tight;
+					TurnBone(pose, bone, world, axis, Radians(Degrees{ degrees }).radians);
+				}
+			}
+
+			// The thumb wraps across the front of the curled fingers
+			if (hr.hasThumb)
+			{
+				const FingerChain& c = hr.thumb;
+				for (int32 j = 0; j < c.count; j++)
+				{
+					int32 bone = c.bones[j];
+					Matrix4x4 world = pose.GetBoneWorld(bone);
+					Vec3 axis{ 0, 0, 0 };
+					TransformDirection(world, c.flexAxes[j], axis);
+					if (!TryNormalize(axis, axis)) continue;
+					float degrees = (j == 0 ? 20.0f : 30.0f) * tight;
+					TurnBone(pose, bone, world, axis, Radians(Degrees{ degrees }).radians);
+				}
+			}
+		}
+
 		void ClearGrips()
 		{
 			for (int32 i = 0; i < 2; i++)
@@ -3288,6 +3394,45 @@ namespace
 				}
 			}
 
+			// Unarmed punches from the feet as they are. After a rear-hand strike has brought the rear foot up level with the lead foot,
+			// the follow-up is a jab with the leading arm. From a stance whose lead foot is ahead, a punch may instead be the rear-hand
+			// strike, whose hip twist brings the rear foot forward
+			if (IsUnarmed() && k >= 0)
+			{
+				auto chosen = Weapons().swings[swingIndices[attackProfiles[k].id]].unarmedMove;
+				if (chosen == EUnarmedMove::StraightJab || chosen == EUnarmedMove::Uppercut)
+				{
+					Vec3 leadNow = stance.leadFoot;
+					Vec3 rearNow = stance.rearFoot;
+					if (IsAIOn())
+					{
+						leadNow = leadNow + footPose.leadFootShift;
+						rearNow = rearNow + footPose.rearFootShift;
+					}
+					rearNow.x += rearFootHeld;
+					EUnarmedMove wanted = chosen;
+					if (rearFootHeld > 0 && leadNow.x <= rearNow.x + JAB_PARALLEL_TOLERANCE)
+					{
+						wanted = EUnarmedMove::StraightJab;
+					}
+					else if (chosen == EUnarmedMove::StraightJab && leadNow.x > rearNow.x + JAB_PARALLEL_TOLERANCE && Random::NextFloat(attackRng, 0.0f, 1.0f) < 0.5f)
+					{
+						wanted = EUnarmedMove::Uppercut;
+					}
+					if (wanted != chosen)
+					{
+						for (int32 pi = 0; pi < profileCount; pi++)
+						{
+							if (Weapons().swings[swingIndices[attackProfiles[pi].id]].unarmedMove == wanted)
+							{
+								k = pi;
+								break;
+							}
+						}
+					}
+				}
+			}
+
 			attackProfile = k;
 			swingChoice = attackProfiles[k].id;
 			Combat::CombatBalanceSettings attackBalance = AttackBalanceFor(k);
@@ -3335,6 +3480,7 @@ namespace
 				return; // Her feet are still busy: try again next frame
 			}
 
+			if (!IsJabChinInReach()) return; // The chin is not yet in reach of the jab: close further first
 			attackEntry = command.entry;
 			PlaySwing();
 			isAttackLaunched = true;
@@ -3376,7 +3522,7 @@ namespace
 			{
 				float reach = attackProfiles[attackProfile].strikeReach;
 				float tol = Weapons().attack.balance.rangeTolerance;
-				bool inStrikeRange = targetDistance <= reach + tol;
+				bool inStrikeRange = targetDistance <= reach + tol && IsJabChinInReach();
 				if (inStrikeRange)
 				{
 					if (footwork) footwork->SetCharge(0, 0, false);
@@ -3589,7 +3735,7 @@ namespace
 						else if (decision.choice >= 0 && decision.choice < swingCount)
 						{
 							swingChoice = decision.choice;
-							PlaySwing();
+							if (IsJabChinInReach()) PlaySwing();
 							lastMove = decision.move;
 							switched = true;
 						}
@@ -3834,21 +3980,22 @@ namespace
 			if (!IsUnarmed() || !isSwinging) return s;
 			auto* sw = Swing();
 			if (!sw || sw->unarmedMove == EUnarmedMove::None) return s;
+			float poseSeconds = jabPrepSeconds > 0 ? max(0.0f, swingSeconds - jabPrepSeconds) : swingSeconds;
 
 			float dur = max(0.05f, sw->duration);
 			float rec = max(0.05f, sw->recovery);
 			float u = 0.0f;
-			float tNorm = clamp(swingSeconds / dur, 0.0f, 1.0f);
-			if (swingSeconds <= dur)
+			float tNorm = clamp(poseSeconds / dur, 0.0f, 1.0f);
+			if (poseSeconds <= dur)
 			{
 				u = Maths::SmoothStep01(tNorm / 0.25f);
 			}
 			else
 			{
-				float r = clamp((swingSeconds - dur) / rec, 0.0f, 1.0f);
+				float r = clamp((poseSeconds - dur) / rec, 0.0f, 1.0f);
 				u = 1.0f - Maths::SmoothStep01(r);
 			}
-			float strikePeak = swingSeconds <= dur ? sinf(tNorm * 3.14159265f) : 0.0f;
+			float strikePeak = poseSeconds <= dur ? sinf(tNorm * 3.14159265f) : 0.0f;
 
 			// A punch's hip turn: in by the strike key, held through the follow-through, and out over the recovery with the arm
 			float approachSecondsForPunch = hasSwingFrom ? max(0.0f, sw->approach) : 0.0f;
@@ -3862,13 +4009,13 @@ namespace
 				}
 			}
 			float punchDrive = 0.0f;
-			if (swingSeconds <= dur)
+			if (poseSeconds <= dur)
 			{
-				punchDrive = Maths::SmoothStep01(swingSeconds / max(0.01f, strikeAt));
+				punchDrive = Maths::SmoothStep01(poseSeconds / max(0.01f, strikeAt));
 			}
 			else
 			{
-				punchDrive = 1.0f - Maths::SmoothStep01(clamp((swingSeconds - dur) / rec, 0.0f, 1.0f));
+				punchDrive = 1.0f - Maths::SmoothStep01(clamp((poseSeconds - dur) / rec, 0.0f, 1.0f));
 			}
 
 			bool isLeftLead = stance.lead == EWeaponHand::Left;
@@ -3886,7 +4033,7 @@ namespace
 				const auto& lastKey = sw->keys[sw->keyCount - 1];
 				float approachSeconds = hasSwingFrom ? max(0.0f, sw->approach) : 0.0f;
 				float lastKeyTime = approachSeconds + clamp(lastKey.time, 0.0f, max(0.0f, sw->duration));
-				if (swingSeconds > lastKeyTime)
+				if (poseSeconds > lastKeyTime)
 				{
 					hold = lastKey.hold;
 					hold.z -= stance.crouch;
@@ -3901,6 +4048,7 @@ namespace
 			{
 			case EUnarmedMove::StraightJab:
 				s.punchArm = leadIdx;
+				if (IsAIOn() && TryGetTargetChin(s.chinAim)) s.hasChinAim = true;
 				s.punchWeight = u;
 				s.punchTarget = target;
 				// The lead hip turns the lead shoulder forward: a turn to her right for a left lead
@@ -3912,12 +4060,33 @@ namespace
 				s.punchStepLeg = leadIdx;
 				s.punchStep = 0.16f * punchDrive;
 				s.punchStepLift = 0.035f * sinf(3.14159265f * clamp(punchDrive, 0.0f, 1.0f));
+				if (jabBackStep > 0)
+				{
+					// The lead foot was brought back behind the rear foot first. It comes forward to the stance with the hip twist,
+					// and stays there over the recovery
+					if (swingSeconds < jabPrepSeconds)
+					{
+						float prepU = Maths::SmoothStep01(swingSeconds / max(0.01f, jabPrepSeconds));
+						s.punchStep = -jabBackStep * prepU;
+						s.punchStepLift = 0.04f * sinf(3.14159265f * clamp(prepU, 0.0f, 1.0f));
+					}
+					else if (poseSeconds <= dur)
+					{
+						s.punchStep = -jabBackStep * (1.0f - punchDrive);
+						s.punchStepLift = 0.04f * sinf(3.14159265f * clamp(punchDrive, 0.0f, 1.0f));
+					}
+					else
+					{
+						s.punchStep = 0;
+						s.punchStepLift = 0;
+					}
+				}
 				break;
 			case EUnarmedMove::Uppercut:
 				s.punchArm = rearIdx;
 				s.punchWeight = u;
 				s.punchTarget = target;
-				if (swingSeconds <= dur && tNorm < 0.45f)
+				if (poseSeconds <= dur && tNorm < 0.45f)
 				{
 					s.crouchDelta = 0.07f * sinf((tNorm / 0.45f) * 3.14159265f);
 				}
@@ -3934,6 +4103,14 @@ namespace
 				s.punchStepLeg = rearIdx;
 				s.punchStep = 0.12f * punchDrive;
 				s.punchStepLift = 0.035f * sinf(3.14159265f * clamp(punchDrive, 0.0f, 1.0f));
+				if (rearStrikeAdvance > 0)
+				{
+					s.straightRearPunch = true;
+					// Forward with the hip twist, and kept there over the recovery for the follow-up jab
+					float brought = poseSeconds <= dur ? punchDrive : 1.0f;
+					s.punchStep = rearStrikeAdvance * brought;
+					s.punchStepLift = 0.045f * sinf(3.14159265f * clamp(brought, 0.0f, 1.0f)) * (poseSeconds <= dur ? 1.0f : 0.0f);
+				}
 				break;
 			case EUnarmedMove::LowKick:
 				s.kickLeg = rearIdx;
@@ -3985,7 +4162,7 @@ namespace
 		// How far the swing's lunge carries her body forward. A staff lunge steps the lead foot by the lunge and her body follows by a share of it
 		float BodyLunge() const
 		{
-			return isStaffLungeStep ? lunge * 0.45f : lunge;
+			return isStaffLungeStep ? staffLegLunge * 0.45f : lunge;
 		}
 
 		// Poses her legs, spine and arms for the weapon frame, and solves the rig. A preview does not advance the easing of the rig
@@ -4015,7 +4192,7 @@ namespace
 				}
 				Matrix4x4 bindFoot = pose->GetBindWorld(footBones[i]);
 				// A staff lunge steps the lead foot forward and leaves the rear foot planted; otherwise the swing's lunge carries both feet with her
-				float footLunge = isStaffLungeStep ? (isLead ? lunge : 0.0f) : lunge;
+				float footLunge = isStaffLungeStep ? (isLead ? staffLegLunge : 0.0f) : lunge;
 				Vec3 ankle{ foot.x + footLunge, foot.y, bindFoot.GetPosition().z };
 				if (isStaffLungeStep && isLead)
 				{
@@ -4026,6 +4203,16 @@ namespace
 				{
 					ankle.x += unarmedState.punchStep;
 					ankle.z += unarmedState.punchStepLift;
+				}
+				bool isRearLeg = isLead ? false : true;
+				if (isRearLeg && !(unarmedState.isActive && unarmedState.punchStepLeg == i))
+				{
+					if (rearFootHeld > 0) ankle.x += rearFootHeld;
+					else if (rearFootReturnSeconds > 0)
+					{
+						float back = 1.0f - Maths::SmoothStep01(clamp(rearFootReturnSeconds / 0.25f, 0.0f, 1.0f));
+						ankle.x += rearFootReturn * back;
+					}
 				}
 				if (isAI)
 				{
@@ -4266,7 +4453,8 @@ namespace
 							bool isJab = unarmedState.move == EUnarmedMove::StraightJab;
 							float reach = armLengths[i] * (isJab ? Lerp(0.94f, 0.99f, lock) : 0.94f);
 							Vec3 punch = shoulder + forward * reach;
-							if (unarmedState.move == EUnarmedMove::Uppercut)
+							bool isUppercut = unarmedState.move == EUnarmedMove::Uppercut && !unarmedState.straightRearPunch;
+							if (isUppercut)
 							{
 								punch = shoulder + forward * (reach * 0.70f) + Vec3{ 0.0f, 0.0f, 0.16f };
 							}
@@ -4278,6 +4466,25 @@ namespace
 							punch.y = Lerp(punch.y, unarmedState.punchTarget.y, 0.35f);
 							punch.z = Lerp(punch.z, unarmedState.punchTarget.z, 0.35f);
 							if (punch.x < shoulder.x + reach * 0.75f) punch.x = shoulder.x + reach * 0.75f;
+							// AI jab: the strike point is the chin, so the fist goes to the chin. If the chin is beyond the locked arm's reach,
+							// or more than 40 degrees off straight ahead, the IK is beyond sane bounds: the fist goes straight ahead only as far
+							// as the arm reaches, and the punch misses instead of stretching or snapping to an impossible pose
+							if (isJab && unarmedState.hasChinAim)
+							{
+								Vec3 toChin = unarmedState.chinAim - shoulder;
+								float chinDistance = Length(toChin);
+								float maxArm = armLengths[i] * 0.995f;
+								bool sane = chinDistance > 1.0e-4f && chinDistance <= maxArm && toChin.x > 0 && toChin.x >= chinDistance * cosf(40.0f * 3.14159265f / 180.0f);
+								if (sane)
+								{
+									punch = unarmedState.chinAim;
+								}
+								else
+								{
+									punch = shoulder + forward * (armLengths[i] * 0.94f);
+									punch.z = shoulder.z + 0.02f;
+								}
+							}
 							handTarget = Lerp(guardTarget, punch, pw);
 							Vec3 fromShoulder = handTarget - shoulder;
 							float dist = Length(fromShoulder);
@@ -4286,7 +4493,7 @@ namespace
 							{
 								handTarget = shoulder + fromShoulder * (maxReach / dist);
 							}
-							if (unarmedState.move == EUnarmedMove::Uppercut)
+							if (isUppercut)
 							{
 								handFingers = Normalize(Lerp(handFingers, Normalize(Vec3{ 0.55f, 0.0f, 0.83f }), pw));
 								handPalm = Normalize(Lerp(handPalm, Normalize(Vec3{ -0.83f, 0.0f, 0.55f }), pw));
@@ -4373,8 +4580,8 @@ namespace
 				weapon = HeldWeapon();
 			}
 
-			// The arms and weapon chase that, the intention, with inertia
-			if (weapon && IsPhysicsOn())
+			// The arms and weapon chase that, the intention, with inertia (disabled in discrete Keyframes mode)
+			if (weapon && IsPhysicsOn() && !isKeyframeMode)
 			{
 				StepArmPhysics(dt, *weapon, weaponFrame, *pose, model);
 			}
@@ -4390,7 +4597,7 @@ namespace
 			// its shoulder, and eased back when it shrinks, so the spacing does not jump or flicker from frame to frame as the pose moves about the solver's threshold
 			auto* base = Weapon();
 			if (!base || base->material != EWeaponMaterial::Wood || base->gripCount < 2) gripSlide = heldGripSlide = 0;
-			if (gripSlide >= heldGripSlide)
+			if (isKeyframeMode || gripSlide >= heldGripSlide)
 			{
 				heldGripSlide = gripSlide;
 			}
@@ -4407,7 +4614,11 @@ namespace
 			PoseBody(dt, model, false);
 			areFeetKnown = true;
 			SolveGrasps(*pose, model, weapon);
-			if (!weapon && IsUnarmed()) SolveUnarmedFists(*pose, model);
+			if (!weapon && IsUnarmed())
+			{
+				SolveUnarmedFists(*pose, model);
+				TightenPunchingFist(*pose);
+			}
 			UpdateBalance(dt, model);
 
 			if (eyeAppendage == -1) AimEyes(*pose, model, dt);
@@ -4993,6 +5204,164 @@ namespace
 			bubbleFlash = 0.0f;
 		}
 
+		struct AttackKeyframe
+		{
+			WeaponPose pose;
+			float swingSeconds = 0.0f;
+			ESwingPhase phase = ESwingPhase::None;
+			bool isSwingingPose = false;
+			cstr label = "Start";
+		};
+
+		int32 BuildAttackKeyframes(OUT AttackKeyframe* outKeys, int32 capacity, OUT WeaponStance& outStance, OUT bool& outHasFrom) const
+		{
+			outStance = Weapons().stance;
+			outHasFrom = false;
+			auto* swing = Swing();
+			auto* guard = Guard();
+			if (!swing || capacity <= 0) return 0;
+
+			WeaponPose startGuard;
+			bool hasStartGuard = false;
+			if (guard)
+			{
+				ResolveGuardStance(Weapons(), *guard, outStance);
+				hasStartGuard = TryGetGuardPose(*guard, outStance.crouch, startGuard);
+			}
+			if (!hasStartGuard) startGuard = weaponPose;
+
+			WeaponPose fromPose;
+			bool hasFrom = swing->from.length() > 0 && !(guard && Eq(guard->name.c_str(), swing->from.c_str())) && TryGetPoseOfGuard(swing->from.c_str(), fromPose);
+			outHasFrom = hasFrom;
+
+			WeaponPose toPose;
+			bool hasTo = swing->to.length() > 0 && TryGetPoseOfGuard(swing->to.c_str(), toPose);
+
+			int32 n = 0;
+			auto pushKey = [&](const WeaponPose& p, float t, ESwingPhase ph, bool swingingPose, cstr lbl)
+			{
+				if (n >= capacity) return;
+				outKeys[n].pose = p;
+				outKeys[n].swingSeconds = t;
+				outKeys[n].phase = ph;
+				outKeys[n].isSwingingPose = swingingPose;
+				outKeys[n].label = lbl;
+				n++;
+			};
+
+			pushKey(startGuard, 0.0f, ESwingPhase::None, false, "Start");
+
+			float start = 0.0f;
+			if (hasFrom)
+			{
+				start = max(0.0f, swing->approach);
+				pushKey(fromPose, start, ESwingPhase::Approach, true, "Approach");
+			}
+
+			float lastTime = start;
+			for (int32 i = 0; i < swing->keyCount && i < MAX_SWING_KEYS; i++)
+			{
+				const auto& k = swing->keys[i];
+				WeaponPose p;
+				Vec3 hold = k.hold;
+				hold.z -= outStance.crouch;
+				if (!TryMakeWeaponPose(hold, k.point, k.edge, p)) continue;
+				float t = start + clamp(k.time, 0.0f, max(0.0f, swing->duration));
+				if (t <= lastTime) t = lastTime + 0.001f;
+				pushKey(p, t, k.phase, true, SwingPhaseName(k.phase));
+				lastTime = t;
+			}
+
+			float end = max(lastTime + 0.001f, start + max(0.0f, swing->duration));
+			pushKey(hasTo ? toPose : startGuard, end, swing->keyCount > 0 ? ESwingPhase::FollowThrough : ESwingPhase::Strike, true, "End");
+			pushKey(hasTo ? toPose : startGuard, end + max(0.001f, swing->recovery), ESwingPhase::Recovery, false, "Recovery");
+			return n;
+		}
+
+		void ApplyDiscreteKeyframe()
+		{
+			enum { MAX_ATTACK_KEYFRAMES = MAX_SWING_KEYS + 4 };
+			AttackKeyframe keys[MAX_ATTACK_KEYFRAMES];
+			WeaponStance targetStance = Weapons().stance;
+			bool hasFrom = false;
+			keyframeCount = BuildAttackKeyframes(OUT keys, MAX_ATTACK_KEYFRAMES, OUT targetStance, OUT hasFrom);
+			if (keyframeCount <= 0 || !hasDoll || isDead)
+			{
+				keyframeIndex = -1;
+				keyframeLabel = "";
+				return;
+			}
+
+			keyframeIndex = ((keyframeIndex % keyframeCount) + keyframeCount) % keyframeCount;
+			const AttackKeyframe& kf = keys[keyframeIndex];
+
+			stance = targetStance;
+			posedGuardChoice = guardChoice;
+			isGuardTransition = false;
+			isParryPoseApplied = false;
+			isStrikeResolved = false;
+			isGuardActive = false;
+			hasSwingFrom = hasFrom;
+			jabPrepSeconds = 0.0f;
+			jabBackStep = 0.0f;
+			recoilLunge = 0.0f;
+			recoilSlide = 0.0f;
+			hasArmBody = false;
+
+			weaponPose = kf.pose;
+			phase = kf.phase;
+			swingSeconds = kf.swingSeconds;
+			isSwinging = kf.isSwingingPose;
+			keyframeLabel = kf.label;
+
+			// Compute lunge and slide directly at this exact keyframe time (no time stepping)
+			lunge = 0.0f;
+			swingExtension = 0.0f;
+			float newSlide = 0.0f;
+			float lungeF = 0.0f;
+			float staffLegF = 0.0f;
+			auto* swing = Swing();
+			if (isSwinging && swing)
+			{
+				float toEnd = (hasSwingFrom ? max(0.0f, swing->approach) : 0.0f) + max(0.0f, swing->duration);
+				float recovery = max(0.001f, swing->recovery);
+				float f = swingSeconds < toEnd ? (toEnd > 0 ? swingSeconds / toEnd : 1.0f) : 1.0f - (swingSeconds - toEnd) / recovery;
+				staffLegF = swingSeconds < toEnd ? (toEnd > 0 ? swingSeconds / (0.5f * toEnd) : 1.0f) : 1.0f - (swingSeconds - toEnd) / (0.5f * recovery);
+				staffLegF = Maths::SmoothStep01(clamp(staffLegF, 0.0f, 1.0f));
+				f = Maths::SmoothStep01(clamp(f, 0.0f, 1.0f));
+				lungeF = f;
+				lunge = max(0.0f, swing->lunge) * f;
+				swingExtension = f;
+				newSlide = max(0.0f, swing->slide) * f;
+
+				bool isPunch = IsUnarmed() && (swing->unarmedMove == EUnarmedMove::StraightJab || swing->unarmedMove == EUnarmedMove::Uppercut);
+				if (isPunch) lunge = 0.0f;
+
+				auto* heldForLunge = Weapon();
+				isStaffLungeStep = heldForLunge && !heldForLunge->isUnarmed && heldForLunge->material == EWeaponMaterial::Wood && swing->slide > 0;
+			}
+			else
+			{
+				isStaffLungeStep = false;
+			}
+
+			if (isStaffLungeStep && isSwinging) lungeF = staffLegF;
+			staffLegLunge = isStaffLungeStep ? (isSwinging && swing ? max(0.0f, swing->lunge) * lungeF : lunge) : lunge;
+			lungeLeadLift = isStaffLungeStep ? 0.06f * 4.0f * lungeF * (1.0f - lungeF) : 0.0f;
+			lungeCrouch = isStaffLungeStep ? 0.22f * lungeF : 0.0f;
+
+			slide = newSlide;
+			if (fabsf(slide - builtSlide) > 1.0e-4f)
+			{
+				BuildWeaponMesh();
+				builtSlide = slide;
+			}
+
+			isSnapped = true;
+			PoseDoll(0.0f);
+			UpdateDresser(0.0f);
+		}
+
 		void PoseAt(float dt)
 		{
 			AdvanceWeaponPose(dt);
@@ -5097,6 +5466,10 @@ namespace
 		{
 			DestroyEntities();
 			isActive = false;
+			isKeyframeMode = false;
+			keyframeIndex = 0;
+			keyframeCount = 0;
+			keyframeLabel = "";
 		}
 
 		bool IsActive() const override
@@ -5111,7 +5484,7 @@ namespace
 			float simDt = realDt * clamp(timeScale, 0.0f, 1.0f);
 			if (bubbleFlash > 0.0f) bubbleFlash = max(0.0f, bubbleFlash - realDt * 1.8f);
 			if (opponent && opponent->bubbleFlash > 0.0f) opponent->bubbleFlash = max(0.0f, opponent->bubbleFlash - realDt * 1.8f);
-			if (simDt > 0.0f)
+			if (!isKeyframeMode && simDt > 0.0f)
 			{
 				if (dummy)
 				{
@@ -5144,7 +5517,7 @@ namespace
 		// Her weapon alone; in the Opponent mode the opponent keeps its own (CycleOpponentWeapon)
 		void CycleWeapon(int32 delta) override
 		{
-			if (Weapons().weaponCount == 0) return;
+			if (isKeyframeMode || Weapons().weaponCount == 0) return;
 			ChangeWeapon(weaponIndex + delta);
 		}
 
@@ -5157,25 +5530,60 @@ namespace
 
 		void ToggleKill() override
 		{
-			if (host || !isActive) return;
+			if (host || !isActive || isKeyframeMode) return;
 			if (isDead) Revive();
 			else Kill();
 		}
 
 		void CycleGuard(int32 delta) override
 		{
+			if (isKeyframeMode) return;
 			isSwinging = false;
 			guardChoice = Cycle(guardChoice, guardCount, delta);
 		}
 
 		void CycleSwing(int32 delta) override
 		{
+			if (isKeyframeMode) return;
 			isSwinging = false;
 			swingChoice = Cycle(swingChoice, swingCount, delta);
 		}
 
+		// The chin of her target, in her facing space: the Head spot, which is on the front of the head, lowered towards the chin
+		// by the spot's own size. False if she has no target or it has no Head spot
+		bool TryGetTargetChin(Vec3& chin) const
+		{
+			auto* target = Target();
+			if (!target) return false;
+			Combat::TargetSpotIndex head = Combat::FindSpot(*target, Combat::EVulnerableSpot::Head);
+			Combat::VulnerableSpot spot;
+			if (!target->TryGetSpot(head, OUT spot)) return false;
+			chin = spot.worldPosition;
+			chin.z -= 1.6f * max(0.03f, spot.radius);
+			return true;
+		}
+
+		// AI mode: a jab starts only when the target's chin is within the jab's standing reach, else she would punch air
+		bool IsJabChinInReach() const
+		{
+			if (!IsAIOn() || !IsUnarmed()) return true;
+			auto* swing = Swing();
+			if (!swing || swing->unarmedMove != EUnarmedMove::StraightJab) return true;
+			Vec3 chin{ 0, 0, 0 };
+			if (!TryGetTargetChin(chin)) return true;
+			float reach = 0.78f;
+			for (int32 pi = 0; pi < profileCount; pi++)
+			{
+				if (attackProfiles[pi].id == swingChoice) reach = attackProfiles[pi].strikeReach;
+			}
+			float travel = footwork ? footwork->Travel() : 0.0f;
+			float distance = chin.x - travel;
+			return distance <= reach + Weapons().attack.balance.rangeTolerance;
+		}
+
 		void PlaySwing() override
 		{
+			if (isKeyframeMode) return;
 			auto* swing = Swing();
 			auto* guard = Guard();
 			if (!swing || !hasDoll || isDead) return;
@@ -5188,6 +5596,52 @@ namespace
 			isStrikeResolved = false;
 			isGuardActive = false;
 			isParryPoseApplied = false; // The swing starts from where the parry left the weapon
+
+			// A jab: look at where the feet are. If the lead (jab-side) foot is ahead of the rear foot, step it back first,
+			// to just behind the line of the rear foot, so the hips have more to twist from. Then the swing begins
+			jabPrepSeconds = 0;
+			jabBackStep = 0;
+			if (IsUnarmed() && swing->unarmedMove == EUnarmedMove::StraightJab)
+			{
+				Vec3 leadNow = stance.leadFoot;
+				Vec3 rearNow = stance.rearFoot;
+				if (IsAIOn())
+				{
+					leadNow = leadNow + footPose.leadFootShift;
+					rearNow = rearNow + footPose.rearFootShift;
+				}
+				// A rear-hand strike may have brought the rear foot forward, so the feet are where it left them
+				rearNow.x += rearFootHeld;
+				jabFromParallelFeet = rearFootHeld > 0 && leadNow.x <= rearNow.x + JAB_PARALLEL_TOLERANCE;
+				rearFootReturnSeconds = 0;
+				constexpr float JAB_FEET_TOGETHER = 0.03f;  // The lead foot is taken as already back if it is no further ahead than this
+				constexpr float JAB_BACK_BEHIND = 0.06f;    // How far behind the rear foot the lead foot is brought
+				if (leadNow.x > rearNow.x + JAB_FEET_TOGETHER)
+				{
+					jabBackStep = leadNow.x - (rearNow.x - JAB_BACK_BEHIND);
+					jabPrepSeconds = clamp(jabBackStep / 2.0f, 0.12f, 0.30f);
+				}
+			}
+			// A rear-hand strike from a stance whose lead foot is ahead: the hip twist brings the rear foot forward, level with the lead foot
+			rearStrikeAdvance = 0;
+			if (IsUnarmed() && swing->unarmedMove == EUnarmedMove::Uppercut && rearFootHeld <= 0)
+			{
+				Vec3 leadNow = stance.leadFoot;
+				Vec3 rearNow = stance.rearFoot;
+				if (IsAIOn())
+				{
+					leadNow = leadNow + footPose.leadFootShift;
+					rearNow = rearNow + footPose.rearFootShift;
+				}
+				if (leadNow.x > rearNow.x + JAB_PARALLEL_TOLERANCE) rearStrikeAdvance = leadNow.x - rearNow.x;
+			}
+			if (swing->unarmedMove != EUnarmedMove::StraightJab && swing->unarmedMove != EUnarmedMove::Uppercut && rearFootHeld > 0)
+			{
+				// Another move: the rear foot goes back to the stance
+				rearFootReturn = rearFootHeld;
+				rearFootHeld = 0;
+				rearFootReturnSeconds = 0.001f;
+			}
 			if (defence) defence->Cancel();
 		}
 
@@ -5503,7 +5957,7 @@ namespace
 
 		void SetAIMode(bool isOn) override
 		{
-			if (isAIMode == isOn) return;
+			if (isKeyframeMode || isAIMode == isOn) return;
 			isAIMode = isOn;
 			if (isAIMode) EnsureFighter();
 			isSwinging = false;
@@ -5654,6 +6108,39 @@ namespace
 			}
 		}
 
+		void SetKeyframeMode(bool isOn) override
+		{
+			if (isKeyframeMode == isOn) return;
+			if (isOn)
+			{
+				isKeyframeMode = true;
+				keyframeIndex = 0;
+				ApplyDiscreteKeyframe();
+			}
+			else
+			{
+				isKeyframeMode = false;
+				isSwinging = false;
+				phase = ESwingPhase::None;
+				swingSeconds = 0.0f;
+				keyframeCount = 0;
+				keyframeLabel = "";
+				hasArmBody = false;
+			}
+		}
+
+		void CycleKeyframe(int32 delta) override
+		{
+			if (!isKeyframeMode) return;
+			keyframeIndex += delta;
+			ApplyDiscreteKeyframe();
+		}
+
+		const Skinning::ISkeletonPose* GetBodyPose() const override
+		{
+			return BodyPose();
+		}
+
 		void GetTelemetry(WeaponTelemetry& t) const override
 		{
 			auto* weapon = HeldWeapon();
@@ -5661,6 +6148,10 @@ namespace
 			auto* swing = Swing();
 			t.hasDoll = hasDoll;
 			t.error = error.c_str();
+			t.isKeyframeMode = isKeyframeMode;
+			t.keyframeIndex = isKeyframeMode ? keyframeIndex : -1;
+			t.keyframeCount = isKeyframeMode ? keyframeCount : 0;
+			t.keyframeLabel = isKeyframeMode && keyframeLabel ? keyframeLabel : "";
 			t.weapon = weapon ? weapon->name.c_str() : "";
 			t.guard = guard ? guard->name.c_str() : "";
 			t.swing = swing ? swing->name.c_str() : "";

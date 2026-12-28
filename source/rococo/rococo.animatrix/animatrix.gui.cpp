@@ -74,7 +74,7 @@ namespace
 	constexpr int32 TELEMETRY_LINES = 10;
 	constexpr int32 MAX_BUTTONS = 480;
 	constexpr int32 MAX_SLIDERS = 220;
-	constexpr int32 TAB_COUNT = 14;         // EPanelTab: Stage..ShoeDesign + ShirtDesign, TrousersDesign, OutfitDesign, TightsDesign, BodywearDesign
+	constexpr int32 TAB_COUNT = 15;         // EPanelTab: Stage..ShoeDesign + ShirtDesign, TrousersDesign, OutfitDesign, TightsDesign, BodywearDesign, KeyFramePose
 	constexpr int32 TOOLBAR_HEIGHT = 40;    // The toolbar at the top left: File, then the tools of the modes, with 32 x 32 icons
 	constexpr int32 TOOL_WIDTH = 40;
 	constexpr int32 FILE_BUTTON_WIDTH = 56;
@@ -88,7 +88,8 @@ namespace
 	constexpr cstr SHIRT_ICON = "!textures/toolbars/shirt.tif";
 	constexpr cstr TROUSERS_ICON = "!textures/toolbars/trousers.tif";
 	constexpr cstr OUTFIT_ICON = "!textures/toolbars/outfit.tif";
-	constexpr int32 MODE_TOOL_COUNT = 10;   // Locomotion, Face, Weapons, Cloth, ShoeDesign, ShirtDesign, TrousersDesign, OutfitDesign, TightsDesign and BodywearDesign
+	constexpr cstr KEYFRAME_ICON = "!textures/toolbars/keyframe.tif";
+	constexpr int32 MODE_TOOL_COUNT = 11;   // Locomotion, Face, Weapons, Cloth, ShoeDesign, ShirtDesign, TrousersDesign, OutfitDesign, TightsDesign, BodywearDesign and KeyFramePose
 	constexpr int32 TAB_STRIP_HEIGHT = 22;
 	constexpr int32 ALWAYS_ON_PAGE = -1;    // A row above the tabs, on show whatever the tab
 	constexpr cstr CLOTHING_SECTION_META = "ClothingSection";
@@ -592,6 +593,7 @@ namespace
 		case EAnimatrixAction::DummyModeDummy:
 		case EAnimatrixAction::DummyModeOpponent:
 		case EAnimatrixAction::ToggleKill:
+		case EAnimatrixAction::ToggleWeaponKeyframes:
 		case EAnimatrixAction::WeaponCameraFollow:
 		case EAnimatrixAction::WeaponCameraFree:
 		case EAnimatrixAction::ModeCloth:
@@ -625,6 +627,10 @@ namespace
 		case EAnimatrixAction::ToggleGarmentWinding:
 		case EAnimatrixAction::ToggleGarmentWireOverlay:
 		case EAnimatrixAction::ToggleGarmentSeams:
+		case EAnimatrixAction::ModeKeyFramePose:
+		case EAnimatrixAction::PoseToggleRestrictToGroup:
+		case EAnimatrixAction::PoseToggleBones:
+		case EAnimatrixAction::PoseToggleSeeThrough:
 			return true;
 		default:
 			return false;
@@ -820,6 +826,24 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		HString garmentPickLines[GARMENT_STUDIO_COUNT][GARMENT_PICK_LINES];
 		IGRWidgetText* garmentLayerTexts[GARMENT_STUDIO_COUNT][(int32)Apparel::EGarmentLayer::Count] = { { nullptr } };
 		HString garmentLayerLines[GARMENT_STUDIO_COUNT][(int32)Apparel::EGarmentLayer::Count];
+
+		// The Key Frames pose editor page
+		PoseStageTelemetry poseShown = {};
+		IGRWidgetText* poseBoneText = nullptr;
+		IGRWidgetText* poseLimitsText = nullptr;
+		IGRWidgetText* poseSavedText = nullptr;
+		IGRWidgetText* poseModifiedText = nullptr;
+		IGRWidgetEditBox* poseNameEdit = nullptr;
+		SliderRow* posePitchRow = nullptr;
+		SliderRow* poseYawRow = nullptr;
+		SliderRow* poseRollRow = nullptr;
+		double poseSliderMin[3] = { -45.0, -45.0, -45.0 };
+		double poseSliderMax[3] = { 45.0, 45.0, 45.0 };
+		HString poseBoneLine;
+		HString poseLimitsLine;
+		HString poseSavedLine;
+		HString poseModifiedLine;
+		HString lastPoseName;
 
 		// The mouse: where it is, and the tuning whose slider the left button went down on, which stays active until it comes up
 		Vec2i cursor{ -1, -1 };
@@ -1251,6 +1275,23 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			return false;
 		}
 
+		bool IsEditingText() const override
+		{
+			if (!poseNameEdit) return false;
+			int64 focus = platform.graphics.GR.GetFocusId();
+			return focus >= 0 && poseNameEdit->Panel().Id() == focus;
+		}
+
+		void GetPoseNameText(OUT char* buffer, int32 capacity) const override
+		{
+			if (!buffer || capacity <= 0) return;
+			buffer[0] = 0;
+			if (poseNameEdit)
+			{
+				poseNameEdit->GetTextAndLength(buffer, capacity);
+			}
+		}
+
 		static RGBAb PresetColour(EGarmentColour colour, RGBAb fallback)
 		{
 			switch (colour)
@@ -1425,6 +1466,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			sprites.AddSprite(to_fstring(SHIRT_ICON));
 			sprites.AddSprite(to_fstring(TROUSERS_ICON));
 			sprites.AddSprite(to_fstring(OUTFIT_ICON));
+			sprites.AddSprite(to_fstring(KEYFRAME_ICON));
 			sprites.LoadAllSprites();
 			areToolIconsLoaded = true;
 		}
@@ -1463,7 +1505,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			}
 
 			// The Locomotion mode, whatever its tab, so the gait, the slow motion and the see through body are at hand while the sliders of the walk are tried. Hidden in the Face mode
-			AddButtonRow("Play", ERowKind::Toggle, { ButtonSpec{ "Pause", EAnimatrixAction::PauseResume }, ButtonSpec{ "Step .", EAnimatrixAction::SingleStep }, ButtonSpec{ "Bones B", EAnimatrixAction::ToggleBones } });
+			AddButtonRow("Play", ERowKind::Toggle, { ButtonSpec{ "Pause", EAnimatrixAction::PauseResume }, ButtonSpec{ "Step .", EAnimatrixAction::SingleStep }, ButtonSpec{ "Bones B", EAnimatrixAction::ToggleBones }, ButtonSpec{ "Capture", EAnimatrixAction::CapturePoseToKeyFrames } });
 			locomotionRows[locomotionRowCount++] = lastRow;
 			AddComboRow("Gait", { ButtonSpec{ "Idle", EAnimatrixAction::SpeedIdle }, ButtonSpec{ "Walk", EAnimatrixAction::SpeedWalk }, ButtonSpec{ "Jog", EAnimatrixAction::SpeedJog }, ButtonSpec{ "Run", EAnimatrixAction::SpeedRun }, ButtonSpec{ "Sprint", EAnimatrixAction::SpeedSprint } });
 			locomotionRows[locomotionRowCount++] = lastRow;
@@ -1520,6 +1562,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			BuildGarmentDesignPage(EPanelTab::OutfitDesign, Apparel::EGarmentStudioKind::Outfit);
 			BuildGarmentDesignPage(EPanelTab::TightsDesign, Apparel::EGarmentStudioKind::Tights);
 			BuildGarmentDesignPage(EPanelTab::BodywearDesign, Apparel::EGarmentStudioKind::Bodywear);
+			BuildKeyFramePosePage();
 
 			// Every page is as tall as the tallest, so the status below them stays put as the tabs change
 			int32 pageHeight = 0;
@@ -1915,6 +1958,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			weaponTexts[1] = &AddReadOnly("Stance");
 			AddButtonRow("Swing", ERowKind::Choice, { ButtonSpec{ "< Prev", EAnimatrixAction::SwingPrevious }, ButtonSpec{ "Next >", EAnimatrixAction::SwingNext }, ButtonSpec{ "Play", EAnimatrixAction::SwingPlay } });
 			weaponTexts[2] = &AddReadOnly("Cut");
+			AddButtonRow("Keyframes", ERowKind::Toggle, { ButtonSpec{ "Keyframes", EAnimatrixAction::ToggleWeaponKeyframes }, ButtonSpec{ "< Prev", EAnimatrixAction::WeaponKeyframePrev }, ButtonSpec{ "Next >", EAnimatrixAction::WeaponKeyframeNext } });
+			AddButtonRow("Pose", ERowKind::Choice, { ButtonSpec{ "Capture to Key Frames", EAnimatrixAction::CapturePoseToKeyFrames } });
 			AddSlider("Swing speed", EAnimatrixSetting::SwingSpeed, 0.1, 2.0, 0.05, 1.0, "x%.2f");
 			AddButtonRow("View", ERowKind::Toggle, { ButtonSpec{ "Volumes", EAnimatrixAction::ToggleWeaponVolumes }, ButtonSpec{ "Reset view", EAnimatrixAction::WeaponViewReset } });
 			AddComboRow("Camera", { ButtonSpec{ "Follow", EAnimatrixAction::WeaponCameraFollow }, ButtonSpec{ "Free", EAnimatrixAction::WeaponCameraFree } });
@@ -2004,6 +2049,13 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			else
 			{
 				if (info.isDead) SafeFormat(lines[3], "dead, %s", info.isRagdollAsleep ? "at rest" : "falling");
+				else if (info.isKeyframeMode)
+				{
+					if (info.keyframeCount > 0 && info.keyframeIndex >= 0)
+						SafeFormat(lines[3], "key %d/%d: %s  %.2f s", info.keyframeIndex + 1, info.keyframeCount, info.keyframeLabel && *info.keyframeLabel ? info.keyframeLabel : "key", info.swingSeconds);
+					else
+						SafeFormat(lines[3], "keyframes (no attack)");
+				}
 				else SafeFormat(lines[3], "%s  %.2f s", info.isSwinging ? SwingPhaseName(info.phase) : "guard", info.swingSeconds);
 			}
 			SafeFormat(lines[4], "%d  in %.3f m, left %.3f m", info.contacts, info.firstDepth, info.residualDepth);
@@ -2560,6 +2612,144 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		}
 
 		// The toolbar at the top left of the screen: File, whose menu drops below it, then the tools of the modes, each a 32 x 32 icon
+		void BuildKeyFramePosePage()
+		{
+			BeginPage(EPanelTab::KeyFramePose);
+			AddHeader("Key Frames: Bone Group");
+			AddComboRow("Group", {
+				ButtonSpec{ PoseBoneGroupTitle(EPoseBoneGroup::FullBody),  EAnimatrixAction::PoseGroupFullBody },
+				ButtonSpec{ PoseBoneGroupTitle(EPoseBoneGroup::HeadNeck),  EAnimatrixAction::PoseGroupHeadNeck },
+				ButtonSpec{ PoseBoneGroupTitle(EPoseBoneGroup::LeftArm),   EAnimatrixAction::PoseGroupLeftArm },
+				ButtonSpec{ PoseBoneGroupTitle(EPoseBoneGroup::RightArm),  EAnimatrixAction::PoseGroupRightArm },
+				ButtonSpec{ PoseBoneGroupTitle(EPoseBoneGroup::LeftHand),  EAnimatrixAction::PoseGroupLeftHand },
+				ButtonSpec{ PoseBoneGroupTitle(EPoseBoneGroup::RightHand), EAnimatrixAction::PoseGroupRightHand },
+				ButtonSpec{ PoseBoneGroupTitle(EPoseBoneGroup::LeftLeg),   EAnimatrixAction::PoseGroupLeftLeg },
+				ButtonSpec{ PoseBoneGroupTitle(EPoseBoneGroup::RightLeg),  EAnimatrixAction::PoseGroupRightLeg },
+				ButtonSpec{ PoseBoneGroupTitle(EPoseBoneGroup::LeftToes),  EAnimatrixAction::PoseGroupLeftToes },
+				ButtonSpec{ PoseBoneGroupTitle(EPoseBoneGroup::RightToes), EAnimatrixAction::PoseGroupRightToes }
+			});
+			poseBoneText = &AddReadOnly("Bone");
+			AddButtonRow("Select", ERowKind::Choice, {
+				ButtonSpec{ "< Prev", EAnimatrixAction::PoseBonePrev },
+				ButtonSpec{ "Next >", EAnimatrixAction::PoseBoneNext },
+				ButtonSpec{ "Reset bone", EAnimatrixAction::PoseResetBone }
+			});
+			poseLimitsText = &AddReadOnly("Limits");
+
+			AddHeader("Joint Rotation (Constrained)");
+			posePitchRow = AddSliderRow("Pitch", -45.0, 45.0, 0.5, 1.0, "%.1f deg");
+			if (posePitchRow) { posePitchRow->setting = EAnimatrixSetting::PoseBonePitch; posePitchRow->name = "Pitch"; posePitchRow->hint = GetSettingHint(EAnimatrixSetting::PoseBonePitch); }
+			poseYawRow = AddSliderRow("Yaw", -45.0, 45.0, 0.5, 1.0, "%.1f deg");
+			if (poseYawRow) { poseYawRow->setting = EAnimatrixSetting::PoseBoneYaw; poseYawRow->name = "Yaw"; poseYawRow->hint = GetSettingHint(EAnimatrixSetting::PoseBoneYaw); }
+			poseRollRow = AddSliderRow("Roll", -45.0, 45.0, 0.5, 1.0, "%.1f deg");
+			if (poseRollRow) { poseRollRow->setting = EAnimatrixSetting::PoseBoneRoll; poseRollRow->name = "Roll"; poseRollRow->hint = GetSettingHint(EAnimatrixSetting::PoseBoneRoll); }
+			AddButtonRow("Reset", ERowKind::Choice, {
+				ButtonSpec{ "Reset group", EAnimatrixAction::PoseResetGroup },
+				ButtonSpec{ "Reset all", EAnimatrixAction::PoseResetAll }
+			});
+
+			AddHeader("Named Pose (user-pose.sexml)");
+			{
+				auto& valueCell = AddRow("Name", ERowKind::Scalar);
+				auto& edit = CreateEditBox(valueCell.Widget(), nullptr, 64, fontId);
+				edit.Panel().SetExpandToParentHorizontally().SetExpandToParentVertically().SetDesc("PoseName");
+				GRAlignmentFlags align;
+				align.Add(EGRAlignment::Left).Add(EGRAlignment::VCentre);
+				edit.SetAlignment(align, { TEXT_INDENT, 0 });
+				edit.SetText("Pose_001");
+				poseNameEdit = &edit;
+			}
+			AddButtonRow("Scope", ERowKind::Toggle, {
+				ButtonSpec{ "Restrict to group", EAnimatrixAction::PoseToggleRestrictToGroup }
+			});
+			poseSavedText = &AddReadOnly("Saved");
+			poseModifiedText = &AddReadOnly("Posed");
+			AddButtonRow("Library", ERowKind::Choice, {
+				ButtonSpec{ "< Prev", EAnimatrixAction::PoseSavedPrev },
+				ButtonSpec{ "Next >", EAnimatrixAction::PoseSavedNext },
+				ButtonSpec{ "New", EAnimatrixAction::PoseNew }
+			});
+			AddButtonRow("File", ERowKind::Choice, {
+				ButtonSpec{ "Save", EAnimatrixAction::PoseSave },
+				ButtonSpec{ "Delete", EAnimatrixAction::PoseDelete }
+			});
+
+			AddHeader("View");
+			AddButtonRow("Display", ERowKind::Toggle, {
+				ButtonSpec{ "Bones", EAnimatrixAction::PoseToggleBones },
+				ButtonSpec{ "See-through", EAnimatrixAction::PoseToggleSeeThrough }
+			});
+			AddButtonRow("Camera", ERowKind::Choice, {
+				ButtonSpec{ "Focus group", EAnimatrixAction::PoseFocusGroup },
+				ButtonSpec{ "Reset view", EAnimatrixAction::PoseViewReset }
+			});
+			auto& hintText = AddReadOnly("Controls");
+			hintText.SetText("Left click bone, right drag look, WASD, R reset");
+			EndPage();
+		}
+
+		void SyncPoseSliderRange(int32 slot, SliderRow* row, double minVal, double maxVal, double curVal)
+		{
+			if (!row || !row->slider) return;
+			if (fabs(poseSliderMin[slot] - minVal) > 1.0e-3 || fabs(poseSliderMax[slot] - maxVal) > 1.0e-3)
+			{
+				poseSliderMin[slot] = minVal;
+				poseSliderMax[slot] = maxVal;
+				row->slider->SetRange(minVal, maxVal);
+				row->slider->SetPosition(curVal);
+				row->lastPosition = row->slider->Position();
+			}
+		}
+
+		void UpdatePosePage(const PoseStageTelemetry& info) override
+		{
+			poseShown = info;
+
+			char buf[160];
+			if (info.groupBoneCount > 0 && info.selectedBoneIndexInGroup >= 0)
+			{
+				SafeFormat(buf, "%d/%d: %s", info.selectedBoneIndexInGroup + 1, info.groupBoneCount, info.selectedBoneName.c_str());
+			}
+			else
+			{
+				SafeFormat(buf, "(none)");
+			}
+			SetIfChanged(poseBoneText, poseBoneLine, buf);
+
+			SafeFormat(buf, "P[%.0f..%.0f] Y[%.0f..%.0f] R[%.0f..%.0f]",
+				info.minPitchDeg, info.maxPitchDeg,
+				info.minYawDeg, info.maxYawDeg,
+				info.minRollDeg, info.maxRollDeg);
+			SetIfChanged(poseLimitsText, poseLimitsLine, buf);
+
+			if (info.savedPoseCount > 0 && info.selectedSavedPoseIndex >= 0)
+			{
+				SafeFormat(buf, "%d/%d: %s", info.selectedSavedPoseIndex + 1, info.savedPoseCount, info.selectedSavedPoseName.c_str());
+			}
+			else if (info.savedPoseCount > 0)
+			{
+				SafeFormat(buf, "(unsaved, %d in file)", info.savedPoseCount);
+			}
+			else
+			{
+				SafeFormat(buf, "(no saved poses)");
+			}
+			SetIfChanged(poseSavedText, poseSavedLine, buf);
+
+			SafeFormat(buf, "%d bones%s", info.modifiedBoneCount, info.restrictToGroup ? " (group-only save)" : " (full save)");
+			SetIfChanged(poseModifiedText, poseModifiedLine, buf);
+
+			SyncPoseSliderRange(0, posePitchRow, info.minPitchDeg, info.maxPitchDeg, info.pitchDeg);
+			SyncPoseSliderRange(1, poseYawRow, info.minYawDeg, info.maxYawDeg, info.yawDeg);
+			SyncPoseSliderRange(2, poseRollRow, info.minRollDeg, info.maxRollDeg, info.rollDeg);
+
+			if (poseNameEdit && !IsEditingText() && !Eq(lastPoseName.c_str(), info.poseName.c_str()))
+			{
+				poseNameEdit->SetText(info.poseName.c_str());
+				lastPoseName = info.poseName;
+			}
+		}
+
 		void BuildToolbar()
 		{
 			toolbar = &CreateDivision(frame->ClientArea().Widget());
@@ -2590,6 +2780,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			tights.SetImagePath(TROUSERS_ICON);
 			auto& bodywear = AddButton(toolbar->Widget(), ButtonSpec{ "Bodywear Design", EAnimatrixAction::ModeBodywearDesign }, TOOL_WIDTH);
 			bodywear.SetImagePath(OUTFIT_ICON);
+			auto& keyFrames = AddButton(toolbar->Widget(), ButtonSpec{ "Key Frames", EAnimatrixAction::ModeKeyFramePose }, TOOL_WIDTH);
+			keyFrames.SetImagePath(KEYFRAME_ICON);
 
 			fileMenu = &CreateDivision(frame->ClientArea().Widget());
 			fileMenu->Panel().SetDesc("Animatrix-FileMenu");
@@ -2621,6 +2813,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixMode::TightsDesign: return g == EClothingGroup::Tights;
 			case EAnimatrixMode::BodywearDesign: return g == EClothingGroup::Bodywear;
 			case EAnimatrixMode::ShoeDesign: return g == EClothingGroup::Shoes;
+			case EAnimatrixMode::KeyFramePose: return false;
 			default: return true;
 			}
 		}
@@ -2677,6 +2870,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				mode == EAnimatrixMode::OutfitDesign ? EPanelTab::OutfitDesign :
 				mode == EAnimatrixMode::TightsDesign ? EPanelTab::TightsDesign :
 				mode == EAnimatrixMode::BodywearDesign ? EPanelTab::BodywearDesign :
+				mode == EAnimatrixMode::KeyFramePose ? EPanelTab::KeyFramePose :
 				EPanelTab::Stage);
 			if (panel && mode != EAnimatrixMode::Locomotion) panel->Panel().SetCollapsed(false);
 			SyncClothingRows();
@@ -2724,6 +2918,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixAction::ModeOutfitDesign: return OUTFIT_ICON;
 			case EAnimatrixAction::ModeTightsDesign: return TROUSERS_ICON;
 			case EAnimatrixAction::ModeBodywearDesign: return OUTFIT_ICON;
+			case EAnimatrixAction::ModeKeyFramePose: return KEYFRAME_ICON;
 			default: return nullptr;
 			}
 		}
@@ -3078,6 +3273,9 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixSetting::SoleGloss: return t.soles.soleGloss;
 			case EAnimatrixSetting::UpperGloss: return t.soles.upperGloss;
 			case EAnimatrixSetting::ClothGloss: return clothShown.clothGloss;
+			case EAnimatrixSetting::PoseBonePitch: return poseShown.pitchDeg;
+			case EAnimatrixSetting::PoseBoneYaw: return poseShown.yawDeg;
+			case EAnimatrixSetting::PoseBoneRoll: return poseShown.rollDeg;
 			default: return 0;
 			}
 		}
@@ -3272,7 +3470,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				{
 					buttons[i]->SetPressedNoCallback(buttonTab == (int32)selectedTab);
 				}
-				else if (buttonActions[i] == EAnimatrixAction::ModeLocomotion || buttonActions[i] == EAnimatrixAction::ModeFace || buttonActions[i] == EAnimatrixAction::ModeWeapons || buttonActions[i] == EAnimatrixAction::ModeCloth || buttonActions[i] == EAnimatrixAction::ModeShoeDesign || buttonActions[i] == EAnimatrixAction::ModeShirtDesign || buttonActions[i] == EAnimatrixAction::ModeTrousersDesign || buttonActions[i] == EAnimatrixAction::ModeOutfitDesign || buttonActions[i] == EAnimatrixAction::ModeTightsDesign || buttonActions[i] == EAnimatrixAction::ModeBodywearDesign)
+				else if (buttonActions[i] == EAnimatrixAction::ModeLocomotion || buttonActions[i] == EAnimatrixAction::ModeFace || buttonActions[i] == EAnimatrixAction::ModeWeapons || buttonActions[i] == EAnimatrixAction::ModeCloth || buttonActions[i] == EAnimatrixAction::ModeShoeDesign || buttonActions[i] == EAnimatrixAction::ModeShirtDesign || buttonActions[i] == EAnimatrixAction::ModeTrousersDesign || buttonActions[i] == EAnimatrixAction::ModeOutfitDesign || buttonActions[i] == EAnimatrixAction::ModeTightsDesign || buttonActions[i] == EAnimatrixAction::ModeBodywearDesign || buttonActions[i] == EAnimatrixAction::ModeKeyFramePose)
 				{
 					EAnimatrixMode buttonMode =
 						buttonActions[i] == EAnimatrixAction::ModeFace ? EAnimatrixMode::Face :
@@ -3284,6 +3482,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 						buttonActions[i] == EAnimatrixAction::ModeOutfitDesign ? EAnimatrixMode::OutfitDesign :
 						buttonActions[i] == EAnimatrixAction::ModeTightsDesign ? EAnimatrixMode::TightsDesign :
 						buttonActions[i] == EAnimatrixAction::ModeBodywearDesign ? EAnimatrixMode::BodywearDesign :
+						buttonActions[i] == EAnimatrixAction::ModeKeyFramePose ? EAnimatrixMode::KeyFramePose :
 						EAnimatrixMode::Locomotion;
 					buttons[i]->SetPressedNoCallback(buttonMode == mode);
 				}
@@ -3413,6 +3612,10 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				{
 					buttons[i]->SetPressedNoCallback(weaponShown.isDead);
 				}
+				else if (buttonActions[i] == EAnimatrixAction::ToggleWeaponKeyframes)
+				{
+					buttons[i]->SetPressedNoCallback(weaponShown.isKeyframeMode);
+				}
 				else if (buttonActions[i] == EAnimatrixAction::WeaponCameraFollow || buttonActions[i] == EAnimatrixAction::WeaponCameraFree)
 				{
 					buttons[i]->SetPressedNoCallback((buttonActions[i] == EAnimatrixAction::WeaponCameraFree) == weaponShown.isFreeCamera);
@@ -3442,6 +3645,18 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				{
 					int32 gk = mode == EAnimatrixMode::OutfitDesign ? (int32)Apparel::EGarmentStudioKind::Outfit : (int32)Apparel::EGarmentStudioKind::Shirt;
 					buttons[i]->SetPressedNoCallback(garmentDesignShown[gk].isShirtShown);
+				}
+				else if (buttonActions[i] == EAnimatrixAction::PoseToggleRestrictToGroup)
+				{
+					buttons[i]->SetPressedNoCallback(poseShown.restrictToGroup);
+				}
+				else if (buttonActions[i] == EAnimatrixAction::PoseToggleBones)
+				{
+					buttons[i]->SetPressedNoCallback(poseShown.showBones);
+				}
+				else if (buttonActions[i] == EAnimatrixAction::PoseToggleSeeThrough)
+				{
+					buttons[i]->SetPressedNoCallback(poseShown.bodyTranslucent);
 				}
 				else if (IsToggleOrChoice(buttonActions[i]))
 				{
@@ -3484,6 +3699,16 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixAction::ShoeLegTranslucentWire: return shoeDesignShown.legMode == Apparel::ELegDisplayMode::TranslucentWire;
 			case EAnimatrixAction::ShoeLegWireframe: return shoeDesignShown.legMode == Apparel::ELegDisplayMode::Wireframe;
 			case EAnimatrixAction::ShoeLegHidden: return shoeDesignShown.legMode == Apparel::ELegDisplayMode::Hidden;
+			case EAnimatrixAction::PoseGroupFullBody: return poseShown.group == EPoseBoneGroup::FullBody;
+			case EAnimatrixAction::PoseGroupHeadNeck: return poseShown.group == EPoseBoneGroup::HeadNeck;
+			case EAnimatrixAction::PoseGroupLeftArm: return poseShown.group == EPoseBoneGroup::LeftArm;
+			case EAnimatrixAction::PoseGroupRightArm: return poseShown.group == EPoseBoneGroup::RightArm;
+			case EAnimatrixAction::PoseGroupLeftHand: return poseShown.group == EPoseBoneGroup::LeftHand;
+			case EAnimatrixAction::PoseGroupRightHand: return poseShown.group == EPoseBoneGroup::RightHand;
+			case EAnimatrixAction::PoseGroupLeftLeg: return poseShown.group == EPoseBoneGroup::LeftLeg;
+			case EAnimatrixAction::PoseGroupRightLeg: return poseShown.group == EPoseBoneGroup::RightLeg;
+			case EAnimatrixAction::PoseGroupLeftToes: return poseShown.group == EPoseBoneGroup::LeftToes;
+			case EAnimatrixAction::PoseGroupRightToes: return poseShown.group == EPoseBoneGroup::RightToes;
 			case EAnimatrixAction::PainterFillTriangle:
 			case EAnimatrixAction::PainterFillQuad:
 			case EAnimatrixAction::PainterFillRing:

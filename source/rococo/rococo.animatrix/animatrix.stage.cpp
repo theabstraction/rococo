@@ -2810,6 +2810,11 @@ namespace
 			}
 			return false;
 		}
+
+		const Dolls::Skinning::ISkeletonPose* GetBodyPose() const override
+		{
+			return BodyPose();
+		}
 	};
 }
 

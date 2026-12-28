@@ -2021,7 +2021,10 @@ namespace Rococo::Animatrix
 	{ "Mail density", "Ring or scale packing density. Higher values pack centres closer without changing ring size." },
 	{ "Time scale", "Slows combat time on the Weapons stage from 0.00 (paused) to 1.00 (normal speed) in 0.01 steps. Below 0.20, speech bubbles appear above each fighter when their AI intention changes." },
 	{ "Fighter 1 AI dt", "Minimum simulation time between AI intention changes for Fighter 1 (30 to 300 ms). Scales with combat time scale so slow motion does not make the AI react faster." },
-	{ "Fighter 2 AI dt", "Minimum simulation time between AI intention changes for Fighter 2 (30 to 300 ms). Scales with combat time scale so slow motion does not make the AI react faster." }
+	{ "Fighter 2 AI dt", "Minimum simulation time between AI intention changes for Fighter 2 (30 to 300 ms). Scales with combat time scale so slow motion does not make the AI react faster." },
+	{ "Pitch", "Flexion / extension rotation of the selected bone in degrees, clamped to the bone's anatomical constraints." },
+	{ "Yaw", "Twist / turn rotation of the selected bone in degrees, clamped to the bone's anatomical constraints." },
+	{ "Roll", "Sideways tilt / abduction rotation of the selected bone in degrees, clamped to the bone's anatomical constraints." }
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");

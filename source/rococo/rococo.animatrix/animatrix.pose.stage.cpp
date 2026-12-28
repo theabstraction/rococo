@@ -1,0 +1,2087 @@
+// Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
+// Key-frame pose stage for rococo.animatrix: nude figure (no apparel, no weapons), model-agnostic
+// bone group isolation (excluding face bones), sane anatomical joint constraints, bone selection
+// by panel or 3D click, and named pose editing / saving to content/models/poses/user/user-pose.sexml.
+
+#include "animatrix.h"
+#include "animatrix.impl.h"
+#include <rococo.dolls.ik.h>
+#include <rococo.dolls.skinning.h>
+#include <rococo.io.h>
+#include <rococo.maths.h>
+#include <rococo.mplat.h>
+#include <rococo.renderer.h>
+#include <rococo.sexml.h>
+#include <rococo.strings.h>
+#include <components/rococo.components.body.h>
+#include <components/rococo.components.skeleton.h>
+#include <math.h>
+#include <string.h>
+#include <vector>
+
+using namespace Rococo;
+using namespace Rococo::Components;
+using namespace Rococo::Dolls;
+using namespace Rococo::Graphics;
+using namespace Rococo::Sex;
+using namespace Rococo::Sex::SEXML;
+using namespace Rococo::Strings;
+
+namespace Rococo::Animatrix
+{
+	cstr PoseBoneGroupName(EPoseBoneGroup group)
+	{
+		switch (group)
+		{
+		case EPoseBoneGroup::FullBody:  return "FullBody";
+		case EPoseBoneGroup::HeadNeck:  return "HeadNeck";
+		case EPoseBoneGroup::LeftArm:   return "LeftArm";
+		case EPoseBoneGroup::RightArm:  return "RightArm";
+		case EPoseBoneGroup::LeftHand:  return "LeftHand";
+		case EPoseBoneGroup::RightHand: return "RightHand";
+		case EPoseBoneGroup::LeftLeg:   return "LeftLeg";
+		case EPoseBoneGroup::RightLeg:  return "RightLeg";
+		case EPoseBoneGroup::LeftToes:  return "LeftToes";
+		case EPoseBoneGroup::RightToes: return "RightToes";
+		default:                        return "FullBody";
+		}
+	}
+
+	cstr PoseBoneGroupTitle(EPoseBoneGroup group)
+	{
+		switch (group)
+		{
+		case EPoseBoneGroup::FullBody:  return "Full body (sans ext.)";
+		case EPoseBoneGroup::HeadNeck:  return "Head / Neck";
+		case EPoseBoneGroup::LeftArm:   return "Left Arm";
+		case EPoseBoneGroup::RightArm:  return "Right Arm";
+		case EPoseBoneGroup::LeftHand:  return "Left Hand";
+		case EPoseBoneGroup::RightHand: return "Right Hand";
+		case EPoseBoneGroup::LeftLeg:   return "Left Leg";
+		case EPoseBoneGroup::RightLeg:  return "Right Leg";
+		case EPoseBoneGroup::LeftToes:  return "Left Toes";
+		case EPoseBoneGroup::RightToes: return "Right Toes";
+		default:                        return "Full body (sans ext.)";
+		}
+	}
+
+	bool TryParsePoseBoneGroup(cstr name, OUT EPoseBoneGroup& group)
+	{
+		for (int32 i = 0; i < (int32)EPoseBoneGroup::Count; i++)
+		{
+			EPoseBoneGroup g = (EPoseBoneGroup)i;
+			if (EqI(name, PoseBoneGroupName(g)))
+			{
+				group = g;
+				return true;
+			}
+		}
+		return false;
+	}
+
+	namespace
+	{
+		constexpr cstr FLOOR_MESH = "animatrix.pose.stage.floor";
+		constexpr cstr POSE_BONES_MESH = "animatrix.pose.bones";
+		constexpr cstr USER_POSE_PING = "!models/poses/user/user-pose.sexml";
+		constexpr cstr USER_POSE_FOLDER_MODELS = "!models";
+		constexpr cstr USER_POSE_FOLDER_POSES = "!models/poses";
+		constexpr cstr USER_POSE_FOLDER_USER = "!models/poses/user";
+
+		constexpr float FLOOR_HALF_SPAN = 1.8f;
+		constexpr float DRAG_DEGREES_PER_PIXEL = 0.30f;
+		constexpr float FREE_PITCH_LIMIT = 85.0f;
+		constexpr float ZOOM_STEP_METRES = 0.08f;
+		constexpr float CAMERA_NEAR_PLANE = 0.02f;
+		constexpr float CAMERA_FAR_PLANE = 100.0f;
+		constexpr float BODY_SEE_THROUGH_ALPHA = 0.55f;
+
+		constexpr float BONE_RADIUS_FRACTION = 0.085f;
+		constexpr float BONE_MIN_RADIUS = 0.0022f;
+		constexpr float BONE_MAX_RADIUS = 0.015f;
+		constexpr float BONE_WIDEST_FRACTION = 0.22f;
+		constexpr float JOINT_RADIUS_FRACTION = 1.30f;
+
+		const RGBAb SELECTED_BONE_COLOUR(255, 215, 40, 0);
+		const RGBAb SELECTED_JOINT_COLOUR(255, 245, 130, 0);
+		const RGBAb GROUP_BONE_COLOUR(76, 206, 255, 0);
+		const RGBAb GROUP_JOINT_COLOUR(160, 232, 255, 0);
+
+		enum class EBoneRole : int32
+		{
+			Generic = 0,
+			Pelvis,
+			Spine,
+			Neck,
+			Head,
+			Clavicle,
+			UpperArmLeft,
+			UpperArmRight,
+			Forearm,
+			Hand,
+			Finger,
+			ThighLeft,
+			ThighRight,
+			Calf,
+			Foot,
+			Toe
+		};
+
+		struct JointLimits
+		{
+			float minPitch = -45.0f;
+			float maxPitch = 45.0f;
+			float minYaw = -45.0f;
+			float maxYaw = 45.0f;
+			float minRoll = -45.0f;
+			float maxRoll = 45.0f;
+		};
+
+		JointLimits LimitsForRole(EBoneRole role)
+		{
+			switch (role)
+			{
+			case EBoneRole::Pelvis:        return { -45.0f,  45.0f, -120.0f, 120.0f, -35.0f,  35.0f };
+			case EBoneRole::Spine:         return { -40.0f,  30.0f,  -35.0f,  35.0f, -25.0f,  25.0f };
+			case EBoneRole::Neck:          return { -40.0f,  35.0f,  -45.0f,  45.0f, -30.0f,  30.0f };
+			case EBoneRole::Head:          return { -45.0f,  40.0f,  -65.0f,  65.0f, -35.0f,  35.0f };
+			case EBoneRole::Clavicle:      return { -25.0f,  25.0f,  -25.0f,  25.0f, -20.0f,  20.0f };
+			case EBoneRole::UpperArmLeft:  return { -60.0f, 165.0f, -120.0f, 120.0f, -45.0f, 165.0f };
+			case EBoneRole::UpperArmRight: return { -60.0f, 165.0f, -120.0f, 120.0f, -165.0f, 45.0f };
+			case EBoneRole::Forearm:       return {   0.0f, 145.0f,  -90.0f,  90.0f, -15.0f,  15.0f };
+			case EBoneRole::Hand:          return { -75.0f,  75.0f,  -45.0f,  45.0f, -35.0f,  35.0f };
+			case EBoneRole::Finger:        return { -35.0f,  95.0f,  -45.0f,  45.0f, -95.0f,  95.0f };
+			case EBoneRole::ThighLeft:     return { -35.0f, 125.0f,  -45.0f,  45.0f, -25.0f,  65.0f };
+			case EBoneRole::ThighRight:    return { -35.0f, 125.0f,  -45.0f,  45.0f, -65.0f,  25.0f };
+			case EBoneRole::Calf:          return { -145.0f,  0.0f,  -15.0f,  15.0f, -10.0f,  10.0f };
+			case EBoneRole::Foot:          return { -45.0f,  55.0f,  -30.0f,  30.0f, -30.0f,  30.0f };
+			case EBoneRole::Toe:           return { -45.0f,  65.0f,  -15.0f,  15.0f, -15.0f,  15.0f };
+			default:                       return { -45.0f,  45.0f,  -45.0f,  45.0f, -45.0f,  45.0f };
+			}
+		}
+
+		struct BonePoseAngles
+		{
+			float pitchDeg = 0.0f;
+			float yawDeg = 0.0f;
+			float rollDeg = 0.0f;
+		};
+
+		struct SavedBoneAngle
+		{
+			HString boneName;
+			float pitchDeg = 0.0f;
+			float yawDeg = 0.0f;
+			float rollDeg = 0.0f;
+		};
+
+		struct SavedPose
+		{
+			HString name;
+			EPoseBoneGroup group = EPoseBoneGroup::FullBody;
+			bool restrictToGroup = false;
+			std::vector<SavedBoneAngle> bones;
+		};
+
+		Matrix4x4 RotationAboutAxis(cr_vec3 axis, Radians angle)
+		{
+			float len = Length(axis);
+			if (len < 1.0e-6f || fabsf(angle.radians) < 1.0e-7f)
+			{
+				return Matrix4x4::Identity();
+			}
+
+			Vec3 u = axis * (1.0f / len);
+			float c = Cos(angle);
+			float s = Sin(angle);
+			float t = 1.0f - c;
+
+			Matrix4x4 m = Matrix4x4::Identity();
+			m.row0 = Vec4{ t * u.x * u.x + c,         t * u.x * u.y - s * u.z, t * u.x * u.z + s * u.y, 0.0f };
+			m.row1 = Vec4{ t * u.x * u.y + s * u.z,   t * u.y * u.y + c,       t * u.y * u.z - s * u.x, 0.0f };
+			m.row2 = Vec4{ t * u.x * u.z - s * u.y,   t * u.y * u.z + s * u.x, t * u.z * u.z + c,       0.0f };
+			return m;
+		}
+
+		Matrix4x4 ExtractPureRotation(const Matrix4x4& m)
+		{
+			Vec3 c0 = NormalizeOr(Vec3{ m.row0.x, m.row1.x, m.row2.x }, Vec3{ 1, 0, 0 });
+			Vec3 c1 = NormalizeOr(Vec3{ m.row0.y, m.row1.y, m.row2.y }, Vec3{ 0, 1, 0 });
+			Vec3 c2 = NormalizeOr(Cross(c0, c1), Vec3{ 0, 0, 1 });
+			c1 = NormalizeOr(Cross(c2, c0), Vec3{ 0, 1, 0 });
+
+			Matrix4x4 r = Matrix4x4::Identity();
+			r.row0 = Vec4{ c0.x, c1.x, c2.x, 0.0f };
+			r.row1 = Vec4{ c0.y, c1.y, c2.y, 0.0f };
+			r.row2 = Vec4{ c0.z, c1.z, c2.z, 0.0f };
+			return r;
+		}
+
+		Matrix4x4 Transpose3x3(const Matrix4x4& m)
+		{
+			Matrix4x4 t = Matrix4x4::Identity();
+			t.row0 = Vec4{ m.row0.x, m.row1.x, m.row2.x, 0.0f };
+			t.row1 = Vec4{ m.row0.y, m.row1.y, m.row2.y, 0.0f };
+			t.row2 = Vec4{ m.row0.z, m.row1.z, m.row2.z, 0.0f };
+			return t;
+		}
+
+		// Inverse of rModel = RotationAboutAxis(pitchAxis, P) * RotationAboutAxis(up, Y) * RotationAboutAxis(fwd, R)
+		// Uses the right-handed orthonormal basis E = [pitchAxis, up, -fwd], where E^T * rModel * E = Rx(P) * Ry(Y) * Rz(-R)
+		BonePoseAngles ExtractPitchYawRoll(const Matrix4x4& rModel, cr_vec3 fwd, cr_vec3 up, cr_vec3 pitchAxis)
+		{
+			Vec3 e0 = pitchAxis;
+			Vec3 e1 = up;
+			Vec3 e2 = -fwd;
+
+			Matrix4x4 E = Matrix4x4::Identity();
+			E.row0 = Vec4{ e0.x, e1.x, e2.x, 0.0f };
+			E.row1 = Vec4{ e0.y, e1.y, e2.y, 0.0f };
+			E.row2 = Vec4{ e0.z, e1.z, e2.z, 0.0f };
+
+			Matrix4x4 M = Transpose3x3(E) * (rModel * E);
+			float sY = clamp(M.row0.z, -1.0f, 1.0f);
+			float yawRad = asinf(sY);
+			float pitchRad = 0.0f;
+			float rollRad = 0.0f;
+			if (fabsf(sY) < 0.99999f)
+			{
+				pitchRad = atan2f(-M.row1.z, M.row2.z);
+				rollRad = atan2f(M.row0.y, M.row0.x);
+			}
+			else
+			{
+				rollRad = 0.0f;
+				pitchRad = atan2f(M.row2.y, M.row1.y);
+			}
+
+			BonePoseAngles out;
+			out.pitchDeg = Degrees(Radians{ pitchRad }).degrees;
+			out.yawDeg = Degrees(Radians{ yawRad }).degrees;
+			out.rollDeg = Degrees(Radians{ rollRad }).degrees;
+			if (fabsf(out.pitchDeg) < 1.0e-3f) out.pitchDeg = 0.0f;
+			if (fabsf(out.yawDeg) < 1.0e-3f) out.yawDeg = 0.0f;
+			if (fabsf(out.rollDeg) < 1.0e-3f) out.rollDeg = 0.0f;
+			return out;
+		}
+
+		bool WidenLimitsForAngle(JointLimits& lim, const BonePoseAngles& a)
+		{
+			bool widened = false;
+			if (a.pitchDeg < lim.minPitch) { lim.minPitch = clamp(floorf(a.pitchDeg), -180.0f, 180.0f); widened = true; }
+			if (a.pitchDeg > lim.maxPitch) { lim.maxPitch = clamp(ceilf(a.pitchDeg), -180.0f, 180.0f); widened = true; }
+			if (a.yawDeg < lim.minYaw)     { lim.minYaw = clamp(floorf(a.yawDeg), -180.0f, 180.0f); widened = true; }
+			if (a.yawDeg > lim.maxYaw)     { lim.maxYaw = clamp(ceilf(a.yawDeg), -180.0f, 180.0f); widened = true; }
+			if (a.rollDeg < lim.minRoll)   { lim.minRoll = clamp(floorf(a.rollDeg), -180.0f, 180.0f); widened = true; }
+			if (a.rollDeg > lim.maxRoll)   { lim.maxRoll = clamp(ceilf(a.rollDeg), -180.0f, 180.0f); widened = true; }
+			return widened;
+		}
+
+		Vec3 TransformPoint(const Matrix4x4& m, cr_vec3 p)
+		{
+			Vec4 v = m * Vec4{ p.x, p.y, p.z, 1.0f };
+			return Vec3{ v.x, v.y, v.z };
+		}
+
+		int32 FindBoneByName(ArrayInternal<Geometry::Bone> bones, cstr name)
+		{
+			if (!name || !*name) return -1;
+			for (size_t i = 0; i < bones.nElements; i++)
+			{
+				if (bones.data[i].boneName && EqI(bones.data[i].boneName, name))
+				{
+					return (int32)i;
+				}
+			}
+			return -1;
+		}
+
+		void ParseChain(ArrayInternal<Geometry::Bone> bones, cstr chainText, std::vector<int32>& outChain)
+		{
+			outChain.clear();
+			if (!chainText || !*chainText) return;
+			cstr p = chainText;
+			while (*p)
+			{
+				while (*p == ' ' || *p == '	' || *p == ',') p++;
+				if (!*p) break;
+				cstr start = p;
+				while (*p && *p != ' ' && *p != '	' && *p != ',') p++;
+				size_t len = (size_t)(p - start);
+				if (len > 0 && len < 128)
+				{
+					char token[128];
+					memcpy(token, start, len);
+					token[len] = 0;
+					int32 idx = FindBoneByName(bones, token);
+					if (idx >= 0) outChain.push_back(idx);
+				}
+			}
+		}
+
+		bool ContainsInt(const std::vector<int32>& list, int32 value)
+		{
+			for (int32 v : list)
+			{
+				if (v == value) return true;
+			}
+			return false;
+		}
+
+		void AddUnique(std::vector<int32>& list, int32 value)
+		{
+			if (value >= 0 && !ContainsInt(list, value))
+			{
+				list.push_back(value);
+			}
+		}
+
+		// Shortest distance between a ray (o + t*d, t >= 0) and a finite segment [a, b]
+		float RaySegmentDistanceSq(cr_vec3 rayOrigin, cr_vec3 rayDir, cr_vec3 a, cr_vec3 b, OUT float& rayT)
+		{
+			Vec3 u = rayDir;
+			Vec3 v = b - a;
+			Vec3 w = rayOrigin - a;
+
+			float aDot = Dot(u, u);
+			float bDot = Dot(u, v);
+			float cDot = Dot(v, v);
+			float dDot = Dot(u, w);
+			float eDot = Dot(v, w);
+			float denom = aDot * cDot - bDot * bDot;
+
+			float sN = 0.0f;
+			float sD = denom;
+			float tN = 0.0f;
+			float tD = denom;
+
+			if (denom < 1.0e-7f)
+			{
+				sN = 0.0f;
+				sD = 1.0f;
+				tN = eDot;
+				tD = cDot;
+			}
+			else
+			{
+				sN = (bDot * eDot - cDot * dDot);
+				tN = (aDot * eDot - bDot * dDot);
+				if (sN < 0.0f)
+				{
+					sN = 0.0f;
+					tN = eDot;
+					tD = cDot;
+				}
+			}
+
+			if (tN < 0.0f)
+			{
+				tN = 0.0f;
+				if (-dDot < 0.0f) sN = 0.0f;
+				else { sN = -dDot; sD = aDot; }
+			}
+			else if (tN > tD)
+			{
+				tN = tD;
+				if ((-dDot + bDot) < 0.0f) sN = 0.0f;
+				else { sN = (-dDot + bDot); sD = aDot; }
+			}
+
+			float sc = fabsf(sN) < 1.0e-7f ? 0.0f : (sN / sD);
+			float tc = fabsf(tN) < 1.0e-7f ? 0.0f : (tN / tD);
+			if (sc < 0.0f) sc = 0.0f;
+			tc = clamp(tc, 0.0f, 1.0f);
+
+			rayT = sc;
+			Vec3 diff = (rayOrigin + u * sc) - (a + v * tc);
+			return Dot(diff, diff);
+		}
+
+		void AppendNumber(ISEXMLBuilder& b, cstr attrName, float value)
+		{
+			char text[32];
+			SafeFormat(text, "%.4g", fabsf(value) < 1.0e-4f ? 0.0f : value);
+			b.AddAtomicAttribute(attrName, text);
+		}
+
+		float ParseFloatAttr(const ISEXMLDirective& d, cstr attrName, float fallback)
+		{
+			const ISEXMLAttribute* a = d.FindAttributeByName(attrName);
+			if (!a) return fallback;
+			cstr s = AsString(a->Value()).c_str();
+			return s && *s ? (float)atof(s) : fallback;
+		}
+
+		bool ParseBoolAttr(const ISEXMLDirective& d, cstr attrName, bool fallback)
+		{
+			const ISEXMLAttribute* a = d.FindAttributeByName(attrName);
+			if (!a) return fallback;
+			cstr s = AsString(a->Value()).c_str();
+			if (!s || !*s) return fallback;
+			return EqI(s, "true") || EqI(s, "1") || EqI(s, "yes");
+		}
+
+		HString TrimString(cstr s)
+		{
+			if (!s) return HString("");
+			while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') s++;
+			size_t len = strlen(s);
+			while (len > 0 && (s[len - 1] == ' ' || s[len - 1] == '\t' || s[len - 1] == '\r' || s[len - 1] == '\n')) len--;
+			if (len == 0) return HString("");
+			char buf[256];
+			size_t copyLen = min(len, sizeof(buf) - 1);
+			memcpy(buf, s, copyLen);
+			buf[copyLen] = 0;
+			return HString(buf);
+		}
+
+		class PoseStage final : public IPoseStage
+		{
+			Platform& platform;
+			AnimatrixConfig config;
+			bool isActive = false;
+
+			ROID floorId;
+			ROID bodyId;
+			ROID bonesId;
+			ROID appendageIds[MAX_DOLL_APPENDAGES];
+			std::vector<int32> appendageMaps[MAX_DOLL_APPENDAGES];
+			int32 appendageCount = 0;
+			IdDollModel dollModelId = IdDollModel::Invalid();
+			Matrix4x4 dollModelMatrix = Matrix4x4::Identity();
+			bool hasDoll = false;
+
+			// Camera (right-mouse drag orbits/turns, wheel zooms, WASD moves)
+			Vec3 focusPoint{ 0.0f, 0.0f, 0.95f };
+			Vec3 cameraEye{ 1.9f, 0.85f, 1.15f };
+			Degrees viewYaw{ -155.0f };
+			Degrees viewPitch{ -7.0f };
+			bool isViewPlaced = false;
+
+			// Skeleton & bone groups (100% model-agnostic)
+			std::vector<HString> boneNames;
+			std::vector<int32> boneParents;
+			std::vector<EBoneRole> boneRoles;
+			std::vector<JointLimits> boneLimits;
+			std::vector<BonePoseAngles> boneAngles;
+			std::vector<int32> groupBones[(int32)EPoseBoneGroup::Count];
+
+			EPoseBoneGroup activeGroup = EPoseBoneGroup::FullBody;
+			int32 selectedInGroup = 0;
+			bool restrictToGroup = false;
+			bool showBones = true;
+			bool bodyTranslucent = false;
+
+			// Named pose library persisted in content/models/poses/user/user-pose.sexml
+			std::vector<SavedPose> savedPoses;
+			int32 selectedSavedIndex = -1;
+			HString poseName{ "Pose_001" };
+			HString statusText{ "Ready" };
+
+			struct PendingPoseCapture
+			{
+				bool active = false;
+				HString sourceLabel;
+				std::vector<Matrix4x4> boneWorldRot;
+				std::vector<Matrix4x4> bindWorldRot;
+			};
+			PendingPoseCapture pendingCapture;
+
+			Vec3 ViewForward() const
+			{
+				return Maths::Kinematics::GetDirectionInFrame(viewYaw.ToRadians(), viewPitch.ToRadians(), Vec3{ 1, 0, 0 }, Vec3{ 0, 0, 1 });
+			}
+
+			void Deprecate(ROID& id)
+			{
+				if (id && platform.world.ECS.IsActive(id))
+				{
+					platform.world.ECS.Deprecate(id);
+				}
+				id = ROID();
+			}
+
+			ROID CreateBodyEntity(cstr meshName)
+			{
+				ROID id = platform.world.ECS.NewROID();
+				auto body = API::ForIBodyComponent::Add(id);
+				body->SetModelMatrix(Matrix4x4::Identity());
+				body->SetScale(Vec3{ 1.0f, 1.0f, 1.0f });
+				body->SetMeshByName(to_fstring(meshName));
+				return id;
+			}
+
+			void BuildFloorMesh()
+			{
+				auto& mb = platform.graphics.meshes;
+				mb.Begin(to_fstring(FLOOR_MESH));
+
+				const int32 cells = 12;
+				float step = (2.0f * FLOOR_HALF_SPAN) / (float)cells;
+				for (int32 ix = 0; ix < cells; ix++)
+				{
+					for (int32 iy = 0; iy < cells; iy++)
+					{
+						float x0 = -FLOOR_HALF_SPAN + ix * step;
+						float y0 = -FLOOR_HALF_SPAN + iy * step;
+						float x1 = x0 + step;
+						float y1 = y0 + step;
+						bool dark = ((ix + iy) & 1) == 0;
+						RGBAb col = dark ? RGBAb(46, 50, 58, 0) : RGBAb(56, 61, 70, 0);
+						auto mat = MaterialVertexData::Untextured(col, 0.08f);
+						auto mk = [&](float x, float y)
+						{
+							ObjectVertex v{};
+							v.position = Vec3{ x, y, 0.0f };
+							v.normal = Vec3{ 0.0f, 0.0f, 1.0f };
+							v.uv = Vec2{ 0.0f, 0.0f };
+							v.material = mat;
+							return v;
+						};
+						ObjectVertex v00 = mk(x0, y0);
+						ObjectVertex v10 = mk(x1, y0);
+						ObjectVertex v11 = mk(x1, y1);
+						ObjectVertex v01 = mk(x0, y1);
+						mb.AddTriangleEx(VertexTriangle{ v00, v11, v10 });
+						mb.AddTriangleEx(VertexTriangle{ v00, v01, v11 });
+					}
+				}
+				mb.End(true, false);
+				mb.SetShadowCasting(to_fstring(FLOOR_MESH), false);
+			}
+
+			void DestroyDoll()
+			{
+				Deprecate(bonesId);
+				Deprecate(bodyId);
+				for (int32 i = 0; i < appendageCount; i++)
+				{
+					Deprecate(appendageIds[i]);
+					appendageMaps[i].clear();
+				}
+				appendageCount = 0;
+				hasDoll = false;
+				dollModelId = IdDollModel::Invalid();
+			}
+
+			bool IsFaceNodeBone(cstr boneName) const
+			{
+				if (!boneName || !*boneName) return false;
+				for (int32 i = 0; i < config.doll.faceNodeCount; i++)
+				{
+					if (EqI(config.doll.faceNodes[i].bone.c_str(), boneName))
+					{
+						return true;
+					}
+				}
+				return false;
+			}
+
+			// Builds the 10 bone groups and anatomical constraints from the skeleton and doll chains alone
+			void ClassifyBones(const Skinning::ISkeletonPose& pose, ArrayInternal<Geometry::Bone> bones)
+			{
+				int32 nBones = pose.BoneCount();
+				boneNames.clear();
+				boneParents.clear();
+				boneRoles.assign((size_t)nBones, EBoneRole::Generic);
+				boneLimits.assign((size_t)nBones, LimitsForRole(EBoneRole::Generic));
+				boneAngles.assign((size_t)nBones, BonePoseAngles{});
+				for (int32 g = 0; g < (int32)EPoseBoneGroup::Count; g++) groupBones[g].clear();
+
+				boneNames.reserve((size_t)nBones);
+				boneParents.reserve((size_t)nBones);
+				for (int32 i = 0; i < nBones; i++)
+				{
+					cstr bname = (i < (int32)bones.nElements && bones.data[i].boneName) ? bones.data[i].boneName : "";
+					boneNames.push_back(HString(bname));
+					boneParents.push_back(pose.Parent(i));
+				}
+
+				// Identify folded helper bones for the Body sub-model so helpers/twists/correctives are never exposed
+				std::vector<uint8> isHelper((size_t)nBones, 0);
+				for (int32 i = 0; i < config.doll.skinFoldCount; i++)
+				{
+					auto& f = config.doll.skinFolds[i];
+					if (EqI(f.subModel.c_str(), config.doll.body.c_str()) && f.helperBones.length() > 0)
+					{
+						std::vector<int32> foldTargets((size_t)nBones, 0);
+						try
+						{
+							[[maybe_unused]] int32 foldedCount = Skinning::MapSkinFolds(bones, f.helperBones.c_str(), foldTargets.data(), nBones);
+							for (int32 b = 0; b < nBones; b++)
+							{
+								if (foldTargets[(size_t)b] != b) isHelper[(size_t)b] = 1;
+							}
+						}
+						catch (IException&)
+						{
+						}
+					}
+				}
+
+				for (int32 b = 0; b < nBones; b++)
+				{
+					if (IsFaceNodeBone(boneNames[(size_t)b].c_str()))
+					{
+						isHelper[(size_t)b] = 1;
+					}
+				}
+
+				// Build child adjacency list
+				std::vector<std::vector<int32>> children((size_t)nBones);
+				for (int32 b = 0; b < nBones; b++)
+				{
+					int32 p = boneParents[(size_t)b];
+					if (p >= 0 && p < nBones) children[(size_t)p].push_back(b);
+				}
+
+				std::vector<int32> leftLegChain, rightLegChain, leftArmChain, rightArmChain, spineChain;
+				ParseChain(bones, config.doll.leftLeg.c_str(), leftLegChain);
+				ParseChain(bones, config.doll.rightLeg.c_str(), rightLegChain);
+				ParseChain(bones, config.doll.leftArm.c_str(), leftArmChain);
+				ParseChain(bones, config.doll.rightArm.c_str(), rightArmChain);
+				ParseChain(bones, config.doll.spine.c_str(), spineChain);
+
+				int32 pelvisBone = config.doll.pelvis.length() > 0 ? FindBoneByName(bones, config.doll.pelvis.c_str()) : -1;
+				if (pelvisBone < 0 && !leftLegChain.empty()) pelvisBone = boneParents[(size_t)leftLegChain[0]];
+
+				auto isAncestorOf = [&](int32 ancestor, int32 node) -> bool
+				{
+					int32 cur = node;
+					int32 guard = 0;
+					while (cur >= 0 && cur < nBones && guard++ < nBones)
+					{
+						if (cur == ancestor) return true;
+						cur = boneParents[(size_t)cur];
+					}
+					return false;
+				};
+
+				auto assignRole = [&](int32 b, EBoneRole role)
+				{
+					if (b >= 0 && b < nBones)
+					{
+						boneRoles[(size_t)b] = role;
+						boneLimits[(size_t)b] = LimitsForRole(role);
+					}
+				};
+
+				// Collect all non-helper descendants of a bone in BFS/parent-first order
+				auto collectDescendants = [&](int32 rootBone, std::vector<int32>& outList)
+				{
+					if (rootBone < 0 || rootBone >= nBones) return;
+					std::vector<int32> queue;
+					for (int32 ch : children[(size_t)rootBone]) queue.push_back(ch);
+					size_t headIdx = 0;
+					while (headIdx < queue.size())
+					{
+						int32 cur = queue[headIdx++];
+						if (!isHelper[(size_t)cur]) AddUnique(outList, cur);
+						for (int32 ch : children[(size_t)cur]) queue.push_back(ch);
+					}
+				};
+
+				// Clavicles (shoulder roots between spine and upperarm)
+				int32 leftClavicle = -1;
+				if (!leftArmChain.empty())
+				{
+					int32 p = boneParents[(size_t)leftArmChain[0]];
+					if (p >= 0 && p != pelvisBone && !ContainsInt(spineChain, p) && !isHelper[(size_t)p])
+					{
+						leftClavicle = p;
+					}
+				}
+				int32 rightClavicle = -1;
+				if (!rightArmChain.empty())
+				{
+					int32 p = boneParents[(size_t)rightArmChain[0]];
+					if (p >= 0 && p != pelvisBone && !ContainsInt(spineChain, p) && !isHelper[(size_t)p])
+					{
+						rightClavicle = p;
+					}
+				}
+
+				// Head / Neck: walk ascending chain above top spine bone, excluding arm branches and stopping at the head bone (no face bones!)
+				std::vector<int32> headNeckChain;
+				if (!spineChain.empty())
+				{
+					int32 topSpine = spineChain.back();
+					int32 cur = topSpine;
+					for (int32 depth = 0; depth < 6; depth++)
+					{
+						int32 bestChild = -1;
+						float bestZ = -1.0e9f;
+						for (int32 ch : children[(size_t)cur])
+						{
+							if (isHelper[(size_t)ch]) continue;
+							if (!leftArmChain.empty() && isAncestorOf(ch, leftArmChain[0])) continue;
+							if (!rightArmChain.empty() && isAncestorOf(ch, rightArmChain[0])) continue;
+							if (ch == leftClavicle || ch == rightClavicle) continue;
+
+							float z = pose.BindOrigin(ch).z;
+							if (z >= pose.BindOrigin(cur).z - 0.02f && z > bestZ)
+							{
+								bestZ = z;
+								bestChild = ch;
+							}
+						}
+						if (bestChild < 0) break;
+						headNeckChain.push_back(bestChild);
+
+						// Count non-helper children of bestChild: if it fans out into >= 2 children (e.g. eyes/jaw/face),
+						// bestChild is the head bone itself — stop here so NO face bones are ever exposed!
+						int32 liveChildren = 0;
+						for (int32 gc : children[(size_t)bestChild])
+						{
+							if (!isHelper[(size_t)gc]) liveChildren++;
+						}
+						if (liveChildren != 1) break;
+						cur = bestChild;
+					}
+				}
+
+				// 1. Head / Neck group
+				for (size_t i = 0; i < headNeckChain.size(); i++)
+				{
+					int32 b = headNeckChain[i];
+					AddUnique(groupBones[(int32)EPoseBoneGroup::HeadNeck], b);
+					assignRole(b, (i + 1 == headNeckChain.size()) ? EBoneRole::Head : EBoneRole::Neck);
+				}
+
+				// 2. Left Arm & Left Hand
+				if (leftClavicle >= 0)
+				{
+					AddUnique(groupBones[(int32)EPoseBoneGroup::LeftArm], leftClavicle);
+					assignRole(leftClavicle, EBoneRole::Clavicle);
+				}
+				for (size_t i = 0; i < leftArmChain.size(); i++)
+				{
+					int32 b = leftArmChain[i];
+					AddUnique(groupBones[(int32)EPoseBoneGroup::LeftArm], b);
+					if (i == 0) assignRole(b, EBoneRole::UpperArmLeft);
+					else if (i + 1 == leftArmChain.size()) assignRole(b, EBoneRole::Hand);
+					else assignRole(b, EBoneRole::Forearm);
+				}
+				if (!leftArmChain.empty())
+				{
+					int32 handBone = leftArmChain.back();
+					AddUnique(groupBones[(int32)EPoseBoneGroup::LeftHand], handBone);
+					std::vector<int32> fingers;
+					collectDescendants(handBone, fingers);
+					for (int32 f : fingers)
+					{
+						AddUnique(groupBones[(int32)EPoseBoneGroup::LeftHand], f);
+						assignRole(f, EBoneRole::Finger);
+					}
+				}
+
+				// 3. Right Arm & Right Hand
+				if (rightClavicle >= 0)
+				{
+					AddUnique(groupBones[(int32)EPoseBoneGroup::RightArm], rightClavicle);
+					assignRole(rightClavicle, EBoneRole::Clavicle);
+				}
+				for (size_t i = 0; i < rightArmChain.size(); i++)
+				{
+					int32 b = rightArmChain[i];
+					AddUnique(groupBones[(int32)EPoseBoneGroup::RightArm], b);
+					if (i == 0) assignRole(b, EBoneRole::UpperArmRight);
+					else if (i + 1 == rightArmChain.size()) assignRole(b, EBoneRole::Hand);
+					else assignRole(b, EBoneRole::Forearm);
+				}
+				if (!rightArmChain.empty())
+				{
+					int32 handBone = rightArmChain.back();
+					AddUnique(groupBones[(int32)EPoseBoneGroup::RightHand], handBone);
+					std::vector<int32> fingers;
+					collectDescendants(handBone, fingers);
+					for (int32 f : fingers)
+					{
+						AddUnique(groupBones[(int32)EPoseBoneGroup::RightHand], f);
+						assignRole(f, EBoneRole::Finger);
+					}
+				}
+
+				// 4. Left Leg & Left Toes
+				for (size_t i = 0; i < leftLegChain.size(); i++)
+				{
+					int32 b = leftLegChain[i];
+					AddUnique(groupBones[(int32)EPoseBoneGroup::LeftLeg], b);
+					if (i == 0) assignRole(b, EBoneRole::ThighLeft);
+					else if (i + 1 == leftLegChain.size()) assignRole(b, EBoneRole::Foot);
+					else assignRole(b, EBoneRole::Calf);
+				}
+				if (!leftLegChain.empty())
+				{
+					int32 footBone = leftLegChain.back();
+					std::vector<int32> toes;
+					collectDescendants(footBone, toes);
+					if (toes.empty())
+					{
+						AddUnique(groupBones[(int32)EPoseBoneGroup::LeftToes], footBone);
+					}
+					else
+					{
+						for (int32 t : toes)
+						{
+							AddUnique(groupBones[(int32)EPoseBoneGroup::LeftToes], t);
+							assignRole(t, EBoneRole::Toe);
+						}
+					}
+				}
+
+				// 5. Right Leg & Right Toes
+				for (size_t i = 0; i < rightLegChain.size(); i++)
+				{
+					int32 b = rightLegChain[i];
+					AddUnique(groupBones[(int32)EPoseBoneGroup::RightLeg], b);
+					if (i == 0) assignRole(b, EBoneRole::ThighRight);
+					else if (i + 1 == rightLegChain.size()) assignRole(b, EBoneRole::Foot);
+					else assignRole(b, EBoneRole::Calf);
+				}
+				if (!rightLegChain.empty())
+				{
+					int32 footBone = rightLegChain.back();
+					std::vector<int32> toes;
+					collectDescendants(footBone, toes);
+					if (toes.empty())
+					{
+						AddUnique(groupBones[(int32)EPoseBoneGroup::RightToes], footBone);
+					}
+					else
+					{
+						for (int32 t : toes)
+						{
+							AddUnique(groupBones[(int32)EPoseBoneGroup::RightToes], t);
+							assignRole(t, EBoneRole::Toe);
+						}
+					}
+				}
+
+				// 6. Full body (sans extremities): pelvis, spine, head/neck, clavicles, upper/lower arms (no hands/fingers), thighs/calves (no feet/toes)
+				if (pelvisBone >= 0)
+				{
+					AddUnique(groupBones[(int32)EPoseBoneGroup::FullBody], pelvisBone);
+					assignRole(pelvisBone, EBoneRole::Pelvis);
+				}
+				for (int32 b : spineChain)
+				{
+					AddUnique(groupBones[(int32)EPoseBoneGroup::FullBody], b);
+					assignRole(b, EBoneRole::Spine);
+				}
+				for (int32 b : headNeckChain)
+				{
+					AddUnique(groupBones[(int32)EPoseBoneGroup::FullBody], b);
+				}
+				if (leftClavicle >= 0) AddUnique(groupBones[(int32)EPoseBoneGroup::FullBody], leftClavicle);
+				for (size_t i = 0; i + 1 < leftArmChain.size(); i++) AddUnique(groupBones[(int32)EPoseBoneGroup::FullBody], leftArmChain[i]);
+				if (rightClavicle >= 0) AddUnique(groupBones[(int32)EPoseBoneGroup::FullBody], rightClavicle);
+				for (size_t i = 0; i + 1 < rightArmChain.size(); i++) AddUnique(groupBones[(int32)EPoseBoneGroup::FullBody], rightArmChain[i]);
+				for (size_t i = 0; i + 1 < leftLegChain.size(); i++) AddUnique(groupBones[(int32)EPoseBoneGroup::FullBody], leftLegChain[i]);
+				for (size_t i = 0; i + 1 < rightLegChain.size(); i++) AddUnique(groupBones[(int32)EPoseBoneGroup::FullBody], rightLegChain[i]);
+
+				selectedInGroup = 0;
+			}
+
+			int32 CurrentBoneIndex() const
+			{
+				const auto& g = groupBones[(int32)activeGroup];
+				if (g.empty()) return -1;
+				int32 idx = clamp(selectedInGroup, 0, (int32)g.size() - 1);
+				return g[(size_t)idx];
+			}
+
+			void CreateDoll()
+			{
+				DestroyDoll();
+				auto& doll = config.doll;
+				if (doll.path.length() == 0)
+				{
+					statusText = "No doll in config";
+					return;
+				}
+
+				auto& dolls = platform.world.dollHouse;
+				try
+				{
+					dollModelId = dolls.LoadDoll(to_fstring(doll.path));
+
+					dollModelMatrix = Maths::GetHeadingMatrix(doll.modelForward, Degrees{ 0.0f }, Vec3{ 0.0f, 0.0f, 0.0f });
+
+					HString meshName;
+					{
+						HStringPopulator populator(meshName);
+						dolls.AppendDollSkinnedMeshName(populator, dollModelId, to_fstring(doll.body), 0);
+					}
+					bodyId = CreateBodyEntity(meshName.c_str());
+					auto bodyComp = API::ForIBodyComponent::Get(bodyId);
+					if (bodyComp)
+					{
+						bodyComp->SetModelMatrix(dollModelMatrix);
+						bodyComp->SetTransparency(bodyTranslucent ? BODY_SEE_THROUGH_ALPHA : 0.0f);
+					}
+					dolls.BindSkinnedBody(bodyId, dollModelId, to_fstring(doll.body));
+
+					auto skeleton = API::ForISkeletonComponent::Get(bodyId);
+					auto* subModel = skeleton ? skeleton->DollSubModel() : nullptr;
+					auto* pose = skeleton ? skeleton->DollPose() : nullptr;
+					if (!subModel || !pose)
+					{
+						Throw(0, "The body %s has no skeleton", doll.body.c_str());
+					}
+
+					auto bodyBones = subModel->GetBoneArray();
+					ClassifyBones(*pose, bodyBones);
+
+					// Bind appendages (Face, Hair) with zero apparel and zero weapons, mapped to follow the Body skeleton
+					for (int32 i = 0; i < doll.appendageCount && i < MAX_DOLL_APPENDAGES; i++)
+					{
+						auto subModelName = to_fstring(doll.appendages[i]);
+						meshName = "";
+						{
+							HStringPopulator populator(meshName);
+							dolls.AppendDollSkinnedMeshName(populator, dollModelId, subModelName, 0);
+						}
+						ROID id = CreateBodyEntity(meshName.c_str());
+						auto appComp = API::ForIBodyComponent::Get(id);
+						if (appComp)
+						{
+							appComp->SetModelMatrix(dollModelMatrix);
+							appComp->SetTransparency(bodyTranslucent ? BODY_SEE_THROUGH_ALPHA : 0.0f);
+						}
+						dolls.BindSkinnedBody(id, dollModelId, subModelName);
+
+						auto appSkel = API::ForISkeletonComponent::Get(id);
+						auto* appSub = appSkel ? appSkel->DollSubModel() : nullptr;
+						appendageMaps[appendageCount].clear();
+						if (appSub)
+						{
+							auto appBones = appSub->GetBoneArray();
+							appendageMaps[appendageCount].assign(appBones.nElements, -1);
+							for (size_t b = 0; b < appBones.nElements; b++)
+							{
+								appendageMaps[appendageCount][b] = FindBoneByName(bodyBones, appBones.data[b].boneName);
+							}
+						}
+						if (appSkel) appSkel->MarkPaletteStale();
+						appendageIds[appendageCount++] = id;
+					}
+
+					hasDoll = true;
+					if (pendingCapture.active)
+					{
+						ApplyPendingCapture();
+					}
+					ApplyPoseToSkeleton();
+				}
+				catch (IException& ex)
+				{
+					char msg[512];
+					SafeFormat(msg, "Pose stage doll error: %s", ex.Message());
+					statusText = msg;
+					DestroyDoll();
+				}
+			}
+
+			void ApplyBodyTransparency()
+			{
+				if (!hasDoll) return;
+				float alpha = bodyTranslucent ? BODY_SEE_THROUGH_ALPHA : 0.0f;
+				auto bodyComp = API::ForIBodyComponent::Get(bodyId);
+				if (bodyComp) bodyComp->SetTransparency(alpha);
+				for (int32 i = 0; i < appendageCount; i++)
+				{
+					auto appComp = API::ForIBodyComponent::Get(appendageIds[i]);
+					if (appComp) appComp->SetTransparency(alpha);
+				}
+			}
+
+			void ApplyPoseToSkeleton()
+			{
+				if (!hasDoll) return;
+				auto skeleton = API::ForISkeletonComponent::Get(bodyId);
+				auto* pose = skeleton ? skeleton->DollPose() : nullptr;
+				if (!pose) return;
+
+				pose->ResetPose();
+				pose->ClearIKCorrections();
+
+				Vec3 fwd = NormalizeOr(config.doll.modelForward, Vec3{ 1, 0, 0 });
+				Vec3 up{ 0.0f, 0.0f, 1.0f };
+				Vec3 pitchAxis = NormalizeOr(Cross(fwd, up), Vec3{ 0, -1, 0 });
+
+				int32 nBones = pose->BoneCount();
+				for (int32 i = 0; i < nBones && i < (int32)boneAngles.size(); i++)
+				{
+					const auto& a = boneAngles[(size_t)i];
+					if (fabsf(a.pitchDeg) < 1.0e-4f && fabsf(a.yawDeg) < 1.0e-4f && fabsf(a.rollDeg) < 1.0e-4f)
+					{
+						continue;
+					}
+
+					Matrix4x4 rPitch = RotationAboutAxis(pitchAxis, Degrees{ a.pitchDeg }.ToRadians());
+					Matrix4x4 rYaw = RotationAboutAxis(up, Degrees{ a.yawDeg }.ToRadians());
+					Matrix4x4 rRoll = RotationAboutAxis(fwd, Degrees{ a.rollDeg }.ToRadians());
+					Matrix4x4 rModel = rPitch * (rYaw * rRoll);
+
+					Matrix4x4 bindR = ExtractPureRotation(pose->GetBindWorld(i));
+					Matrix4x4 bindRT = Transpose3x3(bindR);
+					Matrix4x4 rLocal = bindRT * (rModel * bindR);
+					pose->SetRotation(i, rLocal);
+				}
+				skeleton->MarkPaletteStale();
+
+				for (int32 i = 0; i < appendageCount; i++)
+				{
+					auto appSkel = API::ForISkeletonComponent::Get(appendageIds[i]);
+					auto* appPose = appSkel ? appSkel->DollPose() : nullptr;
+					if (appPose && !appendageMaps[i].empty())
+					{
+						appPose->ResetPose();
+						appPose->ClearIKCorrections();
+						IK::FollowLeaderPose(*pose, *appPose, ArrayInternal<int32>{ appendageMaps[i].data(), appendageMaps[i].size() });
+						appSkel->MarkPaletteStale();
+					}
+				}
+
+				RebuildBonesMesh();
+				RebuildSceneList();
+			}
+
+			void SetRodMaterial(IRodTesselator& rod, RGBAb colour)
+			{
+				auto mat = MaterialVertexData::Untextured(colour, 0.25f);
+				rod.SetMaterialBottom(mat);
+				rod.SetMaterialMiddle(mat);
+				rod.SetMaterialTop(mat);
+			}
+
+			void EmitRod(IRodTesselator& rod, IMeshBuilder& mb, cr_m4x4 frame)
+			{
+				rod.TransformVertices(frame);
+				VertexTriangle t;
+				while (rod.PopNextTriangle(t))
+				{
+					mb.AddTriangleEx(t);
+				}
+			}
+
+			void AddJointBall(IRodTesselator& rod, IMeshBuilder& mb, cr_vec3 pos, float radius, RGBAb colour)
+			{
+				Matrix4x4 frame = Matrix4x4::Translate(pos);
+				rod.Clear();
+				rod.UseSmoothNormals();
+				SetRodMaterial(rod, colour);
+				rod.SetOrigin(Vec3{ 0.0f, 0.0f, -radius });
+				rod.AddSphere(Metres{ radius }, 4, 6);
+				EmitRod(rod, mb, frame);
+			}
+
+			void AddBoneRod(IRodTesselator& rod, IMeshBuilder& mb, cr_vec3 a, cr_vec3 b, bool isSelected)
+			{
+				Matrix4x4 frame;
+				float length = 0.0f;
+				if (!Maths::TryGetFrameAlong(a, b, 0.001f, frame, length)) return;
+
+				float radius = clamp(BONE_RADIUS_FRACTION * length, BONE_MIN_RADIUS, BONE_MAX_RADIUS);
+				float ball = JOINT_RADIUS_FRACTION * radius;
+
+				rod.Clear();
+				rod.UseFaceNormals();
+				rod.SetTubeCaps(false, false);
+				rod.SetOrigin(Vec3{ 0.0f, 0.0f, 0.0f });
+				SetRodMaterial(rod, isSelected ? SELECTED_BONE_COLOUR : GROUP_BONE_COLOUR);
+				rod.AddTube(Metres{ BONE_WIDEST_FRACTION * length }, Metres{ 0.0f }, Metres{ radius }, 4);
+				rod.AddTube(Metres{ (1.0f - BONE_WIDEST_FRACTION) * length }, Metres{ radius }, Metres{ 0.0f }, 4);
+				EmitRod(rod, mb, frame);
+
+				AddJointBall(rod, mb, a, ball, isSelected ? SELECTED_JOINT_COLOUR : GROUP_JOINT_COLOUR);
+			}
+
+			Vec3 BoneWorldPos(const Skinning::ISkeletonPose& pose, int32 boneIndex) const
+			{
+				Matrix4x4 bw = pose.GetBoneWorld(boneIndex);
+				return TransformPoint(dollModelMatrix, Vec3{ bw.row0.w, bw.row1.w, bw.row2.w });
+			}
+
+			void RebuildBonesMesh()
+			{
+				if (!isActive || !hasDoll || !showBones)
+				{
+					Deprecate(bonesId);
+					return;
+				}
+
+				auto skeleton = API::ForISkeletonComponent::Get(bodyId);
+				auto* pose = skeleton ? skeleton->DollPose() : nullptr;
+				if (!pose)
+				{
+					Deprecate(bonesId);
+					return;
+				}
+
+				const auto& g = groupBones[(int32)activeGroup];
+				if (g.empty())
+				{
+					Deprecate(bonesId);
+					return;
+				}
+
+				int32 selectedBone = CurrentBoneIndex();
+				int32 nBones = pose->BoneCount();
+
+				auto& mb = platform.graphics.meshes;
+				auto& rod = platform.tesselators.rod;
+				mb.Begin(to_fstring(POSE_BONES_MESH));
+
+				// Draw only the isolated bone group so the group is clearly isolated
+				for (int32 b : g)
+				{
+					Vec3 p = BoneWorldPos(*pose, b);
+					bool isSel = (b == selectedBone);
+
+					// Find a child in the same group (or any non-zero-length child) to draw a bone rod toward
+					bool drewRod = false;
+					for (int32 c = 0; c < nBones; c++)
+					{
+						if (boneParents[(size_t)c] == b && ContainsInt(g, c))
+						{
+							Vec3 cp = BoneWorldPos(*pose, c);
+							if (Length(cp - p) > 0.002f)
+							{
+								AddBoneRod(rod, mb, p, cp, isSel);
+								drewRod = true;
+							}
+						}
+					}
+
+					if (!drewRod)
+					{
+						// Leaf bone in this group: draw a short marker rod from parent or a joint sphere at its origin
+						float ballRadius = (activeGroup == EPoseBoneGroup::LeftHand || activeGroup == EPoseBoneGroup::RightHand ||
+							activeGroup == EPoseBoneGroup::LeftToes || activeGroup == EPoseBoneGroup::RightToes) ? 0.006f : 0.014f;
+						AddJointBall(rod, mb, p, isSel ? ballRadius * 1.35f : ballRadius, isSel ? SELECTED_JOINT_COLOUR : GROUP_JOINT_COLOUR);
+					}
+				}
+
+				mb.End(true, false);
+				mb.SetShadowCasting(to_fstring(POSE_BONES_MESH), false);
+
+				if (!bonesId || !platform.world.ECS.IsActive(bonesId))
+				{
+					bonesId = CreateBodyEntity(POSE_BONES_MESH);
+				}
+			}
+
+			void RebuildSceneList()
+			{
+				if (!isActive) return;
+				auto& sb = platform.graphics.scene.Builder();
+				sb.Clear();
+				if (floorId) sb.AddStatics(floorId);
+				if (bodyId) sb.AddDynamicObject(bodyId);
+				for (int32 i = 0; i < appendageCount; i++)
+				{
+					if (appendageIds[i]) sb.AddDynamicObject(appendageIds[i]);
+				}
+				if (bonesId) sb.AddDynamicObject(bonesId);
+			}
+
+			void AimCameraAt(cr_vec3 target, float distance)
+			{
+				focusPoint = target;
+				Radians yaw = (26_degrees).ToRadians();
+				Radians pitch = (8_degrees).ToRadians();
+				cameraEye = focusPoint + Vec3{ distance * Cos(pitch) * Cos(yaw), distance * Cos(pitch) * Sin(yaw), distance * Sin(pitch) };
+				Radians lookYaw{ 0 };
+				Radians lookPitch{ 0 };
+				Maths::Kinematics::GetYawPitchInFrame(focusPoint - cameraEye, Vec3{ 1, 0, 0 }, Vec3{ 0, 0, 1 }, OUT lookYaw, OUT lookPitch);
+				viewYaw = Maths::WrapToFullTurn(Degrees(lookYaw));
+				viewPitch = Degrees{ clamp(Degrees(lookPitch).degrees, -FREE_PITCH_LIMIT, FREE_PITCH_LIMIT) };
+				isViewPlaced = true;
+			}
+
+			void PlaceDefaultView()
+			{
+				AimCameraAt(Vec3{ 0.0f, 0.0f, 0.92f }, 2.35f);
+			}
+
+			void UpdateCamera()
+			{
+				if (!isViewPlaced) PlaceDefaultView();
+				Vec3 forward = ViewForward();
+				Vec3 right = NormalizeOr(Cross(forward, Vec3{ 0, 0, 1 }), Vec3{ 0, -1, 0 });
+				Vec3 up = Cross(right, forward);
+				Vec3 back = -forward;
+
+				Matrix4x4 rotation = Matrix4x4::Identity();
+				rotation.row0 = Vec4{ right.x, up.x, back.x, 0.0f };
+				rotation.row1 = Vec4{ right.y, up.y, back.y, 0.0f };
+				rotation.row2 = Vec4{ right.z, up.z, back.z, 0.0f };
+
+				Quat q;
+				Matrix4x4::GetRotationQuat(rotation, q);
+
+				auto& camera = platform.graphics.camera;
+				camera.SetRHProjection(config.stage.cameraFov, CAMERA_NEAR_PLANE, CAMERA_FAR_PLANE);
+				camera.SetPosition(cameraEye);
+				camera.SetOrientation(q);
+			}
+
+			void SetLights()
+			{
+				auto& sb = platform.graphics.scene.Builder();
+				sb.ClearLights();
+				sb.SetClearColour(0.05f, 0.06f, 0.08f, 1.0f);
+
+				auto& li = config.lighting;
+				Vec3 centre{ 0.0f, 0.0f, 0.95f };
+				auto placeLight = [&](Degrees az, Degrees el, float dist)
+				{
+					Radians a = az.ToRadians(), e = el.ToRadians();
+					return centre + Vec3{ dist * Cos(e) * Cos(a), dist * Cos(e) * Sin(a), dist * Sin(e) };
+				};
+
+				LightSpec key{};
+				key.position = placeLight(li.keyAzimuth, li.keyElevation, 3.8f);
+				key.direction = NormalizeOr(centre - key.position, Vec3{ 0, 0, -1 });
+				key.fov = 45_degrees;
+				key.diffuse = RGBA(li.keyIntensity, li.keyIntensity * 0.95f, li.keyIntensity * 0.88f, 1.0f);
+				key.ambience = RGBA(0.55f, 0.58f, 0.65f, 0.5f);
+				key.cutoffAngle = 42_degrees;
+				key.cutoffPower = 8.0f;
+				key.attenuation = -0.4f;
+				key.nearPlane = Metres{ 0.3f };
+				key.farPlane = Metres{ 12.0f };
+				key.fogConstant = -0.02f;
+				key.shadowFudge = 1.0f;
+
+				bool isKeyOn = li.keyIntensity > 0;
+				sb.SetLight(key, 0);
+				sb.SetLightPriority(0, 100);
+				sb.SetLightShadows(0, isKeyOn);
+				sb.SetLightEnabled(0, isKeyOn);
+
+				auto spot = [&](int32 slot, Degrees az, Degrees el, float dist, RGBA tint, float intensity, int32 priority)
+				{
+					SpotlightSpec spec{};
+					spec.position = placeLight(az, el, dist);
+					spec.direction = centre - spec.position;
+					spec.colour = tint;
+					spec.intensity = intensity;
+					spec.range = 10.0f;
+					spec.attenuation = 0.02f;
+					spec.innerAngle = 32_degrees;
+					spec.outerAngle = 58_degrees;
+					spec.priority = priority;
+					spec.castsShadows = false;
+					sb.SetSpotlight(spec, slot);
+					sb.SetLightEnabled(slot, intensity > 0);
+				};
+
+				spot(1, Degrees{ -(li.keyAzimuth.degrees + 20.0f) }, 16_degrees, 3.4f, RGBA(0.75f, 0.84f, 1.0f, 1.0f), max(li.fillIntensity, 0.8f), 50);
+				spot(2, Degrees{ -145.0f }, 30_degrees, 3.4f, RGBA(1.0f, 0.96f, 0.92f, 1.0f), max(li.rimIntensity, 0.7f), 40);
+			}
+
+			void EnsurePoseDirectories()
+			{
+				cstr folders[3] = { USER_POSE_FOLDER_MODELS, USER_POSE_FOLDER_POSES, USER_POSE_FOLDER_USER };
+				for (int32 i = 0; i < 3; i++)
+				{
+					WideFilePath dirPath;
+					platform.os.installation.ConvertPingPathToSysPath(folders[i], OUT dirPath);
+					if (!IO::IsDirectory(dirPath))
+					{
+						IO::CreateDirectoryFolder(dirPath);
+					}
+				}
+			}
+
+			void LoadPoseFile()
+			{
+				savedPoses.clear();
+				selectedSavedIndex = -1;
+
+				try
+				{
+					WideFilePath sysPath;
+					platform.os.installation.ConvertPingPathToSysPath(USER_POSE_PING, OUT sysPath);
+					if (!IO::IsFileExistant(sysPath))
+					{
+						return;
+					}
+
+					OS::LoadSXMLBySysPath(sysPath, [this](const ISEXMLDirectiveList& top)
+					{
+						for (size_t i = 0; i < top.NumberOfDirectives(); i++)
+						{
+							auto& root = top[i];
+							if (!EqI(root.FQName(), "UserPoses")) continue;
+
+							for (size_t p = 0; p < root.NumberOfChildren(); p++)
+							{
+								auto& pd = root.GetChild(p);
+								if (!EqI(pd.FQName(), "Pose")) continue;
+
+								SavedPose sp;
+								if (const auto* nameAttr = pd.FindAttributeByName("Name"))
+								{
+									sp.name = TrimString(AsString(nameAttr->Value()).c_str());
+								}
+								if (const auto* groupAttr = pd.FindAttributeByName("Group"))
+								{
+									EPoseBoneGroup parsed = EPoseBoneGroup::FullBody;
+									if (TryParsePoseBoneGroup(AsString(groupAttr->Value()).c_str(), OUT parsed))
+									{
+										sp.group = parsed;
+									}
+								}
+								sp.restrictToGroup = ParseBoolAttr(pd, "RestrictToGroup", false);
+
+								for (size_t c = 0; c < pd.NumberOfChildren(); c++)
+								{
+									auto& bd = pd.GetChild(c);
+									if (!EqI(bd.FQName(), "Bone")) continue;
+									const auto* bnAttr = bd.FindAttributeByName("Name");
+									if (!bnAttr) continue;
+									SavedBoneAngle ba;
+									ba.boneName = TrimString(AsString(bnAttr->Value()).c_str());
+									if (ba.boneName.length() == 0) continue;
+									ba.pitchDeg = ParseFloatAttr(bd, "Pitch", 0.0f);
+									ba.yawDeg = ParseFloatAttr(bd, "Yaw", 0.0f);
+									ba.rollDeg = ParseFloatAttr(bd, "Roll", 0.0f);
+									sp.bones.push_back(ba);
+								}
+
+								if (sp.name.length() > 0)
+								{
+									savedPoses.push_back(sp);
+								}
+							}
+						}
+					});
+				}
+				catch (IException& ex)
+				{
+					char msg[512];
+					SafeFormat(msg, "Pose load error: %s", ex.Message());
+					statusText = msg;
+				}
+			}
+
+			bool WritePoseFile(OUT char* errBuf, size_t errCap)
+			{
+				try
+				{
+					EnsurePoseDirectories();
+					WideFilePath sysPath;
+					platform.os.installation.ConvertPingPathToSysPath(USER_POSE_PING, OUT sysPath);
+
+					OS::SaveSXMLBySysPath(sysPath, false, [this](ISEXMLBuilder& b)
+					{
+						b.AddDirective("UserPoses");
+						b.AddAtomicAttribute("Version", 1);
+
+						for (const auto& sp : savedPoses)
+						{
+							b.AddDirective("Pose");
+							b.AddStringLiteral("Name", sp.name.c_str());
+							b.AddAtomicAttribute("Group", PoseBoneGroupName(sp.group));
+							b.AddAtomicAttribute("RestrictToGroup", sp.restrictToGroup ? "true" : "false");
+
+							for (const auto& ba : sp.bones)
+							{
+								b.AddDirective("Bone");
+								b.AddStringLiteral("Name", ba.boneName.c_str());
+								AppendNumber(b, "Pitch", ba.pitchDeg);
+								AppendNumber(b, "Yaw", ba.yawDeg);
+								AppendNumber(b, "Roll", ba.rollDeg);
+								b.CloseDirective();
+							}
+
+							b.CloseDirective();
+						}
+
+						b.CloseDirective();
+						b.ValidateClosed();
+					});
+					return true;
+				}
+				catch (IException& ex)
+				{
+					if (errBuf && errCap > 0) SafeFormat(errBuf, errCap, "%s", ex.Message());
+					return false;
+				}
+			}
+
+			void RestoreDefaultLimits()
+			{
+				for (size_t i = 0; i < boneLimits.size() && i < boneRoles.size(); i++)
+				{
+					boneLimits[i] = LimitsForRole(boneRoles[i]);
+				}
+			}
+
+			void ApplyPendingCapture()
+			{
+				if (!pendingCapture.active) return;
+				int32 nBones = (int32)boneAngles.size();
+				int32 srcCount = (int32)pendingCapture.boneWorldRot.size();
+				if (nBones <= 0 || srcCount <= 0)
+				{
+					pendingCapture.active = false;
+					return;
+				}
+
+				// Only capture bones exposed in the 10 Key Frames groups (body, limbs, hands, toes, head/neck; never face or folded helper bones)
+				std::vector<uint8> isPosedBone((size_t)nBones, 0);
+				for (int32 g = 0; g < (int32)EPoseBoneGroup::Count; g++)
+				{
+					for (int32 b : groupBones[g])
+					{
+						if (b >= 0 && b < nBones) isPosedBone[(size_t)b] = 1;
+					}
+				}
+
+				RestoreDefaultLimits();
+				for (auto& a : boneAngles) a = BonePoseAngles{};
+
+				Vec3 fwd = NormalizeOr(config.doll.modelForward, Vec3{ 1, 0, 0 });
+				Vec3 up{ 0.0f, 0.0f, 1.0f };
+				Vec3 pitchAxis = NormalizeOr(Cross(fwd, up), Vec3{ 0, -1, 0 });
+
+				int32 capturedCount = 0;
+				int32 widenedCount = 0;
+				int32 limitCount = min(nBones, srcCount);
+				for (int32 i = 0; i < limitCount; i++)
+				{
+					if (!isPosedBone[(size_t)i]) continue;
+
+					// Walk up to nearest posed ancestor (or -1 if none, e.g. pelvis under unposed root)
+					int32 anc = boneParents[(size_t)i];
+					int32 guard = 0;
+					while (anc >= 0 && anc < limitCount && !isPosedBone[(size_t)anc] && guard++ < nBones)
+					{
+						anc = boneParents[(size_t)anc];
+					}
+
+					const Matrix4x4& Wi = pendingCapture.boneWorldRot[(size_t)i];
+					const Matrix4x4& Bi = pendingCapture.bindWorldRot[(size_t)i];
+					Matrix4x4 rModel = Matrix4x4::Identity();
+					if (anc >= 0 && anc < limitCount)
+					{
+						const Matrix4x4& Wa = pendingCapture.boneWorldRot[(size_t)anc];
+						const Matrix4x4& Ba = pendingCapture.bindWorldRot[(size_t)anc];
+						rModel = Ba * (Transpose3x3(Wa) * (Wi * Transpose3x3(Bi)));
+					}
+					else
+					{
+						rModel = Wi * Transpose3x3(Bi);
+					}
+
+					BonePoseAngles a = ExtractPitchYawRoll(rModel, fwd, up, pitchAxis);
+					boneAngles[(size_t)i] = a;
+					if (WidenLimitsForAngle(boneLimits[(size_t)i], a)) widenedCount++;
+					if (fabsf(a.pitchDeg) >= 1.0e-3f || fabsf(a.yawDeg) >= 1.0e-3f || fabsf(a.rollDeg) >= 1.0e-3f)
+					{
+						capturedCount++;
+					}
+				}
+
+				selectedSavedIndex = -1;
+				poseName = GenerateNextPoseName();
+
+				char msg[256] = {};
+				cstr src = pendingCapture.sourceLabel.length() > 0 ? pendingCapture.sourceLabel.c_str() : "stage";
+				if (widenedCount > 0)
+				{
+					SafeFormat(msg, "Captured from %s (%d bones, %d limits widened)", src, capturedCount, widenedCount);
+				}
+				else
+				{
+					SafeFormat(msg, "Captured from %s (%d bones)", src, capturedCount);
+				}
+				statusText = msg;
+				pendingCapture.active = false;
+			}
+
+			void ApplySavedPose(int32 index)
+			{
+				if (index < 0 || index >= (int32)savedPoses.size()) return;
+				selectedSavedIndex = index;
+				const auto& sp = savedPoses[(size_t)index];
+				poseName = sp.name;
+				activeGroup = sp.group;
+				selectedInGroup = 0;
+				restrictToGroup = sp.restrictToGroup;
+
+				RestoreDefaultLimits();
+				for (auto& a : boneAngles) a = BonePoseAngles{};
+
+				for (const auto& ba : sp.bones)
+				{
+					for (size_t i = 0; i < boneNames.size(); i++)
+					{
+						if (EqI(boneNames[i].c_str(), ba.boneName.c_str()))
+						{
+							boneAngles[i].pitchDeg = clamp(ba.pitchDeg, -180.0f, 180.0f);
+							boneAngles[i].yawDeg = clamp(ba.yawDeg, -180.0f, 180.0f);
+							boneAngles[i].rollDeg = clamp(ba.rollDeg, -180.0f, 180.0f);
+							WidenLimitsForAngle(boneLimits[i], boneAngles[i]);
+							break;
+						}
+					}
+				}
+
+				ApplyPoseToSkeleton();
+				char msg[256];
+				SafeFormat(msg, "Loaded pose '%s' (%d bones)", sp.name.c_str(), (int32)sp.bones.size());
+				statusText = msg;
+			}
+
+			HString GenerateNextPoseName() const
+			{
+				for (int32 n = 1; n <= 999; n++)
+				{
+					char candidate[64];
+					SafeFormat(candidate, "Pose_%03d", n);
+					bool exists = false;
+					for (const auto& sp : savedPoses)
+					{
+						if (EqI(sp.name.c_str(), candidate))
+						{
+							exists = true;
+							break;
+						}
+					}
+					if (!exists) return HString(candidate);
+				}
+				return HString("Pose");
+			}
+
+			int32 CountModifiedBones() const
+			{
+				int32 count = 0;
+				for (const auto& a : boneAngles)
+				{
+					if (fabsf(a.pitchDeg) >= 1.0e-3f || fabsf(a.yawDeg) >= 1.0e-3f || fabsf(a.rollDeg) >= 1.0e-3f)
+					{
+						count++;
+					}
+				}
+				return count;
+			}
+
+		public:
+			PoseStage(Platform& _platform) : platform(_platform)
+			{
+			}
+
+			~PoseStage()
+			{
+				Deactivate();
+			}
+
+			void Build(const AnimatrixConfig& _config) override
+			{
+				config = _config;
+				LoadPoseFile();
+				if (isActive)
+				{
+					CreateDoll();
+					RebuildSceneList();
+					SetLights();
+					UpdateCamera();
+				}
+			}
+
+			void Activate() override
+			{
+				Deprecate(floorId);
+				isActive = true;
+
+				BuildFloorMesh();
+				floorId = CreateBodyEntity(FLOOR_MESH);
+
+				LoadPoseFile();
+				CreateDoll();
+				RebuildSceneList();
+				PlaceDefaultView();
+				SetLights();
+				UpdateCamera();
+			}
+
+			void Deactivate() override
+			{
+				if (!isActive) return;
+				DestroyDoll();
+				Deprecate(floorId);
+				isActive = false;
+				isViewPlaced = false;
+			}
+
+			bool IsActive() const override { return isActive; }
+
+			void Update(Seconds dt) override
+			{
+				UNUSED(dt);
+				if (!isActive) return;
+				UpdateCamera();
+			}
+
+			void SetBoneGroup(EPoseBoneGroup group) override
+			{
+				int32 g = clamp((int32)group, 0, (int32)EPoseBoneGroup::Count - 1);
+				if ((EPoseBoneGroup)g == activeGroup) return;
+				activeGroup = (EPoseBoneGroup)g;
+				selectedInGroup = 0;
+				RebuildBonesMesh();
+				RebuildSceneList();
+			}
+
+			void CycleBone(int32 delta) override
+			{
+				const auto& g = groupBones[(int32)activeGroup];
+				if (g.empty()) return;
+				int32 n = (int32)g.size();
+				selectedInGroup = (selectedInGroup + delta) % n;
+				if (selectedInGroup < 0) selectedInGroup += n;
+				RebuildBonesMesh();
+				RebuildSceneList();
+			}
+
+			void SetSelectedBonePitch(float degrees) override
+			{
+				int32 b = CurrentBoneIndex();
+				if (b < 0 || b >= (int32)boneAngles.size()) return;
+				const auto& lim = boneLimits[(size_t)b];
+				boneAngles[(size_t)b].pitchDeg = clamp(degrees, lim.minPitch, lim.maxPitch);
+				ApplyPoseToSkeleton();
+			}
+
+			void SetSelectedBoneYaw(float degrees) override
+			{
+				int32 b = CurrentBoneIndex();
+				if (b < 0 || b >= (int32)boneAngles.size()) return;
+				const auto& lim = boneLimits[(size_t)b];
+				boneAngles[(size_t)b].yawDeg = clamp(degrees, lim.minYaw, lim.maxYaw);
+				ApplyPoseToSkeleton();
+			}
+
+			void SetSelectedBoneRoll(float degrees) override
+			{
+				int32 b = CurrentBoneIndex();
+				if (b < 0 || b >= (int32)boneAngles.size()) return;
+				const auto& lim = boneLimits[(size_t)b];
+				boneAngles[(size_t)b].rollDeg = clamp(degrees, lim.minRoll, lim.maxRoll);
+				ApplyPoseToSkeleton();
+			}
+
+			void ResetSelectedBone() override
+			{
+				int32 b = CurrentBoneIndex();
+				if (b < 0 || b >= (int32)boneAngles.size()) return;
+				boneAngles[(size_t)b] = BonePoseAngles{};
+				ApplyPoseToSkeleton();
+			}
+
+			void ResetGroupBones() override
+			{
+				const auto& g = groupBones[(int32)activeGroup];
+				for (int32 b : g)
+				{
+					if (b >= 0 && b < (int32)boneAngles.size())
+					{
+						boneAngles[(size_t)b] = BonePoseAngles{};
+					}
+				}
+				ApplyPoseToSkeleton();
+			}
+
+			void ResetAllBones() override
+			{
+				RestoreDefaultLimits();
+				for (auto& a : boneAngles) a = BonePoseAngles{};
+				ApplyPoseToSkeleton();
+			}
+
+			void SetRestrictToGroup(bool restrict) override
+			{
+				restrictToGroup = restrict;
+			}
+
+			void SetShowBones(bool show) override
+			{
+				if (showBones == show) return;
+				showBones = show;
+				RebuildBonesMesh();
+				RebuildSceneList();
+			}
+
+			void SetBodyTranslucent(bool translucent) override
+			{
+				if (bodyTranslucent == translucent) return;
+				bodyTranslucent = translucent;
+				ApplyBodyTransparency();
+			}
+
+			void SetPoseName(cstr name) override
+			{
+				poseName = TrimString(name);
+			}
+
+			void NewPose() override
+			{
+				RestoreDefaultLimits();
+				for (auto& a : boneAngles) a = BonePoseAngles{};
+				selectedSavedIndex = -1;
+				poseName = GenerateNextPoseName();
+				ApplyPoseToSkeleton();
+				char msg[128];
+				SafeFormat(msg, "New pose '%s'", poseName.c_str());
+				statusText = msg;
+			}
+
+			void CycleSavedPose(int32 delta) override
+			{
+				if (savedPoses.empty())
+				{
+					statusText = "No saved poses in user-pose.sexml";
+					return;
+				}
+				int32 n = (int32)savedPoses.size();
+				int32 next = selectedSavedIndex < 0 ? (delta >= 0 ? 0 : n - 1) : ((selectedSavedIndex + delta) % n);
+				if (next < 0) next += n;
+				ApplySavedPose(next);
+			}
+
+			bool SaveCurrentPose(cstr explicitName, OUT char* outStatus, size_t outStatusCapacity) override
+			{
+				HString targetName = TrimString(explicitName);
+				if (targetName.length() == 0) targetName = TrimString(poseName.c_str());
+				if (targetName.length() == 0) targetName = GenerateNextPoseName();
+				poseName = targetName;
+
+				SavedPose sp;
+				sp.name = targetName;
+				sp.group = activeGroup;
+				sp.restrictToGroup = restrictToGroup;
+
+				const auto& g = groupBones[(int32)activeGroup];
+				for (size_t i = 0; i < boneAngles.size() && i < boneNames.size(); i++)
+				{
+					const auto& a = boneAngles[i];
+					if (fabsf(a.pitchDeg) < 1.0e-3f && fabsf(a.yawDeg) < 1.0e-3f && fabsf(a.rollDeg) < 1.0e-3f)
+					{
+						continue;
+					}
+					if (restrictToGroup && !ContainsInt(g, (int32)i))
+					{
+						continue;
+					}
+					SavedBoneAngle ba;
+					ba.boneName = boneNames[i];
+					ba.pitchDeg = a.pitchDeg;
+					ba.yawDeg = a.yawDeg;
+					ba.rollDeg = a.rollDeg;
+					sp.bones.push_back(ba);
+				}
+
+				int32 existingIndex = -1;
+				for (size_t i = 0; i < savedPoses.size(); i++)
+				{
+					if (EqI(savedPoses[i].name.c_str(), sp.name.c_str()))
+					{
+						existingIndex = (int32)i;
+						break;
+					}
+				}
+
+				if (existingIndex >= 0)
+				{
+					savedPoses[(size_t)existingIndex] = sp;
+					selectedSavedIndex = existingIndex;
+				}
+				else
+				{
+					selectedSavedIndex = (int32)savedPoses.size();
+					savedPoses.push_back(sp);
+				}
+
+				char err[256] = {};
+				if (!WritePoseFile(OUT err, sizeof(err)))
+				{
+					char msg[320];
+					SafeFormat(msg, "Save failed: %s", err);
+					statusText = msg;
+					if (outStatus && outStatusCapacity > 0) SafeFormat(outStatus, outStatusCapacity, "%s", msg);
+					return false;
+				}
+
+				char msg[320];
+				SafeFormat(msg, "Saved '%s' (%d bones%s) to content/models/poses/user/user-pose.sexml",
+					sp.name.c_str(), (int32)sp.bones.size(), sp.restrictToGroup ? ", group-only" : "");
+				statusText = msg;
+				if (outStatus && outStatusCapacity > 0) SafeFormat(outStatus, outStatusCapacity, "%s", msg);
+				return true;
+			}
+
+			bool DeleteSelectedPose(OUT char* outStatus, size_t outStatusCapacity) override
+			{
+				if (selectedSavedIndex < 0 || selectedSavedIndex >= (int32)savedPoses.size())
+				{
+					cstr msg = "No saved pose selected to delete";
+					statusText = msg;
+					if (outStatus && outStatusCapacity > 0) SafeFormat(outStatus, outStatusCapacity, "%s", msg);
+					return false;
+				}
+
+				HString removedName = savedPoses[(size_t)selectedSavedIndex].name;
+				savedPoses.erase(savedPoses.begin() + selectedSavedIndex);
+				if (savedPoses.empty()) selectedSavedIndex = -1;
+				else if (selectedSavedIndex >= (int32)savedPoses.size()) selectedSavedIndex = (int32)savedPoses.size() - 1;
+
+				char err[256] = {};
+				if (!WritePoseFile(OUT err, sizeof(err)))
+				{
+					char msg[320];
+					SafeFormat(msg, "Delete failed: %s", err);
+					statusText = msg;
+					if (outStatus && outStatusCapacity > 0) SafeFormat(outStatus, outStatusCapacity, "%s", msg);
+					return false;
+				}
+
+				char msg[256];
+				SafeFormat(msg, "Deleted pose '%s'", removedName.c_str());
+				statusText = msg;
+				if (outStatus && outStatusCapacity > 0) SafeFormat(outStatus, outStatusCapacity, "%s", msg);
+				return true;
+			}
+
+			bool CaptureFromPose(const Skinning::ISkeletonPose& srcPose, cstr sourceLabel, OUT char* outStatus, size_t outStatusCapacity) override
+			{
+				int32 nBones = srcPose.BoneCount();
+				if (nBones <= 0)
+				{
+					cstr msg = "Capture failed: source skeleton has no bones";
+					statusText = msg;
+					if (outStatus && outStatusCapacity > 0) SafeFormat(outStatus, outStatusCapacity, "%s", msg);
+					return false;
+				}
+
+				pendingCapture.active = true;
+				pendingCapture.sourceLabel = sourceLabel ? sourceLabel : "stage";
+				pendingCapture.boneWorldRot.resize((size_t)nBones);
+				pendingCapture.bindWorldRot.resize((size_t)nBones);
+				for (int32 i = 0; i < nBones; i++)
+				{
+					pendingCapture.boneWorldRot[(size_t)i] = ExtractPureRotation(srcPose.GetBoneWorld(i));
+					pendingCapture.bindWorldRot[(size_t)i] = ExtractPureRotation(srcPose.GetBindWorld(i));
+				}
+
+				if (hasDoll)
+				{
+					ApplyPendingCapture();
+					ApplyPoseToSkeleton();
+					if (outStatus && outStatusCapacity > 0) SafeFormat(outStatus, outStatusCapacity, "%s", statusText.c_str());
+				}
+				else
+				{
+					char msg[160] = {};
+					SafeFormat(msg, "Captured pose from %s", pendingCapture.sourceLabel.c_str());
+					statusText = msg;
+					if (outStatus && outStatusCapacity > 0) SafeFormat(outStatus, outStatusCapacity, "%s", msg);
+				}
+				return true;
+			}
+
+			void FocusActiveGroup() override
+			{
+				if (!isActive || !hasDoll) return;
+				auto skeleton = API::ForISkeletonComponent::Get(bodyId);
+				auto* pose = skeleton ? skeleton->DollPose() : nullptr;
+				const auto& g = groupBones[(int32)activeGroup];
+				if (!pose || g.empty())
+				{
+					PlaceDefaultView();
+					UpdateCamera();
+					return;
+				}
+
+				Vec3 lo{ 1.0e9f, 1.0e9f, 1.0e9f };
+				Vec3 hi{ -1.0e9f, -1.0e9f, -1.0e9f };
+				for (int32 b : g)
+				{
+					Vec3 p = BoneWorldPos(*pose, b);
+					lo.x = min(lo.x, p.x); lo.y = min(lo.y, p.y); lo.z = min(lo.z, p.z);
+					hi.x = max(hi.x, p.x); hi.y = max(hi.y, p.y); hi.z = max(hi.z, p.z);
+				}
+
+				Vec3 centre = (lo + hi) * 0.5f;
+				float span = Length(hi - lo);
+				float dist = clamp(span * 2.0f + 0.35f, 0.42f, 2.5f);
+				AimCameraAt(centre, dist);
+				UpdateCamera();
+			}
+
+			void ResetView() override
+			{
+				PlaceDefaultView();
+				if (isActive) UpdateCamera();
+			}
+
+			void MoveView(float forward, float right, float up, float metresPerSecond, float realSeconds) override
+			{
+				if (!isActive || realSeconds <= 0) return;
+				Vec3 look = ViewForward();
+				Vec3 side = NormalizeOr(Cross(look, Vec3{ 0, 0, 1 }), Vec3{ 0, -1, 0 });
+				Vec3 step = look * forward + side * right + Vec3{ 0, 0, up };
+				float len = Length(step);
+				if (len > 1.0f) step = step * (1.0f / len);
+				cameraEye = cameraEye + step * (metresPerSecond * realSeconds);
+				UpdateCamera();
+			}
+
+			void DragView(int32 dx, int32 dy) override
+			{
+				if (!isActive) return;
+				viewYaw = Maths::WrapToFullTurn(Degrees{ viewYaw.degrees - dx * DRAG_DEGREES_PER_PIXEL });
+				viewPitch = Degrees{ clamp(viewPitch.degrees - dy * DRAG_DEGREES_PER_PIXEL, -FREE_PITCH_LIMIT, FREE_PITCH_LIMIT) };
+				UpdateCamera();
+			}
+
+			void RotateViewBy(Degrees yaw) override
+			{
+				if (!isActive) return;
+				viewYaw = Maths::WrapToFullTurn(Degrees{ viewYaw.degrees + yaw.degrees });
+				UpdateCamera();
+			}
+
+			void ZoomBy(int32 clicks) override
+			{
+				if (!isActive || clicks == 0) return;
+				cameraEye = cameraEye + ViewForward() * (clicks * ZOOM_STEP_METRES);
+				UpdateCamera();
+			}
+
+			bool ClickAt(Vec2i cursor) override
+			{
+				if (!isActive || !hasDoll) return false;
+				const auto& g = groupBones[(int32)activeGroup];
+				if (g.empty()) return false;
+
+				auto skeleton = API::ForISkeletonComponent::Get(bodyId);
+				auto* pose = skeleton ? skeleton->DollPose() : nullptr;
+				if (!pose) return false;
+
+				GuiMetrics metrics;
+				platform.graphics.renderer.GetGuiMetrics(metrics);
+				if (metrics.screenSpan.x <= 0 || metrics.screenSpan.y <= 0) return false;
+				UpdateCamera();
+
+				Vec2 frustum;
+				frustum.x = 2.0f * (cursor.x + 0.5f) / (float)metrics.screenSpan.x - 1.0f;
+				frustum.y = 1.0f - 2.0f * (cursor.y + 0.5f) / (float)metrics.screenSpan.y;
+				Vec3 rayOrigin{ 0, 0, 0 };
+				Vec3 rayDir{ 1, 0, 0 };
+				platform.graphics.camera.GetPosition(OUT rayOrigin);
+				platform.graphics.camera.GetPixelDirection(frustum, OUT rayDir);
+				rayDir = NormalizeOr(rayDir, Vec3{ 1, 0, 0 });
+
+				float maxHitRadius = (activeGroup == EPoseBoneGroup::LeftHand || activeGroup == EPoseBoneGroup::RightHand ||
+					activeGroup == EPoseBoneGroup::LeftToes || activeGroup == EPoseBoneGroup::RightToes) ? 0.025f : 0.055f;
+				float bestDistSq = maxHitRadius * maxHitRadius;
+				int32 bestIdx = -1;
+				int32 nBones = pose->BoneCount();
+
+				for (size_t gi = 0; gi < g.size(); gi++)
+				{
+					int32 b = g[gi];
+					Vec3 a = BoneWorldPos(*pose, b);
+					bool testedSegment = false;
+					for (int32 c = 0; c < nBones; c++)
+					{
+						if (boneParents[(size_t)c] == b && ContainsInt(g, c))
+						{
+							Vec3 cp = BoneWorldPos(*pose, c);
+							float t = 0.0f;
+							float dSq = RaySegmentDistanceSq(rayOrigin, rayDir, a, cp, OUT t);
+							if (dSq < bestDistSq)
+							{
+								bestDistSq = dSq;
+								bestIdx = (int32)gi;
+							}
+							testedSegment = true;
+						}
+					}
+					if (!testedSegment)
+					{
+						float t = 0.0f;
+						float dSq = RaySegmentDistanceSq(rayOrigin, rayDir, a, a + Vec3{ 0.0f, 0.0f, 0.001f }, OUT t);
+						if (dSq < bestDistSq)
+						{
+							bestDistSq = dSq;
+							bestIdx = (int32)gi;
+						}
+					}
+				}
+
+				if (bestIdx >= 0)
+				{
+					selectedInGroup = bestIdx;
+					RebuildBonesMesh();
+					RebuildSceneList();
+					return true;
+				}
+				return false;
+			}
+
+			void GetTelemetry(OUT PoseStageTelemetry& t) const override
+			{
+				t = PoseStageTelemetry();
+				t.group = activeGroup;
+				const auto& g = groupBones[(int32)activeGroup];
+				t.groupBoneCount = (int32)g.size();
+				t.selectedBoneIndexInGroup = g.empty() ? -1 : clamp(selectedInGroup, 0, (int32)g.size() - 1);
+
+				int32 b = CurrentBoneIndex();
+				if (b >= 0 && b < (int32)boneNames.size())
+				{
+					t.selectedBoneName = boneNames[(size_t)b];
+					t.pitchDeg = boneAngles[(size_t)b].pitchDeg;
+					t.yawDeg = boneAngles[(size_t)b].yawDeg;
+					t.rollDeg = boneAngles[(size_t)b].rollDeg;
+					t.minPitchDeg = boneLimits[(size_t)b].minPitch;
+					t.maxPitchDeg = boneLimits[(size_t)b].maxPitch;
+					t.minYawDeg = boneLimits[(size_t)b].minYaw;
+					t.maxYawDeg = boneLimits[(size_t)b].maxYaw;
+					t.minRollDeg = boneLimits[(size_t)b].minRoll;
+					t.maxRollDeg = boneLimits[(size_t)b].maxRoll;
+				}
+
+				t.restrictToGroup = restrictToGroup;
+				t.showBones = showBones;
+				t.bodyTranslucent = bodyTranslucent;
+				t.poseName = poseName;
+				t.savedPoseCount = (int32)savedPoses.size();
+				t.selectedSavedPoseIndex = selectedSavedIndex;
+				if (selectedSavedIndex >= 0 && selectedSavedIndex < (int32)savedPoses.size())
+				{
+					t.selectedSavedPoseName = savedPoses[(size_t)selectedSavedIndex].name;
+				}
+				t.modifiedBoneCount = CountModifiedBones();
+				t.statusText = statusText;
+			}
+
+			void Free() override
+			{
+				delete this;
+			}
+		};
+	}
+
+	IPoseStage* CreatePoseStage(Platform& platform)
+	{
+		return new PoseStage(platform);
+	}
+}

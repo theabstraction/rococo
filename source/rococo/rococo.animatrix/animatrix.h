@@ -284,7 +284,8 @@ namespace Rococo::Animatrix
 		TrousersDesign = 10, // The Trousers Design mode: tailored trousers inspection, normals, winding and triangle picking
 		OutfitDesign = 11,  // The Shirt & Trousers Design mode: shirt and trousers layered together, tucking, normals, winding and picking
 		TightsDesign = 12,  // The Tights Design mode: sheer tights with banded waist on the full model, inspector and mesh painter
-		BodywearDesign = 13 // The Bodywear Design mode: tight-fitting bodywear overlaying the body mesh (e.g. V cut briefs)
+		BodywearDesign = 13, // The Bodywear Design mode: tight-fitting bodywear overlaying the body mesh (e.g. V cut briefs)
+		KeyFramePose = 14   // The Key Frames pose editor: nude figure, bone group isolation, constrained bone posing and SEXML pose saving
 	};
 
 	// The apparel style settings and enums now live in rococo.apparel (rococo.apparel.h), which drafts, fits and skins the shoes, shirts and trousers.
@@ -322,7 +323,8 @@ namespace Rococo::Animatrix
 		TrousersDesign = 6, // Trousers Design: free WASD + mouse look around the tailored trousers with body view, normals, winding and picking
 		OutfitDesign = 7,   // Outfit Design: free WASD + mouse look around shirt and trousers layered together with tucking, layers, seams, normals, winding and picking
 		TightsDesign = 8,   // Tights Design: full-model sheer tights debugger and mesh painter
-		BodywearDesign = 9  // Bodywear Design: tight-fitting bodywear debugger and mesh painter
+		BodywearDesign = 9, // Bodywear Design: tight-fitting bodywear debugger and mesh painter
+		KeyFramePose = 10   // Key Frames: nude pose editor with bone group isolation and user-pose.sexml saving
 	};
 
 	// The parameters of the walk, the run and the sprint that are best judged by eye, each a field of IK::WalkSettings that the panel gives a slider on the tab of GetWalkTuning(...).tab.
@@ -945,6 +947,8 @@ namespace Rococo::Animatrix
 		[[nodiscard]] virtual bool TryGetFaceSkinning(Matrix4x4* boneSkinMatrices, int32* foldTargets, int32 capacity, int32& boneCount) const = 0;
 		// The name of the skinned renderer mesh of a sub model of the doll, the body or a appendage, as the doll house names it. False if the doll has no such sub model
 		[[nodiscard]] virtual bool TryGetSubModelMeshName(cstr subModel, HString& meshName) const = 0;
+		// The live skeleton pose of the locomotion doll body, or nullptr if none
+		[[nodiscard]] virtual const Dolls::Skinning::ISkeletonPose* GetBodyPose() const = 0;
 		virtual void Free() = 0;
 	};
 
@@ -1059,6 +1063,10 @@ namespace Rococo::Animatrix
 		FighterSenseLog opponentSense;            // Fighter 2 live FighterSense log from AdvanceFighter
 		FighterAttackStateLog fighterState;       // Fighter 1 live attack, footwork and exchange state
 		FighterAttackStateLog opponentState;      // Fighter 2 live attack, footwork and exchange state
+		bool isKeyframeMode = false;              // Combat Keyframes inspection mode: animation paused, discrete stepping
+		int32 keyframeIndex = -1;                 // 0-based index of the shown attack keyframe, or -1
+		int32 keyframeCount = 0;                  // Number of discrete keyframes for the selected combat attack
+		cstr keyframeLabel = "";                  // Short label/phase of the shown keyframe
 	};
 
 	// The scene of the Weapons mode, its own and apart from the track's IStage: its own doll entities, posed by its own rig, its floor, its weapon, camera and lights. Nothing of the walk runs in it,
@@ -1084,6 +1092,11 @@ namespace Rococo::Animatrix
 		virtual void CycleGuard(int32 delta) = 0;
 		virtual void CycleSwing(int32 delta) = 0;
 		virtual void PlaySwing() = 0;
+		// Discrete attack keyframe inspection mode: pauses combat animation and steps through the selected attack's keyframes without interpolation
+		virtual void SetKeyframeMode(bool isOn) = 0;
+		virtual void CycleKeyframe(int32 delta) = 0;
+		// The live skeleton pose of the main combat fighter body, or nullptr if none
+		[[nodiscard]] virtual const Dolls::Skinning::ISkeletonPose* GetBodyPose() const = 0;
 		virtual void SetSwingSpeed(float speed) = 0;
 		virtual void SetShowVolumes(bool isShown) = 0;
 		virtual void SetShowShirt(bool isShown) = 0;
@@ -1399,6 +1412,95 @@ namespace Rococo::Animatrix
 	};
 
 	[[nodiscard]] IGarmentStage* CreateGarmentStage(Platform& platform, Apparel::EGarmentStudioKind kind);
+
+	// ---- Key-frame pose editor stage: animatrix.pose.stage.cpp ----
+
+	enum class EPoseBoneGroup : int32
+	{
+		FullBody = 0,   // Full body (sans extremities)
+		HeadNeck = 1,   // Head / Neck (no face bones)
+		LeftArm = 2,
+		RightArm = 3,
+		LeftHand = 4,
+		RightHand = 5,
+		LeftLeg = 6,
+		RightLeg = 7,
+		LeftToes = 8,
+		RightToes = 9,
+		Count = 10
+	};
+
+	[[nodiscard]] cstr PoseBoneGroupName(EPoseBoneGroup group);
+	[[nodiscard]] cstr PoseBoneGroupTitle(EPoseBoneGroup group);
+	[[nodiscard]] bool TryParsePoseBoneGroup(cstr name, OUT EPoseBoneGroup& group);
+
+	struct PoseStageTelemetry
+	{
+		EPoseBoneGroup group = EPoseBoneGroup::FullBody;
+		int32 selectedBoneIndexInGroup = -1;
+		int32 groupBoneCount = 0;
+		HString selectedBoneName;
+		float pitchDeg = 0.0f;
+		float yawDeg = 0.0f;
+		float rollDeg = 0.0f;
+		float minPitchDeg = -45.0f;
+		float maxPitchDeg = 45.0f;
+		float minYawDeg = -45.0f;
+		float maxYawDeg = 45.0f;
+		float minRollDeg = -45.0f;
+		float maxRollDeg = 45.0f;
+		bool restrictToGroup = false;
+		bool showBones = true;
+		bool bodyTranslucent = false;
+		HString poseName;
+		int32 savedPoseCount = 0;
+		int32 selectedSavedPoseIndex = -1;
+		HString selectedSavedPoseName;
+		int32 modifiedBoneCount = 0;
+		HString statusText;
+	};
+
+	ROCOCO_INTERFACE IPoseStage
+	{
+		virtual void Build(const AnimatrixConfig& config) = 0;
+		virtual void Activate() = 0;
+		virtual void Deactivate() = 0;
+		[[nodiscard]] virtual bool IsActive() const = 0;
+		virtual void Update(Seconds dt) = 0;
+
+		virtual void SetBoneGroup(EPoseBoneGroup group) = 0;
+		virtual void CycleBone(int32 delta) = 0;
+		virtual void SetSelectedBonePitch(float degrees) = 0;
+		virtual void SetSelectedBoneYaw(float degrees) = 0;
+		virtual void SetSelectedBoneRoll(float degrees) = 0;
+		virtual void ResetSelectedBone() = 0;
+		virtual void ResetGroupBones() = 0;
+		virtual void ResetAllBones() = 0;
+
+		virtual void SetRestrictToGroup(bool restrict) = 0;
+		virtual void SetShowBones(bool show) = 0;
+		virtual void SetBodyTranslucent(bool translucent) = 0;
+		virtual void SetPoseName(cstr name) = 0;
+		virtual void NewPose() = 0;
+		virtual void CycleSavedPose(int32 delta) = 0;
+		virtual bool SaveCurrentPose(cstr explicitName, OUT char* outStatus, size_t outStatusCapacity) = 0;
+		virtual bool DeleteSelectedPose(OUT char* outStatus, size_t outStatusCapacity) = 0;
+		// Captures a live skeleton pose (e.g. from Locomotion or Combat) into the Key Frames editor as bone pitch/yaw/roll
+		virtual bool CaptureFromPose(const Dolls::Skinning::ISkeletonPose& srcPose, cstr sourceLabel, OUT char* outStatus, size_t outStatusCapacity) = 0;
+
+		virtual void FocusActiveGroup() = 0;
+		virtual void ResetView() = 0;
+		virtual void MoveView(float forward, float right, float up, float metresPerSecond, float realSeconds) = 0;
+		virtual void DragView(int32 dx, int32 dy) = 0;
+		virtual void RotateViewBy(Degrees yaw) = 0;
+		virtual void ZoomBy(int32 clicks) = 0;
+		virtual bool ClickAt(Vec2i cursor) = 0;
+
+		virtual void GetTelemetry(OUT PoseStageTelemetry& telemetry) const = 0;
+		virtual void Free() = 0;
+	};
+
+	[[nodiscard]] IPoseStage* CreatePoseStage(Platform& platform);
 
 	// ---- The boxer's footwork, the attack dummy and the fighter AI: Rococo::Dolls::Weapons, rococo.dolls.weapons.footwork.cpp and rococo.dolls.weapons.dummy.cpp ----
 
@@ -1764,7 +1866,37 @@ namespace Rococo::Animatrix
 		ShieldRound,
 		MailNone,
 		MailChainmail,
-		MailScale
+		MailScale,
+		ModeKeyFramePose,
+		PoseGroupFullBody,
+		PoseGroupHeadNeck,
+		PoseGroupLeftArm,
+		PoseGroupRightArm,
+		PoseGroupLeftHand,
+		PoseGroupRightHand,
+		PoseGroupLeftLeg,
+		PoseGroupRightLeg,
+		PoseGroupLeftToes,
+		PoseGroupRightToes,
+		PoseBonePrev,
+		PoseBoneNext,
+		PoseResetBone,
+		PoseResetGroup,
+		PoseResetAll,
+		PoseToggleRestrictToGroup,
+		PoseToggleBones,
+		PoseToggleSeeThrough,
+		PoseFocusGroup,
+		PoseViewReset,
+		PoseSavedPrev,
+		PoseSavedNext,
+		PoseNew,
+		PoseSave,
+		PoseDelete,
+		CapturePoseToKeyFrames,
+		ToggleWeaponKeyframes,
+		WeaponKeyframePrev,
+		WeaponKeyframeNext
 	};
 
 	// The values the panel's sliders set
@@ -1877,7 +2009,10 @@ namespace Rococo::Animatrix
 		CombatTimeScale = 104,
 		CombatIntentionInterval = 105,
 		OpponentIntentionInterval = 106,
-		Count = 107
+		PoseBonePitch = 107,
+		PoseBoneYaw = 108,
+		PoseBoneRoll = 109,
+		Count = 110
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range
@@ -1918,6 +2053,8 @@ namespace Rococo::Animatrix
 
 		// True while a channel box of a colour picker of the clothing panel has the keyboard focus, so the keys typed there are not taken as shortcuts
 		virtual bool IsEditingColour() const = 0;
+		virtual bool IsEditingText() const = 0;
+		virtual void GetPoseNameText(OUT char* buffer, int32 capacity) const = 0;
 
 		// Refreshes the property rows, the sliders and toggles from the telemetry and the walk settings the doll has, and the status line. A slider the user moved since the last update sets its value through the actions
 		virtual void Update(const StageTelemetry& telemetry, const Dolls::IK::WalkSettings& walk, cstr presetName, cstr status) = 0;
@@ -1980,6 +2117,7 @@ namespace Rococo::Animatrix
 		virtual void UpdateClothPage(const ClothTelemetry& info) = 0;
 		virtual void UpdateShoeDesignPage(const ShoeDesignTelemetry& info) = 0;
 		virtual void UpdateGarmentDesignPage(Apparel::EGarmentStudioKind kind, const GarmentDesignTelemetry& info) = 0;
+		virtual void UpdatePosePage(const PoseStageTelemetry& info) = 0;
 
 		virtual void Free() = 0;
 	};
