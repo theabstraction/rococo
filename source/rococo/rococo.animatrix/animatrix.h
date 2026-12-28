@@ -1078,6 +1078,7 @@ namespace Rococo::Animatrix
 		float poseVariationPeriod = 0.25f;        // 0.1 to 0.4 s, how long each random orientation lasts in guard
 		ECombatRulesMode combatRules = ECombatRulesMode::Sport;
 		float hitRagdollDuration = 0.100f;        // 0 to 2 s, Combat mode ragdoll duration on hit
+		float defenceReactionSeconds = 0.033f;    // 0 to 0.25 s, human reflex reaction time from guard before reactive parry/evade
 		bool isHitRagdoll = false;                // Fighter 1 is currently in Combat-mode hit ragdoll
 	};
 
@@ -1150,6 +1151,8 @@ namespace Rococo::Animatrix
 		virtual void SetCombatRulesMode(ECombatRulesMode mode) = 0;
 		// Combat mode hit ragdoll duration in seconds, clamped to 0..2
 		virtual void SetHitRagdollDuration(float seconds) = 0;
+		// Reactive defence reflex time from guard in seconds, clamped to 0..0.25 (default 0.033)
+		virtual void SetDefenceReactionSeconds(float seconds) = 0;
 		// Returns visible slow-motion intention speech bubbles (0 when time scale >= 0.2)
 		[[nodiscard]] virtual int32 GetIntentionBubbles(CombatIntentionBubble* outBubbles, int32 capacity) const = 0;
 
@@ -2045,7 +2048,8 @@ namespace Rococo::Animatrix
 		PoseVariationRange = 110,  // 1 to 4 degrees, the Combat mode pose variation
 		PoseVariationPeriod = 111, // 100 to 400 ms, how long each random orientation lasts in guard
 		CombatHitRagdoll = 112,    // 0 to 2000 ms, Combat mode hit ragdoll duration before returning to guard
-		Count = 113
+		CombatGuardReflex = 113,   // 0 to 250 ms, human reflex reaction time from guard before reactive parry/evade
+		Count = 114
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range

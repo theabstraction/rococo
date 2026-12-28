@@ -2011,6 +2011,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddSlider("Aggression", EAnimatrixSetting::Aggression, 0.0, 1.0, 0.05, 0.5, "%.2f");
 			AddButtonRow("Rules", ERowKind::Choice, { ButtonSpec{ "Sport", EAnimatrixAction::CombatModeSport }, ButtonSpec{ "Combat", EAnimatrixAction::CombatModeCombat } });
 			AddSlider("Hit ragdoll", EAnimatrixSetting::CombatHitRagdoll, 0.0, 2000.0, 5.0, 0.001, "%.0f ms");
+			AddSlider("Guard reflex", EAnimatrixSetting::CombatGuardReflex, 0.0, 250.0, 1.0, 0.001, "%.0f ms");
 			AddButtonRow("Dummy motion", ERowKind::Toggle, { ButtonSpec{ "Moving", EAnimatrixAction::ToggleDummyMotion } });
 			cstr dummyNames[3] = { "Target", "Entry", "Eyes" };
 			for (int32 i = 0; i < 3; i++)
@@ -3243,6 +3244,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixSetting::CombatIntentionInterval: return weaponShown.intentionInterval;
 			case EAnimatrixSetting::OpponentIntentionInterval: return weaponShown.opponentIntentionInterval;
 			case EAnimatrixSetting::CombatHitRagdoll: return weaponShown.hitRagdollDuration;
+			case EAnimatrixSetting::CombatGuardReflex: return weaponShown.defenceReactionSeconds;
 			case EAnimatrixSetting::WindSpeed: return clothShown.windSpeed;
 			case EAnimatrixSetting::WindYaw: return clothShown.windYaw.degrees;
 			case EAnimatrixSetting::Gustiness: return clothShown.gustiness;

@@ -2833,6 +2833,7 @@ namespace
 			case EAnimatrixSetting::CombatIntentionInterval: weaponStage->SetIntentionInterval(false, value); break;
 			case EAnimatrixSetting::OpponentIntentionInterval: weaponStage->SetIntentionInterval(true, value); break;
 			case EAnimatrixSetting::CombatHitRagdoll: weaponStage->SetHitRagdollDuration(value); break;
+			case EAnimatrixSetting::CombatGuardReflex: weaponStage->SetDefenceReactionSeconds(value); break;
 			case EAnimatrixSetting::PoseBonePitch: poseStage->SetSelectedBonePitch(value); break;
 			case EAnimatrixSetting::PoseBoneYaw: poseStage->SetSelectedBoneYaw(value); break;
 			case EAnimatrixSetting::PoseBoneRoll: poseStage->SetSelectedBoneRoll(value); break;

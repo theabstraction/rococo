@@ -2027,7 +2027,8 @@ namespace Rococo::Animatrix
 	{ "Roll", "Sideways tilt / abduction rotation of the selected bone in degrees, clamped to the bone's anatomical constraints." },
 	{ "Variation range", "Pose variation in Combat mode: the largest random turn, 1 to 4 degrees, given to each limb segment of the arms, legs, spine and head, never the pelvis." },
 	{ "Variation period", "Pose variation in Combat mode: the time, 100 to 400 ms, taken to blend smoothly from the current random orientation to the next one. In guard the next one is chosen when the blend ends." },
-	{ "Hit ragdoll", "Combat mode: how long the struck fighter enters ragdoll after a hit before returning to guard (0 to 2000 ms)." }
+	{ "Hit ragdoll", "Combat mode: how long the struck fighter enters ragdoll after a hit before returning to guard (0 to 2000 ms)." },
+	{ "Guard reflex", "Reaction time from an active guard before the AI plans a physics-based parry or evade (0 to 250 ms, default 33 ms)." }
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");

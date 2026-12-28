@@ -609,11 +609,149 @@ namespace
 		// Combat allows penetration, imparts swing-power impulse + equal-and-opposite weapon recoil, and enters hit ragdoll for hitRagdollDuration (0..2000 ms)
 		ECombatRulesMode combatRules = ECombatRulesMode::Sport;
 		float hitRagdollDuration = 0.100f;
+		static constexpr float DEFAULT_DEFENCE_REACTION_SECONDS = 0.033f; // 33 ms human reflex time from an active guard
+		static constexpr float STRAFE_FORCE_FACING_ERROR_RAD = 0.436332f; // 25 degrees: above this, always strafe to face opponent
+		static constexpr float STRAFE_MAX_TURN_RATE_RAD = 2.8f;           // Bounded yaw turn rate while strafing (~160 deg/s)
+		static constexpr float STRAFE_NORMAL_SPEED = 1.15f;               // Metres/s circling strafe speed
+		static constexpr float EVADE_BACK_SPEED = 2.15f;                  // Metres/s quick step back evade
+		static constexpr float EVADE_SIDE_SPEED = 2.00f;                  // Metres/s quick sidestep evade
+		static constexpr float MAX_PARRY_HAND_SPEED = 5.5f;               // Metres/s max hand speed for parry feasibility
+		static constexpr float MAX_PARRY_HAND_ACCEL = 38.0f;              // Metres/s^2 max hand acceleration for parry feasibility
+		static constexpr float PARRY_RESTITUTION = 0.35f;                 // Weapon-vs-weapon collision restitution
+		static constexpr float PARRY_SWEEP_THROUGH = 0.16f;               // Metres past intercept along deflectDir to drive IK impulse
+		static constexpr float PARRY_BIND_SECONDS = 0.14f;                // Brief follow-through after a successful deflection
+		static constexpr float PARRY_RETURN_SECONDS = 0.24f;              // Smooth return to guard after parry
+		static constexpr float PARRY_FAILED_DISPLAY_SECONDS = 0.45f;      // Intention text hold for "Parry failed"
+		float defenceReactionSeconds = DEFAULT_DEFENCE_REACTION_SECONDS;
+
+		struct StrafeState
+		{
+			bool isActive = false;
+			bool isEvade = false;
+			bool isEvadeBack = false;
+			bool isFacingCorrection = false;
+			int32 dirSign = 1;                  // +1 = left, -1 = right
+			float elapsed = 0.0f;
+			float duration = 0.0f;
+			float speed = 0.0f;
+			float cooldown = 0.0f;
+			Vec3 facingWorld{ 1, 0, 0 };        // Bounded-yaw target facing in world space
+			Vec3 evadeDirWorld{ -1, 0, 0 };     // Fixed evade travel direction in world space
+		};
+		StrafeState strafeState;
+
+		enum class ETauntType : int32
+		{
+			None = 0,
+			Flourish,
+			Point,
+			Beckon,
+			OpenChest,
+			LowTip,
+			ShoulderRoll,
+			Count
+		};
+
+		struct TauntState
+		{
+			bool isActive = false;
+			bool isAborting = false;
+			ETauntType type = ETauntType::None;
+			float elapsed = 0.0f;
+			float duration = 1.6f;
+			float weight = 0.0f;
+			float cooldown = 2.0f;
+		};
+		TauntState tauntState;
+
+		enum class EReactiveDefenceOption : int32
+		{
+			None = 0,
+			ParryOutside,
+			ParryInside,
+			ParryHigh,
+			ParryLow,
+			EvadeBack,
+			EvadeSide,
+			Count
+		};
+
+		enum class EReactiveDefencePhase : int32
+		{
+			Idle = 0,
+			Reacting,
+			Parrying,
+			Binding,
+			Returning,
+			Failed,
+			Count
+		};
+
+		struct ReactiveDefenceState
+		{
+			EReactiveDefencePhase phase = EReactiveDefencePhase::Idle;
+			EReactiveDefenceOption option = EReactiveDefenceOption::None;
+			float elapsed = 0.0f;
+			float reactionDelay = DEFAULT_DEFENCE_REACTION_SECONDS;
+			float tContact = 0.20f;
+			float tIntercept = 0.14f;
+			float requiredImpulse = 0.0f;
+			float estimatedAvailImpulse = 0.0f;
+			float parryWeight = 0.0f;
+			float returnStartWeight = 0.0f;
+			float failDisplayRemaining = 0.0f;
+			bool contactImpulseApplied = false;
+			Vec3 interceptFacing{ 0, 0, 0 };
+			Vec3 deflectDirFacing{ 0, 1, 0 };
+			Vec3 deflectDirWorld{ 0, 1, 0 };
+			Vec3 incomingAxisFacing{ 0, 0, 1 };
+			WeaponPose targetPose;
+			bool hasTargetPose = false;
+			bool strikeSeenThisFrame = false;
+			Vec3 inAFacing{ 0, 0, 0 };
+			Vec3 inBFacing{ 0, 0, 0 };
+			Vec3 inVelAFacing{ 0, 0, 0 };
+			Vec3 inVelBFacing{ 0, 0, 0 };
+			float inRadius = 0.02f;
+			float inMass = 2.0f;
+			float inBodyGap = 1.0e9f;
+			float inRemainingStrikeSec = 0.25f;
+		};
+		ReactiveDefenceState reactiveDefence;
+
+		static cstr TauntLabel(ETauntType type)
+		{
+			switch (type)
+			{
+			case ETauntType::Flourish:     return "Taunt (flourish)";
+			case ETauntType::Point:        return "Taunt (point)";
+			case ETauntType::Beckon:       return "Taunt (beckon)";
+			case ETauntType::OpenChest:    return "Unguarded (open chest)";
+			case ETauntType::LowTip:       return "Unguarded (low tip)";
+			case ETauntType::ShoulderRoll: return "Taunt (shoulder roll)";
+			default:                       return "Taunt";
+			}
+		}
+
+		static cstr ReactiveDefenceLabel(EReactiveDefenceOption opt)
+		{
+			switch (opt)
+			{
+			case EReactiveDefenceOption::ParryOutside: return "Parry (outside)";
+			case EReactiveDefenceOption::ParryInside:  return "Parry (inside)";
+			case EReactiveDefenceOption::ParryHigh:    return "Parry (high)";
+			case EReactiveDefenceOption::ParryLow:     return "Parry (low)";
+			case EReactiveDefenceOption::EvadeBack:    return "Evade (back)";
+			case EReactiveDefenceOption::EvadeSide:    return "Evade (side)";
+			default:                                   return "Parry";
+			}
+		}
 		static constexpr float COUNTER_ATTACK_WINDOW_SECONDS = 0.200f;
 		static constexpr float RAGDOLL_GETUP_GATHER_SECONDS = 0.25f;   // Stage 1: gather both legs together on the floor, knees bending in
 		static constexpr float RAGDOLL_GETUP_ARM_LIFT_SECONDS = 0.45f; // Stage 2: plant support hand(s) and lift pelvis/torso by the arms
 		static constexpr float RAGDOLL_GETUP_STAND_SECONDS = 0.40f;    // Stage 3: move pelvis over feet and extend legs to stand
 		static constexpr float RAGDOLL_HANDOFF_BLEND_SECONDS = 0.20f;  // Short blend from finished get-up (or upright hit) into walk or guard
+		static constexpr float RAGDOLL_GUARD_HANDOFF_SECONDS = 0.35f;  // Blend from the last recovery pose into the guard, so the walk does not snap into guard
 		bool isHitRagdoll = false;
 		float hitRagdollRemaining = 0.0f;
 		float hitRagdollElapsed = 0.0f;
@@ -637,6 +775,8 @@ namespace
 		bool hasRagdollRecoverStart = false;
 		bool isRagdollRising = false; // Staged IK get-up (gather legs -> arm lift -> extend legs to stand), or fallback rise into guard
 		float ragdollRiseElapsed = 0.0f;
+		bool isRagdollGuardHandoff = false; // Blending the last recovery pose into the guard after the recovery walk, or after a get-up with no walker
+		bool ragdollGuardHandoffFresh = false; // The frame the guard handoff began: hold the captured pose, and do not advance the blend yet
 
 		struct RagdollGetUpState
 		{
@@ -1688,8 +1828,34 @@ namespace
 			{
 				return Vec3{ ragdollGetUp.standBaseWorld.x, ragdollGetUp.standBaseWorld.y, 0.0f };
 			}
+			if (strafeState.isActive && walker)
+			{
+				Vec3 p = TransformPosition(placement, walker->Model().GetPosition());
+				return Vec3{ p.x, p.y, 0.0f };
+			}
 			float travel = footwork && IsAIOn() ? footwork->Travel() : 0.0f;
 			return TransformPosition(placement, Vec3{ travel, 0, 0 });
+		}
+
+		// Signed yaw error in radians from this fighter's current world facing to the other fighter (+left, -right)
+		float FacingErrorToOpponentRadians() const
+		{
+			auto* other = OtherFighter();
+			if (!other || !other->hasDoll || other->isDead) return 0.0f;
+			Vec3 myPos = BaseInWorld();
+			Vec3 toOther = other->BaseInWorld() - myPos;
+			toOther.z = 0.0f;
+			if (LengthSq(toOther) < 1.0e-4f) return 0.0f;
+			Vec3 myFacing = NormalizeOr(TransformDirection(placement, Vec3{ 1, 0, 0 }), Vec3{ 1, 0, 0 });
+			if (strafeState.isActive && walker)
+			{
+				myFacing = NormalizeOr(TransformDirection(placement, walker->Report().forward), myFacing);
+			}
+			myFacing.z = 0.0f;
+			myFacing = NormalizeOr(myFacing, Vec3{ 1, 0, 0 });
+			Vec3 myLeft{ -myFacing.y, myFacing.x, 0.0f };
+			Vec3 dir = Normalize(toOther);
+			return atan2f(Dot(dir, myLeft), Dot(dir, myFacing));
 		}
 
 		// How far ahead of the origin of her facing space her target stands: the dummy's post, or the other fighter's base. False if she has none
@@ -1935,19 +2101,46 @@ namespace
 				SafeFormat(out, "Hold guard (opponent down)");
 				return;
 			}
-			if (defenceCommand.phase == Combat::EDefencePhase::Parrying)
+			if (strafeState.isActive)
 			{
-				SafeFormat(out, "Parry incoming strike");
+				if (strafeState.isEvade)
+				{
+					SafeFormat(out, "%s", strafeState.isEvadeBack ? "Evade (back)" : "Evade (side)");
+				}
+				else
+				{
+					SafeFormat(out, "%s", strafeState.dirSign >= 0 ? "Strafe (left)" : "Strafe (right)");
+				}
 				return;
 			}
-			if (defenceCommand.phase == Combat::EDefencePhase::Binding)
+			if (reactiveDefence.phase == EReactiveDefencePhase::Parrying)
 			{
-				SafeFormat(out, "Bind parried strike");
+				SafeFormat(out, "%s", ReactiveDefenceLabel(reactiveDefence.option));
 				return;
 			}
-			if (defenceCommand.phase == Combat::EDefencePhase::Returning)
+			if (reactiveDefence.phase == EReactiveDefencePhase::Binding)
+			{
+				SafeFormat(out, "%s", ReactiveDefenceLabel(reactiveDefence.option));
+				return;
+			}
+			if (reactiveDefence.phase == EReactiveDefencePhase::Reacting)
+			{
+				SafeFormat(out, "Guard (reacting)");
+				return;
+			}
+			if (reactiveDefence.phase == EReactiveDefencePhase::Returning)
 			{
 				SafeFormat(out, "Return to guard");
+				return;
+			}
+			if (reactiveDefence.phase == EReactiveDefencePhase::Failed || reactiveDefence.failDisplayRemaining > 0.0f)
+			{
+				SafeFormat(out, "Parry failed");
+				return;
+			}
+			if (tauntState.isActive && tauntState.weight > 0.08f)
+			{
+				SafeFormat(out, "%s", TauntLabel(tauntState.type));
 				return;
 			}
 			if (isWithdrawing)
@@ -2060,6 +2253,8 @@ namespace
 			isRagdollRising = false;
 			ragdollRiseElapsed = 0.0f;
 			ragdollGetUp = RagdollGetUpState();
+			isRagdollGuardHandoff = false;
+			ragdollGuardHandoffFresh = false;
 			isInCounterAttackWindow = false;
 			counterAttackWindowRemaining = 0.0f;
 			weaponRecoilOffset = Vec3{ 0, 0, 0 };
@@ -2067,6 +2262,9 @@ namespace
 			hasUnarmedTipWorld = false;
 			unarmedTipDt = 0.0f;
 			pendingHitRagdoll = PendingHitRagdoll();
+			strafeState = StrafeState();
+			tauntState = TauntState();
+			reactiveDefence = ReactiveDefenceState();
 		}
 
 		void StepFighter(float dt)
@@ -2102,7 +2300,17 @@ namespace
 			if (isRagdollRising)
 			{
 				StepRagdollRise(dt);
-				if (isRagdollRising)
+				if (isRagdollRising || isRagdollWalking)
+				{
+					UpdateDresser(dt);
+					RecordIntention();
+					return;
+				}
+			}
+			if (strafeState.isActive)
+			{
+				StepStrafe(dt);
+				if (strafeState.isActive)
 				{
 					UpdateDresser(dt);
 					RecordIntention();
@@ -2129,6 +2337,11 @@ namespace
 			{
 				AdvanceFighter(dt);
 				PoseAt(dt);
+				if (isRagdollGuardHandoff)
+				{
+					BlendRecoveryIntoGuard(ragdollGuardHandoffFresh ? 0.0f : dt);
+					ragdollGuardHandoffFresh = false;
+				}
 				UpdateDresser(dt);
 				RecordIntention();
 			}
@@ -3325,19 +3538,8 @@ namespace
 					rearFootHoldSeconds = 0;
 				}
 			}
-			// Her parry: it can start only from an active guard, on what the resolution of the strikes saw coming at her last frame. The guard's own easing goes on beneath it
-			defenceSense.isGuardActive = isGuardActive;
-			Combat::DefenceSense gatedDefence = defenceSense;
-			if (defence && !defence->IsParrying() && !canSwitchIntention)
-			{
-				gatedDefence.isStrikeIncoming = false;
-			}
-			defenceCommand = defence ? defence->Advance(dt, gatedDefence) : Combat::DefenceCommand();
-			if (defenceCommand.isParryStarted)
-			{
-				intentionClock = 0.0f;
-				canSwitchIntention = false;
-			}
+			// Automatic guard parry removed: reactive physics-based defence with 33 ms reflex delay runs below once guardPose is known
+			defenceCommand = Combat::DefenceCommand();
 			if (isParryPoseApplied)
 			{
 				weaponPose = guardedPose;
@@ -3485,16 +3687,29 @@ namespace
 					weaponPose.rotation = InterpolateRotations(weaponPose.rotation, guardPose.rotation, k);
 				}
 
-				// The parry blended over the guard: her weapon goes out to meet the line of the strike, and back
+				// Range taunt / unguarded weapon pose layer (blended smoothly over the guard)
 				guardedPose = weaponPose;
-				float w = defenceCommand.parryWeight;
-				WeaponPose parryPose;
-				if (w > 0 && TryGetParryPose(guardedPose, OUT parryPose))
+				if (tauntState.isActive && tauntState.weight > 1.0e-4f)
 				{
-					weaponPose.hold = Lerp(guardedPose.hold, parryPose.hold, w);
-					weaponPose.rotation = InterpolateRotations(guardedPose.rotation, parryPose.rotation, w);
+					ApplyTauntWeaponLayer(guardedPose, OUT weaponPose);
+				}
+
+				// Reactive physics-based defence: 33 ms human reflex delay, then physics-chosen parry or evade
+				AdvanceReactiveDefence(dt, guardedPose, hasGuardPose);
+				if (reactiveDefence.parryWeight > 1.0e-4f && reactiveDefence.hasTargetPose)
+				{
+					float pw = clamp(reactiveDefence.parryWeight, 0.0f, 1.0f);
+					float sweepU = clamp((pw - 0.30f) / 0.70f, 0.0f, 1.0f);
+					Vec3 targetHold = reactiveDefence.targetPose.hold + reactiveDefence.deflectDirFacing * (PARRY_SWEEP_THROUGH * sweepU);
+					weaponPose.hold = Lerp(guardedPose.hold, targetHold, pw);
+					weaponPose.rotation = InterpolateRotations(guardedPose.rotation, reactiveDefence.targetPose.rotation, pw);
 					isParryPoseApplied = true;
 				}
+			}
+			else
+			{
+				phase = ESwingPhase::None;
+				AdvanceReactiveDefence(dt, weaponPose, true);
 			}
 
 			// The lunge and the slide of a swing: in over the approach and the swing, peaking at full extension, and out over the recovery
@@ -3557,18 +3772,100 @@ namespace
 
 			if (isGuardTransition && guardTransitionSeconds >= guardTransitionDuration) isGuardTransition = false;
 
-			// Her guard is active once she has settled into it: not swinging, not on her way into a guard, no parry out, and her weapon at the guard. Only then can she parry
-			isGuardActive = hasGuardPose && isSnapped && !isSwinging && !isGuardTransition && !isParryPoseApplied && Length(weaponPose.hold - guardPose.hold) <= Weapons().parry.guardSettleDistance;
+			// Her guard is active once she has settled into it: not swinging, not changing guard, not taunting/unguarded, no parry out, and her weapon at the guard
+			bool isTauntUnguarded = tauntState.isActive && tauntState.weight > 0.15f;
+			isGuardActive = hasGuardPose && isSnapped && !isSwinging && !isGuardTransition && !isParryPoseApplied && !isTauntUnguarded && Length(weaponPose.hold - guardPose.hold) <= Weapons().parry.guardSettleDistance;
 
 			isSnapped = true;
 		}
 
-		// Her weapon moved from the guard to meet the line of the strike she parries: across the strike, its edge towards it, the point along it she meets with (MeetAlong) on the strike's nearest point,
-		// her hold going at most MaxReach from the guard's. Facing space. False if she has no weapon or no strike to parry
-		bool TryGetParryPose(const WeaponPose& guard, OUT WeaponPose& parryPose) const
+		// Blends a range taunt or unguarded weapon pose over the current guard pose in facing space
+		void ApplyTauntWeaponLayer(const WeaponPose& baseGuard, OUT WeaponPose& outPose) const
+		{
+			outPose = baseGuard;
+			auto* weapon = HeldWeapon();
+			if (!weapon || !tauntState.isActive || tauntState.weight <= 1.0e-4f) return;
+
+			float w = clamp(tauntState.weight, 0.0f, 1.0f);
+			Matrix4x4 frame = WeaponPoseMatrix(baseGuard);
+			Vec3 guardPoint{ 0, 0, 1 };
+			Vec3 guardEdge{ 1, 0, 0 };
+			TransformDirection(frame, Vec3{ 0, 0, 1 }, guardPoint);
+			TransformDirection(frame, Vec3{ 1, 0, 0 }, guardEdge);
+
+			float sideSign = (weapon->gripCount > 0 && weapon->grips[0].hand == EWeaponHand::Left) ? 1.0f : -1.0f;
+			Vec3 targetHold = baseGuard.hold;
+			Vec3 targetPoint = guardPoint;
+			Vec3 targetEdge = guardEdge;
+
+			switch (tauntState.type)
+			{
+			case ETauntType::Flourish:
+				{
+					float ang = tauntState.elapsed * 7.2f;
+					float ca = cosf(ang);
+					float sa = sinf(ang);
+					targetHold = baseGuard.hold + Vec3{ 0.08f, sideSign * 0.07f * ca, 0.06f + 0.05f * sa };
+					targetPoint = NormalizeOr(Vec3{ 0.65f, sideSign * 0.55f * ca, 0.45f * sa + 0.25f }, guardPoint);
+					targetEdge = NormalizeOr(Vec3{ 0.15f, -sideSign * sa, ca }, guardEdge);
+				}
+				break;
+			case ETauntType::Point:
+				{
+					float bob = 0.015f * sinf(tauntState.elapsed * 5.0f);
+					targetHold = baseGuard.hold + Vec3{ 0.16f, sideSign * 0.03f, 0.06f + bob };
+					targetPoint = NormalizeOr(Vec3{ 0.99f, 0.0f, 0.08f }, guardPoint);
+					targetEdge = Vec3{ 0.0f, 0.0f, 1.0f };
+				}
+				break;
+			case ETauntType::OpenChest:
+				{
+					targetHold = baseGuard.hold + Vec3{ -0.06f, sideSign * 0.22f, -0.18f };
+					targetPoint = NormalizeOr(Vec3{ 0.35f, sideSign * 0.75f, -0.55f }, guardPoint);
+					targetEdge = NormalizeOr(Vec3{ 0.80f, -sideSign * 0.35f, 0.45f }, guardEdge);
+				}
+				break;
+			case ETauntType::LowTip:
+				{
+					targetHold = baseGuard.hold + Vec3{ 0.04f, sideSign * 0.11f, -0.20f };
+					targetPoint = NormalizeOr(Vec3{ 0.56f, sideSign * 0.14f, -0.82f }, guardPoint);
+					targetEdge = Vec3{ 1.0f, 0.0f, 0.0f };
+				}
+				break;
+			case ETauntType::Beckon:
+			case ETauntType::ShoulderRoll:
+				{
+					targetHold = baseGuard.hold + Vec3{ -0.02f, sideSign * 0.05f, -0.06f };
+					targetPoint = NormalizeOr(guardPoint + Vec3{ 0.0f, sideSign * 0.12f, -0.12f }, guardPoint);
+				}
+				break;
+			default:
+				return;
+			}
+
+			WeaponPose tauntPose;
+			if (TryMakeWeaponPose(targetHold, targetPoint, targetEdge, OUT tauntPose) ||
+				TryMakeWeaponPose(targetHold, targetPoint, guardEdge, OUT tauntPose))
+			{
+				outPose.hold = Lerp(baseGuard.hold, tauntPose.hold, w);
+				outPose.rotation = InterpolateRotations(baseGuard.rotation, tauntPose.rotation, w);
+			}
+		}
+
+		// Evaluates trapezoidal kinematic travel time for a hand moving distance d with max speed and acceleration
+		static float KinematicMoveTime(float distance, float maxSpeed, float maxAccel)
+		{
+			if (distance <= 1.0e-4f) return 0.0f;
+			float rampDist = (maxSpeed * maxSpeed) / max(1.0f, maxAccel);
+			if (distance <= rampDist) return sqrtf(2.0f * distance / max(1.0f, maxAccel));
+			return distance / maxSpeed + 0.5f * maxSpeed / max(1.0f, maxAccel);
+		}
+
+		// Builds a defending weapon pose that places MeetAlong at interceptFacing across strikeAxis with edge along deflectDir
+		bool TryBuildDeflectPose(const WeaponPose& guard, cr_vec3 interceptFacing, cr_vec3 strikeAxis, cr_vec3 deflectDir, OUT WeaponPose& outPose) const
 		{
 			auto* weapon = HeldWeapon();
-			if (!weapon || !hasParryLine) return false;
+			if (!weapon) return false;
 			auto& p = Weapons().parry;
 			Matrix4x4 frame = WeaponPoseMatrix(guard);
 			Vec3 guardPoint{ 0, 0, 1 };
@@ -3576,31 +3873,303 @@ namespace
 			TransformDirection(frame, Vec3{ 0, 0, 1 }, guardPoint);
 			TransformDirection(frame, Vec3{ 1, 0, 0 }, guardEdge);
 
+			// Keep blade perpendicular to the incoming strike and roughly perpendicular to the deflection vector
+			Vec3 point = Cross(strikeAxis, deflectDir);
+			if (LengthSq(point) < 0.04f)
+			{
+				point = guardPoint - strikeAxis * Dot(guardPoint, strikeAxis);
+			}
+			point = NormalizeOr(point, guardPoint);
+			if (Dot(point, guardPoint) < 0.0f) point = point * -1.0f;
+
+			Vec3 edge = NormalizeOr(deflectDir - point * Dot(deflectDir, point), guardEdge);
 			float meetMetres = clamp(p.meetAlong, 0.0f, 1.0f) * weapon->length;
-			Vec3 meet = WeaponPointAt(*weapon, frame, meetMetres);
-			Vec3 onLine{ 0, 0, 0 };
-			Vec3 onMeet{ 0, 0, 0 };
-			Maths::Kinematics::GetClosestPointsOfSegments(parryLineA, parryLineB, meet, meet, OUT onLine, OUT onMeet);
+			Vec3 hold = interceptFacing - point * (meetMetres - WeaponHoldAlong(*weapon));
 
-			// Across the strike: the guard's point with its part along the strike taken out
-			Vec3 strikeAxis{ 0, 0, 0 };
-			Vec3 point = guardPoint;
-			if (TryNormalize(parryLineB - parryLineA, OUT strikeAxis))
-			{
-				point = NormalizeOr(guardPoint - strikeAxis * Dot(guardPoint, strikeAxis), guardPoint);
-			}
-			Vec3 edge = NormalizeOr(onLine - meet, guardEdge);
-
-			Vec3 hold = onLine - point * (meetMetres - WeaponHoldAlong(*weapon));
+			// Clamp hold within defender's weapon-parry reach envelope from guard
+			float maxShift = max(p.maxReach, 0.48f);
 			Vec3 shift = hold - guard.hold;
-			float reach = Length(shift);
-			if (reach > p.maxReach && reach > 1.0e-6f)
+			float shiftLen = Length(shift);
+			if (shiftLen > maxShift && shiftLen > 1.0e-5f)
 			{
-				hold = guard.hold + shift * (p.maxReach / reach);
+				hold = guard.hold + shift * (maxShift / shiftLen);
 			}
 
-			if (TryMakeWeaponPose(hold, point, edge, OUT parryPose)) return true;
-			return TryMakeWeaponPose(hold, point, guardEdge, OUT parryPose);
+			if (TryMakeWeaponPose(hold, point, edge, OUT outPose)) return true;
+			return TryMakeWeaponPose(hold, point, guardEdge, OUT outPose);
+		}
+
+		// After the 33 ms reflex delay, predicts the incoming blade trajectory and evaluates parry (aside/high/low) vs evade (back/side) by time-to-contact and required deflection impulse
+		void PlanReactiveDefence(const WeaponPose& baseGuard)
+		{
+			float travel = footwork && IsAIOn() ? footwork->Travel() : 0.0f;
+			Vec3 inA = reactiveDefence.inAFacing;
+			Vec3 inB = reactiveDefence.inBFacing;
+			Vec3 strikeAxis = NormalizeOr(inB - inA, Vec3{ 0, 0, 1 });
+			Vec3 inP = Lerp(inA, inB, 0.72f);
+			Vec3 inVel = Lerp(reactiveDefence.inVelAFacing, reactiveDefence.inVelBFacing, 0.72f);
+			float inSpeed = Length(inVel);
+
+			// Estimate time-to-contact against defender's body cylinder at (travel, 0, z)
+			constexpr float BODY_SILHOUETTE_RADIUS = 0.28f;
+			Vec3 bodyCentre{ travel, 0.0f, clamp(inP.z, 0.55f, 1.65f) };
+			Vec3 toBody = bodyCentre - inP;
+			float distToBody = max(0.02f, Length(toBody) - BODY_SILHOUETTE_RADIUS - reactiveDefence.inRadius);
+			Vec3 toBodyDir = NormalizeOr(toBody, Vec3{ -1, 0, 0 });
+			float closingSpeed = Dot(inVel, toBodyDir);
+			float tContact = reactiveDefence.inRemainingStrikeSec;
+			if (closingSpeed > 0.45f)
+			{
+				tContact = min(tContact, distToBody / closingSpeed);
+			}
+			tContact = clamp(tContact, 0.045f, 0.45f);
+			float tIntercept = clamp(tContact * 0.72f, 0.035f, 0.32f);
+
+			// Predict blade position at intercept and at body contact
+			Vec3 predVel = (inSpeed > 0.35f) ? inVel : (toBodyDir * (distToBody / max(0.08f, tContact)));
+			Vec3 threatAtContact = inP + predVel * tContact;
+			Vec3 baseIntercept = inP + predVel * tIntercept;
+			baseIntercept.x = clamp(baseIntercept.x, travel + 0.24f, travel + 0.62f);
+			baseIntercept.y = clamp(baseIntercept.y, -0.45f, 0.45f);
+			baseIntercept.z = clamp(baseIntercept.z, 0.48f, 1.85f);
+
+			float mAtt = max(0.8f, reactiveDefence.inMass);
+			auto* defWeapon = HeldWeapon();
+			bool canParryWithWeapon = defWeapon != nullptr && !isSwinging && !isGuardTransition;
+			float mDef = defWeapon ? ((defWeapon->mass > 0.0f ? defWeapon->mass : 1.2f) + Weapons().armPhysics.handMass) : 1.5f;
+			float mEff = (mAtt * mDef) / max(0.1f, mAtt + mDef);
+			float weaponSideSign = (defWeapon && defWeapon->gripCount > 0 && defWeapon->grips[0].hand == EWeaponHand::Left) ? 1.0f : -1.0f;
+
+			EReactiveDefenceOption bestParry = EReactiveDefenceOption::None;
+			float bestParryCost = 1.0e9f;
+			WeaponPose bestPose = baseGuard;
+			Vec3 bestIntercept = baseIntercept;
+			Vec3 bestDeflectDir{ 0, 1, 0 };
+			float bestReqImpulse = 0.0f;
+			float bestAvailImpulse = 0.0f;
+
+			if (canParryWithWeapon)
+			{
+				struct Candidate
+				{
+					EReactiveDefenceOption opt;
+					Vec3 deflectDir;
+					Vec3 interceptBias;
+					float clearanceNeeded;
+				};
+
+				float lateralClearLeft = max(0.14f, (BODY_SILHOUETTE_RADIUS + 0.14f) - threatAtContact.y);
+				float lateralClearRight = max(0.14f, (BODY_SILHOUETTE_RADIUS + 0.14f) + threatAtContact.y);
+				float highClear = max(0.14f, 1.80f - threatAtContact.z);
+				float lowClear = max(0.14f, threatAtContact.z - 0.52f);
+
+				Candidate candidates[4] =
+				{
+					{ weaponSideSign > 0.0f ? EReactiveDefenceOption::ParryOutside : EReactiveDefenceOption::ParryInside,
+					  Normalize(Vec3{ 0.15f, 1.0f, 0.08f }), Vec3{ 0.0f, 0.04f, 0.0f }, lateralClearLeft },
+					{ weaponSideSign < 0.0f ? EReactiveDefenceOption::ParryOutside : EReactiveDefenceOption::ParryInside,
+					  Normalize(Vec3{ 0.15f, -1.0f, 0.08f }), Vec3{ 0.0f, -0.04f, 0.0f }, lateralClearRight },
+					{ EReactiveDefenceOption::ParryHigh,
+					  Normalize(Vec3{ 0.18f, 0.0f, 1.0f }), Vec3{ 0.0f, 0.0f, 0.10f }, highClear },
+					{ EReactiveDefenceOption::ParryLow,
+					  Normalize(Vec3{ 0.12f, threatAtContact.y >= 0.0f ? 0.42f : -0.42f, -0.90f }), Vec3{ 0.0f, 0.0f, -0.08f }, lowClear }
+				};
+
+				float tAfter = max(0.055f, tContact - tIntercept);
+				for (int32 i = 0; i < 4; i++)
+				{
+					const auto& c = candidates[i];
+					Vec3 interceptPt = baseIntercept + c.interceptBias;
+					interceptPt.z = clamp(interceptPt.z, 0.45f, 1.88f);
+					WeaponPose candPose;
+					if (!TryBuildDeflectPose(baseGuard, interceptPt, strikeAxis, c.deflectDir, OUT candPose)) continue;
+
+					float dMove = Length(candPose.hold - weaponPose.hold);
+					float tMove = KinematicMoveTime(dMove, MAX_PARRY_HAND_SPEED, MAX_PARRY_HAND_ACCEL);
+					// Required velocity change along deflectDir to clear body silhouette in remaining time
+					float oppSpeed = max(0.0f, -Dot(predVel, c.deflectDir));
+					float dvReq = c.clearanceNeeded / tAfter + oppSpeed * 0.65f;
+					float reqImpulse = mAtt * dvReq;
+
+					float tBuild = max(0.025f, tIntercept - tMove * 0.65f);
+					float vDefAvail = min(MAX_PARRY_HAND_SPEED, MAX_PARRY_HAND_ACCEL * tBuild);
+					float availImpulse = mEff * (1.0f + PARRY_RESTITUTION) * (vDefAvail + oppSpeed + 1.4f);
+
+					// Feasible if hand can reach intercept near tIntercept and generate enough deflection impulse
+					if (tMove > tIntercept * 1.25f) continue;
+					if (availImpulse < reqImpulse * 0.55f) continue;
+
+					float timeRatio = tMove / max(0.04f, tIntercept);
+					float impulseRatio = reqImpulse / max(0.5f, availImpulse);
+					float cost = timeRatio + 0.85f * impulseRatio;
+					if (cost < bestParryCost)
+					{
+						bestParryCost = cost;
+						bestParry = c.opt;
+						bestPose = candPose;
+						bestIntercept = interceptPt;
+						bestDeflectDir = c.deflectDir;
+						bestReqImpulse = reqImpulse;
+						bestAvailImpulse = availImpulse;
+					}
+				}
+			}
+
+			// Evaluate evade (step back or sidestep) if no parry is feasible, or if unarmed, or occasionally when a parry is marginal
+			bool tryEvade = (bestParry == EReactiveDefenceOption::None) || (bestParryCost > 1.55f && Random::NextFloat(attackRng, 0.0f, 1.0f) < 0.35f);
+			if (tryEvade && !isSwinging && tContact >= 0.085f)
+			{
+				// Prefer step back if not near floor edge and strike is coming straight; otherwise sidestep away from threat side
+				Vec3 curWorld = BaseInWorld();
+				Vec3 backWorld = NormalizeOr(TransformDirection(placement, Vec3{ -1, 0, 0 }), Vec3{ -1, 0, 0 });
+				float halfFloor = max(1.0f, Weapons().arena.floorSize * 0.45f);
+				Vec3 afterBack = curWorld + backWorld * 0.75f;
+				bool canStepBack = fabsf(afterBack.x) < halfFloor && fabsf(afterBack.y) < halfFloor;
+				bool preferSide = !canStepBack || (fabsf(predVel.y) < 0.45f * max(0.5f, fabsf(predVel.x)) && Random::NextFloat(attackRng, 0.0f, 1.0f) < 0.50f);
+				EReactiveDefenceOption evadeOpt = preferSide ? EReactiveDefenceOption::EvadeSide : EReactiveDefenceOption::EvadeBack;
+				int32 sideDir = (threatAtContact.y >= 0.0f) ? -1 : 1; // Step away from the side the blade threatens
+				if (BeginEvade(evadeOpt, sideDir))
+				{
+					reactiveDefence.phase = EReactiveDefencePhase::Idle;
+					reactiveDefence.option = evadeOpt;
+					reactiveDefence.parryWeight = 0.0f;
+					reactiveDefence.hasTargetPose = false;
+					return;
+				}
+			}
+
+			if (bestParry != EReactiveDefenceOption::None)
+			{
+				reactiveDefence.phase = EReactiveDefencePhase::Parrying;
+				reactiveDefence.option = bestParry;
+				reactiveDefence.elapsed = 0.0f;
+				reactiveDefence.tContact = tContact;
+				reactiveDefence.tIntercept = tIntercept;
+				reactiveDefence.requiredImpulse = bestReqImpulse;
+				reactiveDefence.estimatedAvailImpulse = bestAvailImpulse;
+				reactiveDefence.interceptFacing = bestIntercept;
+				reactiveDefence.deflectDirFacing = bestDeflectDir;
+				reactiveDefence.deflectDirWorld = NormalizeOr(TransformDirection(placement, bestDeflectDir), Vec3{ 0, 1, 0 });
+				reactiveDefence.incomingAxisFacing = strikeAxis;
+				reactiveDefence.targetPose = bestPose;
+				reactiveDefence.hasTargetPose = true;
+				reactiveDefence.contactImpulseApplied = false;
+				intentionClock = 0.0f;
+				canSwitchIntention = false;
+			}
+			else
+			{
+				// Neither parry nor evade feasible in time: defender will take the hit
+				reactiveDefence.phase = EReactiveDefencePhase::Idle;
+				reactiveDefence.option = EReactiveDefenceOption::None;
+				reactiveDefence.parryWeight = 0.0f;
+				reactiveDefence.hasTargetPose = false;
+			}
+		}
+
+		void AdvanceReactiveDefence(float dt, const WeaponPose& baseGuard, bool hasGuardPose)
+		{
+			if (reactiveDefence.failDisplayRemaining > 0.0f)
+			{
+				reactiveDefence.failDisplayRemaining = max(0.0f, reactiveDefence.failDisplayRemaining - max(0.0f, dt));
+				if (reactiveDefence.failDisplayRemaining <= 0.0f && reactiveDefence.phase == EReactiveDefencePhase::Failed)
+				{
+					reactiveDefence.phase = EReactiveDefencePhase::Idle;
+					reactiveDefence.option = EReactiveDefenceOption::None;
+				}
+			}
+
+			if (!IsAIOn() || isDead || isHitRagdoll || isRagdollRising || isRagdollWalking || strafeState.isEvade)
+			{
+				reactiveDefence.parryWeight = 0.0f;
+				return;
+			}
+
+			switch (reactiveDefence.phase)
+			{
+			case EReactiveDefencePhase::Idle:
+			case EReactiveDefencePhase::Failed:
+				reactiveDefence.parryWeight = 0.0f;
+				if (reactiveDefence.strikeSeenThisFrame && hasGuardPose && !isSwinging)
+				{
+					float baseReflex = clamp(Root().defenceReactionSeconds, 0.0f, 0.25f);
+					float delay = baseReflex;
+					if (tauntState.isActive && tauntState.weight > 0.15f)
+					{
+						// Caught unguarded during a taunt: abort taunt and pay a reaction penalty
+						tauntState.isAborting = true;
+						delay = max(baseReflex * 2.5f, 0.075f);
+					}
+					else if (!isGuardActive)
+					{
+						delay = max(baseReflex * 2.0f, 0.065f);
+					}
+					reactiveDefence.phase = EReactiveDefencePhase::Reacting;
+					reactiveDefence.option = EReactiveDefenceOption::None;
+					reactiveDefence.elapsed = 0.0f;
+					reactiveDefence.reactionDelay = delay;
+					reactiveDefence.contactImpulseApplied = false;
+					reactiveDefence.hasTargetPose = false;
+				}
+				break;
+
+			case EReactiveDefencePhase::Reacting:
+				reactiveDefence.parryWeight = 0.0f;
+				if (!reactiveDefence.strikeSeenThisFrame)
+				{
+					reactiveDefence.phase = EReactiveDefencePhase::Idle;
+					break;
+				}
+				reactiveDefence.elapsed += max(0.0f, dt);
+				if (reactiveDefence.elapsed >= reactiveDefence.reactionDelay)
+				{
+					PlanReactiveDefence(baseGuard);
+				}
+				break;
+
+			case EReactiveDefencePhase::Parrying:
+				reactiveDefence.elapsed += max(0.0f, dt);
+				{
+					float rampSec = clamp(reactiveDefence.tIntercept, 0.06f, 0.20f);
+					reactiveDefence.parryWeight = Maths::SmoothStep01(clamp(reactiveDefence.elapsed / rampSec, 0.0f, 1.0f));
+				}
+				if (!reactiveDefence.strikeSeenThisFrame || reactiveDefence.elapsed > max(0.42f, reactiveDefence.tContact + 0.18f))
+				{
+					reactiveDefence.phase = EReactiveDefencePhase::Returning;
+					reactiveDefence.returnStartWeight = reactiveDefence.parryWeight;
+					reactiveDefence.elapsed = 0.0f;
+				}
+				break;
+
+			case EReactiveDefencePhase::Binding:
+				reactiveDefence.elapsed += max(0.0f, dt);
+				reactiveDefence.parryWeight = 1.0f;
+				if (reactiveDefence.elapsed >= PARRY_BIND_SECONDS)
+				{
+					reactiveDefence.phase = EReactiveDefencePhase::Returning;
+					reactiveDefence.returnStartWeight = 1.0f;
+					reactiveDefence.elapsed = 0.0f;
+				}
+				break;
+
+			case EReactiveDefencePhase::Returning:
+				reactiveDefence.elapsed += max(0.0f, dt);
+				{
+					float u = Maths::SmoothStep01(clamp(reactiveDefence.elapsed / PARRY_RETURN_SECONDS, 0.0f, 1.0f));
+					reactiveDefence.parryWeight = reactiveDefence.returnStartWeight * (1.0f - u);
+				}
+				if (reactiveDefence.elapsed >= PARRY_RETURN_SECONDS)
+				{
+					reactiveDefence.phase = EReactiveDefencePhase::Idle;
+					reactiveDefence.option = EReactiveDefenceOption::None;
+					reactiveDefence.parryWeight = 0.0f;
+					reactiveDefence.hasTargetPose = false;
+				}
+				break;
+
+			default:
+				break;
+			}
 		}
 
 		// Her strike was parried: it stops, and she is forced into a guard, another if she was already guarding, over at least ParriedRecoverySeconds from where her weapon is.
@@ -3614,6 +4183,13 @@ namespace
 			isSwinging = false;
 			phase = ESwingPhase::None;
 			if (defence) defence->Cancel();
+			reactiveDefence.phase = EReactiveDefencePhase::Idle;
+			reactiveDefence.option = EReactiveDefenceOption::None;
+			reactiveDefence.parryWeight = 0.0f;
+			reactiveDefence.hasTargetPose = false;
+			tauntState.isActive = false;
+			tauntState.isAborting = false;
+			tauntState.weight = 0.0f;
 			if (isParryPoseApplied)
 			{
 				isParryPoseApplied = false; // weaponPose, blended, is where the transition starts
@@ -4301,6 +4877,9 @@ namespace
 			isStrikeResolved = false;
 			hasParryLine = false;
 			isParryPoseApplied = false;
+			strafeState = StrafeState();
+			tauntState = TauntState();
+			reactiveDefence = ReactiveDefenceState();
 			recoilLunge = recoilSlide = 0;
 			isWithdrawing = false;
 			isCrosspieceJab = false;
@@ -4778,6 +5357,24 @@ namespace
 			// Intention switch clock runs in simulation time so slow motion slows AI reactions by the same factor
 			intentionClock += max(0.0f, dt);
 			canSwitchIntention = intentionClock >= intentionInterval;
+			if (strafeState.cooldown > 0.0f) strafeState.cooldown = max(0.0f, strafeState.cooldown - max(0.0f, dt));
+			if (tauntState.cooldown > 0.0f) tauntState.cooldown = max(0.0f, tauntState.cooldown - max(0.0f, dt));
+
+			// Check facing error to opponent: if large (e.g. after recovery or circling), strafe to correct direction smoothly
+			float facingErr = FacingErrorToOpponentRadians();
+			if (fabsf(facingErr) > STRAFE_FORCE_FACING_ERROR_RAD && !isSwinging && !isAttacking &&
+				reactiveDefence.phase != EReactiveDefencePhase::Parrying)
+			{
+				isWithdrawing = false;
+				tauntState.isActive = false;
+				tauntState.weight = 0.0f;
+				int32 turnDir = (facingErr >= 0.0f) ? 1 : -1;
+				float dur = clamp(0.65f + fabsf(facingErr) / STRAFE_MAX_TURN_RATE_RAD, 0.70f, 1.55f);
+				if (BeginStrafe(turnDir, dur, STRAFE_NORMAL_SPEED, false, false, true))
+				{
+					return;
+				}
+			}
 
 			// She may close on the dummy or opponent up to her weapon-scaled rest stand-off when idle, or closer during a committed attack
 			float maxTravel = Weapons().footwork.maxTravel;
@@ -4813,6 +5410,44 @@ namespace
 				else
 				{
 					exchangeCommand = exchange->Advance(dt, 0, true);
+				}
+			}
+
+			// Advance or abort active range taunt / unguarded stance
+			if (tauntState.isActive)
+			{
+				auto* other = OtherFighter();
+				bool opponentThreat = other && (other->isAttacking || other->IsStrikeComing());
+				float abortDist = min(guardStandOff - 0.12f, WeaponTipAheadAtGuard() + 0.42f);
+				if (opponentThreat || (hasPost && baseDist < abortDist) || fabsf(facingErr) > 0.45f ||
+					isAttacking || isWithdrawing || isSwinging || reactiveDefence.phase != EReactiveDefencePhase::Idle)
+				{
+					tauntState.isAborting = true;
+				}
+				tauntState.elapsed += max(0.0f, dt);
+				if (tauntState.isAborting)
+				{
+					tauntState.weight = max(0.0f, tauntState.weight - max(0.0f, dt) / 0.15f);
+					if (tauntState.weight <= 0.0f)
+					{
+						tauntState.isActive = false;
+						tauntState.isAborting = false;
+						tauntState.type = ETauntType::None;
+						tauntState.cooldown = Random::NextFloat(attackRng, 2.5f, 5.0f);
+					}
+				}
+				else
+				{
+					float fadeIn = clamp(tauntState.elapsed / 0.20f, 0.0f, 1.0f);
+					float fadeOut = clamp((tauntState.duration - tauntState.elapsed) / 0.22f, 0.0f, 1.0f);
+					tauntState.weight = Maths::SmoothStep01(min(fadeIn, fadeOut));
+					if (tauntState.elapsed >= tauntState.duration)
+					{
+						tauntState.isActive = false;
+						tauntState.type = ETauntType::None;
+						tauntState.weight = 0.0f;
+						tauntState.cooldown = Random::NextFloat(attackRng, 3.2f, 6.2f);
+					}
 				}
 			}
 
@@ -4907,6 +5542,48 @@ namespace
 				}
 				else if (canSwitchIntention)
 				{
+					// At range and idle in guard: occasionally strafe around the opponent or play a taunt / unguarded stance
+					auto* other = OtherFighter();
+					bool otherSafeForRangeAct = other && other->hasDoll && !other->isDead && !other->isAttacking && !other->IsStrikeComing();
+					bool atRange = hasPost && baseDist >= max(minRestDist + 0.35f, WeaponTipAheadAtGuard() + 0.45f);
+					if (otherSafeForRangeAct && !isTooClose && !tauntState.isActive && !isSwinging && !isGuardTransition &&
+						reactiveDefence.phase == EReactiveDefencePhase::Idle)
+					{
+						if (atRange && tauntState.cooldown <= 0.0f && isGuardActive)
+						{
+							if (Random::NextFloat(attackRng, 0.0f, 1.0f) < 0.30f)
+							{
+								TryStartRangeTaunt();
+								intentionClock = 0.0f;
+								canSwitchIntention = false;
+								footwork->Update(dt, footPose);
+								return;
+							}
+							else
+							{
+								tauntState.cooldown = Random::NextFloat(attackRng, 1.6f, 3.0f);
+							}
+						}
+						if (strafeState.cooldown <= 0.0f && baseDist >= minRestDist + 0.15f && !footwork->IsBusy())
+						{
+							if (Random::NextFloat(attackRng, 0.0f, 1.0f) < 0.26f)
+							{
+								int32 dirSign = Random::NextFloat(attackRng, 0.0f, 1.0f) < 0.5f ? 1 : -1;
+								float dur = Random::NextFloat(attackRng, 0.75f, 1.30f);
+								if (BeginStrafe(dirSign, dur, STRAFE_NORMAL_SPEED, false, false, false))
+								{
+									intentionClock = 0.0f;
+									canSwitchIntention = false;
+									return;
+								}
+							}
+							else
+							{
+								strafeState.cooldown = Random::NextFloat(attackRng, 1.2f, 2.4f);
+							}
+						}
+					}
+
 					EFighterMove chosenMove = decision.move;
 					if (isTooClose && canRetreat)
 					{
@@ -5868,9 +6545,9 @@ namespace
 								shieldTarget = shoulder + guardOffset * (straightReach / guardLen);
 							}
 						}
-						if (IsBucklerGuardActive() && defenceCommand.parryWeight > 0.01f && hasParryLine)
+						if (IsBucklerGuardActive() && reactiveDefence.parryWeight > 0.01f && hasParryLine)
 						{
-							float pw = clamp(defenceCommand.parryWeight, 0.0f, 1.0f);
+							float pw = clamp(reactiveDefence.parryWeight, 0.0f, 1.0f);
 							Vec3 strikeMid = (parryLineA + parryLineB) * 0.5f;
 							Vec3 pushTarget = strikeMid - sideAxis * (0.18f * pw) + forward * 0.06f;
 							shieldTarget = Lerp(shieldTarget, pushTarget, pw);
@@ -5998,6 +6675,29 @@ namespace
 							}
 						}
 
+						if (tauntState.isActive && tauntState.weight > 1.0e-4f && !unarmedState.isActive)
+						{
+							float tw = tauntState.weight;
+							if (tauntState.type == ETauntType::Beckon && isLeadArm)
+							{
+								float wave = 0.06f * sinf(tauntState.elapsed * 9.0f);
+								Vec3 beckonTarget = shoulder + forward * (0.34f - wave) + sideAxis * 0.04f + Vec3{ 0.0f, 0.0f, 0.08f + 0.03f * wave };
+								handTarget = Lerp(handTarget, beckonTarget, tw);
+								handPalm = NormalizeOr(Lerp(handPalm, forward * -1.0f, tw), handPalm);
+								handFingers = NormalizeOr(Lerp(handFingers, Vec3{ 0.0f, 0.0f, 1.0f }, tw), handFingers);
+							}
+							else if (tauntState.type == ETauntType::Point && isLeadArm)
+							{
+								Vec3 pointTarget = shoulder + forward * (armLengths[i] * 0.88f) + Vec3{ 0.0f, 0.0f, 0.04f };
+								handTarget = Lerp(handTarget, pointTarget, tw);
+								handFingers = NormalizeOr(Lerp(handFingers, forward, tw), handFingers);
+							}
+							else if (tauntState.type == ETauntType::OpenChest)
+							{
+								Vec3 openTarget = shoulder + sideAxis * 0.30f - forward * 0.04f + Vec3{ 0.0f, 0.0f, -0.10f };
+								handTarget = Lerp(handTarget, openTarget, tw);
+							}
+						}
 						handTarget = PushOutOfTrunk(handTarget, 0.04f);
 						if (useLowKickKF)
 						{
@@ -6016,9 +6716,33 @@ namespace
 						Vec3 rest = h.isDefined ? h.rest : Vec3{ 0.05f, i == 0 ? 0.2f : -0.2f, 0.95f };
 						rest.z += WornHeelBodyRise() - stance.crouch;
 						if (isAI) rest = rest + footPose.bodyShift;
+						float armWeight = 0.6f;
+						float orientWeight = 0.0f;
+						Vec3 fingersDir = forward;
+						Vec3 palmDir = sideAxis * -1.0f;
+						if (tauntState.isActive && tauntState.weight > 1.0e-4f)
+						{
+							float tw = tauntState.weight;
+							if (tauntState.type == ETauntType::Beckon)
+							{
+								float wave = 0.06f * sinf(tauntState.elapsed * 9.0f);
+								Vec3 beckon = shoulder + forward * (0.36f - wave) + sideAxis * 0.04f + Vec3{ 0.0f, 0.0f, 0.08f + 0.03f * wave };
+								rest = Lerp(rest, beckon, tw);
+								armWeight = Lerp(0.6f, 1.0f, tw);
+								orientWeight = tw;
+								fingersDir = Vec3{ 0.0f, 0.0f, 1.0f };
+								palmDir = forward * -1.0f;
+							}
+							else if (tauntState.type == ETauntType::OpenChest)
+							{
+								Vec3 open = shoulder + sideAxis * 0.34f - forward * 0.06f + Vec3{ 0.0f, 0.0f, -0.06f };
+								rest = Lerp(rest, open, tw);
+								armWeight = Lerp(0.6f, 1.0f, tw);
+							}
+						}
 						Vec3 elbowPole = (shoulder + rest) * 0.5f + sideAxis * 0.3f - forward * 0.2f;
-						rig->Limbs().SetLimbTarget(arm, rest, elbowPole, 0.6f);
-						rig->Limbs().SetLimbEndOrientation(arm, forward, sideAxis * -1.0f, 0.0f);
+						rig->Limbs().SetLimbTarget(arm, rest, elbowPole, armWeight);
+						rig->Limbs().SetLimbEndOrientation(arm, fingersDir, palmDir, orientWeight);
 					}
 				}
 			}
@@ -6592,6 +7316,12 @@ namespace
 			HandVariationSnapshot handSnap = CaptureGrippingHands(*pose, model, weapon);
 			ApplyPoseVariation(*pose);
 			if (weapon && handSnap.count > 0) AdjustWeaponFrameForVariation(*pose, model, *weapon, handSnap);
+			if (tauntState.isActive && tauntState.weight > 1.0e-4f)
+			{
+				HandVariationSnapshot tauntSnap = CaptureGrippingHands(*pose, model, weapon, true);
+				ApplyTauntBodyLayer(*pose);
+				if (weapon && tauntSnap.count > 0) AdjustWeaponFrameForVariation(*pose, model, *weapon, tauntSnap);
+			}
 			UpdateBalance(dt, model);
 
 			if (eyeAppendage == -1) AimEyes(*pose, model, dt);
@@ -7137,6 +7867,8 @@ namespace
 			isRagdollRising = false;
 			ragdollRiseElapsed = 0.0f;
 			ragdollGetUp = RagdollGetUpState();
+			isRagdollGuardHandoff = false;
+			ragdollGuardHandoffFresh = false;
 			if (isRagdollWalking)
 			{
 				if (walker) walker->Stop();
@@ -7263,19 +7995,29 @@ namespace
 		// Commits the fighter's walked-out world position to placement, resets footwork to that spot, and enters a guard pose
 		void FinishRagdollWalk(cr_m4x4 finalBodyToWorld)
 		{
+			// Keep the pose this recovery ended on, in the body matrix it was drawn with, so the guard can be blended in from it
+			auto* finishedPose = BodyPose();
+			Matrix4x4 finishedBodyToWorld = posedBodyToWorld;
+			bool canBlendToGuard = finishedPose != nullptr;
+			if (canBlendToGuard)
+			{
+				CaptureRagdollPose(*finishedPose, finishedBodyToWorld, RAGDOLL_GUARD_HANDOFF_SECONDS);
+			}
 			float halfFloor = max(1.0f, Weapons().arena.floorSize * 0.45f);
 			Vec3 endWorld = finalBodyToWorld.GetPosition();
 			endWorld.x = clamp(endWorld.x, -halfFloor, halfFloor);
 			endWorld.y = clamp(endWorld.y, -halfFloor, halfFloor);
 			endWorld.z = 0.0f;
 
+			// Preserve the fighter's actual recovered world heading rather than snapping to the opponent;
+			// any remaining facing error is corrected smoothly via strafing
 			Vec3 oldFacing = NormalizeOr(TransformDirection(placement, Vec3{ 1, 0, 0 }), Vec3{ 1, 0, 0 });
 			Vec3 newFacing = oldFacing;
-			if (auto* other = OtherFighter())
+			if (walker)
 			{
-				Vec3 toOther = other->BaseInWorld() - endWorld;
-				toOther.z = 0.0f;
-				if (Length(toOther) > 0.05f) newFacing = Normalize(toOther);
+				Vec3 walkerFwd = TransformDirection(placement, walker->Report().forward);
+				walkerFwd.z = 0.0f;
+				if (LengthSq(walkerFwd) > 1.0e-4f) newFacing = Normalize(walkerFwd);
 			}
 			float yawDeg = atan2f(newFacing.y, newFacing.x) * (180.0f / 3.14159265f);
 			placement = Maths::GetHeadingMatrix(Vec3{ 1, 0, 0 }, Degrees{ yawDeg }, endWorld);
@@ -7290,8 +8032,13 @@ namespace
 			ragdollWalkDuration = 0.0f;
 			hitRagdollHandBone = -1;
 			hitRagdollMainHand = -1;
-			ragdollRecoverFrom.clear();
-			ragdollRecoverWeight = 0.0f;
+			if (!canBlendToGuard)
+			{
+				ragdollRecoverFrom.clear();
+				ragdollRecoverWeight = 0.0f;
+			}
+			isRagdollGuardHandoff = canBlendToGuard && !ragdollRecoverFrom.empty();
+			ragdollGuardHandoffFresh = isRagdollGuardHandoff;
 
 			// Re-express the carried weapon in the new facing space so ForceIntoGuard raises it smoothly from where the hand left it
 			weaponFrame = InvertMatrix(placement) * weaponWorld;
@@ -7428,6 +8175,437 @@ namespace
 			if (ragdollWalkElapsed >= ragdollWalkDuration)
 			{
 				FinishRagdollWalk(bodyToWorld);
+			}
+		}
+
+		// Starts a range taunt or deliberately unguarded look using the seeded attack RNG
+		void TryStartRangeTaunt()
+		{
+			auto* weapon = HeldWeapon();
+			ETauntType pool[6];
+			int32 count = 0;
+			if (!weapon)
+			{
+				pool[count++] = ETauntType::Beckon;
+				pool[count++] = ETauntType::OpenChest;
+				pool[count++] = ETauntType::Point;
+				pool[count++] = ETauntType::ShoulderRoll;
+			}
+			else if (weapon->gripCount <= 1)
+			{
+				pool[count++] = ETauntType::Flourish;
+				pool[count++] = ETauntType::Point;
+				pool[count++] = ETauntType::Beckon;
+				pool[count++] = ETauntType::OpenChest;
+				pool[count++] = ETauntType::LowTip;
+				pool[count++] = ETauntType::ShoulderRoll;
+			}
+			else
+			{
+				pool[count++] = ETauntType::Flourish;
+				pool[count++] = ETauntType::Point;
+				pool[count++] = ETauntType::OpenChest;
+				pool[count++] = ETauntType::LowTip;
+				pool[count++] = ETauntType::ShoulderRoll;
+			}
+			int32 pick = clamp((int32)(Random::NextFloat(attackRng, 0.0f, 1.0f) * (float)count), 0, count - 1);
+			tauntState.isActive = true;
+			tauntState.isAborting = false;
+			tauntState.type = pool[pick];
+			tauntState.elapsed = 0.0f;
+			tauntState.duration = Random::NextFloat(attackRng, 1.25f, 2.05f);
+			tauntState.weight = 0.0f;
+		}
+
+		// Applies kinematic spine, head and shoulder rotation deltas for the active taunt (model-agnostic)
+		void ApplyTauntBodyLayer(Skinning::ISkeletonPose& pose) const
+		{
+			if (!tauntState.isActive || tauntState.weight <= 1.0e-4f) return;
+			float w = clamp(tauntState.weight, 0.0f, 1.0f);
+			int32 nBones = pose.BoneCount();
+
+			auto rotateBoneLocal = [&](int32 bone, cr_vec3 axis, float rad)
+			{
+				if (bone < 0 || bone >= nBones || fabsf(rad) < 1.0e-5f) return;
+				Quat cur = DisplayedLocalRotation(pose, bone);
+				Matrix4x4 curM = Matrix4x4::Identity();
+				Matrix4x4::FromQuat(cur, curM);
+				Matrix4x4 deltaM = PoseRotationAboutAxis(axis, Radians{ rad });
+				Quat turned;
+				Matrix4x4::GetRotationQuat(curM * deltaM, turned);
+				SetDisplayedLocalRotation(pose, bone, turned);
+			};
+
+			float spinePitch = 0.0f;
+			float spineYaw = 0.0f;
+			float headPitch = 0.0f;
+			float headRoll = 0.0f;
+			float shoulderRoll = 0.0f;
+
+			switch (tauntState.type)
+			{
+			case ETauntType::OpenChest:
+				spinePitch = -0.14f * w;
+				headPitch = -0.10f * w;
+				shoulderRoll = -0.16f * w;
+				break;
+			case ETauntType::ShoulderRoll:
+				shoulderRoll = 0.18f * sinf(tauntState.elapsed * 5.2f) * w;
+				headRoll = 0.16f * sinf(tauntState.elapsed * 3.1f) * w;
+				break;
+			case ETauntType::Flourish:
+			case ETauntType::Point:
+				spineYaw = 0.12f * w;
+				headRoll = 0.09f * w;
+				break;
+			case ETauntType::Beckon:
+				headPitch = -0.07f * w;
+				headRoll = -0.10f * w;
+				break;
+			case ETauntType::LowTip:
+				spinePitch = 0.07f * w;
+				headRoll = 0.11f * w;
+				break;
+			default:
+				return;
+			}
+
+			if (!getUpSpineBones.empty())
+			{
+				float share = 1.0f / (float)getUpSpineBones.size();
+				for (int32 b : getUpSpineBones)
+				{
+					rotateBoneLocal(b, Vec3{ 0, 1, 0 }, spinePitch * share);
+					rotateBoneLocal(b, Vec3{ 0, 0, 1 }, spineYaw * share);
+				}
+			}
+			rotateBoneLocal(headBone, Vec3{ 0, 1, 0 }, headPitch);
+			rotateBoneLocal(headBone, Vec3{ 1, 0, 0 }, headRoll);
+			if (fabsf(shoulderRoll) > 1.0e-4f)
+			{
+				rotateBoneLocal(shoulderBones[0], Vec3{ 1, 0, 0 }, shoulderRoll);
+				rotateBoneLocal(shoulderBones[1], Vec3{ 1, 0, 0 }, -shoulderRoll);
+			}
+		}
+
+		// Starts walker-driven strafing (or quick evade step) in placement space; facing turns smoothly toward opponent during strafing
+		bool BeginStrafe(int32 dirSign, float duration, float speed, bool isEvade, bool isEvadeBack, bool isFacingCorrection)
+		{
+			auto* pose = BodyPose();
+			if (!pose || !rig || !walker) return false;
+
+			float travel = footwork && IsAIOn() ? footwork->Travel() : 0.0f;
+			Vec3 startPosFacing{ travel, 0.0f, 0.0f };
+			Matrix4x4 startModel = Maths::GetHeadingMatrix(config.doll.modelForward, 0.0_degrees, startPosFacing);
+
+			Vec3 curFacingWorld = NormalizeOr(TransformDirection(placement, Vec3{ 1, 0, 0 }), Vec3{ 1, 0, 0 });
+			curFacingWorld.z = 0.0f;
+			curFacingWorld = NormalizeOr(curFacingWorld, Vec3{ 1, 0, 0 });
+
+			Vec3 moveDirFacing{ 0.0f, (float)(dirSign >= 0 ? 1 : -1), 0.0f };
+			if (isEvade && isEvadeBack)
+			{
+				moveDirFacing = Vec3{ -1.0f, 0.0f, 0.0f };
+			}
+			Vec3 moveDirWorld = NormalizeOr(TransformDirection(placement, moveDirFacing), curFacingWorld * -1.0f);
+			moveDirWorld.z = 0.0f;
+			moveDirWorld = NormalizeOr(moveDirWorld, Vec3{ -1, 0, 0 });
+
+			CaptureRagdollPose(*pose, posedBodyToWorld, 0.14f);
+
+			strafeState.isActive = true;
+			strafeState.isEvade = isEvade;
+			strafeState.isEvadeBack = isEvadeBack;
+			strafeState.isFacingCorrection = isFacingCorrection;
+			strafeState.dirSign = dirSign >= 0 ? 1 : -1;
+			strafeState.elapsed = 0.0f;
+			strafeState.duration = max(0.25f, duration);
+			strafeState.speed = max(0.5f, speed);
+			strafeState.facingWorld = curFacingWorld;
+			strafeState.evadeDirWorld = moveDirWorld;
+
+			auto* weapon = HeldWeapon();
+			walker->SetArmBusy(EWalkSide::Left, weapon != nullptr || ShouldShowShield());
+			walker->SetArmBusy(EWalkSide::Right, weapon != nullptr);
+			try
+			{
+				walker->StartMoving(*pose, startModel, nullptr, moveDirFacing * (speed * 0.75f));
+			}
+			catch (IException&)
+			{
+				strafeState.isActive = false;
+				return false;
+			}
+			return true;
+		}
+
+		bool BeginEvade(EReactiveDefenceOption opt, int32 sideDir)
+		{
+			if (opt == EReactiveDefenceOption::EvadeBack)
+			{
+				return BeginStrafe(1, 0.42f, EVADE_BACK_SPEED, true, true, false);
+			}
+			if (opt == EReactiveDefenceOption::EvadeSide)
+			{
+				return BeginStrafe(sideDir >= 0 ? 1 : -1, 0.46f, EVADE_SIDE_SPEED, true, false, false);
+			}
+			return false;
+		}
+
+		void FinishStrafe(cr_m4x4 finalBodyToWorld, bool abortedForAttack)
+		{
+			auto* finishedPose = BodyPose();
+			bool canBlend = finishedPose != nullptr;
+			if (canBlend)
+			{
+				CaptureRagdollPose(*finishedPose, posedBodyToWorld, 0.20f);
+			}
+
+			float halfFloor = max(1.0f, Weapons().arena.floorSize * 0.45f);
+			Vec3 endWorld = finalBodyToWorld.GetPosition();
+			endWorld.x = clamp(endWorld.x, -halfFloor, halfFloor);
+			endWorld.y = clamp(endWorld.y, -halfFloor, halfFloor);
+			endWorld.z = 0.0f;
+
+			Vec3 oldFacing = NormalizeOr(TransformDirection(placement, Vec3{ 1, 0, 0 }), Vec3{ 1, 0, 0 });
+			Vec3 newFacing = oldFacing;
+			if (walker)
+			{
+				Vec3 wf = TransformDirection(placement, walker->Report().forward);
+				wf.z = 0.0f;
+				if (LengthSq(wf) > 1.0e-4f) newFacing = Normalize(wf);
+			}
+			float yawDeg = atan2f(newFacing.y, newFacing.x) * (180.0f / 3.14159265f);
+			placement = Maths::GetHeadingMatrix(Vec3{ 1, 0, 0 }, Degrees{ yawDeg }, endWorld);
+
+			if (walker) walker->Stop();
+			if (footwork) footwork->Reset(footwork->Footwork());
+			footPose = FootworkPose();
+			lastCarry = Vec3{ 0, 0, 0 };
+
+			strafeState.isActive = false;
+			strafeState.isEvade = false;
+			strafeState.isEvadeBack = false;
+			strafeState.isFacingCorrection = false;
+			strafeState.elapsed = 0.0f;
+			strafeState.cooldown = abortedForAttack ? 0.35f : Random::NextFloat(attackRng, 2.2f, 4.4f);
+
+			if (!canBlend)
+			{
+				ragdollRecoverFrom.clear();
+				ragdollRecoverWeight = 0.0f;
+			}
+			isRagdollGuardHandoff = canBlend && !ragdollRecoverFrom.empty();
+			ragdollGuardHandoffFresh = isRagdollGuardHandoff;
+
+			weaponFrame = InvertMatrix(placement) * weaponWorld;
+			weaponPose.hold = weaponFrame.GetPosition();
+			Matrix4x4::GetRotationQuat(weaponFrame, weaponPose.rotation);
+			simulatedFrame = weaponFrame;
+			lastIntention = weaponFrame;
+		}
+
+		// Steps one frame of circling strafe or quick evade using IDollWalker while rotating body/pelvis yaw smoothly toward the opponent
+		void StepStrafe(float dt)
+		{
+			auto* pose = BodyPose();
+			if (!pose || !rig || !walker)
+			{
+				strafeState.isActive = false;
+				return;
+			}
+
+			strafeState.elapsed += max(0.0f, dt);
+			Matrix4x4 worldToFacing = InvertMatrix(placement);
+			Vec3 curWorldPos = TransformPosition(placement, walker->Model().GetPosition());
+			curWorldPos.z = 0.0f;
+
+			Vec3 toOtherDirWorld = strafeState.facingWorld;
+			float distToOther = PairGuardStandOffDistance();
+			auto* other = OtherFighter();
+			if (other && other->hasDoll && !other->isDead)
+			{
+				Vec3 toOther = other->BaseInWorld() - curWorldPos;
+				toOther.z = 0.0f;
+				float len = Length(toOther);
+				if (len > 0.05f)
+				{
+					toOtherDirWorld = toOther * (1.0f / len);
+					distToOther = len;
+				}
+			}
+
+			// Rotate strafeState.facingWorld toward opponent at bounded angular speed (no snapping)
+			Vec3 curFwd = NormalizeOr(strafeState.facingWorld, Vec3{ 1, 0, 0 });
+			Vec3 curLeft{ -curFwd.y, curFwd.x, 0.0f };
+			float yawErr = atan2f(Dot(toOtherDirWorld, curLeft), Dot(toOtherDirWorld, curFwd));
+			float maxTurn = STRAFE_MAX_TURN_RATE_RAD * max(0.0f, dt);
+			float stepYaw = clamp(yawErr, -maxTurn, maxTurn);
+			float cs = cosf(stepYaw);
+			float sn = sinf(stepYaw);
+			strafeState.facingWorld = NormalizeOr(curFwd * cs + curLeft * sn, toOtherDirWorld);
+
+			Vec3 travelWorld = strafeState.evadeDirWorld;
+			if (!strafeState.isEvade)
+			{
+				// Circle around opponent left (+1) or right (-1), with gentle radial pull toward guard stand-off
+				Vec3 tangent{ -toOtherDirWorld.y * (float)strafeState.dirSign, toOtherDirWorld.x * (float)strafeState.dirSign, 0.0f };
+				float radialErr = clamp(distToOther - PairGuardStandOffDistance(), -0.6f, 0.6f);
+				travelWorld = NormalizeOr(tangent + toOtherDirWorld * (radialErr * 0.45f), tangent);
+			}
+
+			// Keep inside arena bounds
+			float halfFloor = max(1.0f, Weapons().arena.floorSize * 0.45f);
+			bool atEdge =
+				(curWorldPos.x >= halfFloor && travelWorld.x > 0.0f) ||
+				(curWorldPos.x <= -halfFloor && travelWorld.x < 0.0f) ||
+				(curWorldPos.y >= halfFloor && travelWorld.y > 0.0f) ||
+				(curWorldPos.y <= -halfFloor && travelWorld.y < 0.0f);
+
+			float activeEnd = strafeState.duration * 0.78f;
+			float desiredSpeed = 0.0f;
+			if (!atEdge && strafeState.elapsed < activeEnd && activeEnd > 1.0e-4f)
+			{
+				float u = clamp(strafeState.elapsed / activeEnd, 0.0f, 1.0f);
+				desiredSpeed = strafeState.speed * Lerp(1.0f, 0.72f, u);
+			}
+
+			Vec3 dirFacing = NormalizeOr(TransformDirection(worldToFacing, travelWorld), Vec3{ 0, 1, 0 });
+			dirFacing.z = 0.0f;
+			dirFacing = NormalizeOr(dirFacing, Vec3{ 0, 1, 0 });
+
+			Vec3 faceTarget = NormalizeOr(TransformDirection(worldToFacing, strafeState.facingWorld), Vec3{ 1, 0, 0 });
+			faceTarget.z = 0.0f;
+			faceTarget = NormalizeOr(faceTarget, Vec3{ 1, 0, 0 });
+
+			IK::WalkIntent intent;
+			intent.direction = dirFacing;
+			intent.speed = desiredSpeed;
+			intent.facing = faceTarget;
+			walker->SetIntent(intent);
+
+			// Advance guard weapon pose in local heading space so weapon stays ready while strafing
+			AdvanceWeaponPose(dt);
+			pose->ResetPose();
+			pose->ClearIKCorrections();
+			walker->Advance(dt, *pose, nullptr);
+			Matrix4x4 model = walker->Model();
+			lastModel = model;
+
+			Vec3 modelPos = model.GetPosition();
+			Matrix4x4 localHeadingToPlacement = Maths::GetHeadingMatrix(Vec3{ 1, 0, 0 }, walker->Report().heading, Vec3{ modelPos.x, modelPos.y, 0.0f });
+			Matrix4x4 localWeaponFrame = WeaponPoseMatrix(weaponPose);
+			Matrix4x4 placementWeaponFrame = localHeadingToPlacement * localWeaponFrame;
+
+			auto* weapon = HeldWeapon();
+			if (weapon)
+			{
+				Vec3 headingFwd = NormalizeOr(walker->Report().forward, Vec3{ 1, 0, 0 });
+				Vec3 headingLeft{ -headingFwd.y, headingFwd.x, 0.0f };
+				for (int32 i = 0; i < 2; i++)
+				{
+					const WeaponGrip* grip = nullptr;
+					for (int32 j = 0; j < weapon->gripCount; j++)
+					{
+						if (weapon->grips[j].hand == (EWeaponHand)i) grip = &weapon->grips[j];
+					}
+					auto arm = ArmOf((EWeaponHand)i);
+					Vec3 shoulder = (model * pose->GetBoneWorld(shoulderBones[i])).GetPosition();
+					Vec3 sideAxis = i == 0 ? headingLeft : (headingLeft * -1.0f);
+					if (grip)
+					{
+						Vec3 gripPt = WeaponPointAt(*weapon, placementWeaponFrame, grip->along);
+						Vec3 shaftDir{ 0, 0, 1 };
+						Vec3 edgeDir{ 1, 0, 0 };
+						TransformDirection(placementWeaponFrame, Vec3{ 0, 0, 1 }, shaftDir);
+						TransformDirection(placementWeaponFrame, Vec3{ 1, 0, 0 }, edgeDir);
+						Vec3 palm = NormalizeOr(Cross(shaftDir, edgeDir) * (i == 0 ? -1.0f : 1.0f), sideAxis * -1.0f);
+						Vec3 fingers = NormalizeOr(edgeDir, headingFwd);
+						Vec3 elbowPole = GripElbowPole(shoulder, gripPt, headingFwd, sideAxis, 0.0f);
+						rig->Limbs().SetLimbTarget(arm, gripPt, elbowPole, 1.0f);
+						rig->Limbs().SetLimbEndOrientation(arm, fingers, palm, 1.0f);
+						isOnGrip[i] = true;
+					}
+					else
+					{
+						isOnGrip[i] = false;
+						Vec3 freeRest = shoulder + headingFwd * 0.22f + sideAxis * 0.14f + Vec3{ 0, 0, -0.22f };
+						Vec3 elbowPole = (shoulder + freeRest) * 0.5f + sideAxis * 0.25f - headingFwd * 0.15f;
+						rig->Limbs().SetLimbTarget(arm, freeRest, elbowPole, 0.65f);
+					}
+				}
+			}
+
+			AimHead(*pose, model, 1.0f);
+			IK::DollSurroundings surroundings;
+			rig->Solve(*pose, model, dt, surroundings);
+			Matrix4x4 bodyToWorld = placement * model;
+			BlendRagdollRecovery(*pose, bodyToWorld, dt);
+
+			if (weapon)
+			{
+				weaponFrame = placementWeaponFrame;
+				SolveGrasps(*pose, model, weapon);
+			}
+			else if (IsUnarmed())
+			{
+				SolveUnarmedFists(*pose, model);
+			}
+
+			if (eyeAppendage == -1) AimEyes(*pose, model, dt);
+
+			auto skeleton = API::ForISkeletonComponent::Get(bodyId);
+			if (skeleton) skeleton->MarkPaletteStale();
+			auto body = API::ForIBodyComponent::Get(bodyId);
+			if (body) body->SetModelMatrix(bodyToWorld);
+
+			for (int32 i = 0; i < appendageEntityCount; i++)
+			{
+				auto appendage = API::ForIBodyComponent::Get(appendageIds[i]);
+				if (appendage) appendage->SetModelMatrix(bodyToWorld);
+				auto appendageSkeleton = API::ForISkeletonComponent::Get(appendageIds[i]);
+				auto* appendagePose = appendageSkeleton ? appendageSkeleton->DollPose() : nullptr;
+				if (appendagePose && !appendageMaps[i].empty())
+				{
+					appendagePose->ClearIKCorrections();
+					IK::FollowLeaderPose(*pose, *appendagePose, ArrayInternal<int32>{ appendageMaps[i].data(), appendageMaps[i].size() });
+					if (eyeAppendage == i) AimEyes(*appendagePose, model, dt);
+					appendageSkeleton->MarkPaletteStale();
+				}
+			}
+
+			Matrix4x4 newWeaponWorld = placement * placementWeaponFrame;
+			if (auto weaponBody = API::ForIBodyComponent::Get(weaponId))
+			{
+				weaponBody->SetModelMatrix(newWeaponWorld);
+			}
+			lastWeaponWorld = hasWeaponWorld ? weaponWorld : newWeaponWorld;
+			weaponWorld = newWeaponWorld;
+			weaponWorldDt = dt;
+			hasWeaponWorld = true;
+
+			UpdateCapsules(*pose, model);
+			if (showVolumes)
+			{
+				solve = WeaponSolveResult();
+				BuildVolumesMesh();
+				auto volumesBody = API::ForIBodyComponent::Get(volumesId);
+				if (volumesBody) volumesBody->SetModelMatrix(placement);
+			}
+			dollTarget->Update(*pose, bodyToWorld);
+			posedBodyToWorld = bodyToWorld;
+			if (headBone >= 0 && headBone < pose->BoneCount())
+			{
+				headWorldPosition = (bodyToWorld * pose->GetBoneWorld(headBone)).GetPosition();
+				hasHeadWorldPosition = true;
+			}
+
+			float liveFacingErr = fabsf(FacingErrorToOpponentRadians());
+			bool abortForIncoming = !strafeState.isEvade && other && other->IsStrikeComing() && liveFacingErr < 1.15f;
+			bool facingDone = strafeState.isFacingCorrection && !strafeState.isEvade && strafeState.elapsed >= 0.45f && liveFacingErr < 0.14f;
+			if (abortForIncoming || facingDone || strafeState.elapsed >= strafeState.duration)
+			{
+				FinishStrafe(bodyToWorld, abortForIncoming);
 			}
 		}
 
@@ -7888,6 +9066,45 @@ namespace
 				Matrix4x4 underlying = pose.GetBoneLocal(b);
 				if (!(fabsf(Determinant(underlying)) > 1.0e-12f)) continue;
 				pose.SetIKCorrection(b, InvertMatrix(underlying) * desiredLocal);
+			}
+		}
+
+		// After the recovery walk (or a get-up with no walker) has entered the guard, blends the pose the recovery ended on into the guard pose solved this frame.
+		// The captured pose is mapped through the world into the guard's body matrix, so the first blended frame is exactly the pose that was showing.
+		void BlendRecoveryIntoGuard(float dt)
+		{
+			auto* pose = BodyPose();
+			if (!pose || ragdollRecoverFrom.empty() || ragdollRecoverWeight <= 1.0e-4f)
+			{
+				isRagdollGuardHandoff = false;
+				ragdollGuardHandoffFresh = false;
+				ragdollRecoverFrom.clear();
+				ragdollRecoverWeight = 0.0f;
+				return;
+			}
+
+			Matrix4x4 bodyToWorld = posedBodyToWorld;
+			BlendRagdollRecovery(*pose, bodyToWorld, dt);
+
+			auto skeleton = API::ForISkeletonComponent::Get(bodyId);
+			if (skeleton) skeleton->MarkPaletteStale();
+
+			for (int32 i = 0; i < appendageEntityCount; i++)
+			{
+				auto appendageSkeleton = API::ForISkeletonComponent::Get(appendageIds[i]);
+				auto* appendagePose = appendageSkeleton ? appendageSkeleton->DollPose() : nullptr;
+				if (appendagePose && !appendageMaps[i].empty())
+				{
+					appendagePose->ClearIKCorrections();
+					IK::FollowLeaderPose(*pose, *appendagePose, ArrayInternal<int32>{ appendageMaps[i].data(), appendageMaps[i].size() });
+					appendageSkeleton->MarkPaletteStale();
+				}
+			}
+
+			if (ragdollRecoverWeight <= 1.0e-4f || ragdollRecoverFrom.empty())
+			{
+				isRagdollGuardHandoff = false;
+				ragdollGuardHandoffFresh = false;
 			}
 		}
 
@@ -8504,39 +9721,114 @@ namespace
 			defender.parryLineB = TransformPosition(worldToDefender, b);
 			defender.hasParryLine = true;
 
+			// Feed live blade trajectory & velocity into defender's 33 ms reactive physics defence
+			Vec3 velAWorld{ 0, 0, 0 };
+			Vec3 velBWorld{ 0, 0, 0 };
+			attacker.TryGetContactVelocity(a, OUT velAWorld);
+			attacker.TryGetContactVelocity(b, OUT velBWorld);
+			float attMass = 3.5f;
+			if (auto* aw = attacker.HeldWeapon())
+			{
+				attMass = (aw->mass > 0.0f ? aw->mass : 1.2f) + attacker.Weapons().armPhysics.handMass;
+			}
+			float remStrikeSec = 0.22f;
+			if (auto* sw = attacker.Swing())
+			{
+				float totalStrike = (attacker.hasSwingFrom ? max(0.0f, sw->approach) : 0.0f) + max(0.05f, sw->duration);
+				remStrikeSec = clamp(totalStrike - attacker.swingSeconds, 0.05f, 0.45f);
+			}
+			defender.reactiveDefence.strikeSeenThisFrame = true;
+			defender.reactiveDefence.inAFacing = defender.parryLineA;
+			defender.reactiveDefence.inBFacing = defender.parryLineB;
+			defender.reactiveDefence.inVelAFacing = TransformDirection(worldToDefender, velAWorld);
+			defender.reactiveDefence.inVelBFacing = TransformDirection(worldToDefender, velBWorld);
+			defender.reactiveDefence.inRadius = r;
+			defender.reactiveDefence.inMass = attMass;
+			defender.reactiveDefence.inBodyGap = bodyGap;
+			defender.reactiveDefence.inRemainingStrikeSec = remStrikeSec;
+
 			if (!attacker.IsStrikeLive()) return;
 
-			Combat::StrikeContact contact;
-			contact.isDefenderParrying = defender.defence && defender.defence->IsParrying();
-			contact.bodyGap = bodyGap;
+			auto& root = attacker.Root();
+
+			// Physical weapon-vs-weapon collision & impulse deflection (replaces automatic guard parry)
 			Vec3 da{ 0, 0, 0 };
 			Vec3 db{ 0, 0, 0 };
-			float dr = 0;
-			if (defender.TryGetWorldRod(OUT da, OUT db, OUT dr))
+			float dr = 0.0f;
+			if (defender.HeldWeapon() && defender.TryGetWorldRod(OUT da, OUT db, OUT dr))
 			{
-				contact.weaponGap = Maths::Kinematics::GetDistanceBetweenSegments(a, b, da, db) - r - dr;
+				Vec3 ptAtt{ 0, 0, 0 };
+				Vec3 ptDef{ 0, 0, 0 };
+				Maths::Kinematics::GetClosestPointsOfSegments(a, b, da, db, OUT ptAtt, OUT ptDef);
+				float weaponGap = Length(ptAtt - ptDef) - r - dr;
+				if (weaponGap <= attacker.Weapons().parry.contactRadius && !defender.reactiveDefence.contactImpulseApplied)
+				{
+					Vec3 velAtt{ 0, 0, 0 };
+					Vec3 velDef{ 0, 0, 0 };
+					attacker.TryGetContactVelocity(ptAtt, OUT velAtt);
+					defender.TryGetContactVelocity(ptDef, OUT velDef);
+
+					bool isActiveParry = (defender.reactiveDefence.phase == EReactiveDefencePhase::Parrying ||
+						defender.reactiveDefence.phase == EReactiveDefencePhase::Binding);
+					Vec3 nDeflect = isActiveParry
+						? NormalizeOr(defender.reactiveDefence.deflectDirWorld, Vec3{ 0, 1, 0 })
+						: NormalizeOr(ptAtt - ptDef, TransformDirection(defender.placement, Vec3{ 1, 0, 0 }));
+
+					float defMass = (defender.HeldWeapon()->mass > 0.0f ? defender.HeldWeapon()->mass : 1.2f) + defender.Weapons().armPhysics.handMass;
+					float mEff = (attMass * defMass) / max(0.1f, attMass + defMass);
+					float vRel = Dot(velDef - velAtt, nDeflect);
+					float braceSpeed = isActiveParry ? 1.4f : 0.35f;
+					float impulseJ = mEff * (1.0f + PARRY_RESTITUTION) * max(0.0f, vRel + braceSpeed);
+
+					// Apply equal and opposite physical impulses to both weapons through their arms
+					Matrix4x4 worldToAttacker = InvertMatrix(attacker.placement);
+					attacker.ApplyWeaponRecoilImpulse(TransformDirection(worldToAttacker, nDeflect * impulseJ), TransformPosition(worldToAttacker, ptAtt));
+					defender.ApplyWeaponRecoilImpulse(TransformDirection(worldToDefender, nDeflect * -impulseJ), TransformPosition(worldToDefender, ptDef));
+					defender.reactiveDefence.contactImpulseApplied = true;
+
+					float minRequiredJ = isActiveParry
+						? max(1.8f, defender.reactiveDefence.requiredImpulse * 0.55f)
+						: max(3.5f, attMass * 2.2f);
+
+					if (isActiveParry && impulseJ >= minRequiredJ && bodyGap > 0.0f)
+					{
+						bool wasGuarding = attacker.isGuardActive;
+						defender.reactiveDefence.phase = EReactiveDefencePhase::Binding;
+						defender.reactiveDefence.elapsed = 0.0f;
+						defender.score.parries++;
+						attacker.score.parried++;
+						attacker.isStrikeResolved = true;
+						attacker.isInCounterAttackWindow = false;
+						attacker.counterAttackWindowRemaining = 0.0f;
+						attacker.ForceIntoGuard(wasGuarding);
+						bool isRiposte = !wasGuarding && defender.exchange && defender.IsAIOn() && !defender.isAttacking;
+						if (isRiposte) defender.exchange->GrantRiposte();
+						SafeFormat(root.lastEvent, "%s %s %s (%.1f N*s)%s", defender.FighterName(), ReactiveDefenceLabel(defender.reactiveDefence.option), attacker.FighterName(), impulseJ, isRiposte ? ", riposte" : "");
+						return;
+					}
+					else if (isActiveParry)
+					{
+						// Parry impulse was too weak to deflect the strike; strike continues through
+						defender.reactiveDefence.phase = EReactiveDefencePhase::Failed;
+						defender.reactiveDefence.failDisplayRemaining = PARRY_FAILED_DISPLAY_SECONDS;
+						defender.score.failedParries++;
+					}
+				}
 			}
 
-			auto& root = attacker.Root();
-			switch (Combat::JudgeStrike(contact, attacker.Weapons().parry))
+			if (bodyGap <= 0.0f)
 			{
-			case Combat::EStrikeOutcome::Parried:
 				{
-					bool wasGuarding = attacker.isGuardActive; // Mid strike she is not, so the parrier may riposte
-					bool wasParrying = defender.defence && defender.defence->OnParried();
-					if (wasParrying) defender.score.parries++;
-					attacker.score.parried++;
-					attacker.isStrikeResolved = true;
-					attacker.isInCounterAttackWindow = false;
-					attacker.counterAttackWindowRemaining = 0.0f;
-					attacker.ForceIntoGuard(wasGuarding);
-					bool isRiposte = !wasGuarding && defender.exchange && defender.IsAIOn() && !defender.isAttacking;
-					if (isRiposte) defender.exchange->GrantRiposte();
-					SafeFormat(root.lastEvent, "%s parried %s%s", defender.FighterName(), attacker.FighterName(), isRiposte ? ", riposte" : "");
-				}
-				break;
-			case Combat::EStrikeOutcome::Hit:
-				{
+					bool hadFailedParry = (defender.reactiveDefence.phase == EReactiveDefencePhase::Parrying ||
+						defender.reactiveDefence.phase == EReactiveDefencePhase::Reacting ||
+						defender.reactiveDefence.phase == EReactiveDefencePhase::Failed);
+					if (defender.reactiveDefence.phase == EReactiveDefencePhase::Parrying ||
+						defender.reactiveDefence.phase == EReactiveDefencePhase::Reacting)
+					{
+						defender.reactiveDefence.phase = EReactiveDefencePhase::Failed;
+						defender.reactiveDefence.failDisplayRemaining = PARRY_FAILED_DISPLAY_SECONDS;
+						defender.score.failedParries++;
+					}
 					bool wasCounterAttack = attacker.isInCounterAttackWindow;
 					if (root.combatRules == ECombatRulesMode::Sport)
 					{
@@ -8546,15 +9838,14 @@ namespace
 						if (!isVulnerable)
 						{
 							// Non-vulnerable contact (e.g. forearm): still prevent penetration, do not score a vulnerable-area hit
-							break;
+							return;
 						}
 						attacker.isStrikeResolved = true;
 						attacker.isInCounterAttackWindow = false;
 						attacker.counterAttackWindowRemaining = 0.0f;
 						attacker.score.hits++;
 						defender.score.hitsTaken++;
-						bool hasFailedParry = defender.defence && defender.defence->OnHit();
-						if (hasFailedParry) defender.score.failedParries++;
+						bool hasFailedParry = hadFailedParry;
 						// Stop the attack dead and return attacker to guard from the adjusted non-penetrating pose
 						attacker.ForceIntoGuard(false);
 						if (!attacker.HeldWeapon())
@@ -8578,8 +9869,7 @@ namespace
 						attacker.counterAttackWindowRemaining = 0.0f;
 						attacker.score.hits++;
 						defender.score.hitsTaken++;
-						bool hasFailedParry = defender.defence && defender.defence->OnHit();
-						if (hasFailedParry) defender.score.failedParries++;
+						bool hasFailedParry = hadFailedParry;
 
 						Vec3 velWorld{ 0, 0, 0 };
 						bool hasVel = attacker.TryGetContactVelocity(bodyContact.pointOnWeapon, OUT velWorld);
@@ -8617,9 +9907,6 @@ namespace
 						SafeFormat(root.lastEvent, "%s hit %s (Combat, %.1f m/s): %s%s%s%s", attacker.FighterName(), defender.FighterName(), impactSpeed, BodyPartName(part), attacker.isCrosspieceJab ? ", crosspiece" : "", hasFailedParry ? ", parry failed" : "", attacker.isRiposte ? ", riposte" : "", wasCounterAttack ? ", counterattack" : "");
 					}
 				}
-				break;
-			default:
-				break;
 			}
 		}
 
@@ -8651,6 +9938,8 @@ namespace
 		{
 			defenceSense.isStrikeIncoming = false;
 			defenceSense.incomingDistance = 1.0e9f;
+			reactiveDefence.strikeSeenThisFrame = false;
+			if (opponent) opponent->reactiveDefence.strikeSeenThisFrame = false;
 			if (isDead)
 			{
 				// Nothing strikes her or is struck by her while she is dead
@@ -9619,6 +10908,12 @@ namespace
 			if (opponent) opponent->hitRagdollDuration = hitRagdollDuration;
 		}
 
+		void SetDefenceReactionSeconds(float seconds) override
+		{
+			defenceReactionSeconds = clamp(seconds, 0.0f, 0.25f);
+			if (opponent) opponent->defenceReactionSeconds = defenceReactionSeconds;
+		}
+
 		void SetIntentionInterval(bool forOpponent, float seconds) override
 		{
 			float clamped = clamp(seconds, 0.03f, 0.30f);
@@ -9777,6 +11072,7 @@ namespace
 			t.poseVariationPeriod = poseVariationPeriod;
 			t.combatRules = Root().combatRules;
 			t.hitRagdollDuration = Root().hitRagdollDuration;
+			t.defenceReactionSeconds = Root().defenceReactionSeconds;
 			t.isHitRagdoll = isHitRagdoll;
 			t.showVolumes = showVolumes;
 			t.showShirt = showShirt;
