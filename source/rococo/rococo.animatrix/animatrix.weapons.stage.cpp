@@ -610,7 +610,10 @@ namespace
 		ECombatRulesMode combatRules = ECombatRulesMode::Sport;
 		float hitRagdollDuration = 0.100f;
 		static constexpr float COUNTER_ATTACK_WINDOW_SECONDS = 0.200f;
-		static constexpr float RAGDOLL_RISE_SECONDS = 1.10f; // Time for the body to rise by IK from the pose the hit ragdoll left, often on the ground, into the recovery walk
+		static constexpr float RAGDOLL_GETUP_GATHER_SECONDS = 0.25f;   // Stage 1: gather both legs together on the floor, knees bending in
+		static constexpr float RAGDOLL_GETUP_ARM_LIFT_SECONDS = 0.45f; // Stage 2: plant support hand(s) and lift pelvis/torso by the arms
+		static constexpr float RAGDOLL_GETUP_STAND_SECONDS = 0.40f;    // Stage 3: move pelvis over feet and extend legs to stand
+		static constexpr float RAGDOLL_HANDOFF_BLEND_SECONDS = 0.20f;  // Short blend from finished get-up (or upright hit) into walk or guard
 		bool isHitRagdoll = false;
 		float hitRagdollRemaining = 0.0f;
 		float hitRagdollElapsed = 0.0f;
@@ -626,13 +629,44 @@ namespace
 		float ragdollWalkSpeed = 0.0f;
 		Vec3 ragdollThrowDirFacing{ -1, 0, 0 };
 		Vec3 ragdollThrowDirWorld{ -1, 0, 0 };
-		std::vector<Matrix4x4> ragdollRecoverFrom; // Each bone's world transform in her model space, as the hit ragdoll left it
+		std::vector<Matrix4x4> ragdollRecoverFrom; // Each bone's world transform in her model space, captured for smooth handoff into walk or guard
 		float ragdollRecoverWeight = 0.0f;
-		Matrix4x4 ragdollCaptureModelToWorld = Matrix4x4::Identity(); // Her body matrix while the hit ragdoll ran
+		float ragdollRecoverDuration = RAGDOLL_HANDOFF_BLEND_SECONDS;
+		Matrix4x4 ragdollCaptureModelToWorld = Matrix4x4::Identity(); // Her body matrix when ragdollRecoverFrom was captured
 		Matrix4x4 ragdollRecoverStartBodyToWorld = Matrix4x4::Identity(); // Her body matrix on the first recovery frame, which the captured pose rides with
 		bool hasRagdollRecoverStart = false;
-		bool isRagdollRising = false; // No walker: she rises from the captured ragdoll pose into her guard where she lies
+		bool isRagdollRising = false; // Staged IK get-up (gather legs -> arm lift -> extend legs to stand), or fallback rise into guard
 		float ragdollRiseElapsed = 0.0f;
+
+		struct RagdollGetUpState
+		{
+			bool isActive = false;
+			float elapsed = 0.0f;
+			Matrix4x4 bodyToWorld = Matrix4x4::Identity();
+			Matrix4x4 standModelToWorld = Matrix4x4::Identity();
+			Vec3 standBaseWorld{ 0, 0, 0 };
+			Vec3 standForwardWorld{ 1, 0, 0 };
+			Vec3 standLeftWorld{ 0, 1, 0 };
+			Vec3 pelvisStartWorld{ 0, 0, 0 };
+			Quat pelvisStartRot{ { 0, 0, 0 }, 1.0f };
+			Vec3 pelvisStage1EndWorld{ 0, 0, 0 };
+			Vec3 pelvisCrouchWorld{ 0, 0, 0 };
+			Quat pelvisCrouchRot{ { 0, 0, 0 }, 1.0f };
+			Vec3 pelvisStandWorld{ 0, 0, 0 };
+			Quat pelvisStandRot{ { 0, 0, 0 }, 1.0f };
+			Vec3 pelvisBindLocalForward{ 0, 1, 0 };
+			Vec3 footStartWorld[2]{ { 0, 0, 0 }, { 0, 0, 0 } };
+			Vec3 footGatherWorld[2]{ { 0, 0, 0 }, { 0, 0, 0 } };
+			Quat footStandRot[2]{ { { 0, 0, 0 }, 1.0f }, { { 0, 0, 0 }, 1.0f } };
+			Vec3 handStartWorld[2]{ { 0, 0, 0 }, { 0, 0, 0 } };
+			Vec3 handPlantWorld[2]{ { 0, 0, 0 }, { 0, 0, 0 } };
+			bool useSupportArm[2] = { false, false };
+			std::vector<Matrix4x4> fromLocal;
+			std::vector<Matrix4x4> standLocal;
+			Vec3 throwDirWorld{ -1, 0, 0 };
+			float launchSpeed = 0.85f;
+		};
+		RagdollGetUpState ragdollGetUp;
 		bool isInCounterAttackWindow = false;
 		float counterAttackWindowRemaining = 0.0f;
 		Vec3 lastCarry{ 0, 0, 0 };
@@ -675,6 +709,7 @@ namespace
 		bool hasHeadChain = false;
 		int32 headBone = -1;
 		int32 pelvisBone = -1;
+		std::vector<int32> getUpSpineBones;
 
 		// Pose variation (Combat mode): small random turns of each limb segment on top of the combat pose
 
@@ -1649,6 +1684,10 @@ namespace
 				Vec3 p = TransformPosition(placement, walker->Model().GetPosition());
 				return Vec3{ p.x, p.y, 0.0f };
 			}
+			if (isRagdollRising && ragdollGetUp.isActive)
+			{
+				return Vec3{ ragdollGetUp.standBaseWorld.x, ragdollGetUp.standBaseWorld.y, 0.0f };
+			}
 			float travel = footwork && IsAIOn() ? footwork->Travel() : 0.0f;
 			return TransformPosition(placement, Vec3{ travel, 0, 0 });
 		}
@@ -1871,7 +1910,19 @@ namespace
 			}
 			if (isRagdollRising)
 			{
-				SafeFormat(out, "Recover (rise to guard)");
+				if (ragdollGetUp.isActive)
+				{
+					if (ragdollGetUp.elapsed < RAGDOLL_GETUP_GATHER_SECONDS)
+						SafeFormat(out, "Recover (gather legs)");
+					else if (ragdollGetUp.elapsed < RAGDOLL_GETUP_GATHER_SECONDS + RAGDOLL_GETUP_ARM_LIFT_SECONDS)
+						SafeFormat(out, "Recover (arm lift)");
+					else
+						SafeFormat(out, "Recover (stand up)");
+				}
+				else
+				{
+					SafeFormat(out, "Recover (rise to guard)");
+				}
 				return;
 			}
 			if (!IsAIOn())
@@ -2002,11 +2053,13 @@ namespace
 			ragdollThrowDirWorld = Vec3{ -1, 0, 0 };
 			ragdollRecoverFrom.clear();
 			ragdollRecoverWeight = 0.0f;
+			ragdollRecoverDuration = RAGDOLL_HANDOFF_BLEND_SECONDS;
 			ragdollCaptureModelToWorld = Matrix4x4::Identity();
 			ragdollRecoverStartBodyToWorld = Matrix4x4::Identity();
 			hasRagdollRecoverStart = false;
 			isRagdollRising = false;
 			ragdollRiseElapsed = 0.0f;
+			ragdollGetUp = RagdollGetUpState();
 			isInCounterAttackWindow = false;
 			counterAttackWindowRemaining = 0.0f;
 			weaponRecoilOffset = Vec3{ 0, 0, 0 };
@@ -2381,6 +2434,25 @@ namespace
 			LoadHighKickKeyframe(bones);
 			LoadJabFinalPose(bones);
 			pelvisBone = FindBoneIndex(bones, LastBoneOf(doll.pelvis.c_str()).c_str());
+			getUpSpineBones.clear();
+			if (doll.spine.length() > 0)
+			{
+				cstr p = doll.spine.c_str();
+				while (*p)
+				{
+					while (*p == ' ' || *p == ',') p++;
+					if (!*p) break;
+					char tok[128] = { 0 };
+					size_t n = 0;
+					while (p[n] && p[n] != ' ' && p[n] != ',' && n < sizeof(tok) - 1) { tok[n] = p[n]; n++; }
+					int32 idx = FindBoneIndex(bones, tok);
+					if (idx >= 0 && idx != pelvisBone)
+					{
+						getUpSpineBones.push_back(idx);
+					}
+					p += n;
+				}
+			}
 			CollectVariationBones(bones);
 		}
 
@@ -6976,8 +7048,8 @@ namespace
 			weaponWorldDt = dt;
 		}
 
-		// Keeps every bone's displayed model-space transform, as the hit ragdoll left it, so recovery can start from that pose, lying on the ground or not
-		void CaptureRagdollPose(const Skinning::ISkeletonPose& pose)
+		// Keeps every bone's displayed model-space transform so a short handoff blend can transition seamlessly into the walk or guard
+		void CaptureRagdollPose(const Skinning::ISkeletonPose& pose, cr_m4x4 captureModelToWorld, float blendSeconds = RAGDOLL_HANDOFF_BLEND_SECONDS)
 		{
 			int32 nBones = pose.BoneCount();
 			ragdollRecoverFrom.assign((size_t)nBones, Matrix4x4::Identity());
@@ -6985,13 +7057,13 @@ namespace
 			{
 				ragdollRecoverFrom[(size_t)b] = pose.GetBoneWorld(b);
 			}
-			ragdollCaptureModelToWorld = posedBodyToWorld;
+			ragdollCaptureModelToWorld = captureModelToWorld;
 			hasRagdollRecoverStart = false;
+			ragdollRecoverDuration = max(0.05f, blendSeconds);
 			ragdollRecoverWeight = 1.0f;
 		}
 
-		// Rises by IK from the pose the hit ragdoll left into the pose solved this frame (the walk, or the guard when there is no walker).
-		// The captured pose is carried with her body matrix, so it starts exactly where the ragdoll ended and then travels with her steps.
+		// Blends smoothly from the captured pose into the pose solved this frame (used for the short handoff from get-up or upright stagger into walk/guard)
 		void BlendRagdollRecovery(Skinning::ISkeletonPose& pose, cr_m4x4 bodyToWorld, float dt)
 		{
 			if (ragdollRecoverWeight <= 1.0e-4f || ragdollRecoverFrom.empty()) return;
@@ -7002,7 +7074,7 @@ namespace
 			}
 			if (dt > 0.0f)
 			{
-				ragdollRecoverWeight = max(0.0f, ragdollRecoverWeight - dt / RAGDOLL_RISE_SECONDS);
+				ragdollRecoverWeight = max(0.0f, ragdollRecoverWeight - dt / max(0.05f, ragdollRecoverDuration));
 			}
 			float w = Maths::SmoothStep01(ragdollRecoverWeight);
 			if (w <= 1.0e-4f)
@@ -7064,6 +7136,7 @@ namespace
 			float duration = Root().hitRagdollDuration;
 			isRagdollRising = false;
 			ragdollRiseElapsed = 0.0f;
+			ragdollGetUp = RagdollGetUpState();
 			if (isRagdollWalking)
 			{
 				if (walker) walker->Stop();
@@ -7358,23 +7431,492 @@ namespace
 			}
 		}
 
-		// No walker to recover with: rises by IK from the pose the hit ragdoll left, where she lies, into her guard, over RAGDOLL_RISE_SECONDS
+		static bool IsBoneDescendantOf(const Skinning::ISkeletonPose& pose, int32 bone, int32 ancestor)
+		{
+			for (int32 p = pose.Parent(bone); p >= 0; p = pose.Parent(p))
+			{
+				if (p == ancestor) return true;
+			}
+			return false;
+		}
+
+		static void SetBoneWorldWithDescendants(const Skinning::ISkeletonPose& pose, std::vector<Matrix4x4>& world, int32 bone, cr_m4x4 newWorld)
+		{
+			int32 nBones = (int32)world.size();
+			if (bone < 0 || bone >= nBones) return;
+			const Matrix4x4 oldWorld = world[(size_t)bone];
+			if (!(fabsf(Determinant(oldWorld)) > 1.0e-12f)) return;
+			Matrix4x4 delta = newWorld * InvertMatrix(oldWorld);
+			world[(size_t)bone] = newWorld;
+			for (int32 b = 0; b < nBones; b++)
+			{
+				if (b != bone && IsBoneDescendantOf(pose, b, bone))
+				{
+					world[(size_t)b] = delta * world[(size_t)b];
+				}
+			}
+		}
+
+		static void RotateBoneWorldWithDescendants(const Skinning::ISkeletonPose& pose, std::vector<Matrix4x4>& world, int32 bone, cr_m4x4 rotation)
+		{
+			int32 nBones = (int32)world.size();
+			if (bone < 0 || bone >= nBones) return;
+			const Matrix4x4 current = world[(size_t)bone];
+			Matrix4x4 rotated = rotation * current;
+			rotated.SetPosition(current.GetPosition());
+			SetBoneWorldWithDescendants(pose, world, bone, rotated);
+		}
+
+		static void SolveTwoBoneInWorld(const Skinning::ISkeletonPose& pose, std::vector<Matrix4x4>& world, int32 rootBone, int32 midBone, int32 endBone, cr_vec3 targetWorld, cr_vec3 poleWorld, float weight)
+		{
+			int32 nBones = (int32)world.size();
+			if (weight <= 1.0e-4f || rootBone < 0 || midBone < 0 || endBone < 0 || rootBone >= nBones || midBone >= nBones || endBone >= nBones) return;
+			Vec3 a = world[(size_t)rootBone].GetPosition();
+			Vec3 b = world[(size_t)midBone].GetPosition();
+			Vec3 c = world[(size_t)endBone].GetPosition();
+			Vec3 effectiveTarget = Lerp(c, targetWorld, clamp(weight, 0.0f, 1.0f));
+			IK::TwoBoneSolution sol = IK::SolveTwoBone(a, b, c, effectiveTarget, poleWorld);
+			RotateBoneWorldWithDescendants(pose, world, rootBone, IK::RotationBetween(b - a, sol.mid - a));
+			Vec3 midNow = world[(size_t)midBone].GetPosition();
+			Vec3 endNow = world[(size_t)endBone].GetPosition();
+			RotateBoneWorldWithDescendants(pose, world, midBone, IK::RotationBetween(endNow - midNow, sol.end - midNow));
+		}
+
+		bool HasAllGetUpBones(int32 nBones) const
+		{
+			if (pelvisBone < 0 || pelvisBone >= nBones) return false;
+			for (int32 i = 0; i < 2; i++)
+			{
+				if (hipBones[i] < 0 || hipBones[i] >= nBones) return false;
+				if (kneeBones[i] < 0 || kneeBones[i] >= nBones) return false;
+				if (footBones[i] < 0 || footBones[i] >= nBones) return false;
+				if (shoulderBones[i] < 0 || shoulderBones[i] >= nBones) return false;
+				if (elbowBones[i] < 0 || elbowBones[i] >= nBones) return false;
+				if (handBones[i] < 0 || handBones[i] >= nBones) return false;
+			}
+			return true;
+		}
+
+		// Returns true when the ragdoll dropped or tilted the fighter enough to need the 3-stage floor get-up
+		bool ShouldUseStagedGetUp(const Skinning::ISkeletonPose& pose) const
+		{
+			int32 nBones = pose.BoneCount();
+			if (!HasAllGetUpBones(nBones)) return false;
+
+			Vec3 pelvisPos = (posedBodyToWorld * pose.GetBoneWorld(pelvisBone)).GetPosition();
+			float standPelvisZ = max(0.35f, pose.BindOrigin(pelvisBone).z);
+			Vec3 sh0 = (posedBodyToWorld * pose.GetBoneWorld(shoulderBones[0])).GetPosition();
+			Vec3 sh1 = (posedBodyToWorld * pose.GetBoneWorld(shoulderBones[1])).GetPosition();
+			Vec3 torsoUp = NormalizeOr((sh0 + sh1) * 0.5f - pelvisPos, Vec3{ 0, 0, 1 });
+			return pelvisPos.z < standPelvisZ * 0.88f || torsoUp.z < 0.85f;
+		}
+
+		// Captures the ragdoll pose and plans the 3-stage IK get-up (gather legs -> planted-hand arm lift -> extend legs to stand)
+		bool BeginStagedRagdollGetUp(const Skinning::ISkeletonPose& pose, cr_vec3 throwDirWorld, float launchSpeed)
+		{
+			int32 nBones = pose.BoneCount();
+			if (!HasAllGetUpBones(nBones)) return false;
+
+			RagdollGetUpState s;
+			s.isActive = true;
+			s.elapsed = 0.0f;
+			s.bodyToWorld = posedBodyToWorld;
+			s.throwDirWorld = throwDirWorld;
+			s.launchSpeed = launchSpeed;
+
+			Matrix4x4 pelvisStartMat = s.bodyToWorld * pose.GetBoneWorld(pelvisBone);
+			s.pelvisStartWorld = pelvisStartMat.GetPosition();
+			Matrix4x4::GetRotationQuat(pelvisStartMat, s.pelvisStartRot);
+
+			Matrix4x4 pelvisBindWorld = pose.GetBindWorld(pelvisBone);
+			if (fabsf(Determinant(pelvisBindWorld)) > 1.0e-12f)
+			{
+				s.pelvisBindLocalForward = NormalizeOr(TransformDirection(InvertMatrix(pelvisBindWorld), config.doll.modelForward), Vec3{ 0, 1, 0 });
+			}
+
+			Vec3 shoulderStartWorld[2]{ { 0, 0, 0 }, { 0, 0, 0 } };
+			for (int32 i = 0; i < 2; i++)
+			{
+				s.footStartWorld[i] = (s.bodyToWorld * pose.GetBoneWorld(footBones[i])).GetPosition();
+				s.handStartWorld[i] = (s.bodyToWorld * pose.GetBoneWorld(handBones[i])).GetPosition();
+				shoulderStartWorld[i] = (s.bodyToWorld * pose.GetBoneWorld(shoulderBones[i])).GetPosition();
+			}
+
+			Vec3 pelvisXY{ s.pelvisStartWorld.x, s.pelvisStartWorld.y, 0.0f };
+			Vec3 standFwd = NormalizeOr(TransformDirection(placement, Vec3{ 1, 0, 0 }), Vec3{ 1, 0, 0 });
+			standFwd.z = 0.0f;
+			standFwd = NormalizeOr(standFwd, Vec3{ 1, 0, 0 });
+			if (auto* other = OtherFighter())
+			{
+				Vec3 toOther = other->BaseInWorld() - pelvisXY;
+				toOther.z = 0.0f;
+				if (Length(toOther) > 0.05f) standFwd = Normalize(toOther);
+			}
+			s.standForwardWorld = standFwd;
+			s.standLeftWorld = NormalizeOr(Cross(Vec3{ 0, 0, 1 }, standFwd), Vec3{ 0, 1, 0 });
+
+			Vec3 feetMidXY{ 0.5f * (s.footStartWorld[0].x + s.footStartWorld[1].x), 0.5f * (s.footStartWorld[0].y + s.footStartWorld[1].y), 0.0f };
+			Vec3 toFeet = feetMidXY - pelvisXY;
+			float distToFeet = Length(toFeet);
+			float avgLegLen = 0.5f * (legLengths[0] + legLengths[1]);
+			Vec3 gatherOffset = (distToFeet > 0.05f)
+				? (toFeet * (min(distToFeet, 0.34f * avgLegLen) / distToFeet))
+				: (standFwd * (0.18f * avgLegLen));
+			float halfFloor = max(1.0f, Weapons().arena.floorSize * 0.45f);
+			s.standBaseWorld = Vec3{
+				clamp(pelvisXY.x + gatherOffset.x, -halfFloor, halfFloor),
+				clamp(pelvisXY.y + gatherOffset.y, -halfFloor, halfFloor),
+				0.0f
+			};
+
+			float yawDeg = atan2f(standFwd.y, standFwd.x) * (180.0f / 3.14159265f);
+			s.standModelToWorld = Maths::GetHeadingMatrix(config.doll.modelForward, Degrees{ yawDeg }, s.standBaseWorld);
+
+			Matrix4x4 pelvisStandMat = s.standModelToWorld * pelvisBindWorld;
+			s.pelvisStandWorld = pelvisStandMat.GetPosition();
+			Matrix4x4::GetRotationQuat(pelvisStandMat, s.pelvisStandRot);
+
+			Vec3 bindFoot0 = pose.BindOrigin(footBones[0]);
+			Vec3 bindFoot1 = pose.BindOrigin(footBones[1]);
+			float halfFootSep = clamp(0.5f * Length(Vec3{ bindFoot0.x - bindFoot1.x, bindFoot0.y - bindFoot1.y, 0.0f }), 0.08f, 0.16f);
+			for (int32 i = 0; i < 2; i++)
+			{
+				float sideSign = (i == 0) ? 1.0f : -1.0f;
+				float ankleZ = max(0.05f, footAnkleZ[i]);
+				s.footGatherWorld[i] = s.standBaseWorld + s.standLeftWorld * (sideSign * halfFootSep) + Vec3{ 0, 0, ankleZ };
+				Matrix4x4::GetRotationQuat(s.standModelToWorld * pose.GetBindWorld(footBones[i]), s.footStandRot[i]);
+			}
+
+			bool hasWeapon = (HeldWeapon() != nullptr && hitRagdollMainHand >= 0 && hitRagdollMainHand < 2);
+			if (hasWeapon)
+			{
+				s.useSupportArm[0] = (hitRagdollMainHand != 0);
+				s.useSupportArm[1] = (hitRagdollMainHand != 1);
+			}
+			else
+			{
+				s.useSupportArm[0] = true;
+				s.useSupportArm[1] = true;
+			}
+
+			float standPelvisZ = max(0.45f, s.pelvisStandWorld.z);
+			Vec3 bindShoulderMid = (pose.BindOrigin(shoulderBones[0]) + pose.BindOrigin(shoulderBones[1])) * 0.5f;
+			float torsoLen = max(0.25f, Length(bindShoulderMid - pose.BindOrigin(pelvisBone)));
+			float supportArmLen = s.useSupportArm[0] ? armLengths[0] : armLengths[1];
+			constexpr float HAND_FLOOR_Z = 0.045f;
+
+			s.pelvisStage1EndWorld = Vec3{
+				Lerp(s.pelvisStartWorld.x, s.standBaseWorld.x, 0.15f),
+				Lerp(s.pelvisStartWorld.y, s.standBaseWorld.y, 0.15f),
+				max(0.16f, s.pelvisStartWorld.z)
+			};
+
+			// Crouch apex of the arm lift: high enough to lift the torso clearly off the floor while keeping the support hand in arm reach
+			float crouchZFromArm = HAND_FLOOR_Z + supportArmLen * 0.92f - torsoLen * 0.50f;
+			float crouchZ = clamp(max(s.pelvisStartWorld.z + 0.14f, crouchZFromArm), standPelvisZ * 0.38f, standPelvisZ * 0.56f);
+			Vec3 stage1XY{ s.pelvisStage1EndWorld.x, s.pelvisStage1EndWorld.y, 0.0f };
+			Vec3 crouchXY = Lerp(stage1XY, s.standBaseWorld - standFwd * 0.08f, 0.70f);
+			s.pelvisCrouchWorld = Vec3{ crouchXY.x, crouchXY.y, crouchZ };
+
+			// Pitch the upright pelvis forward about the body's left axis into an athletic crouch over the knees
+			Matrix4x4 crouchPitchMat = IK::RotationAboutAxis(s.standLeftWorld, 0.61f) * pelvisStandMat;
+			Matrix4x4::GetRotationQuat(crouchPitchMat, s.pelvisCrouchRot);
+
+			for (int32 i = 0; i < 2; i++)
+			{
+				float sideSign = (i == 0) ? 1.0f : -1.0f;
+				Vec3 shStartXY{ shoulderStartWorld[i].x, shoulderStartWorld[i].y, 0.0f };
+				Vec3 pelvisSideXY = stage1XY - standFwd * 0.16f + s.standLeftWorld * (sideSign * 0.28f);
+				Vec3 plantXY = Lerp(shStartXY, pelvisSideXY, 0.55f);
+				Vec3 anchorRef = crouchXY + s.standLeftWorld * (sideSign * 0.18f);
+				Vec3 rel = plantXY - anchorRef;
+				float relLen = Length(rel);
+				float maxReachXY = max(0.18f, 0.55f * armLengths[i]);
+				if (relLen > maxReachXY)
+				{
+					plantXY = anchorRef + rel * (maxReachXY / relLen);
+				}
+				s.handPlantWorld[i] = Vec3{
+					clamp(plantXY.x, -halfFloor, halfFloor),
+					clamp(plantXY.y, -halfFloor, halfFloor),
+					HAND_FLOOR_Z
+				};
+			}
+
+			s.fromLocal.assign((size_t)nBones, Matrix4x4::Identity());
+			s.standLocal.assign((size_t)nBones, Matrix4x4::Identity());
+			for (int32 b = 0; b < nBones; b++)
+			{
+				int32 parent = pose.Parent(b);
+				if (parent >= 0 && parent < nBones)
+				{
+					Matrix4x4 fromParent = pose.GetBoneWorld(parent);
+					s.fromLocal[(size_t)b] = fabsf(Determinant(fromParent)) > 1.0e-12f ? InvertMatrix(fromParent) * pose.GetBoneWorld(b) : pose.GetBoneWorld(b);
+					Matrix4x4 bindParent = pose.GetBindWorld(parent);
+					s.standLocal[(size_t)b] = fabsf(Determinant(bindParent)) > 1.0e-12f ? InvertMatrix(bindParent) * pose.GetBindWorld(b) : pose.GetBindWorld(b);
+				}
+				else
+				{
+					s.fromLocal[(size_t)b] = pose.GetBoneWorld(b);
+					s.standLocal[(size_t)b] = pose.GetBindWorld(b);
+				}
+			}
+
+			ragdollGetUp = std::move(s);
+			isRagdollRising = true;
+			ragdollRiseElapsed = 0.0f;
+			return true;
+		}
+
+		// Solves one frame of the 3-stage IK get-up on pose, writing the result as IK corrections in ragdollGetUp.bodyToWorld's model space
+		void SolveStagedRagdollGetUp(Skinning::ISkeletonPose& pose, float dt)
+		{
+			auto& g = ragdollGetUp;
+			int32 nBones = pose.BoneCount();
+			if (!g.isActive || nBones <= 0 || (int32)g.fromLocal.size() != nBones || (int32)g.standLocal.size() != nBones) return;
+
+			g.elapsed += max(0.0f, dt);
+
+			constexpr float T1 = RAGDOLL_GETUP_GATHER_SECONDS;
+			constexpr float T2 = RAGDOLL_GETUP_ARM_LIFT_SECONDS;
+			constexpr float T3 = RAGDOLL_GETUP_STAND_SECONDS;
+			float t = g.elapsed;
+
+			Vec3 pelvisPos = g.pelvisStandWorld;
+			Quat pelvisRot = g.pelvisStandRot;
+			float torsoBlend = 1.0f;
+			float spineCrouchCurl = 0.0f;
+			Vec3 footTarget[2] = { g.footGatherWorld[0], g.footGatherWorld[1] };
+			float footIKWeight[2] = { 1.0f, 1.0f };
+			float footFlatWeight[2] = { 1.0f, 1.0f };
+			Vec3 armTarget[2] = { g.handPlantWorld[0], g.handPlantWorld[1] };
+			float armIKWeight[2] = { 0.0f, 0.0f };
+			float weaponLiftWeight = 0.0f;
+
+			if (t <= T1)
+			{
+				float u1 = Maths::SmoothStep01(clamp(t / T1, 0.0f, 1.0f));
+				pelvisPos = Lerp(g.pelvisStartWorld, g.pelvisStage1EndWorld, u1);
+				pelvisRot = InterpolateRotations(g.pelvisStartRot, g.pelvisCrouchRot, 0.12f * u1);
+				torsoBlend = 0.10f * u1;
+				spineCrouchCurl = 0.0f;
+				for (int32 i = 0; i < 2; i++)
+				{
+					footTarget[i] = Lerp(g.footStartWorld[i], g.footGatherWorld[i], u1);
+					float dHoriz = Length(Vec3{ g.footGatherWorld[i].x - g.footStartWorld[i].x, g.footGatherWorld[i].y - g.footStartWorld[i].y, 0.0f });
+					if (dHoriz > 0.08f)
+					{
+						footTarget[i].z += min(0.07f, dHoriz * 0.18f) * sinf(3.14159265f * u1);
+					}
+					footIKWeight[i] = u1;
+					footFlatWeight[i] = u1;
+					if (g.useSupportArm[i])
+					{
+						armTarget[i] = Lerp(g.handStartWorld[i], g.handPlantWorld[i], u1);
+						armIKWeight[i] = u1;
+					}
+				}
+				weaponLiftWeight = 0.25f * u1;
+			}
+			else if (t <= T1 + T2)
+			{
+				float u2 = Maths::SmoothStep01(clamp((t - T1) / T2, 0.0f, 1.0f));
+				pelvisPos = Lerp(g.pelvisStage1EndWorld, g.pelvisCrouchWorld, u2);
+				pelvisRot = InterpolateRotations(g.pelvisStartRot, g.pelvisCrouchRot, Lerp(0.12f, 1.0f, u2));
+				torsoBlend = Lerp(0.10f, 0.80f, u2);
+				spineCrouchCurl = 0.35f * sinf(3.14159265f * u2 * 0.85f);
+				for (int32 i = 0; i < 2; i++)
+				{
+					footTarget[i] = g.footGatherWorld[i];
+					footIKWeight[i] = 1.0f;
+					footFlatWeight[i] = 1.0f;
+					if (g.useSupportArm[i])
+					{
+						armTarget[i] = g.handPlantWorld[i];
+						armIKWeight[i] = 1.0f;
+					}
+				}
+				weaponLiftWeight = Lerp(0.25f, 1.0f, u2);
+			}
+			else
+			{
+				float u3 = Maths::SmoothStep01(clamp((t - T1 - T2) / T3, 0.0f, 1.0f));
+				pelvisPos = Lerp(g.pelvisCrouchWorld, g.pelvisStandWorld, u3);
+				pelvisRot = InterpolateRotations(g.pelvisCrouchRot, g.pelvisStandRot, u3);
+				torsoBlend = Lerp(0.80f, 1.0f, u3);
+				spineCrouchCurl = 0.16f * (1.0f - u3);
+				float handRelease = Maths::SmoothStep01(clamp(u3 / 0.55f, 0.0f, 1.0f));
+				for (int32 i = 0; i < 2; i++)
+				{
+					footTarget[i] = g.footGatherWorld[i];
+					footIKWeight[i] = 1.0f;
+					footFlatWeight[i] = 1.0f;
+					if (g.useSupportArm[i])
+					{
+						armTarget[i] = g.handPlantWorld[i];
+						armIKWeight[i] = 1.0f - handRelease;
+					}
+				}
+				weaponLiftWeight = 1.0f - u3;
+			}
+
+			// 1. Build blended local transforms for the whole skeleton
+			std::vector<Matrix4x4> blendedLocal((size_t)nBones, Matrix4x4::Identity());
+			for (int32 b = 0; b < nBones; b++)
+			{
+				Quat qFrom{ { 0, 0, 0 }, 1.0f };
+				Quat qTo{ { 0, 0, 0 }, 1.0f };
+				Matrix4x4::GetRotationQuat(g.fromLocal[(size_t)b], qFrom);
+				Matrix4x4::GetRotationQuat(g.standLocal[(size_t)b], qTo);
+				Quat qBlend = InterpolateRotations(qFrom, qTo, torsoBlend);
+				Matrix4x4 m = Matrix4x4::Identity();
+				Matrix4x4::FromQuat(qBlend, m);
+				m.SetPosition(Lerp(g.fromLocal[(size_t)b].GetPosition(), g.standLocal[(size_t)b].GetPosition(), torsoBlend));
+				blendedLocal[(size_t)b] = m;
+			}
+
+			// 2. Forward kinematics into world space (independent of bone parent ordering)
+			std::vector<Matrix4x4> world((size_t)nBones, Matrix4x4::Identity());
+			std::vector<uint8> done((size_t)nBones, 0);
+			auto evalWorld = [&](auto& self, int32 b) -> const Matrix4x4&
+			{
+				if (done[(size_t)b]) return world[(size_t)b];
+				int32 parent = pose.Parent(b);
+				if (parent >= 0 && parent < nBones)
+				{
+					world[(size_t)b] = self(self, parent) * blendedLocal[(size_t)b];
+				}
+				else
+				{
+					world[(size_t)b] = g.bodyToWorld * blendedLocal[(size_t)b];
+				}
+				done[(size_t)b] = 1;
+				return world[(size_t)b];
+			};
+			for (int32 b = 0; b < nBones; b++) evalWorld(evalWorld, b);
+
+			// 3. Drive pelvis along the 3-stage path
+			Matrix4x4 targetPelvis = Matrix4x4::Identity();
+			Matrix4x4::FromQuat(pelvisRot, targetPelvis);
+			targetPelvis.SetPosition(pelvisPos);
+			SetBoneWorldWithDescendants(pose, world, pelvisBone, targetPelvis);
+
+			// 4. Add gentle forward torso curl during the arm-lift crouch
+			if (spineCrouchCurl > 1.0e-4f && !getUpSpineBones.empty())
+			{
+				float perBone = spineCrouchCurl / (float)getUpSpineBones.size();
+				Matrix4x4 step = IK::RotationAboutAxis(g.standLeftWorld, perBone);
+				for (int32 sb : getUpSpineBones)
+				{
+					if (sb >= 0 && sb < nBones)
+					{
+						RotateBoneWorldWithDescendants(pose, world, sb, step);
+					}
+				}
+			}
+
+			// 5. Solve two-bone leg IK onto the gathered/planted feet and flatten soles on the floor
+			Vec3 pelvisFwd = NormalizeOr(TransformDirection(world[(size_t)pelvisBone], g.pelvisBindLocalForward), g.standForwardWorld);
+			for (int32 i = 0; i < 2; i++)
+			{
+				float sideSign = (i == 0) ? 1.0f : -1.0f;
+				Vec3 hipPos = world[(size_t)hipBones[i]].GetPosition();
+				Vec3 kneeDir = NormalizeOr(pelvisFwd * 0.55f + Vec3{ 0, 0, 0.45f } + g.standForwardWorld * 0.30f + g.standLeftWorld * (sideSign * 0.14f), Vec3{ 0, 0, 1 });
+				Vec3 kneePole = (hipPos + footTarget[i]) * 0.5f + kneeDir * 0.65f;
+				SolveTwoBoneInWorld(pose, world, hipBones[i], kneeBones[i], footBones[i], footTarget[i], kneePole, footIKWeight[i]);
+
+				if (footFlatWeight[i] > 1.0e-4f)
+				{
+					Matrix4x4 curFoot = world[(size_t)footBones[i]];
+					Quat qCur{ { 0, 0, 0 }, 1.0f };
+					Matrix4x4::GetRotationQuat(curFoot, qCur);
+					Quat qFlat = InterpolateRotations(qCur, g.footStandRot[i], clamp(footFlatWeight[i], 0.0f, 1.0f));
+					Matrix4x4 flatMat = Matrix4x4::Identity();
+					Matrix4x4::FromQuat(qFlat, flatMat);
+					flatMat.SetPosition(curFoot.GetPosition());
+					SetBoneWorldWithDescendants(pose, world, footBones[i], flatMat);
+				}
+			}
+
+			// 6. Solve two-bone arm IK for planted support arm(s), and keep the weapon hand off the floor
+			for (int32 i = 0; i < 2; i++)
+			{
+				float sideSign = (i == 0) ? 1.0f : -1.0f;
+				if (g.useSupportArm[i] && armIKWeight[i] > 1.0e-4f)
+				{
+					Vec3 shPos = world[(size_t)shoulderBones[i]].GetPosition();
+					Vec3 elbowDir = NormalizeOr(g.standForwardWorld * -0.55f + g.standLeftWorld * (sideSign * 0.40f) + Vec3{ 0, 0, 0.25f }, Vec3{ 0, 0, 1 });
+					Vec3 elbowPole = (shPos + armTarget[i]) * 0.5f + elbowDir * 0.50f;
+					SolveTwoBoneInWorld(pose, world, shoulderBones[i], elbowBones[i], handBones[i], armTarget[i], elbowPole, armIKWeight[i]);
+				}
+				else if (!g.useSupportArm[i] && weaponLiftWeight > 1.0e-4f)
+				{
+					Vec3 handPos = world[(size_t)handBones[i]].GetPosition();
+					constexpr float MIN_WEAPON_HAND_Z = 0.24f;
+					if (handPos.z < MIN_WEAPON_HAND_Z)
+					{
+						Vec3 lifted{ handPos.x, handPos.y, MIN_WEAPON_HAND_Z };
+						Vec3 shPos = world[(size_t)shoulderBones[i]].GetPosition();
+						Vec3 elbowDir = NormalizeOr(g.standForwardWorld * -0.35f + g.standLeftWorld * (sideSign * 0.55f) + Vec3{ 0, 0, -0.25f }, Vec3{ 0, 0, -1 });
+						Vec3 elbowPole = (shPos + lifted) * 0.5f + elbowDir * 0.45f;
+						SolveTwoBoneInWorld(pose, world, shoulderBones[i], elbowBones[i], handBones[i], lifted, elbowPole, weaponLiftWeight);
+					}
+				}
+			}
+
+			// 7. Write the world-space bone transforms into pose IK corrections in bodyToWorld's model space
+			pose.ResetPose();
+			pose.ClearIKCorrections();
+			Matrix4x4 worldToModel = InvertMatrix(g.bodyToWorld);
+			std::vector<Matrix4x4> modelWorld((size_t)nBones, Matrix4x4::Identity());
+			for (int32 b = 0; b < nBones; b++)
+			{
+				modelWorld[(size_t)b] = worldToModel * world[(size_t)b];
+			}
+			for (int32 b = 0; b < nBones; b++)
+			{
+				int32 parent = pose.Parent(b);
+				Matrix4x4 desiredLocal = modelWorld[(size_t)b];
+				if (parent >= 0 && parent < nBones)
+				{
+					const Matrix4x4& pMat = modelWorld[(size_t)parent];
+					if (fabsf(Determinant(pMat)) > 1.0e-12f)
+					{
+						desiredLocal = InvertMatrix(pMat) * modelWorld[(size_t)b];
+					}
+				}
+				Matrix4x4 underlying = pose.GetBoneLocal(b);
+				if (!(fabsf(Determinant(underlying)) > 1.0e-12f)) continue;
+				pose.SetIKCorrection(b, InvertMatrix(underlying) * desiredLocal);
+			}
+		}
+
+		// Steps the 3-stage IK get-up (or fallback blend rise into guard when bones are unavailable), then hands off to the recovery walk or guard
 		void StepRagdollRise(float dt)
 		{
 			auto* pose = BodyPose();
 			if (!pose || !rig)
 			{
 				isRagdollRising = false;
+				ragdollGetUp = RagdollGetUpState();
 				ForceIntoGuard(false);
 				return;
 			}
 
 			ragdollRiseElapsed += max(0.0f, dt);
-			Matrix4x4 bodyToWorld = posedBodyToWorld;
+			Matrix4x4 bodyToWorld = ragdollGetUp.isActive ? ragdollGetUp.bodyToWorld : posedBodyToWorld;
 			Matrix4x4 model = InvertMatrix(placement) * bodyToWorld;
-			pose->ClearIKCorrections();
-			PoseBody(0.0f, model, false);
-			BlendRagdollRecovery(*pose, bodyToWorld, dt);
+
+			if (ragdollGetUp.isActive)
+			{
+				SolveStagedRagdollGetUp(*pose, dt);
+			}
+			else
+			{
+				pose->ClearIKCorrections();
+				PoseBody(0.0f, model, false);
+				BlendRagdollRecovery(*pose, bodyToWorld, dt);
+			}
 			UpdateDraggedWeapon(*pose, bodyToWorld, dt);
 
 			auto* weapon = HeldWeapon();
@@ -7426,7 +7968,37 @@ namespace
 				hasHeadWorldPosition = true;
 			}
 
-			if (ragdollRecoverWeight <= 1.0e-4f || ragdollRiseElapsed >= RAGDOLL_RISE_SECONDS)
+			constexpr float TOTAL_GETUP_SECONDS = RAGDOLL_GETUP_GATHER_SECONDS + RAGDOLL_GETUP_ARM_LIFT_SECONDS + RAGDOLL_GETUP_STAND_SECONDS;
+			if (ragdollGetUp.isActive)
+			{
+				if (ragdollGetUp.elapsed >= TOTAL_GETUP_SECONDS)
+				{
+					Vec3 standBase = ragdollGetUp.standBaseWorld;
+					Vec3 throwDir = ragdollGetUp.throwDirWorld;
+					float launchSpd = ragdollGetUp.launchSpeed;
+					Matrix4x4 finishedBodyToWorld = ragdollGetUp.bodyToWorld;
+					Matrix4x4 standFrame = ragdollGetUp.standModelToWorld;
+
+					// Capture the standing get-up pose for a short seamless handoff into the recovery walk (or guard)
+					CaptureRagdollPose(*pose, finishedBodyToWorld, RAGDOLL_HANDOFF_BLEND_SECONDS);
+					isRagdollRising = false;
+					ragdollRiseElapsed = 0.0f;
+					ragdollGetUp = RagdollGetUpState();
+
+					Matrix4x4 worldToFacing = InvertMatrix(placement);
+					Vec3 startPosFacing = TransformPosition(worldToFacing, standBase);
+					startPosFacing.z = 0.0f;
+					if (StartRagdollWalk(*pose, startPosFacing, throwDir, launchSpd))
+					{
+						StepRagdollWalk(0.0f);
+					}
+					else
+					{
+						FinishRagdollWalk(standFrame);
+					}
+				}
+			}
+			else if (ragdollRecoverWeight <= 1.0e-4f || ragdollRiseElapsed >= ragdollRecoverDuration)
 			{
 				isRagdollRising = false;
 				ragdollRiseElapsed = 0.0f;
@@ -7531,22 +8103,34 @@ namespace
 				float impulseSpeed = clamp(hitRagdollImpulseMag / 42.0f, 0.75f, 1.35f);
 				float launchSpeed = clamp(max(pelvisSpeed * 0.85f, impulseSpeed), 0.75f, 1.40f);
 
-				CaptureRagdollPose(*pose);
-				ragdoll->Stop();
-				isHitRagdoll = false;
-				hitRagdollRemaining = 0.0f;
-
-				if (StartRagdollWalk(*pose, startPosFacing, throwDirWorld, launchSpeed))
+				bool useStaged = ShouldUseStagedGetUp(*pose);
+				if (useStaged && BeginStagedRagdollGetUp(*pose, throwDirWorld, launchSpeed))
 				{
-					// Solve the walker pose immediately on the transition frame so the skeleton never flashes the reset bind pose
-					StepRagdollWalk(0.0f);
+					ragdoll->Stop();
+					isHitRagdoll = false;
+					hitRagdollRemaining = 0.0f;
+					// Solve frame 0 of the 3-stage IK get-up immediately so there is no flash frame
+					StepRagdollRise(0.0f);
 				}
 				else
 				{
-					// No walker: rise from the captured ragdoll pose into the guard where she lies, rather than snapping to guard
-					isRagdollRising = true;
-					ragdollRiseElapsed = 0.0f;
-					StepRagdollRise(0.0f);
+					CaptureRagdollPose(*pose, posedBodyToWorld, RAGDOLL_HANDOFF_BLEND_SECONDS);
+					ragdoll->Stop();
+					isHitRagdoll = false;
+					hitRagdollRemaining = 0.0f;
+
+					if (StartRagdollWalk(*pose, startPosFacing, throwDirWorld, launchSpeed))
+					{
+						// Solve the walker pose immediately on the transition frame so the skeleton never flashes the reset bind pose
+						StepRagdollWalk(0.0f);
+					}
+					else
+					{
+						// No walker: blend smoothly into the guard where she stands
+						isRagdollRising = true;
+						ragdollRiseElapsed = 0.0f;
+						StepRagdollRise(0.0f);
+					}
 				}
 			}
 		}
