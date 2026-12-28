@@ -11,6 +11,7 @@
 #include <rococo.renderer.h>
 #include <3D/rococo.material-builder.h>
 #include <rococo.strings.h>
+#include <rococo.sexml.h>
 #include <rococo.io.h>
 #include <rococo.os.h>
 #include <components/rococo.ecs.h>
@@ -43,6 +44,85 @@ namespace
 	constexpr float GRIP_SLIDE_RELEASE_SECONDS = 0.15f; // The time constant of a staff's solver slide easing back when less is needed
 	constexpr float GUARD_BLEND_SECONDS = 0.12f;   // The time constant of the weapon and the stance easing to a new guard, about a third of the time to settle
 	constexpr float GUARD_TRANSITION_SECONDS = 0.35f;       // The shortest guard to guard transition, a smoothstep from rest to rest
+	constexpr cstr USER_POSE_PING = "!models/poses/user/user-pose.sexml";
+	constexpr cstr LOW_KICK_POSE_NAME = "Low_kick";
+
+	Matrix4x4 PoseRotationAboutAxis(cr_vec3 axis, Radians angle)
+	{
+		float len = Length(axis);
+		if (len < 1.0e-6f || fabsf(angle.radians) < 1.0e-7f)
+		{
+			return Matrix4x4::Identity();
+		}
+
+		Vec3 u = axis * (1.0f / len);
+		float c = Cos(angle);
+		float s = Sin(angle);
+		float t = 1.0f - c;
+
+		Matrix4x4 m = Matrix4x4::Identity();
+		m.row0 = Vec4{ t * u.x * u.x + c,         t * u.x * u.y - s * u.z, t * u.x * u.z + s * u.y, 0.0f };
+		m.row1 = Vec4{ t * u.x * u.y + s * u.z,   t * u.y * u.y + c,       t * u.y * u.z - s * u.x, 0.0f };
+		m.row2 = Vec4{ t * u.x * u.z - s * u.y,   t * u.y * u.z + s * u.x, t * u.z * u.z + c,       0.0f };
+		return m;
+	}
+
+	Matrix4x4 PoseExtractPureRotation(const Matrix4x4& m)
+	{
+		Vec3 c0 = NormalizeOr(Vec3{ m.row0.x, m.row1.x, m.row2.x }, Vec3{ 1, 0, 0 });
+		Vec3 c1 = NormalizeOr(Vec3{ m.row0.y, m.row1.y, m.row2.y }, Vec3{ 0, 1, 0 });
+		Vec3 c2 = NormalizeOr(Cross(c0, c1), Vec3{ 0, 0, 1 });
+		c1 = NormalizeOr(Cross(c2, c0), Vec3{ 0, 1, 0 });
+
+		Matrix4x4 r = Matrix4x4::Identity();
+		r.row0 = Vec4{ c0.x, c1.x, c2.x, 0.0f };
+		r.row1 = Vec4{ c0.y, c1.y, c2.y, 0.0f };
+		r.row2 = Vec4{ c0.z, c1.z, c2.z, 0.0f };
+		return r;
+	}
+
+	Matrix4x4 PoseTranspose3x3(const Matrix4x4& m)
+	{
+		Matrix4x4 t = Matrix4x4::Identity();
+		t.row0 = Vec4{ m.row0.x, m.row1.x, m.row2.x, 0.0f };
+		t.row1 = Vec4{ m.row0.y, m.row1.y, m.row2.y, 0.0f };
+		t.row2 = Vec4{ m.row0.z, m.row1.z, m.row2.z, 0.0f };
+		return t;
+	}
+
+	float ParsePoseFloatAttr(const Rococo::Sex::SEXML::ISEXMLDirective& d, cstr attrName, float fallback)
+	{
+		const auto* a = d.FindAttributeByName(attrName);
+		if (!a) return fallback;
+		cstr s = Rococo::Sex::SEXML::AsString(a->Value()).c_str();
+		return s && *s ? (float)atof(s) : fallback;
+	}
+
+	HString TrimPoseString(cstr s)
+	{
+		if (!s) return HString();
+		while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') s++;
+		size_t len = strlen(s);
+		while (len > 0 && (s[len - 1] == ' ' || s[len - 1] == '\t' || s[len - 1] == '\r' || s[len - 1] == '\n')) len--;
+		if (len == 0) return HString();
+		char buf[256] = { 0 };
+		size_t n = len < sizeof(buf) - 1 ? len : sizeof(buf) - 1;
+		memcpy(buf, s, n);
+		buf[n] = 0;
+		return HString(buf);
+	}
+
+	Vec3 ComputeAuthoredLimbPole(cr_vec3 rootPos, cr_vec3 midPos, cr_vec3 endPos, cr_vec3 fallbackOffset)
+	{
+		Vec3 chordMid = (rootPos + endPos) * 0.5f;
+		Vec3 bend = midPos - chordMid;
+		float bendLen = Length(bend);
+		if (bendLen > 0.01f)
+		{
+			return midPos + bend * (0.35f / bendLen);
+		}
+		return chordMid + fallbackOffset;
+	}
 	constexpr float GUARD_TRANSITION_MAX_SECONDS = 0.60f;   // The longest, for a large change of the hold or the turn of the weapon
 	constexpr float DRAG_DEGREES_PER_PIXEL = 0.3f;
 	constexpr float FREE_LOOK_DEGREES_PER_PIXEL = 0.12f;
@@ -287,8 +367,35 @@ namespace
 			bool hasChinAim = false;       // AI jab: the fist aims for the target's chin
 			Vec3 chinAim{ 0, 0, 0 };        // The chin, in her facing space
 			bool straightRearPunch = false; // The rear-hand strike from a stance with the lead foot ahead: a straight rear-hand punch, not an upward uppercut
+			bool useLowKickKeyframe = false; // Single-keyframe Low_kick loaded from user-pose.sexml
+			float lowKickWeight = 0.0f;      // 0 = guard stance, 1 = authored Low_kick contact keyframe
+			Vec3 lowKickModelOffset{ 0, 0, 0 }; // Facing-space shift placing the authored grounded support foot on the fighter's stance foot
 		};
 		UnarmedStrikeState unarmedState;
+
+		struct AuthoredBoneRotation
+		{
+			int32 bone = -1;
+			Quat localRotation{ { 0.0f, 0.0f, 0.0f }, 1.0f };
+		};
+
+		struct LowKickKeyframeVariant
+		{
+			bool isValid = false;
+			Vec3 anklePos[2]{ { 0, 0, 0 }, { 0, 0, 0 } };
+			Vec3 kneePole[2]{ { 0, 0, 0 }, { 0, 0, 0 } };
+			Vec3 footFingers[2]{ { 1, 0, 0 }, { 1, 0, 0 } };
+			Vec3 footPalm[2]{ { 0, 0, 1 }, { 0, 0, 1 } };
+			Vec3 handPos[2]{ { 0, 0, 0 }, { 0, 0, 0 } };
+			Vec3 elbowPole[2]{ { 0, 0, 0 }, { 0, 0, 0 } };
+			Vec3 handFingers[2]{ { 1, 0, 0 }, { 1, 0, 0 } };
+			Vec3 handPalm[2]{ { 0, 0, 1 }, { 0, 0, 1 } };
+			std::vector<AuthoredBoneRotation> nonLimbRotations;
+		};
+
+		bool hasLowKickPose = false;
+		int32 authoredLowKickLeg = 1; // 0 = left, 1 = right
+		LowKickKeyframeVariant lowKickVariants[2]; // Indexed by combat kicking leg: 0 = left, 1 = right
 		struct CapsuleBones { int32 from = -1; int32 to = -1; };
 		CapsuleBones capsuleBones[MAX_BODY_CAPSULES];
 
@@ -1688,9 +1795,14 @@ namespace
 		}
 
 		// The head looks at a point turned from her facing by only a share of the gaze beyond the threshold the eyes take alone, so it turns slightly, and only when it must
-		void AimHead(const Skinning::ISkeletonPose& pose, cr_m4x4 model)
+		void AimHead(const Skinning::ISkeletonPose& pose, cr_m4x4 model, float lookWeight = 1.0f)
 		{
 			if (!hasHeadChain) return;
+			if (lookWeight <= 1.0e-4f)
+			{
+				rig->LookAt().ClearLookAt();
+				return;
+			}
 			Vec3 target{ 0, 0, 0 };
 			if (!TryGetGazePoint(target))
 			{
@@ -1715,7 +1827,7 @@ namespace
 			Radians headYaw{ share(yaw.radians, g.headYawLimit) };
 			Radians headPitch{ share(pitch.radians, pitch.radians > 0 ? Radians(g.headPitchUpLimit) : Radians(g.headPitchDownLimit)) };
 			Vec3 look = head + Maths::Kinematics::GetDirectionInFrame(headYaw, headPitch, forward, up) * 2.0f;
-			rig->LookAt().SetLookAt(look, 1.0f);
+			rig->LookAt().SetLookAt(look, clamp(lookWeight, 0.0f, 1.0f));
 		}
 
 		// Each eye turns from its head's forward to the spot, quickly, a saccade, and is held on it as the spot moves, within the eyes' limits. The eyes look along ModelForward at the bind pose
@@ -1918,6 +2030,232 @@ namespace
 			{
 				Throw(0, "The LeftArm, RightArm, LeftLeg and RightLeg chains of the doll file must end in bones of her skeleton");
 			}
+
+			LoadLowKickKeyframe(bones);
+		}
+
+		void LoadLowKickKeyframe(ArrayInternal<Geometry::Bone> bones)
+		{
+			hasLowKickPose = false;
+			authoredLowKickLeg = 1;
+			lowKickVariants[0] = LowKickKeyframeVariant();
+			lowKickVariants[1] = LowKickKeyframeVariant();
+
+			auto bodySkeleton = API::ForISkeletonComponent::Get(bodyId);
+			auto* bodyPose = bodySkeleton ? bodySkeleton->DollPose() : nullptr;
+			if (!bodyPose || !rig) return;
+
+			struct SavedBoneAngle
+			{
+				HString boneName;
+				float pitchDeg = 0.0f;
+				float yawDeg = 0.0f;
+				float rollDeg = 0.0f;
+			};
+			std::vector<SavedBoneAngle> savedBones;
+
+			try
+			{
+				WideFilePath sysPath;
+				platform.os.installation.ConvertPingPathToSysPath(USER_POSE_PING, OUT sysPath);
+				if (!IO::IsFileExistant(sysPath))
+				{
+					return;
+				}
+
+				OS::LoadSXMLBySysPath(sysPath, [&savedBones](const Rococo::Sex::SEXML::ISEXMLDirectiveList& top)
+				{
+					for (size_t i = 0; i < top.NumberOfDirectives(); i++)
+					{
+						auto& root = top[i];
+						if (!EqI(root.FQName(), "UserPoses")) continue;
+
+						for (size_t p = 0; p < root.NumberOfChildren(); p++)
+						{
+							auto& pd = root.GetChild(p);
+							if (!EqI(pd.FQName(), "Pose")) continue;
+							const auto* nameAttr = pd.FindAttributeByName("Name");
+							if (!nameAttr) continue;
+							HString poseName = TrimPoseString(Rococo::Sex::SEXML::AsString(nameAttr->Value()).c_str());
+							if (!EqI(poseName.c_str(), LOW_KICK_POSE_NAME)) continue;
+
+							savedBones.clear();
+							for (size_t c = 0; c < pd.NumberOfChildren(); c++)
+							{
+								auto& bd = pd.GetChild(c);
+								if (!EqI(bd.FQName(), "Bone")) continue;
+								const auto* bnAttr = bd.FindAttributeByName("Name");
+								if (!bnAttr) continue;
+								SavedBoneAngle ba;
+								ba.boneName = TrimPoseString(Rococo::Sex::SEXML::AsString(bnAttr->Value()).c_str());
+								if (ba.boneName.length() == 0) continue;
+								ba.pitchDeg = ParsePoseFloatAttr(bd, "Pitch", 0.0f);
+								ba.yawDeg = ParsePoseFloatAttr(bd, "Yaw", 0.0f);
+								ba.rollDeg = ParsePoseFloatAttr(bd, "Roll", 0.0f);
+								savedBones.push_back(ba);
+							}
+							break;
+						}
+					}
+				});
+			}
+			catch (IException&)
+			{
+				return;
+			}
+
+			if (savedBones.empty()) return;
+
+			int32 nBones = bodyPose->BoneCount();
+			Vec3 fwd = NormalizeOr(config.doll.modelForward, Vec3{ 1, 0, 0 });
+			Vec3 up{ 0.0f, 0.0f, 1.0f };
+			Vec3 pitchAxis = NormalizeOr(Cross(fwd, up), Vec3{ 0, -1, 0 });
+
+			// Model-agnostic left/right mirror map by bind-origin reflection across the (fwd, up) midline plane
+			float midSide = 0.0f;
+			if (hipBones[0] >= 0 && hipBones[0] < nBones && hipBones[1] >= 0 && hipBones[1] < nBones)
+			{
+				midSide = 0.5f * (Dot(bodyPose->BindOrigin(hipBones[0]), pitchAxis) + Dot(bodyPose->BindOrigin(hipBones[1]), pitchAxis));
+			}
+			std::vector<int32> mirrorMap((size_t)nBones, -1);
+			for (int32 i = 0; i < nBones; i++)
+			{
+				Vec3 p = bodyPose->BindOrigin(i);
+				float side = Dot(p, pitchAxis) - midSide;
+				if (fabsf(side) < 0.004f)
+				{
+					mirrorMap[(size_t)i] = i;
+					continue;
+				}
+				Vec3 pMir = p - pitchAxis * (2.0f * side);
+				int32 best = i;
+				float bestDist = 0.025f;
+				for (int32 j = 0; j < nBones; j++)
+				{
+					if (j == i) continue;
+					float d = Length(bodyPose->BindOrigin(j) - pMir);
+					if (d < bestDist)
+					{
+						bestDist = d;
+						best = j;
+					}
+				}
+				mirrorMap[(size_t)i] = best;
+			}
+
+			auto isLimbOrFingerBone = [&](int32 bi) -> bool
+			{
+				for (int32 side = 0; side < 2; side++)
+				{
+					if (bi == hipBones[side] || bi == kneeBones[side] || bi == footBones[side]) return true;
+					if (bi == shoulderBones[side] || bi == elbowBones[side] || bi == handBones[side]) return true;
+				}
+				int32 cur = bodyPose->Parent(bi);
+				while (cur >= 0)
+				{
+					if (cur == handBones[0] || cur == handBones[1]) return true;
+					cur = bodyPose->Parent(cur);
+				}
+				return false;
+			};
+
+			auto applySavedBones = [&](bool mirror, std::vector<AuthoredBoneRotation>* outNonLimb)
+			{
+				bodyPose->ResetPose();
+				bodyPose->ClearIKCorrections();
+				if (outNonLimb) outNonLimb->clear();
+
+				for (const auto& ba : savedBones)
+				{
+					int32 bi = FindBoneIndex(bones, ba.boneName.c_str());
+					if (bi < 0 || bi >= nBones) continue;
+
+					float pitchDeg = ba.pitchDeg;
+					float yawDeg = ba.yawDeg;
+					float rollDeg = ba.rollDeg;
+					if (mirror)
+					{
+						bi = mirrorMap[(size_t)bi];
+						if (bi < 0 || bi >= nBones) continue;
+						yawDeg = -yawDeg;
+						rollDeg = -rollDeg;
+					}
+
+					if (fabsf(pitchDeg) < 1.0e-4f && fabsf(yawDeg) < 1.0e-4f && fabsf(rollDeg) < 1.0e-4f)
+					{
+						continue;
+					}
+
+					Matrix4x4 rPitch = PoseRotationAboutAxis(pitchAxis, Degrees{ pitchDeg }.ToRadians());
+					Matrix4x4 rYaw = PoseRotationAboutAxis(up, Degrees{ yawDeg }.ToRadians());
+					Matrix4x4 rRoll = PoseRotationAboutAxis(fwd, Degrees{ rollDeg }.ToRadians());
+					Matrix4x4 rModel = rPitch * (rYaw * rRoll);
+
+					Matrix4x4 bindR = PoseExtractPureRotation(bodyPose->GetBindWorld(bi));
+					Matrix4x4 bindRT = PoseTranspose3x3(bindR);
+					Matrix4x4 rLocal = bindRT * (rModel * bindR);
+					bodyPose->SetRotation(bi, rLocal);
+
+					if (outNonLimb && !isLimbOrFingerBone(bi))
+					{
+						AuthoredBoneRotation abr;
+						abr.bone = bi;
+						Matrix4x4::GetRotationQuat(rLocal, abr.localRotation);
+						outNonLimb->push_back(abr);
+					}
+				}
+			};
+
+			// Detect which leg is kicking in the authored pose: the raised foot
+			applySavedBones(false, nullptr);
+			float footZ0 = bodyPose->GetBoneWorld(footBones[0]).GetPosition().z;
+			float footZ1 = bodyPose->GetBoneWorld(footBones[1]).GetPosition().z;
+			authoredLowKickLeg = (footZ1 >= footZ0) ? 1 : 0;
+
+			cstr legNames[2] = { config.doll.leftLeg.c_str(), config.doll.rightLeg.c_str() };
+			cstr armNames[2] = { config.doll.leftArm.c_str(), config.doll.rightArm.c_str() };
+			Matrix4x4 heading0 = Maths::GetHeadingMatrix(config.doll.modelForward, Degrees{ 0 }, Vec3{ 0, 0, 0 });
+
+			for (int32 kickIdx = 0; kickIdx < 2; kickIdx++)
+			{
+				bool mirror = (kickIdx != authoredLowKickLeg);
+				auto& v = lowKickVariants[kickIdx];
+				applySavedBones(mirror, &v.nonLimbRotations);
+
+				for (int32 side = 0; side < 2; side++)
+				{
+					float sideSign = side == 0 ? 1.0f : -1.0f;
+					Vec3 hipPos = (heading0 * bodyPose->GetBoneWorld(hipBones[side] >= 0 ? hipBones[side] : footBones[side])).GetPosition();
+					Vec3 kneePos = (heading0 * bodyPose->GetBoneWorld(kneeBones[side] >= 0 ? kneeBones[side] : footBones[side])).GetPosition();
+					Matrix4x4 footWorld = heading0 * bodyPose->GetBoneWorld(footBones[side]);
+					v.anklePos[side] = footWorld.GetPosition();
+					v.kneePole[side] = ComputeAuthoredLimbPole(hipPos, kneePos, v.anklePos[side], Vec3{ 0.35f, sideSign * 0.15f, 0.10f });
+
+					Matrix4x4 legEndFrame = rig->Limbs().LimbEndFrame(legNames[side]);
+					TransformDirection(footWorld, Maths::GetColumn(legEndFrame, 0), v.footFingers[side]);
+					TransformDirection(footWorld, Maths::GetColumn(legEndFrame, 1), v.footPalm[side]);
+					v.footFingers[side] = NormalizeOr(v.footFingers[side], Vec3{ 1, 0, 0 });
+					v.footPalm[side] = NormalizeOr(v.footPalm[side], Vec3{ 0, 0, 1 });
+
+					Vec3 shoulderPos = (heading0 * bodyPose->GetBoneWorld(shoulderBones[side] >= 0 ? shoulderBones[side] : handBones[side])).GetPosition();
+					Vec3 elbowPos = (heading0 * bodyPose->GetBoneWorld(elbowBones[side] >= 0 ? elbowBones[side] : handBones[side])).GetPosition();
+					Matrix4x4 handWorld = heading0 * bodyPose->GetBoneWorld(handBones[side]);
+					v.handPos[side] = handWorld.GetPosition();
+					v.elbowPole[side] = ComputeAuthoredLimbPole(shoulderPos, elbowPos, v.handPos[side], Vec3{ -0.10f, sideSign * 0.25f, -0.25f });
+
+					Matrix4x4 armEndFrame = rig->Limbs().LimbEndFrame(armNames[side]);
+					TransformDirection(handWorld, Maths::GetColumn(armEndFrame, 0), v.handFingers[side]);
+					TransformDirection(handWorld, Maths::GetColumn(armEndFrame, 1), v.handPalm[side]);
+					v.handFingers[side] = NormalizeOr(v.handFingers[side], Vec3{ 1, 0, 0 });
+					v.handPalm[side] = NormalizeOr(v.handPalm[side], Vec3{ 0, 0, 1 });
+				}
+
+				v.isValid = true;
+			}
+
+			bodyPose->ResetPose();
+			bodyPose->ClearIKCorrections();
+			hasLowKickPose = lowKickVariants[0].isValid && lowKickVariants[1].isValid;
 		}
 
 		// ---- The scene ----
@@ -2347,6 +2685,21 @@ namespace
 				SampleSwing(*swing, swingStart, hasSwingFrom ? &swingFrom : nullptr, hasSwingTo ? &swingTo : nullptr, stance.crouch, swingPoseSeconds, sample);
 				weaponPose = sample.pose;
 				phase = sample.phase;
+				if (IsUnarmed() && swing->unarmedMove == EUnarmedMove::LowKick && hasLowKickPose && !sample.isFinished)
+				{
+					float approachSec = hasSwingFrom ? max(0.0f, swing->approach) : 0.0f;
+					float durSec = max(0.05f, swing->duration);
+					float contactAt = approachSec + durSec;
+					if (swingPoseSeconds <= contactAt)
+					{
+						float tNorm = clamp((swingPoseSeconds - approachSec) / durSec, 0.0f, 1.0f);
+						phase = tNorm < 0.5f ? ESwingPhase::WindUp : ESwingPhase::Strike;
+					}
+					else
+					{
+						phase = ESwingPhase::Recovery;
+					}
+				}
 				swingSeconds += dt * swingSpeed;
 				if (sample.isFinished)
 				{
@@ -2425,7 +2778,7 @@ namespace
 
 				// A punch does not carry her forward: her feet stay where they are, and the hip twist brings the shoulder and the locked arm forward
 				bool isPunch = IsUnarmed() && (swing->unarmedMove == EUnarmedMove::StraightJab || swing->unarmedMove == EUnarmedMove::Uppercut);
-				if (isPunch) lunge = 0;
+				if (isPunch || (IsUnarmed() && swing->unarmedMove == EUnarmedMove::LowKick && hasLowKickPose)) lunge = 0;
 
 				// A staff thrust lunges by stepping the lead foot forward, the rear foot planted
 				auto* heldForLunge = Weapon();
@@ -4113,18 +4466,41 @@ namespace
 				}
 				break;
 			case EUnarmedMove::LowKick:
-				s.kickLeg = rearIdx;
-				s.supportLeg = leadIdx;
-				s.kickWeight = u;
-				s.kickExtension = strikePeak;
-				s.kickTarget = target;
-				s.supportFootPivotDeg = 65.0f * leadSign * u;
-				s.hipYawDeg = 62.0f * leadSign * u;
-				s.pelvisShiftY = 0.10f * leadSign * u;
-				s.spineTwistDeg = -22.0f * leadSign * u;
-				s.spineRollLeftDeg = 18.0f * leadSign * u;
-				s.spineLeanDeg = -5.0f * u;
-				s.rearArmCounter = u;
+				if (hasLowKickPose && lowKickVariants[rearIdx].isValid)
+				{
+					float approachSec = hasSwingFrom ? max(0.0f, sw->approach) : 0.0f;
+					float contactAt = approachSec + dur;
+					float ku = 0.0f;
+					if (poseSeconds <= contactAt)
+					{
+						ku = Maths::SmoothStep01(clamp((poseSeconds - approachSec) / dur, 0.0f, 1.0f));
+					}
+					else
+					{
+						ku = 1.0f - Maths::SmoothStep01(clamp((poseSeconds - contactAt) / rec, 0.0f, 1.0f));
+					}
+					s.kickLeg = rearIdx;
+					s.supportLeg = leadIdx;
+					s.kickWeight = ku;
+					s.kickExtension = ku;
+					s.useLowKickKeyframe = true;
+					s.lowKickWeight = ku;
+				}
+				else
+				{
+					s.kickLeg = rearIdx;
+					s.supportLeg = leadIdx;
+					s.kickWeight = u;
+					s.kickExtension = strikePeak;
+					s.kickTarget = target;
+					s.supportFootPivotDeg = 65.0f * leadSign * u;
+					s.hipYawDeg = 62.0f * leadSign * u;
+					s.pelvisShiftY = 0.10f * leadSign * u;
+					s.spineTwistDeg = -22.0f * leadSign * u;
+					s.spineRollLeftDeg = 18.0f * leadSign * u;
+					s.spineLeanDeg = -5.0f * u;
+					s.rearArmCounter = u;
+				}
 				break;
 			case EUnarmedMove::RoundhouseKick:
 				s.kickLeg = rearIdx;
@@ -4172,6 +4548,24 @@ namespace
 			auto* weapon = HeldWeapon();
 			auto& doll = config.doll;
 			if (!pose || !rig) return;
+			pose->ResetPose();
+
+			const bool useLowKickKF = unarmedState.isActive && unarmedState.useLowKickKeyframe && unarmedState.kickLeg >= 0 && unarmedState.kickLeg < 2 && lowKickVariants[unarmedState.kickLeg].isValid && unarmedState.lowKickWeight > 1.0e-4f;
+			if (useLowKickKF)
+			{
+				const auto& kf = lowKickVariants[unarmedState.kickLeg];
+				float ku = unarmedState.lowKickWeight;
+				Quat idQ;
+				Matrix4x4::GetRotationQuat(Matrix4x4::Identity(), idQ);
+				for (const auto& br : kf.nonLimbRotations)
+				{
+					Quat q = InterpolateRotations(idQ, br.localRotation, ku);
+					Matrix4x4 rMat = Matrix4x4::Identity();
+					Matrix4x4::FromQuat(q, rMat);
+					pose->SetRotation(br.bone, rMat);
+				}
+			}
+
 			// The legs: the ankles at the stance, as high as at the bind pose (plus the ball-pivot rise of worn heeled shoes), the knees bent forward, and the feet turned
 			bool isLeftLead = stance.lead == EWeaponHand::Left;
 			bool isAI = IsAIOn();
@@ -4223,7 +4617,7 @@ namespace
 					ankle.y += shift.y + outward * footPose.spread;
 					ankle.z += shift.z + (isHeeled ? 0.0f : footPose.heelLift);
 				}
-				bool isKickingLeg = unarmedState.isActive && unarmedState.kickLeg == i && unarmedState.kickWeight > 1.0e-4f;
+				bool isKickingLeg = !useLowKickKF && unarmedState.isActive && unarmedState.kickLeg == i && unarmedState.kickWeight > 1.0e-4f;
 				float localFootPitch = footPitch;
 				Vec3 pole{ 0, 0, 0 };
 				if (isKickingLeg)
@@ -4298,20 +4692,50 @@ namespace
 					fingers = Maths::Kinematics::RotatePointAboutAxis(fingers, Vec3{ 0, 0, 0 }, across, localFootPitch);
 					palm = Maths::Kinematics::RotatePointAboutAxis(palm, Vec3{ 0, 0, 0 }, across, localFootPitch);
 				}
+				if (useLowKickKF)
+				{
+					const auto& kf = lowKickVariants[unarmedState.kickLeg];
+					float ku = unarmedState.lowKickWeight;
+					Vec3 kfAnkle = kf.anklePos[i] + unarmedState.lowKickModelOffset;
+					if (i == unarmedState.kickLeg && isAI && isAttacking && isAttackLaunched)
+					{
+						kfAnkle = kfAnkle + aimShift * swingExtension;
+						Vec3 hipPos = (model * pose->GetBoneWorld(hipBones[i] >= 0 ? hipBones[i] : footBones[i])).GetPosition();
+						Vec3 fromHip = kfAnkle - hipPos;
+						float dist = Length(fromHip);
+						float maxReach = legLengths[i] * 0.97f;
+						if (dist > maxReach && dist > 1.0e-4f)
+						{
+							kfAnkle = hipPos + fromHip * (maxReach / dist);
+						}
+					}
+					kfAnkle.z = max(kfAnkle.z, bindFoot.GetPosition().z);
+					ankle = Lerp(ankle, kfAnkle, ku);
+					pole = Lerp(pole, kf.kneePole[i] + unarmedState.lowKickModelOffset, ku);
+					fingers = NormalizeOr(Lerp(fingers, kf.footFingers[i], ku), kf.footFingers[i]);
+					palm = NormalizeOr(Lerp(palm, kf.footPalm[i], ku), kf.footPalm[i]);
+					if (!preview)
+					{
+						feetAnkles[i] = ankle;
+					}
+					rig->Limbs().SetLimbTarget(legs[i], ankle, pole, 1.0f);
+				}
 				rig->Limbs().SetLimbEndOrientation(legs[i], fingers, palm, 1.0f);
-				rig->Feet().SetFootBallTurn(legs[i], across, isHeeled ? Degrees(Radians{ -heelRad }) : Degrees{ 0 });
+				float ballHeelRad = (useLowKickKF && i == unarmedState.kickLeg) ? heelRad * (1.0f - unarmedState.lowKickWeight) : heelRad;
+				rig->Feet().SetFootBallTurn(legs[i], across, isHeeled ? Degrees(Radians{ -ballHeelRad }) : Degrees{ 0 });
 			}
 
 			// The counter turn of her hips is taken back out of her spine, so her lower body turns against the swing and her chest keeps its line
 			Degrees counter = Radians{ counterTurn };
-			rig->Spine().SetBodyTwist(Degrees{ stance.twist.degrees - stance.hipYaw.degrees * 0.5f - counter.degrees + unarmedState.spineTwistDeg });
+			float spineScale = useLowKickKF ? (1.0f - unarmedState.lowKickWeight) : 1.0f;
+			rig->Spine().SetBodyTwist(Degrees{ (stance.twist.degrees - stance.hipYaw.degrees * 0.5f - counter.degrees + unarmedState.spineTwistDeg) * spineScale });
 			if (isAI)
 			{
-				rig->Spine().SetBodyLean(Degrees{ stance.lean.degrees + footPose.leanForward.degrees + unarmedState.spineLeanDeg }, Degrees{ footPose.rollLeft.degrees + unarmedState.spineRollLeftDeg });
+				rig->Spine().SetBodyLean(Degrees{ (stance.lean.degrees + footPose.leanForward.degrees + unarmedState.spineLeanDeg) * spineScale }, Degrees{ (footPose.rollLeft.degrees + unarmedState.spineRollLeftDeg) * spineScale });
 			}
 			else
 			{
-				rig->Spine().SetBodyLean(Degrees{ stance.lean.degrees + unarmedState.spineLeanDeg }, Degrees{ unarmedState.spineRollLeftDeg });
+				rig->Spine().SetBodyLean(Degrees{ (stance.lean.degrees + unarmedState.spineLeanDeg) * spineScale }, Degrees{ unarmedState.spineRollLeftDeg * spineScale });
 			}
 
 			// The arms: each gripping hand to its grip, the free hand to its rest (or kickboxing guard/punches when unarmed)
@@ -4508,6 +4932,15 @@ namespace
 						}
 
 						handTarget = PushOutOfTrunk(handTarget, 0.04f);
+						if (useLowKickKF)
+						{
+							const auto& kf = lowKickVariants[unarmedState.kickLeg];
+							float ku = unarmedState.lowKickWeight;
+							handTarget = Lerp(handTarget, kf.handPos[i] + unarmedState.lowKickModelOffset, ku);
+							elbowPole = Lerp(elbowPole, kf.elbowPole[i] + unarmedState.lowKickModelOffset, ku);
+							handFingers = NormalizeOr(Lerp(handFingers, kf.handFingers[i], ku), kf.handFingers[i]);
+							handPalm = NormalizeOr(Lerp(handPalm, kf.handPalm[i], ku), kf.handPalm[i]);
+						}
 						rig->Limbs().SetLimbTarget(arm, handTarget, elbowPole, 1.0f);
 						rig->Limbs().SetLimbEndOrientation(arm, handFingers, handPalm, 1.0f);
 					}
@@ -4523,7 +4956,7 @@ namespace
 				}
 			}
 
-			AimHead(*pose, model);
+			AimHead(*pose, model, useLowKickKF ? (1.0f - unarmedState.lowKickWeight) : 1.0f);
 
 			IK::DollSurroundings surroundings;
 			rig->Solve(*pose, model, preview ? 0.0f : dt, surroundings);
@@ -4544,7 +4977,36 @@ namespace
 			unarmedState = ComputeUnarmedStrikeState(carry, aim);
 			Degrees counter = Radians{ counterTurn };
 			Degrees hipYaw{ stance.hipYaw.degrees + counter.degrees + unarmedState.hipYawDeg };
-			Matrix4x4 model = Maths::GetHeadingMatrix(doll.modelForward, hipYaw, Vec3{ BodyLunge() + carry.x + balanceShift.x, carry.y + balanceShift.y + unarmedState.pelvisShiftY, -stance.crouch - unarmedState.crouchDelta - lungeCrouch + carry.z });
+			Vec3 modelPos{ BodyLunge() + carry.x + balanceShift.x, carry.y + balanceShift.y + unarmedState.pelvisShiftY, -stance.crouch - unarmedState.crouchDelta - lungeCrouch + carry.z };
+			if (unarmedState.isActive && unarmedState.useLowKickKeyframe && unarmedState.kickLeg >= 0 && unarmedState.kickLeg < 2 && unarmedState.supportLeg >= 0 && unarmedState.supportLeg < 2 && lowKickVariants[unarmedState.kickLeg].isValid)
+			{
+				int32 sup = unarmedState.supportLeg;
+				bool isLeftLead = stance.lead == EWeaponHand::Left;
+				bool isLead = (sup == 0) == isLeftLead;
+				Vec3 foot = isLead ? stance.leadFoot : stance.rearFoot;
+				Matrix4x4 bindFoot = pose->GetBindWorld(footBones[sup]);
+				float heelRad = WornHeelSlopeRad();
+				bool isHeeled = heelRad > 1.0e-4f;
+				Vec3 guardSupportAnkle{ foot.x, foot.y, bindFoot.GetPosition().z };
+				if (IsAIOn())
+				{
+					Vec3 shift = isLead ? footPose.leadFootShift : footPose.rearFootShift;
+					float outward = foot.y >= 0 ? 1.0f : -1.0f;
+					guardSupportAnkle.x += shift.x;
+					guardSupportAnkle.y += shift.y + outward * footPose.spread;
+					guardSupportAnkle.z += shift.z + (isHeeled ? 0.0f : footPose.heelLift);
+				}
+				if (isHeeled)
+				{
+					guardSupportAnkle.z += HeelAnkleRise(sup, heelRad);
+				}
+				const auto& kf = lowKickVariants[unarmedState.kickLeg];
+				unarmedState.lowKickModelOffset = guardSupportAnkle - kf.anklePos[sup];
+				float ku = unarmedState.lowKickWeight;
+				hipYaw = Degrees{ (stance.hipYaw.degrees + counter.degrees) * (1.0f - ku) };
+				modelPos = Lerp(modelPos, unarmedState.lowKickModelOffset, ku);
+			}
+			Matrix4x4 model = Maths::GetHeadingMatrix(doll.modelForward, hipYaw, modelPos);
 			lastModel = model;
 
 			// The capsules of the body as it is posed for this frame's target weapon, not of the last frame's result: the body is posed once to the
@@ -5258,6 +5720,15 @@ namespace
 				pushKey(fromPose, start, ESwingPhase::Approach, true, "Approach");
 			}
 
+			if (IsUnarmed() && swing->unarmedMove == EUnarmedMove::LowKick && hasLowKickPose)
+			{
+				float dur = max(0.05f, swing->duration);
+				float rec = max(0.05f, swing->recovery);
+				pushKey(hasTo ? toPose : startGuard, start + dur, ESwingPhase::Strike, true, "Low_kick");
+				pushKey(hasTo ? toPose : startGuard, start + dur + rec, ESwingPhase::Recovery, false, "Recovery");
+				return n;
+			}
+
 			float lastTime = start;
 			for (int32 i = 0; i < swing->keyCount && i < MAX_SWING_KEYS; i++)
 			{
@@ -5335,7 +5806,7 @@ namespace
 				newSlide = max(0.0f, swing->slide) * f;
 
 				bool isPunch = IsUnarmed() && (swing->unarmedMove == EUnarmedMove::StraightJab || swing->unarmedMove == EUnarmedMove::Uppercut);
-				if (isPunch) lunge = 0.0f;
+				if (isPunch || (IsUnarmed() && swing->unarmedMove == EUnarmedMove::LowKick && hasLowKickPose)) lunge = 0.0f;
 
 				auto* heldForLunge = Weapon();
 				isStaffLungeStep = heldForLunge && !heldForLunge->isUnarmed && heldForLunge->material == EWeaponMaterial::Wood && swing->slide > 0;
