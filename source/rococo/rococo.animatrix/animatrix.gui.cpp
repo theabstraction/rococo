@@ -783,7 +783,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		HString lastMakeover;
 
 		// The Weapons page, and what the weapon stage last showed
-		enum { WEAPON_LINES = 17 };
+		enum { WEAPON_LINES = 21 };
 		IGRWidgetText* weaponTexts[WEAPON_LINES] = { nullptr };
 		IGRWidgetDivision* opponentWeaponRow = nullptr; // Shown in the Opponent mode only
 		IGRWidgetDivision* assignMorphRows[2] = { nullptr, nullptr }; // The Assign morph buttons of the main fighter and of the opponent, shown in the Opponent mode only
@@ -1967,6 +1967,10 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddSlider("Time scale", EAnimatrixSetting::CombatTimeScale, 0.0, 1.0, 0.01, 1.0, "%.2f");
 			AddSlider("Fighter 1 AI dt", EAnimatrixSetting::CombatIntentionInterval, 30.0, 300.0, 1.0, 0.001, "%.0f ms");
 			AddSlider("Fighter 2 AI dt", EAnimatrixSetting::OpponentIntentionInterval, 30.0, 300.0, 1.0, 0.001, "%.0f ms");
+			weaponTexts[17] = &AddReadOnly("F1 sense");
+			weaponTexts[18] = &AddReadOnly("F1 choices");
+			weaponTexts[19] = &AddReadOnly("F2 sense");
+			weaponTexts[20] = &AddReadOnly("F2 choices");
 			EndPage();
 		}
 
@@ -2068,6 +2072,33 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			}
 			SafeFormat(lines[15], "%s, %s", Dolls::Combat::DefencePhaseName(info.defence), info.isGuardActive ? "guard active" : "no active guard");
 			SafeFormat(lines[16], "%s", info.lastEvent && *info.lastEvent ? info.lastEvent : "-");
+			auto formatFighterSense = [](char(&senseBuf)[160], char(&choiceBuf)[160], bool isPresent, const FighterSenseLog& log)
+			{
+				if (!isPresent)
+				{
+					SafeFormat(senseBuf, "no opponent");
+					SafeFormat(choiceBuf, "-");
+				}
+				else if (log.updates == 0)
+				{
+					SafeFormat(senseBuf, "(not reached)");
+					SafeFormat(choiceBuf, "-");
+				}
+				else
+				{
+					SafeFormat(senseBuf, "t %+.2f/%.2f busy:%d swg:%d #%llu", log.sense.travel, log.sense.maxTravel, log.sense.isFootworkBusy ? 1 : 0, log.sense.isSwinging ? 1 : 0, (unsigned long long)log.updates);
+					if (log.decision.choice >= 0)
+					{
+						SafeFormat(choiceBuf, "swg:%d grd:%d -> %s[%d]", log.sense.swingChoices, log.sense.guardChoices, FighterMoveName(log.decision.move), log.decision.choice);
+					}
+					else
+					{
+						SafeFormat(choiceBuf, "swg:%d grd:%d -> %s", log.sense.swingChoices, log.sense.guardChoices, FighterMoveName(log.decision.move));
+					}
+				}
+			};
+			formatFighterSense(lines[17], lines[18], true, info.fighterSense);
+			formatFighterSense(lines[19], lines[20], info.hasOpponent, info.opponentSense);
 			for (int32 i = 0; i < WEAPON_LINES; i++)
 			{
 				if (i == 7) continue; // The keys, set once

@@ -476,6 +476,7 @@ namespace
 		float bubbleFlash = 0.0f;
 		Vec3 headWorldPosition{ 0, 0, 1.75f };
 		bool hasHeadWorldPosition = false;
+		FighterSenseLog senseLog;
 
 		// The physics of her arms and the weapon: the weapon with her hands and forearms lumped at its grips, a rigid body driven by muscles towards the intention
 		Maths::Physics::RigidBodyState armBody;
@@ -3058,6 +3059,7 @@ namespace
 			bubbleIntention[0] = 0;
 			hasBubbleIntention = false;
 			bubbleFlash = 0.0f;
+			senseLog = FighterSenseLog();
 			footPose = FootworkPose();
 			CancelAttack();
 			if (gaze) gaze->Lock(Combat::TargetSpotIndex::Invalid());
@@ -3463,6 +3465,9 @@ namespace
 				sense.swingChoices = swingCount;
 				sense.guardChoices = guardCount;
 				FighterDecision decision = fighter->Think(dt, sense);
+				senseLog.sense = sense;
+				senseLog.decision = decision;
+				senseLog.updates++;
 
 				bool usesExchange = exchange && hasTarget && profileCount > 0;
 				// No attack while she is on her way into a guard, as when her strike was parried; a riposte goes at once, whatever her feet are doing
@@ -5529,6 +5534,8 @@ namespace
 			t.timeScale = timeScale;
 			t.intentionInterval = intentionInterval;
 			t.opponentIntentionInterval = opponent ? opponent->intentionInterval : opponentIntentionInterval;
+			t.fighterSense = senseLog;
+			t.opponentSense = opponent ? opponent->senseLog : FighterSenseLog();
 		}
 	};
 }

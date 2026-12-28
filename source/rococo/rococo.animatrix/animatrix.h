@@ -963,6 +963,14 @@ namespace Rococo::Animatrix
 	};
 
 	// What the Weapons mode shows, for the panel and the self-tests. The names are valid until the stage is built again
+	// Live snapshot of FighterSense and FighterDecision logged at AdvanceFighter
+	struct FighterSenseLog
+	{
+		Dolls::Weapons::FighterSense sense;
+		Dolls::Weapons::FighterDecision decision;
+		uint64 updates = 0; // Incremented each time the logger point is reached
+	};
+
 	struct WeaponTelemetry
 	{
 		bool hasDoll;
@@ -1030,6 +1038,8 @@ namespace Rococo::Animatrix
 		float timeScale = 1.0f;                   // 0 paused to 1 normal speed, Weapons combat debugger
 		float intentionInterval = 0.10f;          // Fighter 1 minimum simulation time between AI intention changes, seconds
 		float opponentIntentionInterval = 0.10f;  // Fighter 2 minimum simulation time between AI intention changes, seconds
+		FighterSenseLog fighterSense;             // Fighter 1 live FighterSense log from AdvanceFighter
+		FighterSenseLog opponentSense;            // Fighter 2 live FighterSense log from AdvanceFighter
 	};
 
 	// The scene of the Weapons mode, its own and apart from the track's IStage: its own doll entities, posed by its own rig, its floor, its weapon, camera and lights. Nothing of the walk runs in it,
