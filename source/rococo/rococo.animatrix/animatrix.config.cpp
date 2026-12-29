@@ -2030,7 +2030,7 @@ namespace Rococo::Animatrix
 	{ "Hit ragdoll", "Combat mode: how long the struck fighter enters ragdoll after a hit before returning to guard (0 to 2000 ms)." },
 	{ "Guard reflex", "Reaction time from an active guard before the AI plans a physics-based parry or evade (0 to 250 ms, default 33 ms)." },
 	{ "Strands", "Number of 1-pixel-wide hair strands drawn across the 256 x 2048 hair card strip (20 to 256)." },
-	{ "Length", "Chance that a strand keeps growing through half of its remaining length; otherwise it ends at a random point in that half. Higher values give longer hair; 1.00 makes every strand reach the bottom." },
+	{ "Length", "Every strand ends in the second half of the strip. Lower values put more tips near the middle; at 1.00 the tips are spread evenly over the second half (0.10 to 1.00)." },
 	{ "Tangle chance", "Likelihood that a hair strand wanders laterally as it descends from root to tip (0 to 1)." },
 	{ "Tangle amount", "Amplitude of lateral path variation for tangled hair strands (0 straight to 1 wide waves)." },
 	{ "Seed", "Random seed controlling strand positions, lengths and tangles (1 to 999)." }

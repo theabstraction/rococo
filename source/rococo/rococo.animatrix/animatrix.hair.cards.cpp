@@ -437,7 +437,7 @@ namespace Rococo::Animatrix
 				std::vector<uint16> overlap(total, 0);
 
 				const int32 strandCount = clamp(s.strandCount, 20, 256);
-				const float growProbability = clamp(s.hairLength, 0.5f, 1.0f);
+				const float lengthBias = clamp(s.hairLength, 0.1f, 1.0f);
 				const float tangleChance = clamp(s.tangleChance, 0.0f, 1.0f);
 				const float tangleAmount = clamp(s.tangleAmount, 0.0f, 1.0f);
 				const uint32 seedBase = (uint32)clamp(s.seed, 1, 999) * 7919u + 17u;
@@ -473,37 +473,11 @@ namespace Rococo::Animatrix
 					uint32 lengthSeed = seedBase ^ ((uint32)(i + 1) * 0x85EBCA6Bu) ^ 0xC2B2AE35u;
 					uint32 lengthRng = SplitMix32(lengthSeed);
 
-					// Each step the strand continues through half of the remaining capacity with probability growProbability.
-					// Otherwise it ends at a random point within that half. At 1 every strand reaches the bottom of the strip
-					const float texelLength = 1.0f / (float)STRIP_H;
-					float grown = 0.0f;
-					float capacity = 1.0f;
-					if (growProbability >= 1.0f)
-					{
-						grown = 1.0f;
-						capacity = 0.0f;
-					}
-					else
-					{
-						while (capacity >= texelLength)
-						{
-							float chance = Rand01(lengthRng);
-							float q = Rand01(lengthRng);
-							float half = 0.5f * capacity;
-							if (chance < growProbability)
-							{
-								grown += half;
-								capacity -= half;
-							}
-							else
-							{
-								grown += half * q;
-								break;
-							}
-						}
-						if (capacity < texelLength) grown = 1.0f;
-					}
-					float strandLen = max(grown, texelLength);
+					// Every strand covers the first half of the strip and ends somewhere in the second half.
+					// Lower values of lengthBias put more tips near the middle; at 1 the tips are spread evenly over the second half
+					float u = Rand01(lengthRng);
+					float q = powf(u, 1.0f / lengthBias);
+					float strandLen = 0.5f + 0.5f * q;
 					int32 endY = clamp((int32)(strandLen * (float)(STRIP_H - 1) + 0.5f), 1, (int32)STRIP_H - 1);
 
 					// Tangle path parameters

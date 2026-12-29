@@ -1276,7 +1276,7 @@ namespace Rococo::Animatrix
 			{
 				cardSettings = settings;
 				cardSettings.strandCount = clamp(cardSettings.strandCount, 20, 256);
-				cardSettings.hairLength = clamp(cardSettings.hairLength, 0.5f, 1.0f);
+				cardSettings.hairLength = clamp(cardSettings.hairLength, 0.1f, 1.0f);
 				cardSettings.tangleChance = clamp(cardSettings.tangleChance, 0.0f, 1.0f);
 				cardSettings.tangleAmount = clamp(cardSettings.tangleAmount, 0.0f, 1.0f);
 				cardSettings.seed = clamp(cardSettings.seed, 1, 999);

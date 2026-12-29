@@ -1564,7 +1564,7 @@ namespace Rococo::Animatrix
 		RGBAb tipColour{ 112, 74, 42, 255 };
 		RGBAb variationColour{ 156, 114, 68, 255 };
 		int32 strandCount = 128;      // 20 .. 256 single-pixel strands
-		float hairLength = 0.85f;     // 0.5 .. 1.0 probability that a strand continues through half of its remaining length
+		float hairLength = 0.85f;     // 0.1 .. 1.0 bias of the strand tips in the second half of the strip; 1.0 spreads them evenly
 		float tangleChance = 0.35f;   // 0.0 .. 1.0 likelihood of a strand wandering laterally as it descends
 		float tangleAmount = 0.30f;   // 0.0 .. 1.0 amplitude of lateral path variation
 		int32 seed = 1;               // 1 .. 999 stable random seed
@@ -2146,7 +2146,7 @@ namespace Rococo::Animatrix
 		CombatHitRagdoll = 112,    // 0 to 2000 ms, Combat mode hit ragdoll duration before returning to guard
 		CombatGuardReflex = 113,   // 0 to 250 ms, human reflex reaction time from guard before reactive parry/evade
 		HairStrandCount = 114,     // 20 to 256, number of 1-pixel hair strands in the 256x2048 hair card strip
-		HairLength = 115,          // 0.5 to 1.0, probability that a strand continues through half of its remaining length
+		HairLength = 115,          // 0.1 to 1.0 bias of the strand tips in the second half of the strip; 1.0 spreads them evenly
 		HairTangleChance = 116,    // 0 to 1, likelihood that a hair strand varies in path as it descends
 		HairTangleAmount = 117,    // 0 to 1, lateral amplitude of tangled strand path variation
 		HairSeed = 118,            // 1 to 999, random seed for the procedural hair strands

@@ -2725,7 +2725,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 
 			AddHeader("Strands");
 			AddSlider("Strands", EAnimatrixSetting::HairStrandCount, 20.0, 256.0, 1.0, 1.0, "%.0f");
-			AddSlider("Length", EAnimatrixSetting::HairLength, 0.50, 1.00, 0.01, 1.0, "%.2f");
+			AddSlider("Length", EAnimatrixSetting::HairLength, 0.10, 1.00, 0.01, 1.0, "%.2f");
 			AddSlider("Tangle chance", EAnimatrixSetting::HairTangleChance, 0.0, 1.0, 0.01, 1.0, "%.2f");
 			AddSlider("Tangle amount", EAnimatrixSetting::HairTangleAmount, 0.0, 1.0, 0.01, 1.0, "%.2f");
 			AddSlider("Seed", EAnimatrixSetting::HairSeed, 1.0, 999.0, 1.0, 1.0, "%.0f");
