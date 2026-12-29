@@ -308,12 +308,19 @@ namespace
 				g.Renderer().GetGuiMetrics(metrics);
 				gui->Layout(metrics.screenSpan);
 
-				platform.graphics.GR_Custodian.Render(g, platform.graphics.GR);
-				gui->DrawLockedClothing(g); // Over GR: the clothing rows the design screen on show locks are dimmed
-				if (mode == EAnimatrixMode::HairEditor)
 				{
-					RenderHairStripPreview(g);
+					// The preview is part of the Hair Card panel, so dropdowns, hints and menus drawn later cover it
+					HairPreviewCallback callback{ *this };
+					struct Registration
+					{
+						IAnimatrixGui& target;
+						~Registration() { target.SetHairPreviewRenderer(nullptr); }
+					} registration{ *gui };
+					gui->SetHairPreviewRenderer(mode == EAnimatrixMode::HairEditor ? &callback : nullptr);
+					platform.graphics.GR_Custodian.Render(g, platform.graphics.GR);
 				}
+				gui->DrawLockedClothing(g); // Over GR: the clothing rows the design screen on show locks are dimmed
+
 			}
 
 			RenderPerformance(g);
@@ -1055,6 +1062,16 @@ namespace
 			};
 			g.DrawCustomTexturedMesh(fit, tex, "!shaders/compiled/gui.texture.select.ps", quad, 6);
 		}
+
+		struct HairPreviewCallback : IHairPreviewRenderer
+		{
+			AnimatrixApp& app;
+			explicit HairPreviewCallback(AnimatrixApp& _app) : app(_app) {}
+			void RenderHairPreview(IGuiRenderContext& g) override
+			{
+				app.RenderHairStripPreview(g);
+			}
+		};
 
 		void RenderPerformance(IGuiRenderContext& g)
 		{

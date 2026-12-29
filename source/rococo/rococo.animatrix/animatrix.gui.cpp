@@ -879,6 +879,68 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		// The Hair Card panel, docked in the same left-hand slot in Hair Editor mode
 		IGRWidgetDivision* hairCardPanel = nullptr;
 		IGRWidgetDivision* hairStripPreviewBox = nullptr;
+		struct HairPreviewPanelRenderer : IGRPanelRenderer
+		{
+			AnimatrixGui& owner;
+			IHairPreviewRenderer* callback = nullptr;
+
+			explicit HairPreviewPanelRenderer(AnimatrixGui& _owner) : owner(_owner) {}
+
+			void PreRender(IGRPanel& targetPanel, const GuiRect& clipRect, IGRRenderContext& g) override
+			{
+				UNUSED(targetPanel);
+				UNUSED(clipRect);
+				UNUSED(g);
+			}
+
+			void PostRender(IGRPanel& targetPanel, const GuiRect& clipRect, IGRRenderContext& g) override
+			{
+				auto* rc = owner.platform.graphics.GR_Custodian.CurrentRenderContext();
+				if (!callback || !rc) return;
+
+				GuiRect clip = clipRect;
+				GuiRect area = targetPanel.AbsRect();
+				GuiRect screen = g.ScreenDimensions();
+				clip.left = max(clip.left, max(area.left, screen.left));
+				clip.top = max(clip.top, max(area.top, screen.top));
+				clip.right = min(clip.right, min(area.right, screen.right));
+				clip.bottom = min(clip.bottom, min(area.bottom, screen.bottom));
+				if (!clip.IsNormalized()) return;
+
+				// Draw what the panels queued before this point, then the preview clipped to its own targetPanel
+				rc->FlushLayer();
+				rc->SetNormalBitmapRendering();
+				rc->SetScissorRect(clip);
+
+				struct Restore
+				{
+					Graphics::IGuiRenderContext& rc;
+					~Restore()
+					{
+						rc.FlushLayer();
+						rc.ClearScissorRect();
+						rc.SetNormalBitmapRendering();
+					}
+				} restore{ *rc };
+				callback->RenderHairPreview(*rc);
+			}
+
+			bool IsReplacementForWidgetRendering(IGRPanel& targetPanel) const override
+			{
+				UNUSED(targetPanel);
+				return false;
+			}
+		};
+		HairPreviewPanelRenderer hairPreviewPanelRenderer{ *this };
+
+		void SetHairPreviewRenderer(IHairPreviewRenderer* renderer) override
+		{
+			hairPreviewPanelRenderer.callback = renderer;
+			if (hairStripPreviewBox)
+			{
+				hairStripPreviewBox->Panel().SetPanelRenderer(renderer ? &hairPreviewPanelRenderer : nullptr);
+			}
+		}
 		HairCardTelemetry hairShown;
 		enum { MAX_TROUSER_ROWS = 10, MAX_CLOTH_ONLY_ROWS = 2, MAX_HEEL_SLOPE_ROWS = 4, MAX_WELLINGTON_ROWS = 8, MAX_SWIMSUIT_ROWS = 12, MAX_MESH_TOP_ROWS = 10, MAX_UNDERBUST_MESH_ROWS = 4, MAX_LEOTARD_ROWS = 10 };
 		IGRWidgetDivision* trouserRows[MAX_TROUSER_ROWS] = { nullptr }; // The trousers, on show in every mode

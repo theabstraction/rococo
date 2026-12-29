@@ -437,8 +437,7 @@ namespace Rococo::Animatrix
 				std::vector<uint16> overlap(total, 0);
 
 				const int32 strandCount = clamp(s.strandCount, 20, 256);
-				const float hairLength = clamp(s.hairLength, 0.5f, 1.0f);
-				const float pReachBottom = clamp((hairLength - 0.5f) * 2.0f, 0.0f, 1.0f);
+				const float growProbability = clamp(s.hairLength, 0.5f, 1.0f);
 				const float tangleChance = clamp(s.tangleChance, 0.0f, 1.0f);
 				const float tangleAmount = clamp(s.tangleAmount, 0.0f, 1.0f);
 				const uint32 seedBase = (uint32)clamp(s.seed, 1, 999) * 7919u + 17u;
@@ -468,16 +467,43 @@ namespace Rococo::Animatrix
 					float varMix = powf(Rand01(rng), 2.0f) * 0.65f;
 					float shadeMul = 0.86f + 0.28f * Rand01(rng);
 
-					// Length distribution: pReachBottom is the probability of reaching the bottom; at 1.0 all reach it
-					float uReach = Rand01(rng);
-					float uLen = Rand01(rng);
-					float strandLen = 1.0f;
-					if (uReach >= pReachBottom)
+					// Keep the strand's existing random stream where it was, so seeds keep their tangle. Lengths come from a separate stream
+					(void)Rand01(rng);
+					(void)Rand01(rng);
+					uint32 lengthSeed = seedBase ^ ((uint32)(i + 1) * 0x85EBCA6Bu) ^ 0xC2B2AE35u;
+					uint32 lengthRng = SplitMix32(lengthSeed);
+
+					// Each step the strand continues through half of the remaining capacity with probability growProbability.
+					// Otherwise it ends at a random point within that half. At 1 every strand reaches the bottom of the strip
+					const float texelLength = 1.0f / (float)STRIP_H;
+					float grown = 0.0f;
+					float capacity = 1.0f;
+					if (growProbability >= 1.0f)
 					{
-						float minLen = 0.22f + 0.48f * pReachBottom;
-						float exponent = 1.25f - 0.65f * pReachBottom;
-						strandLen = minLen + (0.995f - minLen) * powf(uLen, exponent);
+						grown = 1.0f;
+						capacity = 0.0f;
 					}
+					else
+					{
+						while (capacity >= texelLength)
+						{
+							float chance = Rand01(lengthRng);
+							float q = Rand01(lengthRng);
+							float half = 0.5f * capacity;
+							if (chance < growProbability)
+							{
+								grown += half;
+								capacity -= half;
+							}
+							else
+							{
+								grown += half * q;
+								break;
+							}
+						}
+						if (capacity < texelLength) grown = 1.0f;
+					}
+					float strandLen = max(grown, texelLength);
 					int32 endY = clamp((int32)(strandLen * (float)(STRIP_H - 1) + 0.5f), 1, (int32)STRIP_H - 1);
 
 					// Tangle path parameters

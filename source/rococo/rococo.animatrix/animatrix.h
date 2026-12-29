@@ -1564,7 +1564,7 @@ namespace Rococo::Animatrix
 		RGBAb tipColour{ 112, 74, 42, 255 };
 		RGBAb variationColour{ 156, 114, 68, 255 };
 		int32 strandCount = 128;      // 20 .. 256 single-pixel strands
-		float hairLength = 0.85f;     // 0.5 .. 1.0 probability distribution of strands reaching the bottom
+		float hairLength = 0.85f;     // 0.5 .. 1.0 probability that a strand continues through half of its remaining length
 		float tangleChance = 0.35f;   // 0.0 .. 1.0 likelihood of a strand wandering laterally as it descends
 		float tangleAmount = 0.30f;   // 0.0 .. 1.0 amplitude of lateral path variation
 		int32 seed = 1;               // 1 .. 999 stable random seed
@@ -2146,7 +2146,7 @@ namespace Rococo::Animatrix
 		CombatHitRagdoll = 112,    // 0 to 2000 ms, Combat mode hit ragdoll duration before returning to guard
 		CombatGuardReflex = 113,   // 0 to 250 ms, human reflex reaction time from guard before reactive parry/evade
 		HairStrandCount = 114,     // 20 to 256, number of 1-pixel hair strands in the 256x2048 hair card strip
-		HairLength = 115,          // 0.5 to 1.0, probability distribution of hair strands reaching the bottom of the strip
+		HairLength = 115,          // 0.5 to 1.0, probability that a strand continues through half of its remaining length
 		HairTangleChance = 116,    // 0 to 1, likelihood that a hair strand varies in path as it descends
 		HairTangleAmount = 117,    // 0 to 1, lateral amplitude of tangled strand path variation
 		HairSeed = 118,            // 1 to 999, random seed for the procedural hair strands
@@ -2179,6 +2179,11 @@ namespace Rococo::Animatrix
 
 		// A colour chosen with the colour picker of the clothing panel: part 0 shirt body, 1 shirt sleeves, 2 shirt cuffs, 3 trousers. Choosing a sleeve or cuff colour stops it matching
 		virtual void SetClothingColour(int32 part, RGBAb colour) = 0;
+	};
+
+	ROCOCO_INTERFACE IHairPreviewRenderer
+	{
+		virtual void RenderHairPreview(Graphics::IGuiRenderContext& g) = 0;
 	};
 
 	ROCOCO_INTERFACE IAnimatrixGui
@@ -2261,6 +2266,10 @@ namespace Rococo::Animatrix
 		virtual void UpdateHairPage(const HairCardTelemetry& info) = 0;
 		[[nodiscard]] virtual GuiRect HairStripPreviewRect() const = 0;
 		[[nodiscard]] virtual GuiRect HairViewRect(Vec2i span) const = 0;
+
+		// Draws the hair strip preview within the Hair Card panel, under the popups and menus drawn after that panel.
+		// Pass nullptr to stop drawing it. The renderer must remain valid until it is unregistered
+		virtual void SetHairPreviewRenderer(IHairPreviewRenderer* renderer) = 0;
 
 		virtual void Free() = 0;
 	};
