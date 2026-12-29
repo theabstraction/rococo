@@ -65,8 +65,8 @@ namespace Rococo::Animatrix
 		constexpr float HAIR_CARD_MIN_TIP_WIDTH = 0.01f;
 		constexpr float HAIR_CARD_MAX_TIP_WIDTH = 0.18f;
 		constexpr float HAIR_CARD_DEFAULT_TIP_WIDTH = 0.045f;
-		constexpr float HAIR_CARD_ROOT_CLEARANCE = 0.0025f;
-		constexpr float HAIR_CARD_MAX_CLEARANCE = 0.0045f;
+		constexpr float HAIR_CARD_CLEARANCE = 0.0015f;       // Gap from the hull once the card has left the root
+		constexpr float HAIR_CARD_ROOT_BLEND = 0.025f;       // Distance over which the card leaves the anchor and meets the hull
 		constexpr float HAIR_CARD_WHEEL_DEGREES = 6.0f;
 		constexpr int32 HAIR_CARD_MIN_SEGMENTS = 6;
 		constexpr int32 HAIR_CARD_MAX_SEGMENTS = 16;
@@ -149,8 +149,9 @@ namespace Rococo::Animatrix
 
 		struct HeadSurfaceData
 		{
-			static constexpr int32 PROXY_SLICES = 48;
-			static constexpr int32 PROXY_SECTORS = 36;
+			static constexpr int32 PROXY_SLICES = 128;
+			static constexpr int32 PROXY_SECTORS = 96;
+			static constexpr int32 SPHERE_BANDS = 48;
 
 			struct Tri
 			{
@@ -170,6 +171,9 @@ namespace Rococo::Animatrix
 			float crownZ = 1.75f;
 			float widestZ = 1.55f;
 			float proxyRadius[PROXY_SLICES][PROXY_SECTORS] = {};
+			// Outer hull of the cranium measured from craniumCentre, by elevation band (0 at the horizon, SPHERE_BANDS-1 at the crown) and sector
+			Vec3 craniumCentre{ 0.0f, 0.0f, 1.6f };
+			float sphereRadius[SPHERE_BANDS][PROXY_SECTORS] = {};
 			bool valid = false;
 
 			void Clear()
@@ -178,6 +182,14 @@ namespace Rococo::Animatrix
 				tris.clear();
 				bounds.Empty();
 				valid = false;
+			}
+
+			static float WrapSector(float fa)
+			{
+				float n = (float)PROXY_SECTORS;
+				fa = fmodf(fa, n);
+				if (fa < 0.0f) fa += n;
+				return fa;
 			}
 
 			int32 SectorForAngle(float theta) const
@@ -192,32 +204,59 @@ namespace Rococo::Animatrix
 			{
 				float span = max(0.01f, proxyZMax - proxyZMin);
 				float norm = (z - proxyZMin) / span;
-				int32 idx = (int32)(norm * (float)(PROXY_SLICES - 1));
+				int32 idx = (int32)floorf(norm * (float)PROXY_SLICES);
 				return clamp(idx, 0, PROXY_SLICES - 1);
 			}
 
-			float SampleProxyRadius(float z, float theta) const
+			float SliceCentreZ(int32 sl) const
 			{
-				float span = max(0.01f, proxyZMax - proxyZMin);
-				float fz = clamp((z - proxyZMin) / span, 0.0f, 1.0f) * (float)(PROXY_SLICES - 1);
-				int32 s0 = clamp((int32)floorf(fz), 0, PROXY_SLICES - 1);
-				int32 s1 = min(s0 + 1, PROXY_SLICES - 1);
-				float tz = fz - (float)s0;
+				float dz = max(0.01f, proxyZMax - proxyZMin) / (float)PROXY_SLICES;
+				return proxyZMin + ((float)sl + 0.5f) * dz;
+			}
 
-				float norm = (theta + PI()) / (2.0f * PI());
-				norm = norm - floorf(norm);
-				float fa = norm * (float)PROXY_SECTORS;
+			// Bilinear interpolation of a sector table whose samples sit at sector and row centres
+			static float SampleTable(const float* table, int32 rows, float fr, float fa)
+			{
+				fr = clamp(fr, 0.0f, (float)(rows - 1));
+				int32 r0 = clamp((int32)floorf(fr), 0, rows - 1);
+				int32 r1 = min(r0 + 1, rows - 1);
+				float tr = fr - (float)r0;
+
+				fa = WrapSector(fa);
 				int32 a0 = ((int32)floorf(fa)) % PROXY_SECTORS;
 				int32 a1 = (a0 + 1) % PROXY_SECTORS;
 				float ta = fa - floorf(fa);
 
-				float r00 = proxyRadius[s0][a0];
-				float r01 = proxyRadius[s0][a1];
-				float r10 = proxyRadius[s1][a0];
-				float r11 = proxyRadius[s1][a1];
-				float r0 = r00 + (r01 - r00) * ta;
-				float r1 = r10 + (r11 - r10) * ta;
-				return r0 + (r1 - r0) * tz;
+				const float* row0 = table + (size_t)r0 * PROXY_SECTORS;
+				const float* row1 = table + (size_t)r1 * PROXY_SECTORS;
+				float v0 = row0[a0] + (row0[a1] - row0[a0]) * ta;
+				float v1 = row1[a0] + (row1[a1] - row1[a0]) * ta;
+				return v0 + (v1 - v0) * tr;
+			}
+
+			static float SectorCoord(float theta)
+			{
+				float norm = (theta + PI()) / (2.0f * PI());
+				norm = norm - floorf(norm);
+				return norm * (float)PROXY_SECTORS - 0.5f;
+			}
+
+			float SampleProxyRadius(float z, float theta) const
+			{
+				float dz = max(0.01f, proxyZMax - proxyZMin) / (float)PROXY_SLICES;
+				float fr = (z - proxyZMin) / dz - 0.5f;
+				return SampleTable(&proxyRadius[0][0], PROXY_SLICES, fr, SectorCoord(theta));
+			}
+
+			float SampleSphereRadius(float phi, float theta) const
+			{
+				float fb = clamp(phi, 0.0f, 0.5f * PI()) / (0.5f * PI()) * (float)SPHERE_BANDS - 0.5f;
+				return SampleTable(&sphereRadius[0][0], SPHERE_BANDS, fb, SectorCoord(theta));
+			}
+
+			bool UseSphere(cr_vec3 p) const
+			{
+				return p.z >= craniumCentre.z;
 			}
 
 			void QueryProxy(cr_vec3 p, OUT float& outRadius, OUT float& outDrDz, OUT Vec3& outNormal) const
@@ -226,49 +265,83 @@ namespace Rococo::Animatrix
 				float dy = p.y - axisOrigin.y;
 				float r = hypotf(dx, dy);
 				float theta = r > 1.0e-5f ? atan2f(dy, dx) : atan2f(-headFront.y, -headFront.x);
-				float dz = (proxyZMax - proxyZMin) / (float)(PROXY_SLICES - 1);
+				float dz = (proxyZMax - proxyZMin) / (float)PROXY_SLICES;
 				outRadius = SampleProxyRadius(p.z, theta);
 				float rUp = SampleProxyRadius(p.z + dz, theta);
 				float rDn = SampleProxyRadius(p.z - dz, theta);
 				outDrDz = (rUp - rDn) / max(1.0e-4f, 2.0f * dz);
 
 				Vec3 radDir = r > 1.0e-5f ? Vec3{ dx / r, dy / r, 0.0f } : Vec3{ cosf(theta), sinf(theta), 0.0f };
+				if (UseSphere(p))
+				{
+					Vec3 v = p - craniumCentre;
+					outNormal = NormalizeOr(v, Vec3{ 0.0f, 0.0f, 1.0f });
+					return;
+				}
 				// Surface is r - R(z) = 0, so outward normal is proportional to (radDir, -dR/dz)
 				outNormal = NormalizeOr(Vec3{ radDir.x, radDir.y, clamp(-outDrDz, -2.0f, 2.0f) }, Vec3{ radDir.x, radDir.y, 0.0f });
 			}
 
-			void PushOutside(Vec3& p, float clearance, OUT Vec3* outNormal = nullptr) const
+			// How far the hull sits outside p, measured radially from the cranium centre above its height and horizontally below it
+			float HullExcess(cr_vec3 p) const
+			{
+				if (UseSphere(p))
+				{
+					Vec3 v = p - craniumCentre;
+					float rho = Length(v);
+					float phi = atan2f(v.z, hypotf(v.x, v.y));
+					float theta = atan2f(v.y, v.x);
+					return SampleSphereRadius(phi, theta) - rho;
+				}
+				float dx = p.x - axisOrigin.x;
+				float dy = p.y - axisOrigin.y;
+				return SampleProxyRadius(p.z, atan2f(dy, dx)) - hypotf(dx, dy);
+			}
+
+			// hullShrink pulls the hull inward locally, used to meet the anchor near the root
+			void PushOutside(Vec3& p, float clearance, OUT Vec3* outNormal = nullptr, float hullShrink = 0.0f) const
 			{
 				if (!valid)
 				{
 					if (outNormal) *outNormal = Vec3{ 0.0f, 0.0f, 1.0f };
 					return;
 				}
-				float proxyR = 0.0f;
-				float dRdz = 0.0f;
-				Vec3 n{ 0.0f, 0.0f, 1.0f };
-				QueryProxy(p, OUT proxyR, OUT dRdz, OUT n);
+
+				if (UseSphere(p))
+				{
+					Vec3 v = p - craniumCentre;
+					float rho = Length(v);
+					Vec3 dirOut = NormalizeOr(v, Vec3{ 0.0f, 0.0f, 1.0f });
+					float phi = atan2f(v.z, hypotf(v.x, v.y));
+					float theta = atan2f(v.y, v.x);
+					float hull = max(0.0f, SampleSphereRadius(phi, theta) - hullShrink);
+					if (rho < hull + clearance)
+					{
+						p = craniumCentre + dirOut * (hull + clearance);
+					}
+					if (outNormal) *outNormal = dirOut;
+					return;
+				}
 
 				float dx = p.x - axisOrigin.x;
 				float dy = p.y - axisOrigin.y;
 				float r = hypotf(dx, dy);
+				float theta = r > 1.0e-5f ? atan2f(dy, dx) : atan2f(-headFront.y, -headFront.x);
 				Vec3 radDir = r > 1.0e-5f ? Vec3{ dx / r, dy / r, 0.0f } : Vec3{ -headFront.x, -headFront.y, 0.0f };
-
-				// Above the very top of the crown, keep points above crownZ + clearance
-				if (p.z >= crownZ - 0.015f && r < proxyR + clearance)
+				float hull = max(0.0f, SampleProxyRadius(p.z, theta) - hullShrink);
+				if (r < hull + clearance)
 				{
-					float targetZ = crownZ + clearance;
-					if (p.z < targetZ) p.z = targetZ;
-					n = NormalizeOr(Vec3{ radDir.x * 0.35f, radDir.y * 0.35f, 1.0f }, Vec3{ 0.0f, 0.0f, 1.0f });
-				}
-				else if (r < proxyR + clearance)
-				{
-					float targetR = proxyR + clearance;
+					float targetR = hull + clearance;
 					p.x = axisOrigin.x + radDir.x * targetR;
 					p.y = axisOrigin.y + radDir.y * targetR;
 				}
 
-				if (outNormal) *outNormal = n;
+				if (outNormal)
+				{
+					float proxyR = 0.0f;
+					float dRdz = 0.0f;
+					QueryProxy(p, OUT proxyR, OUT dRdz, OUT *outNormal);
+				}
 			}
 
 			bool RayPick(cr_vec3 orig, cr_vec3 dir, OUT Vec3& outPos, OUT Vec3& outNormal) const
@@ -1237,6 +1310,7 @@ namespace Rococo::Animatrix
 				Vec3 centre = (headSurface.bounds.minXYZ + headSurface.bounds.maxXYZ) * 0.5f;
 				Vec3 upperMid = hasUpper ? (upperBox.minXYZ + upperBox.maxXYZ) * 0.5f : centre;
 				headSurface.axisOrigin = Vec3{ upperMid.x, upperMid.y, centre.z };
+				headSurface.craniumCentre = Vec3{ upperMid.x, upperMid.y, hasUpper ? upperMid.z : centre.z };
 				headSurface.headFront = NormalizeOr(TransformDirection(dollModelMatrix, Vec3{ 1.0f, 0.0f, 0.0f }), Vec3{ 1.0f, 0.0f, 0.0f });
 				headSurface.headFront.z = 0.0f;
 				headSurface.headFront = NormalizeOr(headSurface.headFront, Vec3{ 1.0f, 0.0f, 0.0f });
@@ -1252,25 +1326,53 @@ namespace Rococo::Animatrix
 					}
 				}
 
+				for (int32 b = 0; b < HeadSurfaceData::SPHERE_BANDS; b++)
+				{
+					for (int32 a = 0; a < HeadSurfaceData::PROXY_SECTORS; a++)
+					{
+						headSurface.sphereRadius[b][a] = 0.0f;
+					}
+				}
+
+				// Record each sample in its own bin only, so the hull is not dilated into neighbouring bins
 				auto splatPoint = [&](cr_vec3 wp)
 				{
 					float dx = wp.x - headSurface.axisOrigin.x;
 					float dy = wp.y - headSurface.axisOrigin.y;
 					float r = hypotf(dx, dy);
-					float theta = atan2f(dy, dx);
 					int32 sl = headSurface.SliceForZ(wp.z);
-					int32 sec = headSurface.SectorForAngle(theta);
-					for (int32 ds = -1; ds <= 1; ds++)
+					int32 sec = headSurface.SectorForAngle(atan2f(dy, dx));
+					if (r > headSurface.proxyRadius[sl][sec])
 					{
-						int32 sIdx = clamp(sl + ds, 0, HeadSurfaceData::PROXY_SLICES - 1);
-						for (int32 da = -1; da <= 1; da++)
+						headSurface.proxyRadius[sl][sec] = r;
+					}
+
+					Vec3 v = wp - headSurface.craniumCentre;
+					if (v.z >= 0.0f)
+					{
+						float horiz = hypotf(v.x, v.y);
+						float phi = atan2f(v.z, horiz);
+						int32 band = clamp((int32)floorf(phi / (0.5f * PI()) * (float)HeadSurfaceData::SPHERE_BANDS), 0, HeadSurfaceData::SPHERE_BANDS - 1);
+						int32 ssec = headSurface.SectorForAngle(atan2f(v.y, v.x));
+						float rho = Length(v);
+						if (rho > headSurface.sphereRadius[band][ssec])
 						{
-							int32 aIdx = (sec + da + HeadSurfaceData::PROXY_SECTORS) % HeadSurfaceData::PROXY_SECTORS;
-							float scaleR = (ds == 0 && da == 0) ? 1.0f : 0.985f;
-							if (r * scaleR > headSurface.proxyRadius[sIdx][aIdx])
-							{
-								headSurface.proxyRadius[sIdx][aIdx] = r * scaleR;
-							}
+							headSurface.sphereRadius[band][ssec] = rho;
+						}
+					}
+				};
+
+				auto splatTriangle = [&](cr_vec3 va, cr_vec3 vb, cr_vec3 vc)
+				{
+					float longest = max(Length(vb - va), max(Length(vc - vb), Length(va - vc)));
+					int32 n = clamp((int32)ceilf(longest / 0.003f), 1, 24);
+					for (int32 i = 0; i <= n; i++)
+					{
+						for (int32 j = 0; j <= n - i; j++)
+						{
+							float u = (float)i / (float)n;
+							float v = (float)j / (float)n;
+							splatPoint(va + (vb - va) * u + (vc - va) * v);
 						}
 					}
 				};
@@ -1297,12 +1399,40 @@ namespace Rococo::Animatrix
 						ht.c = (uint32)tri.C;
 						ht.normal = NormalizeOr(fn, Vec3{ 0.0f, 0.0f, 1.0f });
 						headSurface.tris.push_back(ht);
-						splatPoint(va);
-						splatPoint(vb);
-						splatPoint(vc);
-						splatPoint((va + vb + vc) * (1.0f / 3.0f));
+						splatTriangle(va, vb, vc);
 					}
 				}
+
+				// Fill empty bins from the nearest populated neighbours so interpolation never drops to zero
+				auto fillHoles = [&](float* table, int32 rows, bool wrapRows)
+				{
+					for (int32 pass = 0; pass < rows + HeadSurfaceData::PROXY_SECTORS; pass++)
+					{
+						bool anyEmpty = false;
+						std::vector<float> filled(table, table + (size_t)rows * HeadSurfaceData::PROXY_SECTORS);
+						for (int32 rIdx = 0; rIdx < rows; rIdx++)
+						{
+							for (int32 a = 0; a < HeadSurfaceData::PROXY_SECTORS; a++)
+							{
+								size_t at = (size_t)rIdx * HeadSurfaceData::PROXY_SECTORS + (size_t)a;
+								if (table[at] > 0.0f) continue;
+								float best = 0.0f;
+								int32 left = (a + HeadSurfaceData::PROXY_SECTORS - 1) % HeadSurfaceData::PROXY_SECTORS;
+								int32 right = (a + 1) % HeadSurfaceData::PROXY_SECTORS;
+								best = max(best, table[(size_t)rIdx * HeadSurfaceData::PROXY_SECTORS + (size_t)left]);
+								best = max(best, table[(size_t)rIdx * HeadSurfaceData::PROXY_SECTORS + (size_t)right]);
+								if (rIdx > 0 || wrapRows) best = max(best, table[(size_t)((rIdx + rows - 1) % rows) * HeadSurfaceData::PROXY_SECTORS + (size_t)a]);
+								if (rIdx + 1 < rows || wrapRows) best = max(best, table[(size_t)((rIdx + 1) % rows) * HeadSurfaceData::PROXY_SECTORS + (size_t)a]);
+								if (best > 0.0f) filled[at] = best;
+								else anyEmpty = true;
+							}
+						}
+						std::copy(filled.begin(), filled.end(), table);
+						if (!anyEmpty) break;
+					}
+				};
+				fillHoles(&headSurface.proxyRadius[0][0], HeadSurfaceData::PROXY_SLICES, false);
+				fillHoles(&headSurface.sphereRadius[0][0], HeadSurfaceData::SPHERE_BANDS, false);
 
 				// Extend the lowest populated neck slice straight down so shoulder-length hair cannot enter the neck below the cut
 				int32 lowestPopulated = -1;
@@ -1342,8 +1472,16 @@ namespace Rococo::Animatrix
 						bestSlice = sl;
 					}
 				}
-				float spanZ = max(0.01f, headSurface.proxyZMax - headSurface.proxyZMin);
-				headSurface.widestZ = headSurface.proxyZMin + spanZ * ((float)bestSlice / (float)(HeadSurfaceData::PROXY_SLICES - 1));
+				headSurface.widestZ = headSurface.SliceCentreZ(bestSlice);
+
+				// Below the widest part of the cranium the hull never narrows as it descends, so falling hair clears the jaw, ears and neck
+				for (int32 sl = bestSlice - 1; sl >= 0; sl--)
+				{
+					for (int32 a = 0; a < HeadSurfaceData::PROXY_SECTORS; a++)
+					{
+						headSurface.proxyRadius[sl][a] = max(headSurface.proxyRadius[sl][a], headSurface.proxyRadius[sl + 1][a]);
+					}
+				}
 				headSurface.valid = !headSurface.tris.empty();
 			}
 
@@ -1374,15 +1512,33 @@ namespace Rococo::Animatrix
 				}
 				dir = NormalizeOr(dir, Vec3{ 0.0f, 0.0f, -1.0f });
 
-				Vec3 p = card.rootPos + rootN * HAIR_CARD_ROOT_CLEARANCE;
+				// The root sits exactly on the anchor. Near the root the hull is pulled in by however far it stands outside the anchor,
+				// and that correction fades out over the first couple of centimetres, so the card meets the hull without lifting off the scalp.
+				const float rootExcess = headSurface.valid ? max(0.0f, headSurface.HullExcess(card.rootPos)) : 0.0f;
+				auto rootBlend = [&](float s) -> float
+				{
+					return SmoothStep01(s / HAIR_CARD_ROOT_BLEND);
+				};
+				auto shrinkAt = [&](float s) -> float
+				{
+					return rootExcess * (1.0f - rootBlend(s));
+				};
+				auto clearanceAt = [&](float s) -> float
+				{
+					return HAIR_CARD_CLEARANCE * rootBlend(s);
+				};
+
+				Vec3 p = card.rootPos;
 				finePos[0] = p;
 				fineNorm[0] = rootN;
 				bool detached = false;
+				float travelled = 0.0f;
 
 				for (int32 i = 1; i <= fineSteps; i++)
 				{
-					float u = (float)i / (float)fineSteps;
-					float clearance = HAIR_CARD_ROOT_CLEARANCE + (HAIR_CARD_MAX_CLEARANCE - HAIR_CARD_ROOT_CLEARANCE) * u;
+					travelled += ds;
+					float clearance = clearanceAt(travelled);
+					float shrink = shrinkAt(travelled);
 
 					float proxyR = 0.0f;
 					float dRdz = 0.0f;
@@ -1415,12 +1571,19 @@ namespace Rococo::Animatrix
 						dir = NormalizeOr(dir + grav * 0.35f, grav);
 					}
 
+					// Each step progresses downward, so the card never runs out sideways
+					if (dir.z > -0.02f)
+					{
+						dir.z = -0.02f;
+						dir = NormalizeOr(dir, grav);
+					}
+
 					p = p + dir * ds;
 
 					if (headSurface.valid)
 					{
 						Vec3 pushN = surfN;
-						headSurface.PushOutside(p, clearance, &pushN);
+						headSurface.PushOutside(p, clearance, &pushN, shrink);
 
 						// While still hugging the upper scalp dome, prevent drifting off tangentially
 						if (!detached && pushN.z > 0.12f)
@@ -1432,15 +1595,16 @@ namespace Rococo::Animatrix
 							float curDrDz = 0.0f;
 							Vec3 curN = pushN;
 							headSurface.QueryProxy(p, OUT curProxyR, OUT curDrDz, OUT curN);
-							if (curDrDz < 0.05f && r > curProxyR + clearance + 0.002f && p.z < headSurface.crownZ - 0.005f)
+							if (curDrDz < 0.05f && r > curProxyR + clearance + 0.002f && p.z < headSurface.crownZ - 0.005f && !headSurface.UseSphere(p))
 							{
-								float targetR = curProxyR + clearance;
+								float targetR = max(0.0f, curProxyR - shrink) + clearance;
 								p.x = headSurface.axisOrigin.x + (dx / r) * targetR;
 								p.y = headSurface.axisOrigin.y + (dy / r) * targetR;
 							}
 						}
 						surfN = pushN;
 					}
+
 
 					finePos[(size_t)i] = p;
 					fineNorm[(size_t)i] = NormalizeOr(surfN, fineNorm[(size_t)(i - 1)]);
@@ -1501,8 +1665,8 @@ namespace Rococo::Animatrix
 						float env = SmoothStep01(v / 0.18f);
 						float wave = sign * (0.65f * sinf(2.0f * PI() * freq1 * v + phase1) + 0.35f * sinf(2.0f * PI() * freq2 * v + phase2) + drift * v);
 						pos[k] = pos[k] + side[k] * (maxAmp * env * wave);
-						float clearance = HAIR_CARD_ROOT_CLEARANCE + (HAIR_CARD_MAX_CLEARANCE - HAIR_CARD_ROOT_CLEARANCE) * v;
-						headSurface.PushOutside(pos[k], clearance, &norm[k]);
+						float s = v * L;
+						headSurface.PushOutside(pos[k], clearanceAt(s), &norm[k], shrinkAt(s));
 					}
 				}
 
@@ -1525,8 +1689,8 @@ namespace Rococo::Animatrix
 						float w = t * t;
 						Vec3 bendDir = norm[k] * outSign + side[k] * sideFlick - tang[k] * (liftBias * t);
 						pos[k] = pos[k] + bendDir * (maxCurl * w);
-						float clearance = HAIR_CARD_ROOT_CLEARANCE + (HAIR_CARD_MAX_CLEARANCE - HAIR_CARD_ROOT_CLEARANCE) * v;
-						headSurface.PushOutside(pos[k], clearance, &norm[k]);
+						float s = v * L;
+						headSurface.PushOutside(pos[k], clearanceAt(s), &norm[k], shrinkAt(s));
 					}
 				}
 
@@ -1563,7 +1727,10 @@ namespace Rococo::Animatrix
 					float v = (float)k / (float)segCount;
 					float halfW = 0.5f * (rootW + (tipW - rootW) * SmoothStep01(v));
 					float arch = min(0.0025f, halfW * 0.12f);
-					float clearance = HAIR_CARD_ROOT_CLEARANCE + (HAIR_CARD_MAX_CLEARANCE - HAIR_CARD_ROOT_CLEARANCE) * v;
+					float s = v * L;
+					float clearance = clearanceAt(s);
+					float shrink = shrinkAt(s);
+					if (k == 0) arch = 0.0f;
 
 					Vec3 pL = pos[k] - side[k] * halfW;
 					Vec3 pC = pos[k] + norm[k] * arch;
@@ -1571,10 +1738,11 @@ namespace Rococo::Animatrix
 
 					if (headSurface.valid)
 					{
-						headSurface.PushOutside(pL, clearance * 0.85f);
-						headSurface.PushOutside(pC, clearance);
-						headSurface.PushOutside(pR, clearance * 0.85f);
+						headSurface.PushOutside(pL, clearance * 0.85f, nullptr, shrink);
+						headSurface.PushOutside(pC, clearance, nullptr, shrink);
+						headSurface.PushOutside(pR, clearance * 0.85f, nullptr, shrink);
 					}
+					if (k == 0) pC = card.rootPos;
 
 					card.leftEdge[k] = pL;
 					card.centreLine[k] = pC;
