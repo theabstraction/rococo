@@ -197,7 +197,7 @@ namespace Rococo::Apparel
 	void ApplyTightsShaderSection(Platform& platform, const DollDescription& doll, cstr meshName, int32 cornerCount, bool nudeBodysuit = false);
 
 	// Binds the doll's Body skin shader & textures onto [0, cornerCount) of meshName (for straddling skin-trim triangles)
-	void ApplyBodySkinShaderSection(Platform& platform, const DollDescription& doll, cstr meshName, int32 cornerCount, bool nudeBodysuit = false);
+	void ApplyBodySkinShaderSection(Platform& platform, const DollDescription& doll, cstr meshName, int32 cornerCount);
 
 	// Binds two RALMeshSections on a bodywear mesh: [0, fabricCornerCount) with g.tights.ps (when sheerShader is true), and [fabricCornerCount, skinTrimCornerCount) with the body's skin shader
 	void ApplyBodywearShaderSections(Platform& platform, const DollDescription& doll, cstr meshName, bool sheerShader, int32 fabricCornerCount, int32 skinTrimCornerCount, bool nudeBodysuit = false, int32 neckTrimCornerCount = 0, cstr skinSubModel = nullptr);

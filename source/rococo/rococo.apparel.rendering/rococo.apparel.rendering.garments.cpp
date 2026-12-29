@@ -1690,7 +1690,7 @@ namespace Rococo::Apparel
 		}
 	}
 
-	void ApplyBodySkinShaderSection(Platform& platform, const DollDescription& doll, cstr meshName, int32 cornerCount, bool nudeBodysuit)
+	void ApplyBodySkinShaderSection(Platform& platform, const DollDescription& doll, cstr meshName, int32 cornerCount)
 	{
 		if (cornerCount <= 0) return;
 		ID_SYS_MESH id;
@@ -1701,7 +1701,7 @@ namespace Rococo::Apparel
 		section.vertexCount = (uint32)cornerCount;
 		try
 		{
-			if (!nudeBodysuit) FillBodySkinSection(platform, doll, OUT section);
+			FillBodySkinSection(platform, doll, OUT section);
 			platform.graphics.renderer.Meshes().SetMeshSections(id, &section, 1);
 		}
 		catch (IException&)
@@ -1750,7 +1750,9 @@ namespace Rococo::Apparel
 				RAL::RALMeshSection& s = sections[sectionCount++];
 				s.firstVertex = (uint32)fabricCornerCount;
 				s.vertexCount = (uint32)skinTrimCornerCount;
-				if (!nudeBodysuit) FillBodySkinSection(platform, doll, OUT s);
+				// The nude bodysuit replaces the hidden body skin, including the legs, feet and hands, so it is drawn with the body's skin maps.
+				// Without them it is the flat fallback skin colour, Assigning a morph rebuilds this overlay, so the flat colour shows if the maps are missing.
+				FillBodySkinSection(platform, doll, OUT s, skinSubModel);
 			}
 			if (neckTrimCornerCount > 0)
 			{

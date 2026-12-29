@@ -1100,7 +1100,7 @@ namespace Rococo::Apparel
 					mb.End(true, false);
 					if (trimSink.triangleCount > 0)
 					{
-						ApplyBodySkinShaderSection(platform, doll, trimName.c_str(), trimSink.triangleCount * 3, bodywearGeometry->HasNudeBodysuit());
+						ApplyBodySkinShaderSection(platform, doll, trimName.c_str(), trimSink.triangleCount * 3);
 						mb.SetShadowCasting(to_fstring(trimName), true);
 						skinTrimEntityId = CreateSimpleEntity(trimName.c_str(), dollModel);
 						hasSkinTrimMesh = true;

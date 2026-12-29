@@ -1,8 +1,8 @@
 // Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
 // Procedural headwear (bowler, top hat, armet, bascinet, Victorian bonnets) and plate armour
 // (cuirass with shoulder straps, elliptical-ring leg and arm armour with spherical-hull poleyns and couters,
-// and extruded dorsal gauntlets with palmar finger straps), fitted to the live morphed doll and CPU-skinned
-// to its skeleton pose. Model-agnostic: all bone chains come from DollSettings.
+// and rigid articulated plate gauntlets with palmar finger straps), fitted to the live morphed doll and GPU-skinned
+// via its shared skeleton bone palette. Model-agnostic: all bone chains come from DollSettings.
 
 #include "animatrix.impl.h"
 #include <rococo.mplat.h>
@@ -2683,56 +2683,46 @@ namespace
 			mesh.markMetal = false;
 		}
 
-		// Weights for one dorsal gauntlet vertex. A vertex with no finger influence stays rigid on the hand, as before.
-		// A vertex influenced by a finger takes the folded body weights, keeping only the hand and its descendants and renormalizing,
-		// so the plate over a finger follows that finger and bends with the skin at the knuckles
-		[[nodiscard]] SkinWeights4 GauntletVertexWeight(
-			const Vertex& bv,
-			ArrayInternal<int32> foldArr,
-			const std::vector<uint8>& handMask,
-			const std::vector<uint8>& fingerMask,
-			int32 handBone)
+		// Discover finger bone chains from the skeleton hierarchy when WeaponHandSettings has none
+		void DiscoverFingerChains(
+			const ArrayInternal<Bone>& bones,
+			const std::vector<int32>& foldTargets,
+			int32 handBone,
+			std::vector<std::vector<int32>>& outChains)
 		{
-			SkinWeights4 sw = SelectTopInfluences(bv.influences, Vertex::MAX_INFLUENCES, foldArr);
-			int32 fingerW = 0;
-			int32 keptW = 0;
-			for (int32 k = 0; k < 4; k++)
-			{
-				int32 b = sw.bone[k];
-				if (sw.weight[k] == 0 || b < 0 || b >= (int32)handMask.size()) continue;
-				if (fingerMask[(size_t)b]) fingerW += sw.weight[k];
-				if (handMask[(size_t)b]) keptW += sw.weight[k];
-			}
-			if (fingerW == 0 || keptW == 0) return MakeRigidWeight(handBone);
+			outChains.clear();
+			int32 nBones = (int32)bones.nElements;
+			if (handBone < 0 || handBone >= nBones) return;
 
-			SkinWeights4 out{};
-			int32 slot = 0;
-			int32 assigned = 0;
-			int32 bestSlot = 0;
-			for (int32 k = 0; k < 4; k++)
+			for (int32 i = 0; i < nBones; i++)
 			{
-				int32 b = sw.bone[k];
-				if (sw.weight[k] == 0 || b < 0 || b >= (int32)handMask.size() || !handMask[(size_t)b]) continue;
-				int32 w = (int32)(((int64)sw.weight[k] * 65535 + keptW / 2) / keptW);
-				out.bone[slot] = b;
-				out.weight[slot] = (uint16)clamp(w, 0, 65535);
-				assigned += out.weight[slot];
-				if (out.weight[slot] > out.weight[bestSlot]) bestSlot = slot;
-				slot++;
+				if (bones.data[i].parentBoneId != handBone) continue;
+				if (i < (int32)foldTargets.size() && foldTargets[(size_t)i] != i) continue;
+
+				std::vector<int32> chain;
+				int32 cur = i;
+				while (cur >= 0 && cur < nBones && (int32)chain.size() < 4)
+				{
+					chain.push_back(cur);
+					int32 nextChild = -1;
+					for (int32 c = 0; c < nBones; c++)
+					{
+						if (bones.data[c].parentBoneId != cur) continue;
+						if (c < (int32)foldTargets.size() && foldTargets[(size_t)c] != c) continue;
+						nextChild = c;
+						break;
+					}
+					cur = nextChild;
+				}
+				if (chain.size() >= 2)
+				{
+					outChains.push_back(chain);
+				}
 			}
-			if (slot == 0) return MakeRigidWeight(handBone);
-			int32 fixedBest = (int32)out.weight[bestSlot] + (65535 - assigned);
-			out.weight[bestSlot] = (uint16)clamp(fixedBest, 0, 65535);
-			int32 heaviest = out.bone[bestSlot];
-			for (int32 k = slot; k < 4; k++)
-			{
-				out.bone[k] = heaviest;
-				out.weight[k] = 0;
-			}
-			return out;
 		}
 
-		// ---- Gauntlets (extruded dorsal/top side of hands + palmar underside straps for each finger) ----
+		// ---- Rigid articulated plate gauntlets (wrist cuff, dorsal metacarpal/knuckle plate, per-phalanx overlapping lames, palmar straps) ----
+		// Every plate is bound 100% rigidly to a single bone (no multi-bone vertex blending), built once per equip/change.
 
 		void BuildGauntlets(
 			ArmourMesh& mesh,
@@ -2761,12 +2751,18 @@ namespace
 
 				int32 lowerArmBone = armChain[1];
 				int32 handBone = armChain[2];
+				int32 foldedLowerArm = (lowerArmBone >= 0 && lowerArmBone < (int32)foldTargets.size()) ? foldTargets[(size_t)lowerArmBone] : lowerArmBone;
+				int32 foldedHand = (handBone >= 0 && handBone < (int32)foldTargets.size()) ? foldTargets[(size_t)handBone] : handBone;
 
 				const WeaponHandSettings& whRef = doll.weaponRig.hands[(int32)sides[sIdx]];
 				const WeaponHandSettings* wh = whRef.isDefined ? &whRef : nullptr;
 
 				std::vector<uint8> handMask((size_t)bones.nElements, 0);
 				MarkBoneSubtree(bones, handBone, handMask);
+
+				Vec3 pLower = pose.BindOrigin(lowerArmBone);
+				Vec3 pHand = pose.BindOrigin(handBone);
+				Vec3 foreDir = SafeNormalize(pHand - pLower, Vec3{ 0, 0, -1 });
 
 				Vec3 palmNormalWorld{ 0, 0, -1 };
 				if (wh && Dot(wh->palmNormal, wh->palmNormal) > 1.0e-5f)
@@ -2776,16 +2772,60 @@ namespace
 				}
 				else
 				{
-					Vec3 pHand = pose.BindOrigin(handBone);
-					Vec3 pLower = pose.BindOrigin(lowerArmBone);
-					Vec3 handAxis = SafeNormalize(pHand - pLower, Vec3{ 0, 0, -1 });
-					palmNormalWorld = SafeNormalize(Cross(handAxis, fwd), Vec3{ 0, 1, 0 });
+					palmNormalWorld = SafeNormalize(Cross(foreDir, fwd), Vec3{ 0, 1, 0 });
 					if (sIdx == 0 && palmNormalWorld.y > 0.0f) palmNormalWorld = -palmNormalWorld;
 					if (sIdx == 1 && palmNormalWorld.y < 0.0f) palmNormalWorld = -palmNormalWorld;
 				}
 				Vec3 dorsalDir = -palmNormalWorld;
 
-				std::vector<uint8> isHandVert((size_t)bodyVerts.nElements, 0);
+				// Collect finger and thumb bone chains (model-agnostic: from WeaponHandSettings, or discovered from skeleton)
+				std::vector<std::vector<int32>> fingerChains;
+				std::vector<int32> thumbChain;
+				if (wh)
+				{
+					ParseSemicolonChains(bodySubModel, wh->fingers.c_str(), fingerChains);
+					ParseBoneChain(bodySubModel, wh->thumb.c_str(), thumbChain);
+				}
+				if (fingerChains.empty())
+				{
+					DiscoverFingerChains(bones, foldTargets, handBone, fingerChains);
+				}
+
+				// Build hand frame from wrist to finger knuckle bases
+				Vec3 handAxis = foreDir;
+				float knuckleLen = 0.078f;
+				if (!fingerChains.empty())
+				{
+					Vec3 knuckleSum{ 0, 0, 0 };
+					int32 knuckleCount = 0;
+					for (const auto& fc : fingerChains)
+					{
+						if (!fc.empty())
+						{
+							knuckleSum += pose.BindOrigin(fc[0]);
+							knuckleCount++;
+						}
+					}
+					if (knuckleCount > 0)
+					{
+						Vec3 knuckleCenter = knuckleSum * (1.0f / (float)knuckleCount);
+						Vec3 toKnuckles = knuckleCenter - pHand;
+						float d = Length(toKnuckles);
+						if (d > 0.025f)
+						{
+							handAxis = toKnuckles * (1.0f / d);
+							knuckleLen = clamp(d, 0.045f, 0.120f);
+						}
+					}
+				}
+				Vec3 dorsal = SafeNormalize(dorsalDir - handAxis * Dot(dorsalDir, handAxis), dorsalDir);
+				Vec3 lateral = SafeNormalize(Cross(handAxis, dorsal), Vec3{ 1, 0, 0 });
+
+				// Identify hand/finger body vertices once for cross-section fitting
+				std::vector<int32> handVertIndices;
+				handVertIndices.reserve(2048);
+				std::vector<SkinWeights4> handVertWeights;
+				handVertWeights.reserve(2048);
 				for (int32 i = 0; i < (int32)bodyVerts.nElements; i++)
 				{
 					const Vertex& v = bodyVerts.data[i];
@@ -2796,146 +2836,359 @@ namespace
 						int32 b = sw.bone[k];
 						if (b >= 0 && b < (int32)handMask.size() && handMask[(size_t)b]) hw += sw.weight[k];
 					}
-					if (hw >= 32768) isHandVert[(size_t)i] = 1;
-				}
-
-				std::vector<Dolls::Geometry::Triangle> dorsalTris;
-				for (int32 sec = 0; sec < lod.GetSectionCount(); sec++)
-				{
-					auto tris = lod.GetSection(sec).GetTriangleArray();
-					for (int32 ti = 0; ti < (int32)tris.nElements; ti++)
+					if (hw >= 32768)
 					{
-						const Dolls::Geometry::Triangle& t = tris.data[ti];
-						if (!isHandVert[(size_t)t.A] || !isHandVert[(size_t)t.B] || !isHandVert[(size_t)t.C]) continue;
-						Vec3 pA = bodyVerts.data[t.A].position;
-						Vec3 pB = bodyVerts.data[t.B].position;
-						Vec3 pC = bodyVerts.data[t.C].position;
-						Vec3 fn = Cross(pB - pA, pC - pA);
-						Vec3 origN = bodyVerts.data[t.A].normal + bodyVerts.data[t.B].normal + bodyVerts.data[t.C].normal;
-						if (Dot(fn, origN) < 0.0f) fn = -fn;
-						fn = SafeNormalize(fn, SafeNormalize(origN, Vec3{ 0, 0, 1 }));
-						if (Dot(fn, dorsalDir) > 0.12f)
-						{
-							dorsalTris.push_back(t);
-						}
+						handVertIndices.push_back(i);
+						handVertWeights.push_back(sw);
 					}
 				}
 
-				// Finger bones are the descendants of the hand, so no bone names are needed
-				std::vector<uint8> fingerMask = handMask;
-				if (handBone >= 0 && handBone < (int32)fingerMask.size()) fingerMask[(size_t)handBone] = 0;
-				std::vector<SkinWeights4> gauntletWeights((size_t)bodyVerts.nElements);
-				for (int32 i = 0; i < (int32)bodyVerts.nElements; i++)
-				{
-					gauntletWeights[(size_t)i] = isHandVert[(size_t)i]
-						? GauntletVertexWeight(bodyVerts.data[i], foldArr, handMask, fingerMask, handBone)
-						: MakeRigidWeight(handBone);
-				}
+				float plateClear = clamp(settings.gauntletClearance, 0.001f, 0.012f);
+				float plateThick = clamp(settings.gauntletThickness, 0.001f, 0.008f);
+				float fingerThick = min(plateThick, 0.0025f);
 
 				mesh.markMetal = true;
-				BuildExtrudedSubmesh(mesh, bodyVerts, dorsalTris, handBone, settings.gauntletClearance, settings.gauntletThickness, 0, settings.metalColour, settings.metalGloss, &gauntletWeights);
-				mesh.markMetal = false;
 
-				std::vector<std::vector<int32>> fingerChains;
-				if (wh)
+				// ---- 1. Flared wrist cuff (rigid 100% on lowerArmBone) ----
 				{
-					ParseSemicolonChains(bodySubModel, wh->fingers.c_str(), fingerChains);
-					std::vector<int32> thumbChain;
-					ParseBoneChain(bodySubModel, wh->thumb.c_str(), thumbChain);
-					if (!thumbChain.empty()) fingerChains.push_back(thumbChain);
+					Vec3 cuffDors = SafeNormalize(dorsalDir - foreDir * Dot(dorsalDir, foreDir), dorsal);
+					Vec3 cuffLat = SafeNormalize(Cross(foreDir, cuffDors), lateral);
+					const float cuffT[3] = { 0.80f, 0.90f, 1.01f };
+					float vambraceExtra = settings.showVambrace ? (settings.armClearance + settings.armThickness + 0.0015f) : 0.002f;
+					const float cuffFlare[3] = { plateClear + vambraceExtra + 0.005f, plateClear + 0.0025f, plateClear + 0.0015f };
+
+					const int32 cRows = 3;
+					const int32 cCols = 14;
+					std::vector<Vec3> cIn((size_t)(cRows * cCols));
+					std::vector<Vec3> cOut((size_t)(cRows * cCols));
+					std::vector<Vec3> cNrm((size_t)(cRows * cCols));
+
+					for (int32 r = 0; r < cRows; r++)
+					{
+						LimbSlice sl = MeasureLimbSlice(bodyVerts, foldTargets, lowerArmBone, pLower, pHand, min(cuffT[r], 0.96f), cuffDors, cuffLat, 0.027f);
+						Vec3 rowCenter = pLower + (pHand - pLower) * cuffT[r] + cuffDors * Dot(sl.center - (pLower + (pHand - pLower) * min(cuffT[r], 0.96f)), cuffDors)
+							+ cuffLat * Dot(sl.center - (pLower + (pHand - pLower) * min(cuffT[r], 0.96f)), cuffLat);
+						float rA = sl.rA + cuffFlare[r];
+						float rB = sl.rB + cuffFlare[r];
+						for (int32 c = 0; c < cCols; c++)
+						{
+							float ang = ARMOUR_TWO_PI * ((float)c / (float)cCols);
+							float ca = cosf(ang);
+							float sa = sinf(ang);
+							Vec3 radial = cuffDors * (ca * rA) + cuffLat * (sa * rB);
+							Vec3 n = SafeNormalize(cuffDors * (ca / max(rA, 0.01f)) + cuffLat * (sa / max(rB, 0.01f)), cuffDors);
+							size_t k = (size_t)(r * cCols + c);
+							cIn[k] = rowCenter + radial;
+							cOut[k] = cIn[k] + n * plateThick;
+							cNrm[k] = n;
+						}
+					}
+					mesh.AddThickGrid(cRows, cCols, true, cIn, cOut, cNrm, settings.metalColour, settings.metalGloss, MakeRigidWeight(foldedLowerArm));
+				}
+
+				// ---- 2. Back-of-hand (metacarpal) plate + knuckle guard (rigid 100% on handBone) ----
+				{
+					const int32 mRows = 4;
+					const int32 mCols = 7;
+					float sStart = -0.005f;
+					float sEnd = knuckleLen + 0.007f;
+
+					float latMin = 1.0e9f;
+					float latMax = -1.0e9f;
+					float globalMaxDors = 0.0f;
+					int32 handHits = 0;
+
+					for (size_t hi = 0; hi < handVertIndices.size(); hi++)
+					{
+						const SkinWeights4& sw = handVertWeights[hi];
+						int32 handW = 0;
+						for (int32 k = 0; k < 4; k++)
+						{
+							if (sw.bone[k] == foldedHand) handW += sw.weight[k];
+						}
+						Vec3 rel = bodyVerts.data[handVertIndices[hi]].position - pHand;
+						float s = Dot(rel, handAxis);
+						if (s < -0.004f || s > knuckleLen + 0.005f) continue;
+						if (handW < 16384 && s > knuckleLen * 0.85f) continue;
+						float l = Dot(rel, lateral);
+						float d = Dot(rel, dorsal);
+						if (fabsf(l) > 0.065f || d < -0.020f || d > 0.050f) continue;
+						latMin = min(latMin, l);
+						latMax = max(latMax, l);
+						globalMaxDors = max(globalMaxDors, d);
+						handHits++;
+					}
+					if (handHits < 16 || latMax - latMin < 0.030f)
+					{
+						latMin = -0.038f;
+						latMax = 0.038f;
+						globalMaxDors = 0.018f;
+					}
+					else
+					{
+						latMin = clamp(latMin, -0.060f, -0.015f);
+						latMax = clamp(latMax, 0.015f, 0.060f);
+						globalMaxDors = clamp(globalMaxDors, 0.010f, 0.036f);
+					}
+
+					// Measure per-cell dorsal height so the rigid plate clears the morphed hand cleanly
+					std::vector<float> cellDors((size_t)(mRows * mCols), -1.0e9f);
+					std::vector<int32> cellHits((size_t)(mRows * mCols), 0);
+					float sStep = (sEnd - sStart) / (float)(mRows - 1);
+					float lSpan = max(latMax - latMin, 0.040f);
+					float lStep = lSpan / (float)(mCols - 1);
+
+					for (size_t hi = 0; hi < handVertIndices.size(); hi++)
+					{
+						Vec3 rel = bodyVerts.data[handVertIndices[hi]].position - pHand;
+						float s = Dot(rel, handAxis);
+						if (s < sStart - 0.005f || s > sEnd + 0.005f) continue;
+						float l = Dot(rel, lateral);
+						if (l < latMin - 0.005f || l > latMax + 0.005f) continue;
+						float d = Dot(rel, dorsal);
+						if (d < -0.012f || d > 0.048f) continue;
+						int32 r = clamp((int32)((s - sStart) / sStep + 0.5f), 0, mRows - 1);
+						int32 c = clamp((int32)((l - latMin) / lStep + 0.5f), 0, mCols - 1);
+						size_t k = (size_t)(r * mCols + c);
+						cellDors[k] = max(cellDors[k], d);
+						cellHits[k]++;
+					}
+
+					std::vector<Vec3> mIn((size_t)(mRows * mCols));
+					std::vector<Vec3> mOut((size_t)(mRows * mCols));
+					std::vector<Vec3> mNrm((size_t)(mRows * mCols));
+
+					for (int32 r = 0; r < mRows; r++)
+					{
+						float rf = (float)r / (float)(mRows - 1);
+						float s = sStart + rf * (sEnd - sStart);
+						// Slight taper toward the wrist so the plate slips neatly inside the flared cuff
+						float widthScale = 0.80f + 0.22f * rf;
+						// Knuckle ridge at row mRows-2, and flared lip at mRows-1 so proximal finger plates articulate beneath it
+						float ridgeLift = (r == mRows - 2) ? 0.0025f : ((r == mRows - 1) ? (fingerThick + 0.0018f) : 0.0f);
+						float lMid = 0.5f * (latMin + latMax);
+						float lHalf = 0.5f * lSpan * widthScale;
+
+						for (int32 c = 0; c < mCols; c++)
+						{
+							float cf = -1.0f + 2.0f * ((float)c / (float)(mCols - 1)); // -1..+1
+							float l = lMid + cf * lHalf;
+							size_t k = (size_t)(r * mCols + c);
+							float archFallback = globalMaxDors - 0.006f * cf * cf;
+							float dMeasured = (cellHits[k] >= 2) ? cellDors[k] : archFallback;
+							// Side borders curl slightly around the radial/ulnar edges of the hand
+							float edgeWrap = (c == 0 || c == mCols - 1) ? -0.0045f : 0.0f;
+							float dPos = max(dMeasured, archFallback * 0.72f) + plateClear + ridgeLift + edgeWrap;
+
+							Vec3 n = SafeNormalize(dorsal + lateral * (cf * 0.42f), dorsal);
+							mIn[k] = pHand + handAxis * s + lateral * l + dorsal * dPos;
+							mOut[k] = mIn[k] + n * plateThick;
+							mNrm[k] = n;
+						}
+					}
+					mesh.AddThickGrid(mRows, mCols, false, mIn, mOut, mNrm, settings.metalColour, settings.metalGloss, MakeRigidWeight(foldedHand));
+				}
+
+				// ---- 3. Rigid per-phalanx articulated finger & thumb plates + palmar straps ----
+				std::vector<std::vector<int32>> allDigitChains = fingerChains;
+				int32 thumbChainIndex = -1;
+				if (!thumbChain.empty())
+				{
+					thumbChainIndex = (int32)allDigitChains.size();
+					allDigitChains.push_back(thumbChain);
 				}
 
 				float defaultFingerR = wh ? max(wh->fingerRadius, 0.006f) : 0.009f;
+				float tipFrac = wh ? clamp(wh->tipLength, 0.55f, 1.15f) : 0.80f;
 				float strapW = clamp(settings.fingerStrapWidth, 0.003f, 0.016f);
 				float strapT = clamp(settings.fingerStrapThickness, 0.001f, 0.006f);
 
-				for (const auto& fChain : fingerChains)
+				for (int32 dIdx = 0; dIdx < (int32)allDigitChains.size(); dIdx++)
 				{
-					int32 phalanges = min((int32)fChain.size() - 1, 2);
-					for (int32 j = 0; j < phalanges; j++)
+					const auto& fChain = allDigitChains[(size_t)dIdx];
+					int32 nSegs = (int32)fChain.size();
+					if (nSegs <= 0) continue;
+					bool isThumb = (dIdx == thumbChainIndex);
+
+					Vec3 prevAxis = handAxis;
+					float prevLen = 0.024f;
+
+					for (int32 j = 0; j < nSegs; j++)
 					{
 						int32 b0 = fChain[(size_t)j];
-						int32 b1 = fChain[(size_t)(j + 1)];
+						bool isTip = (j + 1 == nSegs);
+						int32 b1 = isTip ? b0 : fChain[(size_t)(j + 1)];
 						Vec3 p0 = pose.BindOrigin(b0);
-						Vec3 p1 = pose.BindOrigin(b1);
-						Vec3 mid = (p0 + p1) * 0.5f;
-						Vec3 fAxis = SafeNormalize(p1 - p0, Vec3{ 0, 0, -1 });
+						Vec3 p1 = isTip ? (p0 + prevAxis * (prevLen * tipFrac)) : pose.BindOrigin(b1);
 
-						Vec3 palmar = palmNormalWorld - fAxis * Dot(palmNormalWorld, fAxis);
-						palmar = SafeNormalize(palmar, palmNormalWorld);
-						Vec3 lateral = SafeNormalize(Cross(fAxis, palmar), Vec3{ 1, 0, 0 });
-
-						int32 foldedBone = (b0 >= 0 && b0 < (int32)foldTargets.size()) ? foldTargets[(size_t)b0] : handBone;
-						int32 foldedChild = (b1 >= 0 && b1 < (int32)foldTargets.size()) ? foldTargets[(size_t)b1] : foldedBone;
 						float segLen = Length(p1 - p0);
-						float halfBand = min(0.008f, max(0.004f, segLen * 0.35f));
-
-						float fRad = defaultFingerR;
-						float maxR = 0.0f;
-						int32 hits = 0;
-						for (int32 vi = 0; vi < (int32)bodyVerts.nElements; vi++)
+						if (segLen < 0.008f)
 						{
-							if (!isHandVert[(size_t)vi]) continue;
-							const Vertex& bv = bodyVerts.data[vi];
-							Vec3 d = bv.position - mid;
-							if (fabsf(Dot(d, fAxis)) > halfBand) continue;
-							SkinWeights4 sw = SelectTopInfluences(bv.influences, Vertex::MAX_INFLUENCES, foldArr);
+							segLen = max(prevLen * 0.75f, 0.014f);
+							p1 = p0 + prevAxis * segLen;
+						}
+						Vec3 fAxis = SafeNormalize(p1 - p0, prevAxis);
+						prevAxis = fAxis;
+						prevLen = segLen;
+
+						int32 foldedBone = (b0 >= 0 && b0 < (int32)foldTargets.size()) ? foldTargets[(size_t)b0] : foldedHand;
+						int32 foldedChild = (b1 >= 0 && b1 < (int32)foldTargets.size()) ? foldTargets[(size_t)b1] : foldedBone;
+
+						// Dorsal direction for this segment (for the thumb, refine from dorsal-facing body vertex normals)
+						Vec3 fDorsal = SafeNormalize(dorsalDir - fAxis * Dot(dorsalDir, fAxis), dorsal);
+						if (isThumb)
+						{
+							Vec3 thumbNrmSum{ 0, 0, 0 };
+							int32 thumbNrmHits = 0;
+							for (size_t hi = 0; hi < handVertIndices.size(); hi++)
+							{
+								const SkinWeights4& sw = handVertWeights[hi];
+								int32 fwSum = 0;
+								for (int32 k = 0; k < 4; k++)
+								{
+									if (sw.bone[k] == foldedBone || sw.bone[k] == foldedChild) fwSum += sw.weight[k];
+								}
+								if (fwSum < 32768) continue;
+								const Vertex& bv = bodyVerts.data[handVertIndices[hi]];
+								float along = Dot(bv.position - p0, fAxis);
+								if (along < 0.0f || along > segLen) continue;
+								if (Dot(bv.normal, dorsalDir) > 0.15f)
+								{
+									thumbNrmSum += bv.normal;
+									thumbNrmHits++;
+								}
+							}
+							if (thumbNrmHits >= 4)
+							{
+								Vec3 proj = thumbNrmSum - fAxis * Dot(thumbNrmSum, fAxis);
+								if (Dot(proj, proj) > 1.0e-6f) fDorsal = SafeNormalize(proj, fDorsal);
+							}
+						}
+						Vec3 fLateral = SafeNormalize(Cross(fAxis, fDorsal), lateral);
+						Vec3 fPalmar = -fDorsal;
+
+						// Measure dorsal and lateral radius of this phalanx from body vertices
+						float taperFallback = defaultFingerR * (j == 0 ? 1.0f : (j == 1 ? 0.90f : 0.80f));
+						float rDors = taperFallback;
+						float rLat = taperFallback;
+						float rPalmar = taperFallback;
+						float maxD = 0.0f;
+						float maxL = 0.0f;
+						float maxP = 0.0f;
+						int32 hits = 0;
+
+						for (size_t hi = 0; hi < handVertIndices.size(); hi++)
+						{
+							const Vertex& bv = bodyVerts.data[handVertIndices[hi]];
+							Vec3 d = bv.position - p0;
+							float along = Dot(d, fAxis);
+							if (along < segLen * 0.12f || along > segLen * 0.88f) continue;
+
+							const SkinWeights4& sw = handVertWeights[hi];
 							int32 fingerW = 0;
 							for (int32 k = 0; k < 4; k++)
 							{
-								if (sw.bone[k] == foldedBone || sw.bone[k] == foldedChild)
-								{
-									fingerW += sw.weight[k];
-								}
+								if (sw.bone[k] == foldedBone || sw.bone[k] == foldedChild) fingerW += sw.weight[k];
 							}
 							if (fingerW < 32768) continue;
-							float rp = Dot(d, palmar);
-							float rl = Dot(d, lateral);
-							float r2 = rp * rp + rl * rl;
-							if (r2 < 0.025f * 0.025f)
+
+							float rd = Dot(d, fDorsal);
+							float rl = fabsf(Dot(d, fLateral));
+							if (rd * rd + rl * rl < 0.025f * 0.025f)
 							{
-								maxR = max(maxR, sqrtf(r2));
+								if (rd > 0.0f) maxD = max(maxD, rd);
+								else maxP = max(maxP, -rd);
+								maxL = max(maxL, rl);
 								hits++;
 							}
 						}
-						if (hits >= 4) fRad = clamp(maxR, 0.005f, 0.020f);
+						if (hits >= 4)
+						{
+							rDors = clamp(maxD, 0.0045f, 0.018f);
+							rLat = clamp(maxL, 0.0045f, 0.018f);
+							rPalmar = clamp(max(maxP, rDors * 0.85f), 0.0045f, 0.018f);
+						}
 
-						float strapR = fRad + 0.0008f;
 						SkinWeights4 fw = MakeRigidWeight(foldedBone);
 
-						const int32 arcSteps = 9;
-						const float halfArc = 100.0f * (ARMOUR_PI / 180.0f);
-						std::vector<Vec3> arcPath;
-						std::vector<Vec3> arcNrm;
-						arcPath.reserve((size_t)arcSteps);
-						arcNrm.reserve((size_t)arcSteps);
-						for (int32 a = 0; a < arcSteps; a++)
+						// Rigid overlapping curved dorsal lame (3 rows x 5 cols = 56 tris)
+						// Distal lip flares radially by (fingerThick + 0.8 mm) so it rides cleanly over the next plate during a full fist grip
+						float rD = rDors + plateClear;
+						float rL = rLat + plateClear;
+						float proxOverlap = min(0.0045f, segLen * 0.22f);
+						float distOverlap = isTip ? 0.0015f : min(0.0045f, segLen * 0.22f);
+
+						const float rowS[3] = { -proxOverlap, segLen * 0.52f, segLen + distOverlap };
+						const float rowDr[3] = { 0.0f, 0.0005f, isTip ? -0.0010f : (fingerThick + 0.0008f) };
+						const float rowScale[3] = { 1.0f, 1.0f, isTip ? 0.72f : 1.0f };
+
+						const int32 pRows = 3;
+						const int32 pCols = 5;
+						const float plateHalfArc = 82.0f * (ARMOUR_PI / 180.0f);
+						std::vector<Vec3> pIn((size_t)(pRows * pCols));
+						std::vector<Vec3> pOut((size_t)(pRows * pCols));
+						std::vector<Vec3> pNrm((size_t)(pRows * pCols));
+
+						for (int32 r = 0; r < pRows; r++)
 						{
-							float u = (float)a / (float)(arcSteps - 1);
-							float ang = -halfArc + u * (2.0f * halfArc);
-							Vec3 dir = palmar * cosf(ang) + lateral * sinf(ang);
-							arcPath.push_back(mid + dir * strapR);
-							arcNrm.push_back(dir);
+							float rRowD = max(0.003f, (rD + rowDr[r]) * rowScale[r]);
+							float rRowL = max(0.003f, (rL + rowDr[r]) * rowScale[r]);
+							for (int32 c = 0; c < pCols; c++)
+							{
+								float u = (float)c / (float)(pCols - 1);
+								float ang = -plateHalfArc + u * (2.0f * plateHalfArc);
+								float ca = cosf(ang);
+								float sa = sinf(ang);
+								Vec3 n = SafeNormalize(fDorsal * (ca / rRowD) + fLateral * (sa / rRowL), fDorsal);
+								size_t k = (size_t)(r * pCols + c);
+								pIn[k] = p0 + fAxis * rowS[r] + fDorsal * (rRowD * ca) + fLateral * (rRowL * sa);
+								pOut[k] = pIn[k] + n * fingerThick;
+								pNrm[k] = n;
+							}
 						}
-						mesh.AddRibbonStrap(arcPath, arcNrm, strapW, strapT, settings.strapColour, 0.25f, fw);
+
+						mesh.markMetal = true;
+						mesh.AddThickGrid(pRows, pCols, false, pIn, pOut, pNrm, settings.metalColour, settings.metalGloss, fw);
+
+						// Leather palmar retaining strap on proximal and middle phalanges (rigid on foldedBone)
+						if (!isTip && j < 2)
+						{
+							Vec3 mid = (p0 + p1) * 0.5f;
+							float strapR = max(rPalmar, rLat) + 0.0008f;
+							const int32 arcSteps = 5;
+							const float halfArc = 95.0f * (ARMOUR_PI / 180.0f);
+							std::vector<Vec3> arcPath;
+							std::vector<Vec3> arcNrm;
+							arcPath.reserve((size_t)arcSteps);
+							arcNrm.reserve((size_t)arcSteps);
+							for (int32 a = 0; a < arcSteps; a++)
+							{
+								float u = (float)a / (float)(arcSteps - 1);
+								float ang = -halfArc + u * (2.0f * halfArc);
+								Vec3 dir = fPalmar * cosf(ang) + fLateral * sinf(ang);
+								arcPath.push_back(mid + dir * strapR);
+								arcNrm.push_back(dir);
+							}
+							mesh.markMetal = false;
+							mesh.AddRibbonStrap(arcPath, arcNrm, strapW, strapT, settings.strapColour, 0.25f, fw);
+						}
 					}
 				}
 
+				// Palm retaining strap (rigid 100% on handBone)
 				if (wh)
 				{
 					Matrix4x4 handBind = pose.GetBindWorld(handBone);
 					Vec3 palmCenterW = MatMulPoint(handBind, wh->palmCentre);
-					Vec3 pHand = pose.BindOrigin(handBone);
-					Vec3 pLower = pose.BindOrigin(lowerArmBone);
-					Vec3 handAxis = SafeNormalize(pHand - pLower, Vec3{ 0, 0, -1 });
-					Vec3 palmar = SafeNormalize(palmNormalWorld - handAxis * Dot(palmNormalWorld, handAxis), palmNormalWorld);
-					Vec3 lateral = SafeNormalize(Cross(handAxis, palmar), Vec3{ 1, 0, 0 });
+					Vec3 palmar = -dorsal;
 
 					float palmHalfW = 0.036f;
-					float palmDepth = max(wh->palmDepth, 0.014f) + settings.gauntletClearance + 0.001f;
-					const int32 pSteps = 9;
+					float palmDepth = max(wh->palmDepth, 0.014f) + plateClear + 0.001f;
+					const int32 pSteps = 7;
 					std::vector<Vec3> pPath;
 					std::vector<Vec3> pNrm;
+					pPath.reserve((size_t)pSteps);
+					pNrm.reserve((size_t)pSteps);
 					for (int32 a = 0; a < pSteps; a++)
 					{
 						float u = (float)a / (float)(pSteps - 1);
@@ -2945,9 +3198,11 @@ namespace
 						pPath.push_back(pt);
 						pNrm.push_back(dir);
 					}
-					mesh.AddRibbonStrap(pPath, pNrm, strapW * 1.8f, strapT * 1.2f, settings.strapColour, 0.25f, MakeRigidWeight(handBone));
+					mesh.markMetal = false;
+					mesh.AddRibbonStrap(pPath, pNrm, strapW * 1.8f, strapT * 1.2f, settings.strapColour, 0.25f, MakeRigidWeight(foldedHand));
 				}
 			}
+			mesh.markMetal = false;
 		}
 
 		// ---- Shields (fist grip bar inside boss; Buckler has no strap, larger shields strap to the lower arm) ----
@@ -3312,6 +3567,8 @@ namespace
 			bool hasSavedHairMesh = false;
 
 			ArmourMesh bindMesh;
+			int32 uploadedTriCount = 0;
+			bool gpuSkinned = false;
 			std::vector<Vec3> posedPos;
 			std::vector<Vec3> posedNrm;
 			std::vector<int32> usedBones;
@@ -3327,7 +3584,7 @@ namespace
 				entityId = Components::ROID();
 			}
 
-			void UploadBindMesh(Components::ROID bodyId)
+			void UploadBindMesh(Components::ROID bodyId, const ISubModel& bodySubModel, const std::vector<int32>& foldTargets)
 			{
 				int32 triCount = (int32)bindMesh.tris.size();
 				if (triCount <= 0)
@@ -3336,8 +3593,62 @@ namespace
 					DeprecateEntity();
 					meshId = ID_SYS_MESH();
 					hasMesh = false;
+					uploadedTriCount = 0;
+					gpuSkinned = false;
 					bindMesh.Clear();
 					return;
+				}
+
+				// Build doll-bone -> body-palette index map so the armour mesh can be GPU-skinned with bodyId's shared palette
+				bool useGpuSkin = false;
+				std::vector<int32> dollBoneToPalette;
+				auto bones = bodySubModel.GetBoneArray();
+				auto bodySkel = Components::API::ForISkeletonComponent::Get(bodyId);
+				const Matrix4x4* bodyPal = nullptr;
+				uint32 bodyPalCount = 0;
+				if (bodySkel && bodySkel->TryGetBonePalette(OUT bodyPal, OUT bodyPalCount) && bodyPalCount > 0 && bones.nElements > 0)
+				{
+					try
+					{
+						ArrayInternal<int32> foldArr{ foldTargets.data(), foldTargets.size() };
+						AutoFree<ISubModelSkin> bodySkin = BuildSubModelSkin(
+							bodySubModel.Lod(0),
+							(int32)bones.nElements,
+							Graphics::BoneMatrices::BONE_MATRIX_CAPACITY,
+							foldArr);
+						auto paletteBones = bodySkin->PaletteBones();
+						if (paletteBones.nElements == (size_t)bodyPalCount)
+						{
+							dollBoneToPalette.assign(bones.nElements, -1);
+							for (size_t pi = 0; pi < paletteBones.nElements; pi++)
+							{
+								int32 b = paletteBones.data[pi];
+								if (b >= 0 && b < (int32)dollBoneToPalette.size())
+								{
+									dollBoneToPalette[(size_t)b] = (int32)pi;
+								}
+							}
+							for (int32 b = 0; b < (int32)bones.nElements; b++)
+							{
+								if (dollBoneToPalette[(size_t)b] >= 0) continue;
+								int32 cur = (b < (int32)foldTargets.size()) ? foldTargets[(size_t)b] : b;
+								int32 guard = 0;
+								while (cur >= 0 && cur < (int32)bones.nElements && dollBoneToPalette[(size_t)cur] < 0 && guard < 64)
+								{
+									cur = bones.data[cur].parentBoneId;
+									guard++;
+								}
+								dollBoneToPalette[(size_t)b] = (cur >= 0 && cur < (int32)bones.nElements && dollBoneToPalette[(size_t)cur] >= 0)
+									? dollBoneToPalette[(size_t)cur]
+									: 0;
+							}
+							useGpuSkin = true;
+						}
+					}
+					catch (IException&)
+					{
+						useGpuSkin = false;
+					}
 				}
 
 				Strings::Format(meshName, "%s.armour", ownerName.c_str());
@@ -3349,6 +3660,7 @@ namespace
 					const ArmourTriangle& t = bindMesh.tris[(size_t)ti];
 					int32 idx[3] = { t.a, t.b, t.c };
 					Graphics::ObjectVertex ov[3];
+					Graphics::BoneWeights bw[3];
 					for (int32 k = 0; k < 3; k++)
 					{
 						const ArmourVertex& av = bindMesh.verts[(size_t)idx[k]];
@@ -3358,12 +3670,32 @@ namespace
 						ov[k].material = Graphics::MaterialVertexData::Untextured(av.colour, av.gloss);
 						// Bare metal: colour slice -2 tells g.object.ps to write metalness 1. -1 is untextured and not metal
 						if (av.metal) ov[k].material.txColourId = Graphics::TextureSliceId(-2);
+
+						if (useGpuSkin)
+						{
+							for (int32 j = 0; j < Graphics::BoneWeights::MAX_BONES_PER_VERTEX; j++)
+							{
+								int32 db = av.weights.bone[j];
+								int32 pal = (db >= 0 && db < (int32)dollBoneToPalette.size()) ? dollBoneToPalette[(size_t)db] : 0;
+								bw[k].index[j] = (uint16)max(pal, 0);
+								bw[k].weight[j] = av.weights.weight[j];
+							}
+						}
 					}
 					mb.AddTriangle(ov[0], ov[1], ov[2]);
+					if (useGpuSkin)
+					{
+						mb.AddBoneWeights(bw[0], bw[1], bw[2]);
+					}
 				}
 
-				mb.End(true, false);
+				mb.End(!useGpuSkin, false);
 				mb.SetShadowCasting(to_fstring(meshName.c_str()), true);
+				if (useGpuSkin)
+				{
+					mb.SetSpecialAmbientShader(to_fstring(meshName.c_str()), "!shaders/compiled/skinned_2bone.ambient.vs"_fstring, "!shaders/compiled/g.object.ps"_fstring, false);
+					mb.SetSpecialSpotlightShader(to_fstring(meshName.c_str()), "!shaders/compiled/skinned_2bone.vs"_fstring, "!shaders/compiled/object.ps"_fstring, false);
+				}
 
 				AABB bounds;
 				hasMesh = mb.TryGetByName(meshName.c_str(), meshId, bounds);
@@ -3372,6 +3704,9 @@ namespace
 					Destroy();
 					return;
 				}
+
+				uploadedTriCount = triCount;
+				gpuSkinned = useGpuSkin;
 
 				if (!entityId || !platform.world.ECS.IsActive(entityId))
 				{
@@ -3384,7 +3719,30 @@ namespace
 					body->SetMeshByName(to_fstring(meshName.c_str()));
 				}
 
+				if (gpuSkinned)
+				{
+					auto armourSkel = Components::API::ForISkeletonComponent::Get(entityId);
+					if (!armourSkel) armourSkel = Components::API::ForISkeletonComponent::Add(entityId);
+					if (armourSkel) armourSkel->SharePaletteFrom(bodyId);
+				}
+				else if (auto armourSkel = Components::API::ForISkeletonComponent::Get(entityId))
+				{
+					armourSkel->SharePaletteFrom(Components::ROID());
+				}
+
 				FollowDollModel(bodyId, entityId);
+
+				if (gpuSkinned)
+				{
+					// GPU owns the static skinned VB; drop CPU skinning buffers
+					bindMesh.Clear();
+					posedPos.clear();
+					posedNrm.clear();
+					usedBones.clear();
+					boneToCompact.clear();
+					skinMatrices.clear();
+					return;
+				}
 
 				usedBones.clear();
 				int32 maxBone = 0;
@@ -3635,7 +3993,7 @@ namespace
 
 			bool IsCreated() const override
 			{
-				return entityId && hasMesh && !bindMesh.tris.empty();
+				return entityId && hasMesh && uploadedTriCount > 0;
 			}
 
 			Components::ROID EntityId() const override
@@ -3662,6 +4020,8 @@ namespace
 				DeprecateEntity();
 				meshId = ID_SYS_MESH();
 				hasMesh = false;
+				uploadedTriCount = 0;
+				gpuSkinned = false;
 				hasShieldGrip = false;
 				shieldGrip = ShieldGrip{};
 				bindMesh.Clear();
@@ -3793,7 +4153,7 @@ namespace
 				if (!mail) mail = CreateMailRig(platform, ownerName.c_str());
 				mail->Build(bodyId, doll, settings, footwearClip, &occluders);
 
-				UploadBindMesh(bodyId);
+				UploadBindMesh(bodyId, *bodySubModel, foldTargets);
 				if (IsCreated())
 				{
 					Update(bodyId);
@@ -3805,6 +4165,7 @@ namespace
 				if (mail) mail->Update(bodyId);
 				if (!IsCreated() || !bodyId) return;
 				FollowDollModel(bodyId, entityId);
+				if (gpuSkinned) return;
 
 				auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
 				auto* pose = skeleton ? skeleton->DollPose() : nullptr;

@@ -1827,7 +1827,7 @@ namespace
 				}
 				if (armour && (armour->EntityId() || armour->MailEntityId()))
 				{
-					if (armour->EntityId()) sb.AddStatics(armour->EntityId());
+					if (armour->EntityId()) sb.AddDynamicObject(armour->EntityId());
 					if (armour->MailEntityId())
 					{
 						sb.AddStatics(armour->MailEntityId());
