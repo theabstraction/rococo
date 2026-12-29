@@ -74,7 +74,7 @@ namespace
 	constexpr int32 TELEMETRY_LINES = 10;
 	constexpr int32 MAX_BUTTONS = 480;
 	constexpr int32 MAX_SLIDERS = 220;
-	constexpr int32 TAB_COUNT = 15;         // EPanelTab: Stage..ShoeDesign + ShirtDesign, TrousersDesign, OutfitDesign, TightsDesign, BodywearDesign, KeyFramePose
+	constexpr int32 TAB_COUNT = 16;         // EPanelTab: Stage..ShoeDesign + ShirtDesign, TrousersDesign, OutfitDesign, TightsDesign, BodywearDesign, KeyFramePose
 	constexpr int32 TOOLBAR_HEIGHT = 40;    // The toolbar at the top left: File, then the tools of the modes, with 32 x 32 icons
 	constexpr int32 TOOL_WIDTH = 40;
 	constexpr int32 FILE_BUTTON_WIDTH = 56;
@@ -91,7 +91,8 @@ namespace
 	constexpr cstr TROUSERS_ICON = "!textures/toolbars/trousers.tif";
 	constexpr cstr OUTFIT_ICON = "!textures/toolbars/outfit.tif";
 	constexpr cstr KEYFRAME_ICON = "!textures/toolbars/keyframe.tif";
-	constexpr int32 MODE_TOOL_COUNT = 11;   // Locomotion, Face, Weapons, Cloth, ShoeDesign, ShirtDesign, TrousersDesign, OutfitDesign, TightsDesign, BodywearDesign and KeyFramePose
+	constexpr cstr BARBER_ICON = "!textures/toolbars/barber.tif"; // The Hair Editor: a barber pole
+	constexpr int32 MODE_TOOL_COUNT = 12;   // Locomotion, Face, Weapons, Cloth, ShoeDesign, ShirtDesign, TrousersDesign, OutfitDesign, TightsDesign, BodywearDesign and KeyFramePose
 	constexpr int32 TAB_STRIP_HEIGHT = 22;
 	constexpr int32 ALWAYS_ON_PAGE = -1;    // A row above the tabs, on show whatever the tab
 	constexpr cstr CLOTHING_SECTION_META = "ClothingSection";
@@ -633,9 +634,16 @@ namespace
 		case EAnimatrixAction::ToggleGarmentWireOverlay:
 		case EAnimatrixAction::ToggleGarmentSeams:
 		case EAnimatrixAction::ModeKeyFramePose:
+		case EAnimatrixAction::ModeHairEditor:
 		case EAnimatrixAction::PoseToggleRestrictToGroup:
 		case EAnimatrixAction::PoseToggleBones:
 		case EAnimatrixAction::PoseToggleSeeThrough:
+		case EAnimatrixAction::HairToggleShow:
+		case EAnimatrixAction::HairPreviewColour:
+		case EAnimatrixAction::HairPreviewNormal:
+		case EAnimatrixAction::HairPreviewGloss:
+		case EAnimatrixAction::HairPreviewAO:
+		case EAnimatrixAction::HairPreviewTangent:
 			return true;
 		default:
 			return false;
@@ -866,8 +874,12 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 
 		Vec2i screenSpan{ 0, 0 };
 
-		// The clothing panel, docked to the left under the toolbar, shared by every mode: the shirt and the trousers, moved here from the right hand panel
+		// The clothing panel, docked to the left under the toolbar, shared by every mode except Hair Editor
 		IGRWidgetDivision* clothingPanel = nullptr;
+		// The Hair Card panel, docked in the same left-hand slot in Hair Editor mode
+		IGRWidgetDivision* hairCardPanel = nullptr;
+		IGRWidgetDivision* hairStripPreviewBox = nullptr;
+		HairCardTelemetry hairShown;
 		enum { MAX_TROUSER_ROWS = 10, MAX_CLOTH_ONLY_ROWS = 2, MAX_HEEL_SLOPE_ROWS = 4, MAX_WELLINGTON_ROWS = 8, MAX_SWIMSUIT_ROWS = 12, MAX_MESH_TOP_ROWS = 10, MAX_UNDERBUST_MESH_ROWS = 4, MAX_LEOTARD_ROWS = 10 };
 		IGRWidgetDivision* trouserRows[MAX_TROUSER_ROWS] = { nullptr }; // The trousers, on show in every mode
 		int32 trouserRowCount = 0;
@@ -931,7 +943,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		ClothingSection clothingSections[MAX_CLOTHING_SECTIONS];
 		int32 clothingSectionCount = 0;
 
-		enum { CLOTHING_COLOUR_COUNT = 25 }; // 0..18 clothing, 19 headwear, 20 headwear trim, 21 armour metal, 22 armour straps, 23 shield face, 24 mail
+		enum { CLOTHING_COLOUR_COUNT = 28 }; // 0..18 clothing, 19 headwear, 20 headwear trim, 21 armour metal, 22 armour straps, 23 shield face, 24 mail, 25 hair root, 26 hair tip, 27 hair variation
 		IGRWidgetText* tightsPaintText = nullptr;
 		HString tightsPaintLine;
 		IGRWidgetText* bodywearPaintText = nullptr;
@@ -1476,6 +1488,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			sprites.AddSprite(to_fstring(TROUSERS_ICON));
 			sprites.AddSprite(to_fstring(OUTFIT_ICON));
 			sprites.AddSprite(to_fstring(KEYFRAME_ICON));
+			sprites.AddSprite(to_fstring(BARBER_ICON));
 			sprites.LoadAllSprites();
 			areToolIconsLoaded = true;
 		}
@@ -1572,6 +1585,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			BuildGarmentDesignPage(EPanelTab::TightsDesign, Apparel::EGarmentStudioKind::Tights);
 			BuildGarmentDesignPage(EPanelTab::BodywearDesign, Apparel::EGarmentStudioKind::Bodywear);
 			BuildKeyFramePosePage();
+			BuildHairEditorPage();
 
 			// Every page is as tall as the tallest, so the status below them stays put as the tabs change
 			int32 pageHeight = 0;
@@ -1591,6 +1605,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 
 			BuildHintBox();
 			BuildClothingPanel();
+			BuildHairCardPanel();
 			BuildToolbar();
 
 			platform.graphics.GR.SetVisible(true);
@@ -2627,7 +2642,94 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			}
 		}
 
-		// The toolbar at the top left of the screen: File, whose menu drops below it, then the tools of the modes, each a 32 x 32 icon
+		void BuildHairCardPanel()
+		{
+			hairCardPanel = &CreateDivision(frame->ClientArea().Widget());
+			hairCardPanel->Panel().SetDesc("Animatrix-HairCard");
+			hairCardPanel->Panel().SetConstantWidth(CLOTHING_PANEL_WIDTH).SetConstantHeight(600).SetLayoutDirection(ELayoutDirection::TopToBottom);
+			hairCardPanel->Panel().Set(GRAnchorPadding{ PANEL_PADDING, PANEL_PADDING, PANEL_PADDING, PANEL_PADDING });
+			ApplySkin(hairCardPanel->Panel());
+			rowParent = &hairCardPanel->Widget();
+
+			{
+				auto& titleRow = AddRowDivision(TITLE_HEIGHT);
+				AddText(titleRow.Widget(), "Hair Card (256x2048)", fontId, TEXT_INDENT);
+			}
+
+			AddHeader("Colours");
+			AddColourRow("Root", 25, nullptr, EAnimatrixAction::None);
+			AddColourRow("Tip", 26, nullptr, EAnimatrixAction::None);
+			AddColourRow("Variation", 27, nullptr, EAnimatrixAction::None);
+
+			AddHeader("Strands");
+			AddSlider("Strands", EAnimatrixSetting::HairStrandCount, 20.0, 256.0, 1.0, 1.0, "%.0f");
+			AddSlider("Length", EAnimatrixSetting::HairLength, 0.50, 1.00, 0.01, 1.0, "%.2f");
+			AddSlider("Tangle chance", EAnimatrixSetting::HairTangleChance, 0.0, 1.0, 0.01, 1.0, "%.2f");
+			AddSlider("Tangle amount", EAnimatrixSetting::HairTangleAmount, 0.0, 1.0, 0.01, 1.0, "%.2f");
+			AddSlider("Seed", EAnimatrixSetting::HairSeed, 1.0, 999.0, 1.0, 1.0, "%.0f");
+
+			AddHeader("Preview");
+			AddComboRow("Map", {
+				ButtonSpec{ "Colour", EAnimatrixAction::HairPreviewColour },
+				ButtonSpec{ "Normal", EAnimatrixAction::HairPreviewNormal },
+				ButtonSpec{ "Gloss", EAnimatrixAction::HairPreviewGloss },
+				ButtonSpec{ "AO", EAnimatrixAction::HairPreviewAO },
+				ButtonSpec{ "Tangent", EAnimatrixAction::HairPreviewTangent }
+			});
+
+			hairStripPreviewBox = &CreateDivision(hairCardPanel->Widget());
+			hairStripPreviewBox->Panel().SetExpandToParentHorizontally().SetExpandToParentVertically();
+			MakeBackgroundTransparent(hairStripPreviewBox->Panel());
+
+			rowParent = nullptr;
+			hairCardPanel->Panel().SetCollapsed(true);
+		}
+
+		void BuildHairEditorPage()
+		{
+			BeginPage(EPanelTab::HairEditor);
+			AddHeader("Hair");
+			AddButtonRow("Display", ERowKind::Toggle, {
+				ButtonSpec{ "Show hair", EAnimatrixAction::HairToggleShow }
+			});
+			AddButtonRow("Cards", ERowKind::Choice, {
+				ButtonSpec{ "Apply to hair cards", EAnimatrixAction::HairApplyCards }
+			});
+
+			AddHeader("View Angles");
+			AddButtonRow("Cardinal", ERowKind::Choice, {
+				ButtonSpec{ "Front", EAnimatrixAction::HairViewFront },
+				ButtonSpec{ "Back", EAnimatrixAction::HairViewBack },
+				ButtonSpec{ "Left", EAnimatrixAction::HairViewLeft },
+				ButtonSpec{ "Right", EAnimatrixAction::HairViewRight }
+			});
+			AddButtonRow("Oblique", ERowKind::Choice, {
+				ButtonSpec{ "3/4 F-L", EAnimatrixAction::HairViewFrontLeft },
+				ButtonSpec{ "3/4 F-R", EAnimatrixAction::HairViewFrontRight },
+				ButtonSpec{ "3/4 Rear", EAnimatrixAction::HairViewBackThreeQuarter },
+				ButtonSpec{ "Top", EAnimatrixAction::HairViewTop }
+			});
+			AddReadOnly("WASD move, right drag look, wheel zoom");
+			EndPage();
+		}
+
+		void UpdateHairPage(const HairCardTelemetry& info) override
+		{
+			hairShown = info;
+			ShowColour(25, info.settings.rootColour);
+			ShowColour(26, info.settings.tipColour);
+			ShowColour(27, info.settings.variationColour);
+		}
+
+		GuiRect HairStripPreviewRect() const override
+		{
+			if (!hairStripPreviewBox || !hairCardPanel || hairCardPanel->Panel().IsCollapsed())
+			{
+				return GuiRect{ 0, 0, 0, 0 };
+			}
+			return hairStripPreviewBox->Panel().AbsRect();
+		}
+
 		void BuildKeyFramePosePage()
 		{
 			BeginPage(EPanelTab::KeyFramePose);
@@ -2811,6 +2913,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			bodywear.SetImagePath(OUTFIT_ICON);
 			auto& keyFrames = AddButton(toolbar->Widget(), ButtonSpec{ "Key Frames", EAnimatrixAction::ModeKeyFramePose }, TOOL_WIDTH);
 			keyFrames.SetImagePath(KEYFRAME_ICON);
+			auto& hairEditor = AddButton(toolbar->Widget(), ButtonSpec{ "Hair Editor", EAnimatrixAction::ModeHairEditor }, TOOL_WIDTH);
+			hairEditor.SetImagePath(BARBER_ICON);
 
 			fileMenu = &CreateDivision(frame->ClientArea().Widget());
 			fileMenu->Panel().SetDesc("Animatrix-FileMenu");
@@ -2861,6 +2965,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixMode::BodywearDesign: return g == EClothingGroup::Bodywear;
 			case EAnimatrixMode::ShoeDesign: return g == EClothingGroup::Shoes;
 			case EAnimatrixMode::KeyFramePose: return false;
+			case EAnimatrixMode::HairEditor: return false;
 			default: return true;
 			}
 		}
@@ -2918,8 +3023,11 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				mode == EAnimatrixMode::TightsDesign ? EPanelTab::TightsDesign :
 				mode == EAnimatrixMode::BodywearDesign ? EPanelTab::BodywearDesign :
 				mode == EAnimatrixMode::KeyFramePose ? EPanelTab::KeyFramePose :
+				mode == EAnimatrixMode::HairEditor ? EPanelTab::HairEditor :
 				EPanelTab::Stage);
 			if (panel && mode != EAnimatrixMode::Locomotion) panel->Panel().SetCollapsed(false);
+			if (clothingPanel) clothingPanel->Panel().SetCollapsed(mode == EAnimatrixMode::HairEditor);
+			if (hairCardPanel) hairCardPanel->Panel().SetCollapsed(mode != EAnimatrixMode::HairEditor);
 			SyncClothingRows();
 		}
 
@@ -2976,6 +3084,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixAction::ModeTightsDesign: return TROUSERS_ICON;
 			case EAnimatrixAction::ModeBodywearDesign: return OUTFIT_ICON;
 			case EAnimatrixAction::ModeKeyFramePose: return KEYFRAME_ICON;
+			case EAnimatrixAction::ModeHairEditor: return BARBER_ICON;
 			default: return nullptr;
 			}
 		}
@@ -3039,12 +3148,18 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			panel->Panel().SetConstantWidth(min(PANEL_WIDTH, span.x));
 			panel->Panel().SetConstantHeight(span.y);
 
-			// The clothing panel is docked to the left, under the toolbar, and is only as tall as its rows
+			// The clothing panel is docked to the left, under the toolbar
 			if (clothingPanel)
 			{
 				clothingPanel->Panel().SetParentOffset({ 0, TOOLBAR_HEIGHT });
 				clothingPanel->Panel().SetConstantWidth(min(CLOTHING_PANEL_WIDTH, span.x));
 				clothingPanel->Panel().SetConstantHeight(max(0, span.y - TOOLBAR_HEIGHT));
+			}
+			if (hairCardPanel)
+			{
+				hairCardPanel->Panel().SetParentOffset({ 0, TOOLBAR_HEIGHT });
+				hairCardPanel->Panel().SetConstantWidth(min(CLOTHING_PANEL_WIDTH, span.x));
+				hairCardPanel->Panel().SetConstantHeight(max(0, span.y - TOOLBAR_HEIGHT));
 			}
 			UpdateHint();
 		}
@@ -3245,6 +3360,11 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixSetting::OpponentIntentionInterval: return weaponShown.opponentIntentionInterval;
 			case EAnimatrixSetting::CombatHitRagdoll: return weaponShown.hitRagdollDuration;
 			case EAnimatrixSetting::CombatGuardReflex: return weaponShown.defenceReactionSeconds;
+			case EAnimatrixSetting::HairStrandCount: return (float)hairShown.settings.strandCount;
+			case EAnimatrixSetting::HairLength: return hairShown.settings.hairLength;
+			case EAnimatrixSetting::HairTangleChance: return hairShown.settings.tangleChance;
+			case EAnimatrixSetting::HairTangleAmount: return hairShown.settings.tangleAmount;
+			case EAnimatrixSetting::HairSeed: return (float)hairShown.settings.seed;
 			case EAnimatrixSetting::WindSpeed: return clothShown.windSpeed;
 			case EAnimatrixSetting::WindYaw: return clothShown.windYaw.degrees;
 			case EAnimatrixSetting::Gustiness: return clothShown.gustiness;
@@ -3540,7 +3660,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				{
 					buttons[i]->SetPressedNoCallback(buttonTab == (int32)selectedTab);
 				}
-				else if (buttonActions[i] == EAnimatrixAction::ModeLocomotion || buttonActions[i] == EAnimatrixAction::ModeFace || buttonActions[i] == EAnimatrixAction::ModeWeapons || buttonActions[i] == EAnimatrixAction::ModeCloth || buttonActions[i] == EAnimatrixAction::ModeShoeDesign || buttonActions[i] == EAnimatrixAction::ModeShirtDesign || buttonActions[i] == EAnimatrixAction::ModeTrousersDesign || buttonActions[i] == EAnimatrixAction::ModeOutfitDesign || buttonActions[i] == EAnimatrixAction::ModeTightsDesign || buttonActions[i] == EAnimatrixAction::ModeBodywearDesign || buttonActions[i] == EAnimatrixAction::ModeKeyFramePose)
+				else if (buttonActions[i] == EAnimatrixAction::ModeLocomotion || buttonActions[i] == EAnimatrixAction::ModeFace || buttonActions[i] == EAnimatrixAction::ModeWeapons || buttonActions[i] == EAnimatrixAction::ModeCloth || buttonActions[i] == EAnimatrixAction::ModeShoeDesign || buttonActions[i] == EAnimatrixAction::ModeShirtDesign || buttonActions[i] == EAnimatrixAction::ModeTrousersDesign || buttonActions[i] == EAnimatrixAction::ModeOutfitDesign || buttonActions[i] == EAnimatrixAction::ModeTightsDesign || buttonActions[i] == EAnimatrixAction::ModeBodywearDesign || buttonActions[i] == EAnimatrixAction::ModeKeyFramePose || buttonActions[i] == EAnimatrixAction::ModeHairEditor)
 				{
 					EAnimatrixMode buttonMode =
 						buttonActions[i] == EAnimatrixAction::ModeFace ? EAnimatrixMode::Face :
@@ -3553,6 +3673,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 						buttonActions[i] == EAnimatrixAction::ModeTightsDesign ? EAnimatrixMode::TightsDesign :
 						buttonActions[i] == EAnimatrixAction::ModeBodywearDesign ? EAnimatrixMode::BodywearDesign :
 						buttonActions[i] == EAnimatrixAction::ModeKeyFramePose ? EAnimatrixMode::KeyFramePose :
+						buttonActions[i] == EAnimatrixAction::ModeHairEditor ? EAnimatrixMode::HairEditor :
 						EAnimatrixMode::Locomotion;
 					buttons[i]->SetPressedNoCallback(buttonMode == mode);
 				}
@@ -3737,6 +3858,10 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				{
 					buttons[i]->SetPressedNoCallback(poseShown.bodyTranslucent);
 				}
+				else if (buttonActions[i] == EAnimatrixAction::HairToggleShow)
+				{
+					buttons[i]->SetPressedNoCallback(hairShown.showHair);
+				}
 				else if (IsToggleOrChoice(buttonActions[i]))
 				{
 					buttons[i]->SetPressedNoCallback(IsPressed(buttonActions[i], t));
@@ -3827,6 +3952,11 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixAction::DummyModeOpponent: return weaponShown.dummyMode == ESparringMode::Opponent;
 			case EAnimatrixAction::CombatModeSport: return weaponShown.combatRules == ECombatRulesMode::Sport;
 			case EAnimatrixAction::CombatModeCombat: return weaponShown.combatRules == ECombatRulesMode::Combat;
+			case EAnimatrixAction::HairPreviewColour: return hairShown.settings.previewMap == EHairMapPreview::Colour;
+			case EAnimatrixAction::HairPreviewNormal: return hairShown.settings.previewMap == EHairMapPreview::Normal;
+			case EAnimatrixAction::HairPreviewGloss: return hairShown.settings.previewMap == EHairMapPreview::Gloss;
+			case EAnimatrixAction::HairPreviewAO: return hairShown.settings.previewMap == EHairMapPreview::AO;
+			case EAnimatrixAction::HairPreviewTangent: return hairShown.settings.previewMap == EHairMapPreview::Tangent;
 			default: return IsPressed(action, t);
 			}
 		}
@@ -3990,6 +4120,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			// The toolbar and the open File menu are the panel's too, so a click there neither turns the view nor sculpts
 			if (toolbar && IsInside(toolbar->Panel().AbsRect(), p)) return true;
 			if (clothingPanel && !clothingPanel->Panel().IsCollapsed() && IsInside(clothingPanel->Panel().AbsRect(), p)) return true;
+			if (hairCardPanel && !hairCardPanel->Panel().IsCollapsed() && IsInside(hairCardPanel->Panel().AbsRect(), p)) return true;
 			if (IsFileMenuOpen() && IsInside(fileMenu->Panel().AbsRect(), p)) return true;
 			if (IsKeyFramesMenuOpen() && IsInside(keyFramesMenu->Panel().AbsRect(), p)) return true;
 

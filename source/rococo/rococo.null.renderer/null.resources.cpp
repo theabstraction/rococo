@@ -239,6 +239,26 @@ namespace
 			return AddTexture(pingPath, { (int32)width, (int32)height }, TextureFormat::F_UNKNOWN, ETextureKind::Loaded);
 		}
 
+		ID_TEXTURE CreateRGBATexture(cstr name, uint32 width, uint32 height, uint32 mipCount, bool sRGB, const RGBAb* const* mipPixels) override
+		{
+			UNUSED(mipCount);
+			UNUSED(sRGB);
+			UNUSED(mipPixels);
+			return AddTexture(name ? name : "rgba", { (int32)width, (int32)height }, TextureFormat::F_RGBA_32_BIT, ETextureKind::Loaded);
+		}
+
+		void UpdateRGBATexture(ID_TEXTURE id, uint32 mipCount, const RGBAb* const* mipPixels) override
+		{
+			UNUSED(id);
+			UNUSED(mipCount);
+			UNUSED(mipPixels);
+		}
+
+		void ReleaseTexture(ID_TEXTURE id) override
+		{
+			UNUSED(id);
+		}
+
 		ICubeTextures& CubeTextures() override
 		{
 			return *this;

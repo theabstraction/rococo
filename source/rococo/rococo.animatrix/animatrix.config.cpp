@@ -2028,7 +2028,12 @@ namespace Rococo::Animatrix
 	{ "Variation range", "Pose variation in Combat mode: the largest random turn, 1 to 4 degrees, given to each limb segment of the arms, legs, spine and head, never the pelvis." },
 	{ "Variation period", "Pose variation in Combat mode: the time, 100 to 400 ms, taken to blend smoothly from the current random orientation to the next one. In guard the next one is chosen when the blend ends." },
 	{ "Hit ragdoll", "Combat mode: how long the struck fighter enters ragdoll after a hit before returning to guard (0 to 2000 ms)." },
-	{ "Guard reflex", "Reaction time from an active guard before the AI plans a physics-based parry or evade (0 to 250 ms, default 33 ms)." }
+	{ "Guard reflex", "Reaction time from an active guard before the AI plans a physics-based parry or evade (0 to 250 ms, default 33 ms)." },
+	{ "Strands", "Number of 1-pixel-wide hair strands drawn across the 256 x 2048 hair card strip (20 to 256)." },
+	{ "Length", "Probability distribution of hair strands reaching the bottom of the strip (0.50 tapered to 1.00 full length)." },
+	{ "Tangle chance", "Likelihood that a hair strand wanders laterally as it descends from root to tip (0 to 1)." },
+	{ "Tangle amount", "Amplitude of lateral path variation for tangled hair strands (0 straight to 1 wide waves)." },
+	{ "Seed", "Random seed controlling strand positions, lengths and tangles (1 to 999)." }
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");

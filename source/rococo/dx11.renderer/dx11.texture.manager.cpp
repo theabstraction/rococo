@@ -1279,6 +1279,92 @@ struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 		return id;
 	}
 
+	ID_TEXTURE CreateRGBATexture(cstr name, uint32 width, uint32 height, uint32 mipCount, bool sRGB, const RGBAb* const* mipPixels) override
+	{
+		if (width == 0 || height == 0 || mipCount == 0 || mipPixels == nullptr)
+		{
+			Throw(E_INVALIDARG, "%s: invalid texture arguments (%ux%u, %u mips)", __ROCOCO_FUNCTION__, width, height, mipCount);
+		}
+
+		D3D11_TEXTURE2D_DESC desc = { 0 };
+		desc.Width = width;
+		desc.Height = height;
+		desc.MipLevels = mipCount;
+		desc.ArraySize = 1;
+		desc.Format = sRGB ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM;
+		desc.SampleDesc.Count = 1;
+		desc.SampleDesc.Quality = 0;
+		desc.Usage = D3D11_USAGE_DEFAULT;
+		desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+
+		std::vector<D3D11_SUBRESOURCE_DATA> init(mipCount);
+		uint32 mw = width;
+		uint32 mh = height;
+		for (uint32 m = 0; m < mipCount; m++)
+		{
+			if (!mipPixels[m])
+			{
+				Throw(E_INVALIDARG, "%s: null pixel data for mip %u", __ROCOCO_FUNCTION__, m);
+			}
+			init[m].pSysMem = mipPixels[m];
+			init[m].SysMemPitch = mw * 4;
+			init[m].SysMemSlicePitch = mw * mh * 4;
+			mw = mw > 1 ? (mw >> 1) : 1;
+			mh = mh > 1 ? (mh >> 1) : 1;
+		}
+
+		ID3D11Texture2D* tex = nullptr;
+		VALIDATEDX11(device.CreateTexture2D(&desc, init.data(), &tex));
+
+		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
+		srvDesc.Format = desc.Format;
+		srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+		srvDesc.Texture2D.MostDetailedMip = 0;
+		srvDesc.Texture2D.MipLevels = mipCount;
+
+		ID3D11ShaderResourceView* srv = nullptr;
+		HRESULT hr = device.CreateShaderResourceView(tex, &srvDesc, &srv);
+		if (FAILED(hr))
+		{
+			tex->Release();
+			Throw(hr, "%s: CreateShaderResourceView failed for %s", __ROCOCO_FUNCTION__, name ? name : "");
+		}
+
+		if (name && *name)
+		{
+			NameDX11Object(tex, name);
+			NameDX11Object(srv, name, "srv");
+		}
+
+		TextureBind tb{ desc, tex, srv, nullptr, nullptr };
+		textures.push_back(tb);
+		return ID_TEXTURE{ textures.size() };
+	}
+
+	void UpdateRGBATexture(ID_TEXTURE id, uint32 mipCount, const RGBAb* const* mipPixels) override
+	{
+		size_t index = id.value - 1;
+		if (!id || index >= textures.size() || !mipPixels) return;
+		auto& t = textures[index];
+		if (!t.texture) return;
+
+		uint32 levels = mipCount < t.desc.MipLevels ? mipCount : t.desc.MipLevels;
+		uint32 mw = t.desc.Width;
+		for (uint32 m = 0; m < levels; m++)
+		{
+			if (mipPixels[m])
+			{
+				dc.UpdateSubresource(t.texture, m, nullptr, mipPixels[m], mw * 4, 0);
+			}
+			mw = mw > 1 ? (mw >> 1) : 1;
+		}
+	}
+
+	void ReleaseTexture(ID_TEXTURE id) override
+	{
+		ReleaseTextureBind(id);
+	}
+
 	ID_TEXTURE FindTexture(cstr name) const
 	{
 		auto i = mapNameToTexture.find(name);

@@ -274,4 +274,20 @@ namespace Rococo::Animatrix
 		int32 dstBone,
 		const Matrix4x4& srcLocalRotation,
 		cr_vec3 mirrorNormal);
+
+	// ---- animatrix.hair.cards.cpp: procedural 256x2048 hair card strip textures and mip chains ----
+
+	ROCOCO_INTERFACE IHairCardTextures
+	{
+		virtual void EnsureGenerated(const HairCardSettings& settings) = 0;
+		[[nodiscard]] virtual ID_TEXTURE ColourTexture() const = 0;
+		[[nodiscard]] virtual ID_TEXTURE NormalTexture() const = 0;
+		[[nodiscard]] virtual ID_TEXTURE SrmfTexture() const = 0;
+		[[nodiscard]] virtual ID_TEXTURE TangentTexture() const = 0;
+		[[nodiscard]] virtual ID_TEXTURE PreviewTexture(EHairMapPreview map) const = 0;
+		virtual void ReleaseGpu() = 0;
+		virtual void Free() = 0;
+	};
+
+	[[nodiscard]] IHairCardTextures* CreateHairCardTextures(Platform& platform);
 }

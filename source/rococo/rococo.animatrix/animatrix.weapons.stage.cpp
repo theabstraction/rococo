@@ -610,7 +610,8 @@ namespace
 		ECombatRulesMode combatRules = ECombatRulesMode::Sport;
 		float hitRagdollDuration = 0.100f;
 		static constexpr float DEFAULT_DEFENCE_REACTION_SECONDS = 0.033f; // 33 ms human reflex time from an active guard
-		static constexpr float STRAFE_FORCE_FACING_ERROR_RAD = 0.436332f; // 25 degrees: above this, always strafe to face opponent
+		static constexpr float STRAFE_FORCE_FACING_ERROR_RAD = 0.209440f; // 12 degrees: above this, always strafe to face opponent, before any attack
+		static constexpr float ATTACK_FACING_TOLERANCE_RAD = 0.209440f;   // 12 degrees: an attack starts only when her facing, the way her strikes travel, is this near the other fighter
 		static constexpr float STRAFE_MAX_TURN_RATE_RAD = 2.8f;           // Bounded yaw turn rate while strafing (~160 deg/s)
 		static constexpr float STRAFE_NORMAL_SPEED = 1.15f;               // Metres/s circling strafe speed
 		static constexpr float EVADE_BACK_SPEED = 2.15f;                  // Metres/s quick step back evade
@@ -1856,6 +1857,16 @@ namespace
 			Vec3 myLeft{ -myFacing.y, myFacing.x, 0.0f };
 			Vec3 dir = Normalize(toOther);
 			return atan2f(Dot(dir, myLeft), Dot(dir, myFacing));
+		}
+
+		// True if this fighter faces the other closely enough to attack it: within ATTACK_FACING_TOLERANCE_RAD of the direction to it.
+		// Her facing is the +x of her placement, which her strikes, steps and lunges travel along; the bladed hips of her stance turn her chest, not this facing.
+		// With no other fighter, as before the dummy, there is nothing to face
+		bool IsFacingOpponentForAttack() const
+		{
+			auto* other = OtherFighter();
+			if (!other || !other->hasDoll || other->isDead) return true;
+			return fabsf(FacingErrorToOpponentRadians()) <= ATTACK_FACING_TOLERANCE_RAD;
 		}
 
 		// How far ahead of the origin of her facing space her target stands: the dummy's post, or the other fighter's base. False if she has none
@@ -4956,6 +4967,11 @@ namespace
 		// Combat mode close-quarters strike: execute the unarmed StraightJab motion with the sword still in hand to strike with the crosspiece
 		bool TryStartCrosspieceJab(IN OUT char(&attackResult)[32])
 		{
+			if (!IsFacingOpponentForAttack())
+			{
+				SafeFormat(attackResult, "Held: not facing opponent");
+				return false;
+			}
 			auto* target = Target();
 			if (!target || !HasSwordWithCrosspiece() || FindUnarmedJabSwingIndex() < 0)
 			{
@@ -4999,6 +5015,11 @@ namespace
 		bool TryStartAttack(int32 candidate, IN OUT char(&attackResult)[32])
 		{
 			attackResult[0] = 0;
+			if (!IsFacingOpponentForAttack())
+			{
+				SafeFormat(attackResult, "Held: not facing opponent");
+				return false;
+			}
 			auto* target = Target();
 			if (!target)
 			{
@@ -5176,6 +5197,12 @@ namespace
 		// The swing and its legwork from where she is: the step or lunge timed so that the lead foot lands with the strike
 		void LaunchAttack(const Combat::ApproachCommand& command)
 		{
+			// The other fighter may have moved round her while she closed the distance: she swings only facing it, else the attack is given up and she turns
+			if (!IsFacingOpponentForAttack())
+			{
+				EndAttack();
+				return;
+			}
 			auto* swing = Swing();
 			if (!swing)
 			{
@@ -5249,7 +5276,7 @@ namespace
 			{
 				float reach = attackProfiles[attackProfile].strikeReach;
 				float tol = Weapons().attack.balance.rangeTolerance;
-				bool inStrikeRange = targetDistance <= reach + tol && IsJabChinInReach();
+				bool inStrikeRange = targetDistance <= reach + tol && IsJabChinInReach() && IsFacingOpponentForAttack();
 				if (inStrikeRange)
 				{
 					if (footwork) footwork->SetCharge(0, 0, false);
@@ -5360,11 +5387,15 @@ namespace
 			if (strafeState.cooldown > 0.0f) strafeState.cooldown = max(0.0f, strafeState.cooldown - max(0.0f, dt));
 			if (tauntState.cooldown > 0.0f) tauntState.cooldown = max(0.0f, tauntState.cooldown - max(0.0f, dt));
 
-			// Check facing error to opponent: if large (e.g. after recovery or circling), strafe to correct direction smoothly
+			// Check facing error to opponent: if off (e.g. after recovery or circling), strafe to correct direction smoothly, before anything else.
+			// An attack still closing the distance, not yet swung, is given up so that she turns first. Not while the other fighter's strike is coming, so that she can parry or evade it
 			float facingErr = FacingErrorToOpponentRadians();
-			if (fabsf(facingErr) > STRAFE_FORCE_FACING_ERROR_RAD && !isSwinging && !isAttacking &&
+			auto* facingOther = OtherFighter();
+			bool otherStrikeComing = facingOther && facingOther->IsStrikeComing();
+			if (fabsf(facingErr) > STRAFE_FORCE_FACING_ERROR_RAD && !isSwinging && !(isAttacking && isAttackLaunched) && !otherStrikeComing &&
 				reactiveDefence.phase != EReactiveDefencePhase::Parrying)
 			{
+				if (isAttacking) EndAttack();
 				isWithdrawing = false;
 				tauntState.isActive = false;
 				tauntState.weight = 0.0f;
@@ -5632,7 +5663,7 @@ namespace
 						else if (decision.choice >= 0 && decision.choice < swingCount)
 						{
 							swingChoice = decision.choice;
-							if (IsJabChinInReach()) PlaySwing();
+							if (IsJabChinInReach() && IsFacingOpponentForAttack()) PlaySwing();
 							lastMove = decision.move;
 							switched = true;
 						}
@@ -8601,7 +8632,8 @@ namespace
 			}
 
 			float liveFacingErr = fabsf(FacingErrorToOpponentRadians());
-			bool abortForIncoming = !strafeState.isEvade && other && other->IsStrikeComing() && liveFacingErr < 1.15f;
+			// A facing correction gives way to the other fighter's strike, so that her defence, which runs while she is not strafing, can parry or evade it
+			bool abortForIncoming = !strafeState.isEvade && other && other->IsStrikeComing() && (strafeState.isFacingCorrection || liveFacingErr < 1.15f);
 			bool facingDone = strafeState.isFacingCorrection && !strafeState.isEvade && strafeState.elapsed >= 0.45f && liveFacingErr < 0.14f;
 			if (abortForIncoming || facingDone || strafeState.elapsed >= strafeState.duration)
 			{
@@ -10820,7 +10852,12 @@ namespace
 		void OnDollMorphed() override
 		{
 			// In the Opponent mode each fighter keeps the morph assigned to it: moving the sliders changes the settings, not the fighters
-			if (UsesOwnMorphModel()) return;
+			// The track's stage has just rebuilt its own scene list for the new morph, which replaces this stage's scene, so this stage puts its scene back, with both fighters
+			if (UsesOwnMorphModel())
+			{
+				if (!host && isActive) RebuildSceneList();
+				return;
+			}
 			if (opponent) opponent->OnDollMorphed();
 			if (!isActive || !hasDoll || !bodyId) return;
 			IdDollModel modelId = platform.world.dollHouse.LoadDoll(to_fstring(config.doll.path));

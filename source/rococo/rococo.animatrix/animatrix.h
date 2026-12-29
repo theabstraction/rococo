@@ -6,6 +6,7 @@
 // content/animatrix/default.sexml, which is hot reloaded when it is saved. No C++ here knows a bone name or a doll path
 
 #include <rococo.types.h>
+#include <rococo.graphics.types.h>
 #include <rococo.maths.h>
 #include <rococo.dolls.walk.h>
 #include <rococo.dolls.combat.h>
@@ -285,7 +286,8 @@ namespace Rococo::Animatrix
 		OutfitDesign = 11,  // The Shirt & Trousers Design mode: shirt and trousers layered together, tucking, normals, winding and picking
 		TightsDesign = 12,  // The Tights Design mode: sheer tights with banded waist on the full model, inspector and mesh painter
 		BodywearDesign = 13, // The Bodywear Design mode: tight-fitting bodywear overlaying the body mesh (e.g. V cut briefs)
-		KeyFramePose = 14   // The Key Frames pose editor: nude figure, bone group isolation, constrained bone posing and SEXML pose saving
+		KeyFramePose = 14,  // The Key Frames pose editor: nude figure, bone group isolation, constrained bone posing and SEXML pose saving
+		HairEditor = 15     // The Hair Editor: the head alone, bald, framed by the camera
 	};
 
 	// The apparel style settings and enums now live in rococo.apparel (rococo.apparel.h), which drafts, fits and skins the shoes, shirts and trousers.
@@ -324,7 +326,8 @@ namespace Rococo::Animatrix
 		OutfitDesign = 7,   // Outfit Design: free WASD + mouse look around shirt and trousers layered together with tucking, layers, seams, normals, winding and picking
 		TightsDesign = 8,   // Tights Design: full-model sheer tights debugger and mesh painter
 		BodywearDesign = 9, // Bodywear Design: tight-fitting bodywear debugger and mesh painter
-		KeyFramePose = 10   // Key Frames: nude pose editor with bone group isolation and user-pose.sexml saving
+		KeyFramePose = 10,  // Key Frames: nude pose editor with bone group isolation and user-pose.sexml saving
+		HairEditor = 11     // Hair Editor: the character's head alone, bald, the hair model not shown
 	};
 
 	// The parameters of the walk, the run and the sprint that are best judged by eye, each a field of IK::WalkSettings that the panel gives a slider on the tab of GetWalkTuning(...).tab.
@@ -1528,6 +1531,81 @@ namespace Rococo::Animatrix
 
 	[[nodiscard]] IPoseStage* CreatePoseStage(Platform& platform);
 
+	constexpr uint32 HAIR_CARD_WIDTH = 256;
+	constexpr uint32 HAIR_CARD_HEIGHT = 2048;
+	constexpr uint32 HAIR_CARD_MIP_COUNT = 12; // 256x2048 down to 1x1
+
+	enum class EHairMapPreview : int32
+	{
+		Colour = 0,
+		Normal = 1,
+		Gloss = 2,
+		AO = 3,
+		Tangent = 4,
+		Count = 5
+	};
+
+	enum class EHairViewAngle : int32
+	{
+		Front = 0,
+		Back = 1,
+		Left = 2,
+		Right = 3,
+		FrontLeft = 4,
+		FrontRight = 5,
+		BackThreeQuarter = 6,
+		Top = 7,
+		Count = 8
+	};
+
+	struct HairCardSettings
+	{
+		RGBAb rootColour{ 48, 30, 18, 255 };
+		RGBAb tipColour{ 112, 74, 42, 255 };
+		RGBAb variationColour{ 156, 114, 68, 255 };
+		int32 strandCount = 128;      // 20 .. 256 single-pixel strands
+		float hairLength = 0.85f;     // 0.5 .. 1.0 probability distribution of strands reaching the bottom
+		float tangleChance = 0.35f;   // 0.0 .. 1.0 likelihood of a strand wandering laterally as it descends
+		float tangleAmount = 0.30f;   // 0.0 .. 1.0 amplitude of lateral path variation
+		int32 seed = 1;               // 1 .. 999 stable random seed
+		EHairMapPreview previewMap = EHairMapPreview::Colour;
+	};
+
+	struct HairCardTelemetry
+	{
+		HairCardSettings settings;
+		bool showHair = false;
+		bool isApplied = false;
+		HString status;
+	};
+
+	// The Hair Editor mode: a scene of its own, the doll's head alone, framed by a free WASD + right-drag camera, with a 256x2048 hair card generator
+	ROCOCO_INTERFACE IHairStage
+	{
+		virtual void Build(const AnimatrixConfig& config) = 0;
+		virtual void Activate() = 0;
+		virtual void Deactivate() = 0;
+		[[nodiscard]] virtual bool IsActive() const = 0;
+		virtual void Update(Seconds dt) = 0;
+		virtual void DragView(int32 dx, int32 dy) = 0;
+		virtual void MoveView(float forward, float right, float up, float speed, Seconds dt) = 0;
+		virtual void RotateViewBy(Degrees yaw) = 0;
+		virtual void ZoomBy(int32 clicks) = 0;
+		virtual void SetViewAngle(EHairViewAngle angle) = 0;
+		virtual void ResetView() = 0;
+		virtual void SetShowHair(bool show) = 0;
+		[[nodiscard]] virtual bool ShowHair() const = 0;
+		virtual void SetCardSettings(const HairCardSettings& settings) = 0;
+		[[nodiscard]] virtual const HairCardSettings& CardSettings() const = 0;
+		virtual void ApplyToHairCards() = 0;
+		[[nodiscard]] virtual ID_TEXTURE PreviewStripTexture() = 0;
+		[[nodiscard]] virtual HairCardTelemetry Telemetry() const = 0;
+		[[nodiscard]] virtual cstr Status() const = 0;
+		virtual void Free() = 0;
+	};
+
+	[[nodiscard]] IHairStage* CreateHairStage(Platform& platform);
+
 	// ---- The boxer's footwork, the attack dummy and the fighter AI: Rococo::Dolls::Weapons, rococo.dolls.weapons.footwork.cpp and rococo.dolls.weapons.dummy.cpp ----
 
 	using Dolls::Weapons::FootworkPose;
@@ -1895,6 +1973,7 @@ namespace Rococo::Animatrix
 		MailChainmail,
 		MailScale,
 		ModeKeyFramePose,
+		ModeHairEditor,
 		PoseGroupFullBody,
 		PoseGroupHeadNeck,
 		PoseGroupLeftArm,
@@ -1929,7 +2008,22 @@ namespace Rococo::Animatrix
 		PoseVariationOff,
 		PoseVariationOn,
 		CombatModeSport,
-		CombatModeCombat
+		CombatModeCombat,
+		HairToggleShow,
+		HairApplyCards,
+		HairViewFront,
+		HairViewBack,
+		HairViewLeft,
+		HairViewRight,
+		HairViewFrontLeft,
+		HairViewFrontRight,
+		HairViewBackThreeQuarter,
+		HairViewTop,
+		HairPreviewColour,
+		HairPreviewNormal,
+		HairPreviewGloss,
+		HairPreviewAO,
+		HairPreviewTangent
 	};
 
 	// The values the panel's sliders set
@@ -2049,7 +2143,12 @@ namespace Rococo::Animatrix
 		PoseVariationPeriod = 111, // 100 to 400 ms, how long each random orientation lasts in guard
 		CombatHitRagdoll = 112,    // 0 to 2000 ms, Combat mode hit ragdoll duration before returning to guard
 		CombatGuardReflex = 113,   // 0 to 250 ms, human reflex reaction time from guard before reactive parry/evade
-		Count = 114
+		HairStrandCount = 114,     // 20 to 256, number of 1-pixel hair strands in the 256x2048 hair card strip
+		HairLength = 115,          // 0.5 to 1.0, probability distribution of hair strands reaching the bottom of the strip
+		HairTangleChance = 116,    // 0 to 1, likelihood that a hair strand varies in path as it descends
+		HairTangleAmount = 117,    // 0 to 1, lateral amplitude of tangled strand path variation
+		HairSeed = 118,            // 1 to 999, random seed for the procedural hair strands
+		Count = 119
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range
@@ -2157,6 +2256,8 @@ namespace Rococo::Animatrix
 		virtual void UpdateShoeDesignPage(const ShoeDesignTelemetry& info) = 0;
 		virtual void UpdateGarmentDesignPage(Apparel::EGarmentStudioKind kind, const GarmentDesignTelemetry& info) = 0;
 		virtual void UpdatePosePage(const PoseStageTelemetry& info) = 0;
+		virtual void UpdateHairPage(const HairCardTelemetry& info) = 0;
+		[[nodiscard]] virtual GuiRect HairStripPreviewRect() const = 0;
 
 		virtual void Free() = 0;
 	};
