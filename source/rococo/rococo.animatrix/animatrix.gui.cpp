@@ -645,6 +645,8 @@ namespace
 		case EAnimatrixAction::HairPreviewAO:
 		case EAnimatrixAction::HairPreviewTangent:
 		case EAnimatrixAction::HairCardAdd:
+		case EAnimatrixAction::HairPartingNew:
+		case EAnimatrixAction::HairPartingSideToggle:
 			return true;
 		default:
 			return false;
@@ -944,6 +946,9 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		}
 		HairCardTelemetry hairShown;
 		IGRWidgetText* hairCardSummaryText = nullptr;
+		IGRWidgetComboBox* hairPartingCombo = nullptr;
+		int32 shownPartingCount = -1;
+		uint32 shownPartingIds[HairCardTelemetry::MAX_PARTING_NAMES] = {};
 		enum { MAX_TROUSER_ROWS = 10, MAX_CLOTH_ONLY_ROWS = 2, MAX_HEEL_SLOPE_ROWS = 4, MAX_WELLINGTON_ROWS = 8, MAX_SWIMSUIT_ROWS = 12, MAX_MESH_TOP_ROWS = 10, MAX_UNDERBUST_MESH_ROWS = 4, MAX_LEOTARD_ROWS = 10 };
 		IGRWidgetDivision* trouserRows[MAX_TROUSER_ROWS] = { nullptr }; // The trousers, on show in every mode
 		int32 trouserRowCount = 0;
@@ -2768,9 +2773,40 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddSlider("Card length", EAnimatrixSetting::HairCardLength, 1.27, 45.0, 0.25, 0.01, "%.1f cm");
 			AddSlider("Tip width", EAnimatrixSetting::HairCardTipWidth, 1.0, 18.0, 0.25, 0.01, "%.1f cm");
 			hairCardSummaryText = &AddReadOnly("State");
-			AddReadOnly("Length/Width").SetText("Up/Dn len, L/R width");
-			AddReadOnly("Curve").SetText("Num 1-9 wave, 1-9 curl");
-			AddReadOnly("Select").SetText("Click card, wheel rot, Esc");
+			AddReadOnly("Keys").SetText("Arrows size, 1-9/Num curve, wheel rot");
+
+			AddHeader("Partings");
+			{
+				auto& valueCell = AddRow("Parting", ERowKind::Choice);
+				auto& combo = CreateComboBox(valueCell.Widget());
+				combo.Panel().SetExpandToParentHorizontally().SetExpandToParentVertically();
+				combo.SetFont(fontId);
+				combo.Subscribe(*this);
+				combo.AddItem("(none)", -1);
+				combo.SetSelection(0);
+				hairPartingCombo = &combo;
+			}
+			AddButtonRow("Manage", ERowKind::Choice, {
+				ButtonSpec{ "New", EAnimatrixAction::HairPartingNew },
+				ButtonSpec{ "Delete", EAnimatrixAction::HairPartingDelete },
+				ButtonSpec{ "Up", EAnimatrixAction::HairPartingMoveUp },
+				ButtonSpec{ "Down", EAnimatrixAction::HairPartingMoveDown }
+			});
+			AddComboRow("Side", {
+				ButtonSpec{ "Left", EAnimatrixAction::HairPartingSideLeft },
+				ButtonSpec{ "Right", EAnimatrixAction::HairPartingSideRight }
+			});
+			AddButtonRow("Active", ERowKind::Toggle, {
+				ButtonSpec{ "Side enabled", EAnimatrixAction::HairPartingSideToggle }
+			});
+			AddSlider("Cards / layer", EAnimatrixSetting::HairPartingCardsPerLayer, 1.0, 24.0, 1.0, 1.0, "%.0f");
+			AddSlider("Layers", EAnimatrixSetting::HairPartingLayers, 1.0, 6.0, 1.0, 1.0, "%.0f");
+			AddSlider("Layer space", EAnimatrixSetting::HairPartingLayerSpacing, 0.2, 3.0, 0.1, 0.01, "%.1f cm");
+			AddSlider("Fan angle", EAnimatrixSetting::HairPartingFanAngle, 0.0, 90.0, 1.0, 1.0, "%.0f deg");
+			AddSlider("Part length", EAnimatrixSetting::HairPartingLength, 1.27, 45.0, 0.25, 0.01, "%.1f cm");
+			AddSlider("Part width", EAnimatrixSetting::HairPartingTipWidth, 1.0, 18.0, 0.25, 0.01, "%.1f cm");
+			AddSlider("Part wave", EAnimatrixSetting::HairPartingLateral, 1.0, 9.0, 1.0, 1.0, "%.0f");
+			AddSlider("Part curl", EAnimatrixSetting::HairPartingCurl, 1.0, 9.0, 1.0, 1.0, "%.0f");
 
 			AddHeader("View Angles");
 			AddButtonRow("Cardinal", ERowKind::Choice, {
@@ -2795,16 +2831,59 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			ShowColour(25, info.settings.rootColour);
 			ShowColour(26, info.settings.tipColour);
 			ShowColour(27, info.settings.variationColour);
+			if (hairPartingCombo && !hairPartingCombo->IsDropDownOpen())
+			{
+				int32 listed = min(info.partingCount, HairCardTelemetry::MAX_PARTING_NAMES);
+				bool listChanged = (listed != shownPartingCount);
+				for (int32 i = 0; !listChanged && i < listed; i++)
+				{
+					if (shownPartingIds[i] != info.partingIds[i]) listChanged = true;
+				}
+				if (listChanged)
+				{
+					hairPartingCombo->ClearItems();
+					if (listed == 0)
+					{
+						hairPartingCombo->AddItem("(none)", -1);
+						hairPartingCombo->SetSelection(0);
+					}
+					else
+					{
+						for (int32 i = 0; i < listed; i++)
+						{
+							char label[64];
+							SafeFormat(label, "%d: Parting %u", i + 1, info.partingIds[i]);
+							hairPartingCombo->AddItem(label, (int64)i);
+							shownPartingIds[i] = info.partingIds[i];
+						}
+						hairPartingCombo->SetSelection(clamp(info.selectedPartingIndex, 0, listed - 1));
+					}
+					shownPartingCount = listed;
+				}
+				else if (listed > 0)
+				{
+					int32 want = clamp(info.selectedPartingIndex, 0, listed - 1);
+					if (hairPartingCombo->Selection() != want) hairPartingCombo->SetSelection(want);
+				}
+			}
 			if (hairCardSummaryText)
 			{
 				char buf[160];
-				if (info.isPlanting)
+				if (info.isCreatingParting)
+				{
+					SafeFormat(buf, info.partingPickStep <= 1 ? "New parting: click start above eyes/ears" : "New parting: click end above eyes/ears");
+				}
+				else if (info.isPlanting)
 				{
 					SafeFormat(buf, "Planting: click scalp / Enter (%d tris)", info.activeCardTriangles);
 				}
 				else if (info.hasSelectedCard)
 				{
-					SafeFormat(buf, "Selected, %d total | %d tris | Lat %d, Curl %d", info.placedCardCount, info.activeCardTriangles, info.activeCardLateralLevel, info.activeCardCurlLevel);
+					SafeFormat(buf, "Card sel, %d total | %d tris | Lat %d Curl %d", info.placedCardCount, info.activeCardTriangles, info.activeCardLateralLevel, info.activeCardCurlLevel);
+				}
+				else if (info.partingCount > 0 && info.selectedPartingIndex >= 0)
+				{
+					SafeFormat(buf, "Parting %d/%d | %d cards (%d tris)", info.selectedPartingIndex + 1, info.partingCount, info.activePartingCards, info.activePartingTriangles);
 				}
 				else if (info.placedCardCount > 0)
 				{
@@ -2812,7 +2891,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				}
 				else
 				{
-					SafeFormat(buf, "None (bald mode: click Add card)");
+					SafeFormat(buf, "Bald mode: Add card or New parting");
 				}
 				hairCardSummaryText->SetText(buf);
 			}
@@ -3295,6 +3374,11 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		// An item chosen in a combo box does what its radio button did
 		void OnEvent(GRComboBoxEvent& ev) override
 		{
+			if (ev.combo == hairPartingCombo)
+			{
+				if (ev.id >= 0) actions.SelectHairParting((int32)ev.id);
+				return;
+			}
 			actions.Execute((EAnimatrixAction)ev.id);
 		}
 
@@ -3478,6 +3562,14 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixSetting::HairSeed: return (float)hairShown.settings.seed;
 			case EAnimatrixSetting::HairCardLength: return hairShown.activeCardLength;
 			case EAnimatrixSetting::HairCardTipWidth: return hairShown.activeCardTipWidth;
+			case EAnimatrixSetting::HairPartingCardsPerLayer: return (float)hairShown.activeSide.cardsPerLayer;
+			case EAnimatrixSetting::HairPartingLayers: return (float)hairShown.activeSide.layerCount;
+			case EAnimatrixSetting::HairPartingLayerSpacing: return hairShown.activeSide.layerSpacing;
+			case EAnimatrixSetting::HairPartingFanAngle: return hairShown.activeSide.fanAngleDeg;
+			case EAnimatrixSetting::HairPartingLength: return hairShown.activeSide.length;
+			case EAnimatrixSetting::HairPartingTipWidth: return hairShown.activeSide.tipWidth;
+			case EAnimatrixSetting::HairPartingLateral: return (float)hairShown.activeSide.lateralLevel;
+			case EAnimatrixSetting::HairPartingCurl: return (float)hairShown.activeSide.curlLevel;
 			case EAnimatrixSetting::WindSpeed: return clothShown.windSpeed;
 			case EAnimatrixSetting::WindYaw: return clothShown.windYaw.degrees;
 			case EAnimatrixSetting::Gustiness: return clothShown.gustiness;
@@ -4071,6 +4163,10 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixAction::HairPreviewAO: return hairShown.settings.previewMap == EHairMapPreview::AO;
 			case EAnimatrixAction::HairPreviewTangent: return hairShown.settings.previewMap == EHairMapPreview::Tangent;
 			case EAnimatrixAction::HairCardAdd: return hairShown.isPlanting;
+			case EAnimatrixAction::HairPartingNew: return hairShown.isCreatingParting;
+			case EAnimatrixAction::HairPartingSideLeft: return hairShown.selectedPartingSide == 0;
+			case EAnimatrixAction::HairPartingSideRight: return hairShown.selectedPartingSide == 1;
+			case EAnimatrixAction::HairPartingSideToggle: return hairShown.partingCount > 0 && hairShown.selectedPartingIndex >= 0 && hairShown.activeSide.enabled;
 			default: return IsPressed(action, t);
 			}
 		}

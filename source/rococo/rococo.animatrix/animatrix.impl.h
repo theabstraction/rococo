@@ -290,4 +290,52 @@ namespace Rococo::Animatrix
 	};
 
 	[[nodiscard]] IHairCardTextures* CreateHairCardTextures(Platform& platform);
+
+	// ---- animatrix.hair.partings.cpp: scalp parting curves and layered fan hair card generation ----
+
+	ROCOCO_INTERFACE IHairHeadSurface
+	{
+		[[nodiscard]] virtual bool IsValid() const = 0;
+		[[nodiscard]] virtual Vec3 AxisOrigin() const = 0;
+		[[nodiscard]] virtual Vec3 CraniumCentre() const = 0;
+		[[nodiscard]] virtual Vec3 HeadFront() const = 0;
+		[[nodiscard]] virtual float CrownZ() const = 0;
+		[[nodiscard]] virtual float WidestZ() const = 0;
+		[[nodiscard]] virtual float MinPartingZ() const = 0;
+		[[nodiscard]] virtual bool UseSphere(cr_vec3 p) const = 0;
+		virtual void QueryProxy(cr_vec3 p, OUT float& outRadius, OUT float& outDrDz, OUT Vec3& outNormal) const = 0;
+		[[nodiscard]] virtual float HullExcess(cr_vec3 p) const = 0;
+		virtual void PushOutside(Vec3& p, float clearance, OUT Vec3* outNormal = nullptr, float hullShrink = 0.0f) const = 0;
+		virtual bool RayPick(cr_vec3 orig, cr_vec3 dir, OUT Vec3& outPos, OUT Vec3& outNormal) const = 0;
+		virtual void ProjectToScalp(Vec3& p, OUT Vec3& outNormal) const = 0;
+	};
+
+	ROCOCO_INTERFACE IHairPartingSystem
+	{
+		virtual void Clear() = 0;
+		virtual void BeginNewParting() = 0;
+		virtual void CancelNewParting() = 0;
+		[[nodiscard]] virtual bool IsCreatingParting() const = 0;
+		virtual void SelectParting(int32 index) = 0;
+		virtual void DeleteSelectedParting() = 0;
+		virtual void MoveSelectedPartingUp() = 0;
+		virtual void MoveSelectedPartingDown() = 0;
+		virtual void SetSelectedSide(int32 side) = 0;
+		virtual void SetActiveSideSettings(const HairPartingSideSettings& settings) = 0;
+		[[nodiscard]] virtual HairPartingSideSettings ActiveSideSettings() const = 0;
+		virtual void MarkAllDirty() = 0;
+		virtual void HoverAt(Vec2i cursor, cr_vec3 rayOrig, cr_vec3 rayDir, const Matrix4x4& worldToScreen, Vec2i screenSpan, const IHairHeadSurface& surface) = 0;
+		virtual bool ClickAt(cr_vec3 rayOrig, cr_vec3 rayDir, const IHairHeadSurface& surface, OUT HString& outStatus) = 0;
+		virtual bool BeginVertexDrag(Vec2i cursor, cr_vec3 eyePos, const Matrix4x4& worldToScreen, Vec2i screenSpan, const IHairHeadSurface& surface) = 0;
+		virtual void DragVertex(cr_vec3 rayOrig, cr_vec3 rayDir, const IHairHeadSurface& surface, OUT HString& outStatus) = 0;
+		virtual void EndVertexDrag() = 0;
+		[[nodiscard]] virtual bool IsDraggingVertex() const = 0;
+		virtual bool RebuildDirty(const IHairHeadSurface& surface, IHairCardTextures& textures, const HairCardSettings& cardSettings) = 0;
+		virtual void AppendSceneEntities(Graphics::ISceneBuilder& sb) const = 0;
+		virtual void GetOverlay(OUT HairPartingOverlay& overlay) const = 0;
+		virtual void FillTelemetry(OUT HairCardTelemetry& telemetry) const = 0;
+		virtual void Free() = 0;
+	};
+
+	[[nodiscard]] IHairPartingSystem* CreateHairPartingSystem(Platform& platform);
 }

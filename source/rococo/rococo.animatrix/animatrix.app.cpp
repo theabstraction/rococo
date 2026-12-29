@@ -170,6 +170,7 @@ namespace
 
 		int64 frameCount = 0;
 		bool isDragging = false;
+		bool isDraggingPartingVertex = false;
 		static constexpr int32 CLICK_SLOP_PIXELS = 4;   // A press and release that moves no further than this is a click, not a drag
 		// A left press in the Shoe Design viewport: a release within CLICK_SLOP_PIXELS of it, that never went further, is a click that picks a shoe triangle
 		bool isShoePress = false;
@@ -316,7 +317,11 @@ namespace
 			if (mode != EAnimatrixMode::HairEditor) return;
 			HairCardOverlay overlay{};
 			hairStage->GetCardOverlay(OUT overlay);
-			if (!overlay.hasOutline || overlay.rowCount < 2) return;
+			HairPartingOverlay partOverlay{};
+			hairStage->GetPartingOverlay(OUT partOverlay);
+			bool hasCardOverlay = overlay.hasOutline && overlay.rowCount >= 2;
+			bool hasPartOverlay = partOverlay.hasCurve || partOverlay.vertexCount > 0 || partOverlay.hasCursorMarker;
+			if (!hasCardOverlay && !hasPartOverlay) return;
 
 			Matrix4x4 worldToScreen, world, proj;
 			Vec4 eye, viewDir;
@@ -359,35 +364,74 @@ namespace
 				}
 			};
 
-			drawStrip(overlay.leftEdge, overlay.rowCount, borderCol, 2);
-			drawStrip(overlay.rightEdge, overlay.rowCount, borderCol, 2);
-			drawStrip(overlay.centreLine, overlay.rowCount, centreCol, 1);
-
-			// Top (root) and bottom (tip) cap bars
-			Vec2i p0{}, p1{};
-			if (project(overlay.leftEdge[0], OUT p0) && project(overlay.rightEdge[0], OUT p1))
-			{
-				Graphics::DrawLine(g, 2, p0, p1, borderCol);
-			}
-			int32 last = overlay.rowCount - 1;
-			if (project(overlay.leftEdge[last], OUT p0) && project(overlay.rightEdge[last], OUT p1))
-			{
-				Graphics::DrawLine(g, 2, p0, p1, borderCol);
-			}
-
-			// Root anchor ring
-			Vec2i rootPt{};
-			if (project(overlay.rootPos, OUT rootPt))
+			auto drawCircle = [&](Vec2i centre, float radius, RGBAb col, int32 thickness)
 			{
 				constexpr int32 SEGS = 16;
-				constexpr float R = 6.0f;
-				Vec2i prev{ rootPt.x + (int32)R, rootPt.y };
+				Vec2i prev{ centre.x + (int32)roundf(radius), centre.y };
 				for (int32 i = 1; i <= SEGS; i++)
 				{
 					Radians theta{ 2.0f * PI() * (float)i / (float)SEGS };
-					Vec2i next{ rootPt.x + (int32)roundf(R * Cos(theta)), rootPt.y + (int32)roundf(R * Sin(theta)) };
-					Graphics::DrawLine(g, 2, prev, next, borderCol);
+					Vec2i next{ centre.x + (int32)roundf(radius * Cos(theta)), centre.y + (int32)roundf(radius * Sin(theta)) };
+					Graphics::DrawLine(g, thickness, prev, next, col);
 					prev = next;
+				}
+			};
+
+			if (hasCardOverlay)
+			{
+				drawStrip(overlay.leftEdge, overlay.rowCount, borderCol, 2);
+				drawStrip(overlay.rightEdge, overlay.rowCount, borderCol, 2);
+				drawStrip(overlay.centreLine, overlay.rowCount, centreCol, 1);
+
+				// Top (root) and bottom (tip) cap bars
+				Vec2i p0{}, p1{};
+				if (project(overlay.leftEdge[0], OUT p0) && project(overlay.rightEdge[0], OUT p1))
+				{
+					Graphics::DrawLine(g, 2, p0, p1, borderCol);
+				}
+				int32 last = overlay.rowCount - 1;
+				if (project(overlay.leftEdge[last], OUT p0) && project(overlay.rightEdge[last], OUT p1))
+				{
+					Graphics::DrawLine(g, 2, p0, p1, borderCol);
+				}
+
+				// Root anchor ring
+				Vec2i rootPt{};
+				if (project(overlay.rootPos, OUT rootPt))
+				{
+					drawCircle(rootPt, 6.0f, borderCol, 2);
+				}
+			}
+
+			if (hasPartOverlay)
+			{
+				const RGBAb curveCol = partOverlay.isPreview ? RGBAb(110, 255, 160, 235) : RGBAb(64, 240, 224, 245);
+				if (partOverlay.hasCurve && partOverlay.curveCount >= 2)
+				{
+					drawStrip(partOverlay.curvePts, partOverlay.curveCount, curveCol, 3);
+				}
+				for (int32 i = 0; i < partOverlay.vertexCount; i++)
+				{
+					Vec2i vp{};
+					if (!project(partOverlay.vertices[i], OUT vp)) continue;
+					bool active = (i == partOverlay.selectedVertex || i == partOverlay.hoveredVertex);
+					bool isEnd = (i == 0 || i == partOverlay.vertexCount - 1);
+					RGBAb vCol = active ? RGBAb(255, 224, 64, 255) : (isEnd ? RGBAb(255, 255, 255, 245) : curveCol);
+					drawCircle(vp, active ? 7.5f : (isEnd ? 6.5f : 5.5f), vCol, active ? 3 : 2);
+				}
+				if (partOverlay.hasCursorMarker)
+				{
+					Vec2i cp{};
+					if (project(partOverlay.cursorPos, OUT cp))
+					{
+						RGBAb cCol = partOverlay.cursorValid ? RGBAb(96, 255, 128, 250) : RGBAb(255, 72, 72, 250);
+						drawCircle(cp, 7.0f, cCol, 2);
+						if (!partOverlay.cursorValid)
+						{
+							Graphics::DrawLine(g, 2, Vec2i{ cp.x - 5, cp.y - 5 }, Vec2i{ cp.x + 5, cp.y + 5 }, cCol);
+							Graphics::DrawLine(g, 2, Vec2i{ cp.x + 5, cp.y - 5 }, Vec2i{ cp.x - 5, cp.y + 5 }, cCol);
+						}
+					}
 				}
 			}
 		}
@@ -2193,6 +2237,19 @@ namespace
 			case EAnimatrixAction::HairApplyCards: hairStage->ApplyToHairCards(); break;
 			case EAnimatrixAction::HairCardAdd: hairStage->BeginPlantingCard(); break;
 			case EAnimatrixAction::HairCardRemove: hairStage->RemoveSelectedCard(); break;
+			case EAnimatrixAction::HairPartingNew: hairStage->BeginNewParting(); break;
+			case EAnimatrixAction::HairPartingDelete: hairStage->DeleteSelectedParting(); break;
+			case EAnimatrixAction::HairPartingMoveUp: hairStage->MoveSelectedPartingUp(); break;
+			case EAnimatrixAction::HairPartingMoveDown: hairStage->MoveSelectedPartingDown(); break;
+			case EAnimatrixAction::HairPartingSideLeft: hairStage->SetSelectedPartingSide(0); break;
+			case EAnimatrixAction::HairPartingSideRight: hairStage->SetSelectedPartingSide(1); break;
+			case EAnimatrixAction::HairPartingSideToggle:
+			{
+				HairPartingSideSettings ps = hairStage->ActivePartingSideSettings();
+				ps.enabled = !ps.enabled;
+				hairStage->SetActivePartingSideSettings(ps);
+				break;
+			}
 			case EAnimatrixAction::HairViewFront: SyncHairViewRect(); hairStage->SetViewAngle(EHairViewAngle::Front); break;
 			case EAnimatrixAction::HairViewBack: SyncHairViewRect(); hairStage->SetViewAngle(EHairViewAngle::Back); break;
 			case EAnimatrixAction::HairViewLeft: SyncHairViewRect(); hairStage->SetViewAngle(EHairViewAngle::Left); break;
@@ -2922,6 +2979,11 @@ namespace
 			}
 		}
 
+		void SelectHairParting(int32 index) override
+		{
+			hairStage->SelectParting(index);
+		}
+
 		void SetClothingColour(int32 part, RGBAb colour) override
 		{
 			RGBAb rgb(colour.red, colour.green, colour.blue, 255);
@@ -3107,6 +3169,62 @@ namespace
 			case EAnimatrixSetting::HairCardTipWidth:
 				hairStage->SetActiveCardTipWidth(value);
 				break;
+			case EAnimatrixSetting::HairPartingCardsPerLayer:
+			{
+				HairPartingSideSettings ps = hairStage->ActivePartingSideSettings();
+				ps.cardsPerLayer = (int32)roundf(value);
+				hairStage->SetActivePartingSideSettings(ps);
+				break;
+			}
+			case EAnimatrixSetting::HairPartingLayers:
+			{
+				HairPartingSideSettings ps = hairStage->ActivePartingSideSettings();
+				ps.layerCount = (int32)roundf(value);
+				hairStage->SetActivePartingSideSettings(ps);
+				break;
+			}
+			case EAnimatrixSetting::HairPartingLayerSpacing:
+			{
+				HairPartingSideSettings ps = hairStage->ActivePartingSideSettings();
+				ps.layerSpacing = value;
+				hairStage->SetActivePartingSideSettings(ps);
+				break;
+			}
+			case EAnimatrixSetting::HairPartingFanAngle:
+			{
+				HairPartingSideSettings ps = hairStage->ActivePartingSideSettings();
+				ps.fanAngleDeg = value;
+				hairStage->SetActivePartingSideSettings(ps);
+				break;
+			}
+			case EAnimatrixSetting::HairPartingLength:
+			{
+				HairPartingSideSettings ps = hairStage->ActivePartingSideSettings();
+				ps.length = value;
+				hairStage->SetActivePartingSideSettings(ps);
+				break;
+			}
+			case EAnimatrixSetting::HairPartingTipWidth:
+			{
+				HairPartingSideSettings ps = hairStage->ActivePartingSideSettings();
+				ps.tipWidth = value;
+				hairStage->SetActivePartingSideSettings(ps);
+				break;
+			}
+			case EAnimatrixSetting::HairPartingLateral:
+			{
+				HairPartingSideSettings ps = hairStage->ActivePartingSideSettings();
+				ps.lateralLevel = (int32)roundf(value);
+				hairStage->SetActivePartingSideSettings(ps);
+				break;
+			}
+			case EAnimatrixSetting::HairPartingCurl:
+			{
+				HairPartingSideSettings ps = hairStage->ActivePartingSideSettings();
+				ps.curlLevel = (int32)roundf(value);
+				hairStage->SetActivePartingSideSettings(ps);
+				break;
+			}
 			case EAnimatrixSetting::PoseBonePitch: poseStage->SetSelectedBonePitch(value); break;
 			case EAnimatrixSetting::PoseBoneYaw: poseStage->SetSelectedBoneYaw(value); break;
 			case EAnimatrixSetting::PoseBoneRoll: poseStage->SetSelectedBoneRoll(value); break;
@@ -4213,7 +4331,8 @@ namespace
 					case KEY_ESCAPE:
 						if (!isRepeat)
 						{
-							if (hairStage->IsPlantingCard()) hairStage->CancelPlantingCard();
+							if (hairStage->IsCreatingParting()) hairStage->CancelNewParting();
+							else if (hairStage->IsPlantingCard()) hairStage->CancelPlantingCard();
 							else hairStage->DeselectCard();
 						}
 						return;
@@ -4335,6 +4454,11 @@ namespace
 			if (me.HasFlag(MouseEvent::LUp))
 			{
 				isLeftPainting = false;
+				if (isDraggingPartingVertex)
+				{
+					isDraggingPartingVertex = false;
+					hairStage->EndPartingVertexDrag();
+				}
 			}
 			if (me.HasFlag(MouseEvent::MUp))
 			{
@@ -4399,6 +4523,14 @@ namespace
 					applyActivePaint(me.cursorPos, false);
 				}
 			}
+			else if (mode == EAnimatrixMode::HairEditor && me.HasFlag(MouseEvent::LDown) && !isOverPanel && hairStage->BeginPartingVertexDrag(me.cursorPos))
+			{
+				isDraggingPartingVertex = true;
+			}
+			else if (isDraggingPartingVertex && mode == EAnimatrixMode::HairEditor)
+			{
+				hairStage->DragPartingVertex(me.cursorPos);
+			}
 			else if ((mode == EAnimatrixMode::ShoeDesign || IsGarmentMode(mode) || mode == EAnimatrixMode::KeyFramePose || mode == EAnimatrixMode::HairEditor) && me.HasFlag(MouseEvent::LDown) && !isOverPanel)
 			{
 				isShoePress = true;
@@ -4410,7 +4542,7 @@ namespace
 				shoePressTravel = max(shoePressTravel, max(abs(me.cursorPos.x - shoePressPos.x), abs(me.cursorPos.y - shoePressPos.y)));
 			}
 
-			if (mode == EAnimatrixMode::HairEditor && !isOverPanel && !isDragging && hairStage->IsPlantingCard())
+			if (mode == EAnimatrixMode::HairEditor && !isOverPanel && !isDragging && !isDraggingPartingVertex)
 			{
 				hairStage->HoverAt(me.cursorPos);
 			}

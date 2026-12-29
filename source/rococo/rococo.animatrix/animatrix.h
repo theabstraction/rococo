@@ -1584,8 +1584,40 @@ namespace Rococo::Animatrix
 		Vec3 centreLine[MAX_ROWS] = {};
 	};
 
+	struct HairPartingSideSettings
+	{
+		bool enabled = true;
+		int32 cardsPerLayer = 8;        // 1 .. 24 cards distributed along the parting
+		int32 layerCount = 2;           // 1 .. 6 layers stepping away from the parting
+		float layerSpacing = 0.008f;    // Metres, 0.002 .. 0.030 between layers along the scalp
+		float fanAngleDeg = 25.0f;      // 0 .. 90 degrees spread of card directions along the part
+		float length = 0.18f;           // Metres, 0.0127 .. 0.45
+		float tipWidth = 0.045f;        // Metres, 0.01 .. 0.18
+		int32 lateralLevel = 2;         // 1 .. 9
+		int32 curlLevel = 2;            // 1 .. 9
+		int32 seed = 1;                 // 1 .. 999 base seed (each card derives its own seed)
+	};
+
+	struct HairPartingOverlay
+	{
+		static constexpr int32 MAX_CURVE_PTS = 64;
+		static constexpr int32 MAX_VERTICES = 16;
+		bool hasCurve = false;
+		bool isPreview = false;         // True while picking the second endpoint of a new parting
+		bool hasCursorMarker = false;
+		bool cursorValid = false;       // True when cursor is on the scalp above eye and ear level
+		Vec3 cursorPos{ 0.0f, 0.0f, 0.0f };
+		int32 curveCount = 0;
+		Vec3 curvePts[MAX_CURVE_PTS] = {};
+		int32 vertexCount = 0;
+		Vec3 vertices[MAX_VERTICES] = {};
+		int32 selectedVertex = -1;
+		int32 hoveredVertex = -1;
+	};
+
 	struct HairCardTelemetry
 	{
+		static constexpr int32 MAX_PARTING_NAMES = 32;
 		HairCardSettings settings;
 		bool showHair = false;
 		bool isApplied = false;
@@ -1598,6 +1630,15 @@ namespace Rococo::Animatrix
 		int32 activeCardCurlLevel = 1;       // 1 (straight) .. 9 (most end curl/bend)
 		int32 activeCardSegments = 0;
 		int32 activeCardTriangles = 0;
+		bool isCreatingParting = false;
+		int32 partingPickStep = 0;           // 0 = idle, 1 = pick start point, 2 = pick end point
+		int32 partingCount = 0;
+		int32 selectedPartingIndex = -1;
+		int32 selectedPartingSide = 0;       // 0 = Left, 1 = Right
+		uint32 partingIds[MAX_PARTING_NAMES] = {};
+		HairPartingSideSettings activeSide;
+		int32 activePartingCards = 0;
+		int32 activePartingTriangles = 0;
 		HString status;
 	};
 
@@ -1639,6 +1680,21 @@ namespace Rococo::Animatrix
 		virtual void SetActiveCardLateralCurve(int32 level) = 0;
 		virtual void SetActiveCardEndCurl(int32 level) = 0;
 		virtual void GetCardOverlay(OUT HairCardOverlay& overlay) const = 0;
+		virtual void BeginNewParting() = 0;
+		virtual void CancelNewParting() = 0;
+		[[nodiscard]] virtual bool IsCreatingParting() const = 0;
+		virtual void SelectParting(int32 index) = 0;
+		virtual void DeleteSelectedParting() = 0;
+		virtual void MoveSelectedPartingUp() = 0;
+		virtual void MoveSelectedPartingDown() = 0;
+		virtual void SetSelectedPartingSide(int32 side) = 0;
+		virtual void SetActivePartingSideSettings(const HairPartingSideSettings& settings) = 0;
+		[[nodiscard]] virtual HairPartingSideSettings ActivePartingSideSettings() const = 0;
+		virtual bool BeginPartingVertexDrag(Vec2i cursor) = 0;
+		virtual void DragPartingVertex(Vec2i cursor) = 0;
+		virtual void EndPartingVertexDrag() = 0;
+		[[nodiscard]] virtual bool IsDraggingPartingVertex() const = 0;
+		virtual void GetPartingOverlay(OUT HairPartingOverlay& overlay) const = 0;
 		[[nodiscard]] virtual ID_TEXTURE PreviewStripTexture() = 0;
 		[[nodiscard]] virtual HairCardTelemetry Telemetry() const = 0;
 		[[nodiscard]] virtual cstr Status() const = 0;
@@ -2066,7 +2122,14 @@ namespace Rococo::Animatrix
 		HairPreviewAO,
 		HairPreviewTangent,
 		HairCardAdd,
-		HairCardRemove
+		HairCardRemove,
+		HairPartingNew,
+		HairPartingDelete,
+		HairPartingMoveUp,
+		HairPartingMoveDown,
+		HairPartingSideLeft,
+		HairPartingSideRight,
+		HairPartingSideToggle
 	};
 
 	// The values the panel's sliders set
@@ -2193,7 +2256,15 @@ namespace Rococo::Animatrix
 		HairSeed = 118,            // 1 to 999, random seed for the procedural hair strands
 		HairCardLength = 119,      // 0.0127 to 0.45 m, placed hair card length from 0.5 inch to shoulder length
 		HairCardTipWidth = 120,    // 0.01 to 0.18 m, placed hair card width at the bottom tip
-		Count = 121
+		HairPartingCardsPerLayer = 121, // 1 to 24 cards per layer along the selected parting side
+		HairPartingLayers = 122,        // 1 to 6 layers stepping outward from the parting
+		HairPartingLayerSpacing = 123,  // 0.002 to 0.030 m between parting layers
+		HairPartingFanAngle = 124,      // 0 to 90 degrees fan spread along the parting
+		HairPartingLength = 125,        // 0.0127 to 0.45 m card length for the selected parting side
+		HairPartingTipWidth = 126,      // 0.01 to 0.18 m card tip width for the selected parting side
+		HairPartingLateral = 127,       // 1 to 9 lateral wave level for the selected parting side
+		HairPartingCurl = 128,          // 1 to 9 end curl level for the selected parting side
+		Count = 129
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range
@@ -2222,6 +2293,9 @@ namespace Rococo::Animatrix
 
 		// A colour chosen with the colour picker of the clothing panel: part 0 shirt body, 1 shirt sleeves, 2 shirt cuffs, 3 trousers. Choosing a sleeve or cuff colour stops it matching
 		virtual void SetClothingColour(int32 part, RGBAb colour) = 0;
+
+		// Selects a hair parting by index in the Hair Editor's partings combo box
+		virtual void SelectHairParting(int32 index) = 0;
 	};
 
 	ROCOCO_INTERFACE IHairPreviewRenderer

@@ -1175,6 +1175,7 @@ namespace Rococo::Gui
 		ROCOCO_GUI_RETAINED_API static cstr InterfaceId();
 
 		virtual void AddItem(cstr caption, int64 id) = 0;
+		virtual void ClearItems() = 0;
 		[[nodiscard]] virtual int32 ItemCount() const = 0;
 		[[nodiscard]] virtual int64 ItemId(int32 index) const = 0;
 		[[nodiscard]] virtual int32 Selection() const = 0;

@@ -76,6 +76,13 @@ namespace GRANON
 			if (selection < 0) selection = 0;
 		}
 
+		void ClearItems() override
+		{
+			CloseList();
+			items.clear();
+			selection = -1;
+		}
+
 		int32 ItemCount() const override
 		{
 			return (int32)items.size();
