@@ -622,6 +622,9 @@ struct DX11Gui : IDX11Gui, IDX11FontRenderer, Fonts::IGlyphRenderer, IGuiResourc
         shaders.UseShaders(idGuiVS, idPixelShader);
 
         SelectTexture(id);
+        // Other passes and other GUI bitmap draws can replace this slot, even when the selected texture id has not changed
+        TextureBind selected = textures.GetTexture(id);
+        dc.PSSetShaderResources(TXUNIT_SELECT, 1, &selected.shaderView);
 
         D3D11_MAPPED_SUBRESOURCE x;
         VALIDATEDX11(dc.Map(guiBuffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &x));
@@ -983,7 +986,7 @@ struct DX11Gui : IDX11Gui, IDX11FontRenderer, Fonts::IGlyphRenderer, IGuiResourc
         {
             FlushLayer();
             lastTextureId = id;
-            dc.PSSetShaderResources(4, 1, &t.shaderView);
+            dc.PSSetShaderResources(TXUNIT_SELECT, 1, &t.shaderView);
 
             float dx = (float)desc.Width;
             float dy = (float)desc.Height;

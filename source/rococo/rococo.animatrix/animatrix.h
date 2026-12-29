@@ -1592,6 +1592,8 @@ namespace Rococo::Animatrix
 		virtual void RotateViewBy(Degrees yaw) = 0;
 		virtual void ZoomBy(int32 clicks) = 0;
 		virtual void SetViewAngle(EHairViewAngle angle) = 0;
+		// The screen and the part of it that the panels leave free, in which the preset views frame the head
+		virtual void SetViewRect(Vec2i screen, const GuiRect& visible) = 0;
 		virtual void ResetView() = 0;
 		virtual void SetShowHair(bool show) = 0;
 		[[nodiscard]] virtual bool ShowHair() const = 0;
@@ -2258,6 +2260,7 @@ namespace Rococo::Animatrix
 		virtual void UpdatePosePage(const PoseStageTelemetry& info) = 0;
 		virtual void UpdateHairPage(const HairCardTelemetry& info) = 0;
 		[[nodiscard]] virtual GuiRect HairStripPreviewRect() const = 0;
+		[[nodiscard]] virtual GuiRect HairViewRect(Vec2i span) const = 0;
 
 		virtual void Free() = 0;
 	};

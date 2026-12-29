@@ -2721,6 +2721,20 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			ShowColour(27, info.settings.variationColour);
 		}
 
+		GuiRect HairViewRect(Vec2i span) const override
+		{
+			GuiRect r{ 0, toolbar ? min(TOOLBAR_HEIGHT, span.y) : 0, span.x, span.y };
+			if (hairCardPanel && !hairCardPanel->Panel().IsCollapsed())
+			{
+				r.left = min(CLOTHING_PANEL_WIDTH, span.x);
+			}
+			if (panel && !panel->Panel().IsCollapsed())
+			{
+				r.right = max(0, span.x - PANEL_WIDTH);
+			}
+			return r;
+		}
+
 		GuiRect HairStripPreviewRect() const override
 		{
 			if (!hairStripPreviewBox || !hairCardPanel || hairCardPanel->Panel().IsCollapsed())

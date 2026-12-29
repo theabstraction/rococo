@@ -92,6 +92,12 @@ namespace Rococo::Animatrix
 			Degrees viewYaw{ 180.0f };
 			Degrees viewPitch{ 0.0f };
 			bool isViewPlaced = false;
+			AABB headBounds{};
+			Vec2i viewScreen{ 0, 0 };
+			GuiRect viewVisible{};
+			Degrees lastAzimuth{ 0.0f };
+			Degrees lastElevation{ 6.0f };
+			bool isPresetView = true;
 
 			Vec3 ViewForward() const
 			{
@@ -792,49 +798,239 @@ namespace Rococo::Animatrix
 				}
 			}
 
+			// The visible head: the vertices of the LOD 0 triangles that are drawn, mostly weighted to the last bone of the head chain or to its children
 			void ComputeHeadBounds()
 			{
 				Vec3 centre{ 0.0f, 0.0f, 1.5f };
-				float radius = 0.2f;
+				headBounds.Empty();
+				headBounds << Vec3{ -0.2f, -0.2f, 1.3f };
+				headBounds << Vec3{ 0.2f, 0.2f, 1.7f };
+
 				ROID head = hasDoll ? HeadEntity() : ROID();
 				auto body = head ? API::ForIBodyComponent::Get(head) : Ref<IBodyComponent>();
 				if (body)
 				{
-					AABB bounds = platform.graphics.meshes.Bounds(body->Mesh());
-					Vec3 lo = bounds.minXYZ;
-					Vec3 hi = bounds.maxXYZ;
-					AABB world;
-					world.Empty();
-					for (int32 c = 0; c < 8; c++)
+					const Matrix4x4 model = body->Model();
+					const Vec3 scale = body->Scale();
+					bool found = false;
+					AABB visible;
+					visible.Empty();
+
+					auto skeleton = API::ForISkeletonComponent::Get(head);
+					auto* subModel = skeleton ? skeleton->DollSubModel() : nullptr;
+					auto* pose = skeleton ? skeleton->DollPose() : nullptr;
+					if (subModel && subModel->GetLODCount() > 0)
 					{
-						Vec3 p{ (c & 1) ? hi.x : lo.x, (c & 2) ? hi.y : lo.y, (c & 4) ? hi.z : lo.z };
-						world << TransformPosition(dollModelMatrix, p);
+						cstr subName = headAppendage >= 0 ? config.doll.appendages[headAppendage].c_str() : config.doll.body.c_str();
+						auto bones = subModel->GetBoneArray();
+						std::vector<uint8> isHeadBone(bones.nElements, 0);
+						int32 headBone = -1;
+						cstr chain = config.doll.gaze.headChain.c_str();
+						cstr last = chain;
+						for (int32 i = 0; chain[i]; i++)
+						{
+							if (chain[i] == ' ' || chain[i] == ',') last = chain + i + 1;
+						}
+						if (*last)
+						{
+							for (size_t b = 0; b < bones.nElements; b++)
+							{
+								if (Eq(bones.data[b].boneName, last))
+								{
+									headBone = (int32)b;
+									break;
+								}
+							}
+						}
+						for (size_t b = 0; b < bones.nElements; b++)
+						{
+							int32 parent = bones.data[b].parentBoneId;
+							if ((int32)b == headBone || (parent >= 0 && parent < (int32)b && isHeadBone[(size_t)parent]))
+							{
+								isHeadBone[(size_t)b] = 1;
+							}
+						}
+
+						std::vector<Matrix4x4> skin;
+						if (pose && pose->BoneCount() == (int32)bones.nElements)
+						{
+							skin.reserve(bones.nElements);
+							for (size_t b = 0; b < bones.nElements; b++) skin.push_back(pose->GetSkinMatrix((int32)b));
+						}
+
+						const Geometry::ILod& lod = subModel->Lod(0);
+						auto vertices = lod.GetVertexArray();
+						std::vector<uint8> used(vertices.nElements, 0);
+						for (int32 s = 0; s < lod.GetSectionCount(); s++)
+						{
+							if (SectionIsHiddenInConfig(subName, s)) continue;
+							if (headIsCutBody && SectionIsHair(subName, s)) continue;
+							auto triangles = lod.GetSection(s).GetTriangleArray();
+							for (size_t i = 0; i < triangles.nElements; i++)
+							{
+								const Geometry::Triangle& tri = triangles.data[i];
+								int32 corners[3] = { tri.A, tri.B, tri.C };
+								for (int32 k = 0; k < 3; k++)
+								{
+									if (corners[k] >= 0 && (size_t)corners[k] < vertices.nElements) used[(size_t)corners[k]] = 1;
+								}
+							}
+						}
+
+						AABB headOnly;
+						headOnly.Empty();
+						bool foundHead = false;
+						for (size_t i = 0; i < vertices.nElements; i++)
+						{
+							if (!used[i]) continue;
+							const Geometry::Vertex& v = vertices.data[i];
+							float totalWeight = 0.0f;
+							float headWeight = 0.0f;
+							float skinWeight = 0.0f;
+							Vec3 skinned{ 0.0f, 0.0f, 0.0f };
+							for (int32 k = 0; k < Geometry::Vertex::MAX_INFLUENCES; k++)
+							{
+								const Geometry::Influence& inf = v.influences[k];
+								if (inf.weight <= 0) continue;
+								float w = (float)inf.weight;
+								totalWeight += w;
+								if (inf.boneId >= 0 && (size_t)inf.boneId < bones.nElements)
+								{
+									if (isHeadBone[(size_t)inf.boneId]) headWeight += w;
+									if (!skin.empty())
+									{
+										skinned += TransformPosition(skin[(size_t)inf.boneId], v.position) * w;
+										skinWeight += w;
+									}
+								}
+							}
+							Vec3 p = skinWeight > 0.0f ? skinned / skinWeight : v.position;
+							Vec3 scaled{ p.x * scale.x, p.y * scale.y, p.z * scale.z };
+							Vec3 world = TransformPosition(model, scaled);
+							visible << world;
+							found = true;
+							if (totalWeight > 0.0f && headWeight * 2.0f >= totalWeight)
+							{
+								headOnly << world;
+								foundHead = true;
+							}
+						}
+						if (foundHead) visible = headOnly;
 					}
-					centre = world.Centre();
-					Vec3 span = world.maxXYZ - world.minXYZ;
-					radius = max(0.05f, 0.5f * max(span.x, max(span.y, span.z)));
+
+					if (!found)
+					{
+						visible.Empty();
+						AABB meshBounds = platform.graphics.meshes.Bounds(body->Mesh());
+						for (int32 c = 0; c < 8; c++)
+						{
+							Vec3 p{
+								((c & 1) ? meshBounds.maxXYZ.x : meshBounds.minXYZ.x) * scale.x,
+								((c & 2) ? meshBounds.maxXYZ.y : meshBounds.minXYZ.y) * scale.y,
+								((c & 4) ? meshBounds.maxXYZ.z : meshBounds.minXYZ.z) * scale.z
+							};
+							visible << TransformPosition(model, p);
+						}
+					}
+					headBounds = visible;
+					centre = (visible.minXYZ + visible.maxXYZ) * 0.5f;
 				}
 				focusPoint = centre;
-				defaultViewDistance = clamp(radius * 3.2f, 0.30f, 4.0f);
 			}
 
+			void ViewFrame(Vec2i& screen, GuiRect& visible) const
+			{
+				screen = viewScreen;
+				visible = viewVisible;
+				if (screen.x <= 0 || screen.y <= 0)
+				{
+					GuiMetrics metrics{};
+					platform.graphics.renderer.GetGuiMetrics(metrics);
+					screen = metrics.screenSpan;
+					visible = GuiRect{ 0, 0, screen.x, screen.y };
+				}
+				if (screen.x <= 0 || screen.y <= 0)
+				{
+					screen = Vec2i{ 16, 9 };
+					visible = GuiRect{ 0, 0, 16, 9 };
+				}
+				visible.left = clamp(visible.left, 0, screen.x);
+				visible.right = clamp(visible.right, 0, screen.x);
+				visible.top = clamp(visible.top, 0, screen.y);
+				visible.bottom = clamp(visible.bottom, 0, screen.y);
+				if (visible.right <= visible.left || visible.bottom <= visible.top)
+				{
+					visible = GuiRect{ 0, 0, screen.x, screen.y };
+				}
+			}
+
+			// Places the camera at the preset angle and moves it sideways so that the head is in the middle of the part of the screen the panels leave free.
+			// The distance puts every corner of the head's bounds inside that part, with a margin around the head
 			void PlaceAngle(Degrees azimuthFromFront, Degrees elevation)
 			{
+				lastAzimuth = azimuthFromFront;
+				lastElevation = elevation;
+				isPresetView = true;
+
 				Vec3 front = NormalizeOr(TransformDirection(dollModelMatrix, Vec3{ 1, 0, 0 }), Vec3{ 1, 0, 0 });
-				Radians base{ atan2f(front.y, front.x) };
-				Radians a{ base.radians + azimuthFromFront.ToRadians().radians };
+				front.z = 0.0f;
+				front = NormalizeOr(front, Vec3{ 1, 0, 0 });
+				Radians baseAngle{ atan2f(front.y, front.x) };
+				Radians a{ baseAngle.radians + azimuthFromFront.ToRadians().radians };
 				Radians e = elevation.ToRadians();
-				Vec3 offset{
-					defaultViewDistance * Cos(e) * Cos(a),
-					defaultViewDistance * Cos(e) * Sin(a),
-					defaultViewDistance * Sin(e)
-				};
-				cameraEye = focusPoint + offset;
+				Vec3 offset{ Cos(e) * Cos(a), Cos(e) * Sin(a), Sin(e) };
 				Radians lookYaw{ 0 };
 				Radians lookPitch{ 0 };
-				Maths::Kinematics::GetYawPitchInFrame(focusPoint - cameraEye, Vec3{ 1, 0, 0 }, Vec3{ 0, 0, 1 }, OUT lookYaw, OUT lookPitch);
+				Maths::Kinematics::GetYawPitchInFrame(-offset, Vec3{ 1, 0, 0 }, Vec3{ 0, 0, 1 }, OUT lookYaw, OUT lookPitch);
 				viewYaw = Maths::WrapToFullTurn(Degrees(lookYaw));
 				viewPitch = Degrees{ clamp(Degrees(lookPitch).degrees, -FREE_PITCH_LIMIT, FREE_PITCH_LIMIT) };
+
+				Vec3 forward = ViewForward();
+				Vec3 right = NormalizeOr(Cross(forward, Vec3{ 0, 0, 1 }), Vec3{ 0, -1, 0 });
+				Vec3 up = Cross(right, forward);
+
+				Vec2i screen{ 0, 0 };
+				GuiRect visible;
+				ViewFrame(OUT screen, OUT visible);
+				float sw = (float)screen.x;
+				float sh = (float)screen.y;
+				float tanX = Tan(Radians{ config.stage.cameraFov.ToRadians().radians * 0.5f });
+				float tanY = tanX * sh / sw;
+
+				// The centre and half size of the free area in the projection's -1..1 coordinates, y up
+				float midX = ((float)visible.left + (float)visible.right) / sw - 1.0f;
+				float midY = 1.0f - ((float)visible.top + (float)visible.bottom) / sh;
+				constexpr float HEAD_FILL = 0.78f;
+				float halfX = (float)(visible.right - visible.left) / sw * HEAD_FILL;
+				float halfY = (float)(visible.bottom - visible.top) / sh * HEAD_FILL;
+
+				float leftLimit = (midX - halfX) * tanX;
+				float rightLimit = (midX + halfX) * tanX;
+				float bottomLimit = (midY - halfY) * tanY;
+				float topLimit = (midY + halfY) * tanY;
+
+				Vec3 span = headBounds.maxXYZ - headBounds.minXYZ;
+				float radius = max(0.01f, 0.5f * Length(span));
+				float distance = CAMERA_NEAR_PLANE + radius;
+				for (int32 c = 0; c < 8; c++)
+				{
+					Vec3 corner{
+						(c & 1) ? headBounds.maxXYZ.x : headBounds.minXYZ.x,
+						(c & 2) ? headBounds.maxXYZ.y : headBounds.minXYZ.y,
+						(c & 4) ? headBounds.maxXYZ.z : headBounds.minXYZ.z
+					};
+					Vec3 q = corner - focusPoint;
+					float x = Dot(q, right);
+					float y = Dot(q, up);
+					float z = Dot(q, forward);
+					distance = max(distance, CAMERA_NEAR_PLANE * 2.0f - z);
+					distance = max(distance, (x - rightLimit * z) / (halfX * tanX));
+					distance = max(distance, (leftLimit * z - x) / (halfX * tanX));
+					distance = max(distance, (y - topLimit * z) / (halfY * tanY));
+					distance = max(distance, (bottomLimit * z - y) / (halfY * tanY));
+				}
+				defaultViewDistance = distance;
+				cameraEye = focusPoint - forward * distance - right * (midX * tanX * distance) - up * (midY * tanY * distance);
 				isViewPlaced = true;
 			}
 
@@ -987,6 +1183,7 @@ namespace Rococo::Animatrix
 			void DragView(int32 dx, int32 dy) override
 			{
 				if (!isActive) return;
+				isPresetView = false;
 				viewYaw = Maths::WrapToFullTurn(Degrees{ viewYaw.degrees - dx * DRAG_DEGREES_PER_PIXEL });
 				viewPitch = Degrees{ clamp(viewPitch.degrees - dy * DRAG_DEGREES_PER_PIXEL, -FREE_PITCH_LIMIT, FREE_PITCH_LIMIT) };
 				UpdateCamera();
@@ -997,6 +1194,7 @@ namespace Rococo::Animatrix
 				if (!isActive) return;
 				float step = speed * (float)dt;
 				if (step <= 0.0f) return;
+				isPresetView = false;
 				Vec3 fwd = ViewForward();
 				Vec3 rgt = NormalizeOr(Cross(fwd, Vec3{ 0, 0, 1 }), Vec3{ 0, -1, 0 });
 				Vec3 delta = fwd * (forward * step) + rgt * (right * step) + Vec3{ 0, 0, up * step };
@@ -1007,6 +1205,7 @@ namespace Rococo::Animatrix
 			void RotateViewBy(Degrees yaw) override
 			{
 				if (!isActive) return;
+				isPresetView = false;
 				viewYaw = Maths::WrapToFullTurn(Degrees{ viewYaw.degrees + yaw.degrees });
 				UpdateCamera();
 			}
@@ -1014,15 +1213,33 @@ namespace Rococo::Animatrix
 			void ZoomBy(int32 clicks) override
 			{
 				if (!isActive || clicks == 0) return;
+				isPresetView = false;
 				float dist = max(0.08f, Length(focusPoint - cameraEye));
 				float delta = (float)clicks * dist * 0.12f;
 				cameraEye = cameraEye + ViewForward() * delta;
 				UpdateCamera();
 			}
 
+			void SetViewRect(Vec2i screen, const GuiRect& visible) override
+			{
+				bool changed = screen.x != viewScreen.x || screen.y != viewScreen.y ||
+					visible.left != viewVisible.left || visible.right != viewVisible.right ||
+					visible.top != viewVisible.top || visible.bottom != viewVisible.bottom;
+				if (!changed) return;
+				viewScreen = screen;
+				viewVisible = visible;
+				if (isActive && isPresetView)
+				{
+					ComputeHeadBounds();
+					PlaceAngle(lastAzimuth, lastElevation);
+					UpdateCamera();
+				}
+			}
+
 			void SetViewAngle(EHairViewAngle angle) override
 			{
 				if (!isActive) return;
+				ComputeHeadBounds();
 				switch (angle)
 				{
 				case EHairViewAngle::Front:            PlaceAngle(0_degrees, 6_degrees); break;

@@ -1002,6 +1002,16 @@ namespace
 			}
 		}
 
+		void SyncHairViewRect()
+		{
+			GuiMetrics metrics{};
+			platform.graphics.renderer.GetGuiMetrics(metrics);
+			if (!gui || metrics.screenSpan.x <= 0 || metrics.screenSpan.y <= 0) return;
+			GuiRect visible{ 0, 0, metrics.screenSpan.x, metrics.screenSpan.y };
+			if (platform.graphics.GR.IsVisible()) visible = gui->HairViewRect(metrics.screenSpan);
+			hairStage->SetViewRect(metrics.screenSpan, visible);
+		}
+
 		void RenderHairStripPreview(IGuiRenderContext& g)
 		{
 			GuiRect area = gui->HairStripPreviewRect();
@@ -1009,9 +1019,9 @@ namespace
 			int32 areaH = area.bottom - area.top;
 			if (areaW < 16 || areaH < 32) return;
 
-			// Dark backing so alpha-clipped hair strands read clearly
+			// Neutral mid-grey backing so both dark and light hair strands read clearly
 			GuiRect pad{ area.left + 6, area.top + 6, area.right - 6, area.bottom - 6 };
-			DrawRectangle(g, pad, RGBAb(16, 18, 22, 255), RGBAb(16, 18, 22, 255));
+			DrawRectangle(g, pad, RGBAb(128, 128, 128, 255), RGBAb(128, 128, 128, 255));
 			DrawBorderAround(g, pad, { 1, 1 }, RGBAb(64, 70, 82, 255), RGBAb(64, 70, 82, 255));
 
 			ID_TEXTURE tex = hairStage->PreviewStripTexture();
@@ -1031,7 +1041,8 @@ namespace
 			int32 cy = (pad.top + pad.bottom) / 2;
 			GuiRect fit{ cx - stripW / 2, cy - stripH / 2, cx - stripW / 2 + stripW, cy - stripH / 2 + stripH };
 
-			SpriteVertexData direct{ 0.0f, 0.0f, 0.0f, 0.0f };
+			// Saturation 0 keeps the texture colour and alpha. The last component 1 keeps the UVs in 0..1 instead of dividing them by the sprite atlas width
+			SpriteVertexData direct{ 0.0f, 0.0f, 0.0f, 1.0f };
 			RGBAb white(255, 255, 255, 255);
 			GuiVertex quad[6] =
 			{
@@ -1149,6 +1160,7 @@ namespace
 			}
 			else if (mode == EAnimatrixMode::HairEditor)
 			{
+				SyncHairViewRect();
 				hairStage->Update(dt);
 			}
 			else
@@ -2065,14 +2077,14 @@ namespace
 			case EAnimatrixAction::ModeHairEditor: SetMode(EAnimatrixMode::HairEditor); break;
 			case EAnimatrixAction::HairToggleShow: hairStage->SetShowHair(!hairStage->ShowHair()); break;
 			case EAnimatrixAction::HairApplyCards: hairStage->ApplyToHairCards(); break;
-			case EAnimatrixAction::HairViewFront: hairStage->SetViewAngle(EHairViewAngle::Front); break;
-			case EAnimatrixAction::HairViewBack: hairStage->SetViewAngle(EHairViewAngle::Back); break;
-			case EAnimatrixAction::HairViewLeft: hairStage->SetViewAngle(EHairViewAngle::Left); break;
-			case EAnimatrixAction::HairViewRight: hairStage->SetViewAngle(EHairViewAngle::Right); break;
-			case EAnimatrixAction::HairViewFrontLeft: hairStage->SetViewAngle(EHairViewAngle::FrontLeft); break;
-			case EAnimatrixAction::HairViewFrontRight: hairStage->SetViewAngle(EHairViewAngle::FrontRight); break;
-			case EAnimatrixAction::HairViewBackThreeQuarter: hairStage->SetViewAngle(EHairViewAngle::BackThreeQuarter); break;
-			case EAnimatrixAction::HairViewTop: hairStage->SetViewAngle(EHairViewAngle::Top); break;
+			case EAnimatrixAction::HairViewFront: SyncHairViewRect(); hairStage->SetViewAngle(EHairViewAngle::Front); break;
+			case EAnimatrixAction::HairViewBack: SyncHairViewRect(); hairStage->SetViewAngle(EHairViewAngle::Back); break;
+			case EAnimatrixAction::HairViewLeft: SyncHairViewRect(); hairStage->SetViewAngle(EHairViewAngle::Left); break;
+			case EAnimatrixAction::HairViewRight: SyncHairViewRect(); hairStage->SetViewAngle(EHairViewAngle::Right); break;
+			case EAnimatrixAction::HairViewFrontLeft: SyncHairViewRect(); hairStage->SetViewAngle(EHairViewAngle::FrontLeft); break;
+			case EAnimatrixAction::HairViewFrontRight: SyncHairViewRect(); hairStage->SetViewAngle(EHairViewAngle::FrontRight); break;
+			case EAnimatrixAction::HairViewBackThreeQuarter: SyncHairViewRect(); hairStage->SetViewAngle(EHairViewAngle::BackThreeQuarter); break;
+			case EAnimatrixAction::HairViewTop: SyncHairViewRect(); hairStage->SetViewAngle(EHairViewAngle::Top); break;
 			case EAnimatrixAction::HairPreviewColour:
 			case EAnimatrixAction::HairPreviewNormal:
 			case EAnimatrixAction::HairPreviewGloss:

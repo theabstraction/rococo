@@ -317,7 +317,7 @@ namespace Rococo
 
    Vec3 AABB::Centre() const
    {
-	   return 0.5f * (maxXYZ + maxXYZ);
+	   return 0.5f * (minXYZ + maxXYZ);
    }
 
    void AABB::GetBox(BoundingBox& box) const
