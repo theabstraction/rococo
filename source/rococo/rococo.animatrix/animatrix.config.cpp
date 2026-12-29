@@ -2033,7 +2033,9 @@ namespace Rococo::Animatrix
 	{ "Length", "Every strand ends in the second half of the strip. Lower values put more tips near the middle; at 1.00 the tips are spread evenly over the second half (0.10 to 1.00)." },
 	{ "Tangle chance", "Likelihood that a hair strand wanders laterally as it descends from root to tip (0 to 1)." },
 	{ "Tangle amount", "Amplitude of lateral path variation for tangled hair strands (0 straight to 1 wide waves)." },
-	{ "Seed", "Random seed controlling strand positions, lengths and tangles (1 to 999)." }
+	{ "Seed", "Random seed controlling strand positions, lengths and tangles (1 to 999)." },
+	{ "Card length", "Length of the active hair card from 0.5 inch (1.27 cm) to shoulder length (45 cm). Also adjusted with Up and Down arrow keys." },
+	{ "Tip width", "Width at the bottom tip of the active hair card (1 to 18 cm). Also adjusted with Left and Right arrow keys." }
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");

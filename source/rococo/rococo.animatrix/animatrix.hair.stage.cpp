@@ -58,6 +58,304 @@ namespace Rococo::Animatrix
 			return false;
 		}
 
+		constexpr cstr HAIR_CARD_PREVIEW_MESH = "animatrix.hair.card.preview";
+		constexpr float HAIR_CARD_MIN_LENGTH = 0.0127f;     // 0.5 inch
+		constexpr float HAIR_CARD_MAX_LENGTH = 0.45f;       // Shoulder length
+		constexpr float HAIR_CARD_DEFAULT_LENGTH = 0.16f;
+		constexpr float HAIR_CARD_MIN_TIP_WIDTH = 0.01f;
+		constexpr float HAIR_CARD_MAX_TIP_WIDTH = 0.18f;
+		constexpr float HAIR_CARD_DEFAULT_TIP_WIDTH = 0.045f;
+		constexpr float HAIR_CARD_ROOT_CLEARANCE = 0.0025f;
+		constexpr float HAIR_CARD_MAX_CLEARANCE = 0.0045f;
+		constexpr float HAIR_CARD_WHEEL_DEGREES = 6.0f;
+		constexpr int32 HAIR_CARD_MIN_SEGMENTS = 6;
+		constexpr int32 HAIR_CARD_MAX_SEGMENTS = 16;
+		constexpr int32 HAIR_CARD_ACROSS_QUADS = 2;
+
+		uint32 SplitMix32Card(uint32 x)
+		{
+			x += 0x9E3779B9u;
+			x = (x ^ (x >> 16)) * 0x85EBCA6Bu;
+			x = (x ^ (x >> 13)) * 0xC2B2AE35u;
+			return x ^ (x >> 16);
+		}
+
+		float CardRand01(uint32& state)
+		{
+			state = SplitMix32Card(state);
+			return (float)(state & 0x00FFFFFFu) * (1.0f / 16777216.0f);
+		}
+
+		float SmoothStep01(float t)
+		{
+			float c = clamp(t, 0.0f, 1.0f);
+			return c * c * (3.0f - 2.0f * c);
+		}
+
+		bool IntersectRayTriangle(cr_vec3 orig, cr_vec3 dir, cr_vec3 v0, cr_vec3 v1, cr_vec3 v2, bool twoSided, OUT float& outT)
+		{
+			Vec3 e1 = v1 - v0;
+			Vec3 e2 = v2 - v0;
+			Vec3 pvec = Cross(dir, e2);
+			float det = Dot(e1, pvec);
+			if (twoSided)
+			{
+				if (fabsf(det) < 1.0e-7f) return false;
+			}
+			else
+			{
+				if (det < 1.0e-7f) return false;
+			}
+			float invDet = 1.0f / det;
+			Vec3 tvec = orig - v0;
+			float u = Dot(tvec, pvec) * invDet;
+			if (u < 0.0f || u > 1.0f) return false;
+			Vec3 qvec = Cross(tvec, e1);
+			float v = Dot(dir, qvec) * invDet;
+			if (v < 0.0f || u + v > 1.0f) return false;
+			float t = Dot(e2, qvec) * invDet;
+			if (t <= 1.0e-5f) return false;
+			outT = t;
+			return true;
+		}
+
+		bool IntersectRayAABB(cr_vec3 orig, cr_vec3 dir, const AABB& box)
+		{
+			float tmin = -1.0e30f;
+			float tmax = 1.0e30f;
+			float o[3] = { orig.x, orig.y, orig.z };
+			float d[3] = { dir.x, dir.y, dir.z };
+			float bmin[3] = { box.minXYZ.x, box.minXYZ.y, box.minXYZ.z };
+			float bmax[3] = { box.maxXYZ.x, box.maxXYZ.y, box.maxXYZ.z };
+			for (int32 i = 0; i < 3; i++)
+			{
+				if (fabsf(d[i]) < 1.0e-8f)
+				{
+					if (o[i] < bmin[i] || o[i] > bmax[i]) return false;
+				}
+				else
+				{
+					float inv = 1.0f / d[i];
+					float t1 = (bmin[i] - o[i]) * inv;
+					float t2 = (bmax[i] - o[i]) * inv;
+					if (t1 > t2) std::swap(t1, t2);
+					if (t1 > tmin) tmin = t1;
+					if (t2 < tmax) tmax = t2;
+					if (tmin > tmax) return false;
+				}
+			}
+			return tmax >= 0.0f;
+		}
+
+		struct HeadSurfaceData
+		{
+			static constexpr int32 PROXY_SLICES = 48;
+			static constexpr int32 PROXY_SECTORS = 36;
+
+			struct Tri
+			{
+				uint32 a = 0;
+				uint32 b = 0;
+				uint32 c = 0;
+				Vec3 normal{ 0.0f, 0.0f, 1.0f };
+			};
+
+			std::vector<Vec3> verts;
+			std::vector<Tri> tris;
+			AABB bounds{};
+			Vec3 axisOrigin{ 0.0f, 0.0f, 1.5f };
+			Vec3 headFront{ 1.0f, 0.0f, 0.0f };
+			float proxyZMin = 1.0f;
+			float proxyZMax = 1.8f;
+			float crownZ = 1.75f;
+			float widestZ = 1.55f;
+			float proxyRadius[PROXY_SLICES][PROXY_SECTORS] = {};
+			bool valid = false;
+
+			void Clear()
+			{
+				verts.clear();
+				tris.clear();
+				bounds.Empty();
+				valid = false;
+			}
+
+			int32 SectorForAngle(float theta) const
+			{
+				float norm = (theta + PI()) / (2.0f * PI());
+				norm = norm - floorf(norm);
+				int32 idx = (int32)(norm * (float)PROXY_SECTORS);
+				return clamp(idx, 0, PROXY_SECTORS - 1);
+			}
+
+			int32 SliceForZ(float z) const
+			{
+				float span = max(0.01f, proxyZMax - proxyZMin);
+				float norm = (z - proxyZMin) / span;
+				int32 idx = (int32)(norm * (float)(PROXY_SLICES - 1));
+				return clamp(idx, 0, PROXY_SLICES - 1);
+			}
+
+			float SampleProxyRadius(float z, float theta) const
+			{
+				float span = max(0.01f, proxyZMax - proxyZMin);
+				float fz = clamp((z - proxyZMin) / span, 0.0f, 1.0f) * (float)(PROXY_SLICES - 1);
+				int32 s0 = clamp((int32)floorf(fz), 0, PROXY_SLICES - 1);
+				int32 s1 = min(s0 + 1, PROXY_SLICES - 1);
+				float tz = fz - (float)s0;
+
+				float norm = (theta + PI()) / (2.0f * PI());
+				norm = norm - floorf(norm);
+				float fa = norm * (float)PROXY_SECTORS;
+				int32 a0 = ((int32)floorf(fa)) % PROXY_SECTORS;
+				int32 a1 = (a0 + 1) % PROXY_SECTORS;
+				float ta = fa - floorf(fa);
+
+				float r00 = proxyRadius[s0][a0];
+				float r01 = proxyRadius[s0][a1];
+				float r10 = proxyRadius[s1][a0];
+				float r11 = proxyRadius[s1][a1];
+				float r0 = r00 + (r01 - r00) * ta;
+				float r1 = r10 + (r11 - r10) * ta;
+				return r0 + (r1 - r0) * tz;
+			}
+
+			void QueryProxy(cr_vec3 p, OUT float& outRadius, OUT float& outDrDz, OUT Vec3& outNormal) const
+			{
+				float dx = p.x - axisOrigin.x;
+				float dy = p.y - axisOrigin.y;
+				float r = hypotf(dx, dy);
+				float theta = r > 1.0e-5f ? atan2f(dy, dx) : atan2f(-headFront.y, -headFront.x);
+				float dz = (proxyZMax - proxyZMin) / (float)(PROXY_SLICES - 1);
+				outRadius = SampleProxyRadius(p.z, theta);
+				float rUp = SampleProxyRadius(p.z + dz, theta);
+				float rDn = SampleProxyRadius(p.z - dz, theta);
+				outDrDz = (rUp - rDn) / max(1.0e-4f, 2.0f * dz);
+
+				Vec3 radDir = r > 1.0e-5f ? Vec3{ dx / r, dy / r, 0.0f } : Vec3{ cosf(theta), sinf(theta), 0.0f };
+				// Surface is r - R(z) = 0, so outward normal is proportional to (radDir, -dR/dz)
+				outNormal = NormalizeOr(Vec3{ radDir.x, radDir.y, clamp(-outDrDz, -2.0f, 2.0f) }, Vec3{ radDir.x, radDir.y, 0.0f });
+			}
+
+			void PushOutside(Vec3& p, float clearance, OUT Vec3* outNormal = nullptr) const
+			{
+				if (!valid)
+				{
+					if (outNormal) *outNormal = Vec3{ 0.0f, 0.0f, 1.0f };
+					return;
+				}
+				float proxyR = 0.0f;
+				float dRdz = 0.0f;
+				Vec3 n{ 0.0f, 0.0f, 1.0f };
+				QueryProxy(p, OUT proxyR, OUT dRdz, OUT n);
+
+				float dx = p.x - axisOrigin.x;
+				float dy = p.y - axisOrigin.y;
+				float r = hypotf(dx, dy);
+				Vec3 radDir = r > 1.0e-5f ? Vec3{ dx / r, dy / r, 0.0f } : Vec3{ -headFront.x, -headFront.y, 0.0f };
+
+				// Above the very top of the crown, keep points above crownZ + clearance
+				if (p.z >= crownZ - 0.015f && r < proxyR + clearance)
+				{
+					float targetZ = crownZ + clearance;
+					if (p.z < targetZ) p.z = targetZ;
+					n = NormalizeOr(Vec3{ radDir.x * 0.35f, radDir.y * 0.35f, 1.0f }, Vec3{ 0.0f, 0.0f, 1.0f });
+				}
+				else if (r < proxyR + clearance)
+				{
+					float targetR = proxyR + clearance;
+					p.x = axisOrigin.x + radDir.x * targetR;
+					p.y = axisOrigin.y + radDir.y * targetR;
+				}
+
+				if (outNormal) *outNormal = n;
+			}
+
+			bool RayPick(cr_vec3 orig, cr_vec3 dir, OUT Vec3& outPos, OUT Vec3& outNormal) const
+			{
+				if (!valid || tris.empty() || !IntersectRayAABB(orig, dir, bounds)) return false;
+				float bestT = 1.0e30f;
+				int32 bestTri = -1;
+				for (size_t i = 0; i < tris.size(); i++)
+				{
+					const Tri& tri = tris[i];
+					float t = 0.0f;
+					if (IntersectRayTriangle(orig, dir, verts[tri.a], verts[tri.b], verts[tri.c], true, OUT t) && t < bestT)
+					{
+						bestT = t;
+						bestTri = (int32)i;
+					}
+				}
+				if (bestTri < 0) return false;
+				outPos = orig + dir * bestT;
+				Vec3 n = tris[(size_t)bestTri].normal;
+				if (Dot(n, dir) > 0.0f) n = -n;
+				outNormal = NormalizeOr(n, Vec3{ 0.0f, 0.0f, 1.0f });
+				return true;
+			}
+
+			bool ReseatPointAtAngle(cr_vec3 oldRoot, float deltaRadians, OUT Vec3& newRoot, OUT Vec3& newNormal) const
+			{
+				if (!valid) return false;
+				float dx = oldRoot.x - axisOrigin.x;
+				float dy = oldRoot.y - axisOrigin.y;
+				float c = cosf(deltaRadians);
+				float s = sinf(deltaRadians);
+				float rdx = dx * c - dy * s;
+				float rdy = dx * s + dy * c;
+				float horizLen = hypotf(rdx, rdy);
+
+				if (horizLen > 0.008f)
+				{
+					Vec3 radDir{ rdx / horizLen, rdy / horizLen, 0.0f };
+					Vec3 target{ axisOrigin.x + rdx, axisOrigin.y + rdy, oldRoot.z };
+					Vec3 rayOrig = target + radDir * 0.30f;
+					Vec3 rayDir = -radDir;
+					if (RayPick(rayOrig, rayDir, OUT newRoot, OUT newNormal))
+					{
+						return true;
+					}
+				}
+
+				// Fallback near the very top crown: cast inward toward the head centre
+				Vec3 fromCentre{ rdx, rdy, oldRoot.z - axisOrigin.z };
+				Vec3 dirOut = NormalizeOr(fromCentre, Vec3{ 0.0f, 0.0f, 1.0f });
+				Vec3 rayOrig = axisOrigin + dirOut * 0.40f;
+				return RayPick(rayOrig, -dirOut, OUT newRoot, OUT newNormal);
+			}
+		};
+
+		struct PlacedHairCard
+		{
+			Vec3 rootPos{ 0.0f, 0.0f, 0.0f };
+			Vec3 rootNormal{ 0.0f, 0.0f, 1.0f };
+			float length = HAIR_CARD_DEFAULT_LENGTH;
+			float tipWidth = HAIR_CARD_DEFAULT_TIP_WIDTH;
+			int32 lateralLevel = 1;       // 1 = straight, 9 = most lateral waviness
+			uint32 lateralSeed = 101u;
+			int32 curlLevel = 1;          // 1 = straight, 9 = most end curl/bend
+			uint32 curlSeed = 202u;
+
+			int32 segmentCount = 0;
+			int32 triangleCount = 0;
+			int32 rowCount = 0;
+			Vec3 leftEdge[HairCardOverlay::MAX_ROWS] = {};
+			Vec3 centreLine[HairCardOverlay::MAX_ROWS] = {};
+			Vec3 rightEdge[HairCardOverlay::MAX_ROWS] = {};
+
+			struct PickTri
+			{
+				Vec3 a, b, c;
+			};
+			std::vector<PickTri> pickTris;
+			AABB pickBounds{};
+
+			HString meshName;
+			ROID entityId;
+			bool hasMesh = false;
+			bool dirty = true;
+		};
+
 		class HairStage final : public IHairStage
 		{
 			Platform& platform;
@@ -84,6 +382,22 @@ namespace Rococo::Animatrix
 
 			HairCardSettings cardSettings;
 			AutoFree<IHairCardTextures> cardTextures;
+
+			HeadSurfaceData headSurface;
+			std::vector<PlacedHairCard> placedCards;
+			PlacedHairCard previewCard;
+			int32 selectedCardIndex = -1;
+			bool isPlanting = false;
+			bool hasPreviewHit = false;
+			uint32 nextCardSeed = 1001u;
+			uint32 nextCardMeshSerial = 1u;
+			// Defaults carried into new / replanted cards and kept synced with GUI sliders even before a card exists
+			float activeLength = HAIR_CARD_DEFAULT_LENGTH;
+			float activeTipWidth = HAIR_CARD_DEFAULT_TIP_WIDTH;
+			int32 activeLateralLevel = 1;
+			uint32 activeLateralSeed = 101u;
+			int32 activeCurlLevel = 1;
+			uint32 activeCurlSeed = 202u;
 
 			// Free camera: WASD moves cameraEye, right button drags viewYaw/viewPitch, wheel dollies along ViewForward()
 			Vec3 focusPoint{ 0.0f, 0.0f, 1.5f };
@@ -754,6 +1068,7 @@ namespace Rococo::Animatrix
 						headIsCutBody = BuildCutHead(bodyId, doll.body.c_str(), true);
 					}
 					hasDoll = true;
+					BuildHeadSurfaceData();
 					status = showHair ? "Hair shown" : "Head: bald (hair off)";
 				}
 				catch (IException& ex)
@@ -763,6 +1078,642 @@ namespace Rococo::Animatrix
 					status = msg;
 					DestroyDoll();
 				}
+			}
+
+			void DestroyPlacedCards()
+			{
+				for (auto& card : placedCards)
+				{
+					Deprecate(card.entityId);
+				}
+				placedCards.clear();
+				selectedCardIndex = -1;
+
+				Deprecate(previewCard.entityId);
+				previewCard.hasMesh = false;
+				isPlanting = false;
+				hasPreviewHit = false;
+			}
+
+			void BuildHeadSurfaceData()
+			{
+				headSurface.Clear();
+				ROID head = hasDoll ? HeadEntity() : ROID();
+				auto body = head ? API::ForIBodyComponent::Get(head) : Ref<IBodyComponent>();
+				if (!body) return;
+
+				const Matrix4x4 model = body->Model();
+				const Vec3 scale = body->Scale();
+				auto skeleton = API::ForISkeletonComponent::Get(head);
+				auto* subModel = skeleton ? skeleton->DollSubModel() : nullptr;
+				auto* pose = skeleton ? skeleton->DollPose() : nullptr;
+				if (!subModel || subModel->GetLODCount() <= 0) return;
+
+				cstr subName = headAppendage >= 0 ? config.doll.appendages[headAppendage].c_str() : config.doll.body.c_str();
+				auto bones = subModel->GetBoneArray();
+				std::vector<Matrix4x4> skin;
+				if (pose && pose->BoneCount() == (int32)bones.nElements)
+				{
+					skin.reserve(bones.nElements);
+					for (size_t b = 0; b < bones.nElements; b++) skin.push_back(pose->GetSkinMatrix((int32)b));
+				}
+
+				float neckCutHeight = -1.0e9f;
+				bool useNeckCut = headAppendage < 0 && headIsCutBody && pose && TryGetNeckHeight(*pose, bones, OUT neckCutHeight);
+
+				const Geometry::ILod& lod = subModel->Lod(0);
+				auto vertices = lod.GetVertexArray();
+				headSurface.verts.resize(vertices.nElements);
+				std::vector<uint8> used(vertices.nElements, 0);
+
+				for (int32 s = 0; s < lod.GetSectionCount(); s++)
+				{
+					if (SectionIsHiddenInConfig(subName, s)) continue;
+					if (headIsCutBody && SectionIsHair(subName, s)) continue;
+					auto triangles = lod.GetSection(s).GetTriangleArray();
+					for (size_t i = 0; i < triangles.nElements; i++)
+					{
+						const Geometry::Triangle& tri = triangles.data[i];
+						if (tri.A < 0 || tri.B < 0 || tri.C < 0) continue;
+						if ((size_t)tri.A >= vertices.nElements || (size_t)tri.B >= vertices.nElements || (size_t)tri.C >= vertices.nElements) continue;
+						if (useNeckCut)
+						{
+							const Geometry::Vertex& va = vertices.data[tri.A];
+							const Geometry::Vertex& vb = vertices.data[tri.B];
+							const Geometry::Vertex& vc = vertices.data[tri.C];
+							if (va.position.z < neckCutHeight && vb.position.z < neckCutHeight && vc.position.z < neckCutHeight) continue;
+						}
+						used[(size_t)tri.A] = 1;
+						used[(size_t)tri.B] = 1;
+						used[(size_t)tri.C] = 1;
+					}
+				}
+
+				headSurface.bounds.Empty();
+				float minMeshZ = 1.0e9f;
+				float maxMeshZ = -1.0e9f;
+
+				for (size_t i = 0; i < vertices.nElements; i++)
+				{
+					if (!used[i]) continue;
+					const Geometry::Vertex& v = vertices.data[i];
+					float skinWeight = 0.0f;
+					Vec3 skinned{ 0.0f, 0.0f, 0.0f };
+					if (!skin.empty())
+					{
+						for (int32 k = 0; k < Geometry::Vertex::MAX_INFLUENCES; k++)
+						{
+							const Geometry::Influence& inf = v.influences[k];
+							if (inf.weight <= 0 || inf.boneId < 0 || (size_t)inf.boneId >= skin.size()) continue;
+							float w = (float)inf.weight;
+							skinned += TransformPosition(skin[(size_t)inf.boneId], v.position) * w;
+							skinWeight += w;
+						}
+					}
+					Vec3 p = skinWeight > 0.0f ? skinned / skinWeight : v.position;
+					Vec3 scaled{ p.x * scale.x, p.y * scale.y, p.z * scale.z };
+					Vec3 world = TransformPosition(model, scaled);
+					headSurface.verts[i] = world;
+					headSurface.bounds << world;
+					if (world.z < minMeshZ) minMeshZ = world.z;
+					if (world.z > maxMeshZ) maxMeshZ = world.z;
+				}
+
+				if (minMeshZ > maxMeshZ) return;
+
+				// Use the bounding-box midpoint of the upper cranium (not unweighted vertex mean, which is pulled forward by dense face/eye/lip topology)
+				float midZ = 0.5f * (minMeshZ + maxMeshZ);
+				AABB upperBox;
+				upperBox.Empty();
+				bool hasUpper = false;
+				for (size_t i = 0; i < vertices.nElements; i++)
+				{
+					if (!used[i]) continue;
+					const Vec3& world = headSurface.verts[i];
+					if (world.z >= midZ)
+					{
+						upperBox << world;
+						hasUpper = true;
+					}
+				}
+				Vec3 centre = (headSurface.bounds.minXYZ + headSurface.bounds.maxXYZ) * 0.5f;
+				Vec3 upperMid = hasUpper ? (upperBox.minXYZ + upperBox.maxXYZ) * 0.5f : centre;
+				headSurface.axisOrigin = Vec3{ upperMid.x, upperMid.y, centre.z };
+				headSurface.headFront = NormalizeOr(TransformDirection(dollModelMatrix, Vec3{ 1.0f, 0.0f, 0.0f }), Vec3{ 1.0f, 0.0f, 0.0f });
+				headSurface.headFront.z = 0.0f;
+				headSurface.headFront = NormalizeOr(headSurface.headFront, Vec3{ 1.0f, 0.0f, 0.0f });
+				headSurface.crownZ = maxMeshZ;
+				headSurface.proxyZMin = minMeshZ - 0.30f;
+				headSurface.proxyZMax = maxMeshZ + 0.01f;
+
+				for (int32 s = 0; s < HeadSurfaceData::PROXY_SLICES; s++)
+				{
+					for (int32 a = 0; a < HeadSurfaceData::PROXY_SECTORS; a++)
+					{
+						headSurface.proxyRadius[s][a] = 0.0f;
+					}
+				}
+
+				auto splatPoint = [&](cr_vec3 wp)
+				{
+					float dx = wp.x - headSurface.axisOrigin.x;
+					float dy = wp.y - headSurface.axisOrigin.y;
+					float r = hypotf(dx, dy);
+					float theta = atan2f(dy, dx);
+					int32 sl = headSurface.SliceForZ(wp.z);
+					int32 sec = headSurface.SectorForAngle(theta);
+					for (int32 ds = -1; ds <= 1; ds++)
+					{
+						int32 sIdx = clamp(sl + ds, 0, HeadSurfaceData::PROXY_SLICES - 1);
+						for (int32 da = -1; da <= 1; da++)
+						{
+							int32 aIdx = (sec + da + HeadSurfaceData::PROXY_SECTORS) % HeadSurfaceData::PROXY_SECTORS;
+							float scaleR = (ds == 0 && da == 0) ? 1.0f : 0.985f;
+							if (r * scaleR > headSurface.proxyRadius[sIdx][aIdx])
+							{
+								headSurface.proxyRadius[sIdx][aIdx] = r * scaleR;
+							}
+						}
+					}
+				};
+
+				for (int32 s = 0; s < lod.GetSectionCount(); s++)
+				{
+					if (SectionIsHiddenInConfig(subName, s)) continue;
+					if (headIsCutBody && SectionIsHair(subName, s)) continue;
+					auto triangles = lod.GetSection(s).GetTriangleArray();
+					for (size_t i = 0; i < triangles.nElements; i++)
+					{
+						const Geometry::Triangle& tri = triangles.data[i];
+						if (tri.A < 0 || tri.B < 0 || tri.C < 0) continue;
+						if ((size_t)tri.A >= vertices.nElements || (size_t)tri.B >= vertices.nElements || (size_t)tri.C >= vertices.nElements) continue;
+						if (!used[(size_t)tri.A] || !used[(size_t)tri.B] || !used[(size_t)tri.C]) continue;
+						const Vec3& va = headSurface.verts[(size_t)tri.A];
+						const Vec3& vb = headSurface.verts[(size_t)tri.B];
+						const Vec3& vc = headSurface.verts[(size_t)tri.C];
+						Vec3 fn = Cross(vb - va, vc - va);
+						if (LengthSq(fn) < 1.0e-12f) continue;
+						HeadSurfaceData::Tri ht{};
+						ht.a = (uint32)tri.A;
+						ht.b = (uint32)tri.B;
+						ht.c = (uint32)tri.C;
+						ht.normal = NormalizeOr(fn, Vec3{ 0.0f, 0.0f, 1.0f });
+						headSurface.tris.push_back(ht);
+						splatPoint(va);
+						splatPoint(vb);
+						splatPoint(vc);
+						splatPoint((va + vb + vc) * (1.0f / 3.0f));
+					}
+				}
+
+				// Extend the lowest populated neck slice straight down so shoulder-length hair cannot enter the neck below the cut
+				int32 lowestPopulated = -1;
+				for (int32 sl = 0; sl < HeadSurfaceData::PROXY_SLICES; sl++)
+				{
+					float sumR = 0.0f;
+					for (int32 a = 0; a < HeadSurfaceData::PROXY_SECTORS; a++) sumR += headSurface.proxyRadius[sl][a];
+					if (sumR > 0.05f)
+					{
+						lowestPopulated = sl;
+						break;
+					}
+				}
+				if (lowestPopulated > 0)
+				{
+					for (int32 sl = 0; sl < lowestPopulated; sl++)
+					{
+						for (int32 a = 0; a < HeadSurfaceData::PROXY_SECTORS; a++)
+						{
+							headSurface.proxyRadius[sl][a] = max(headSurface.proxyRadius[sl][a], headSurface.proxyRadius[lowestPopulated][a]);
+						}
+					}
+				}
+
+				// Find the widest slice of the cranium (upper half of head mesh, so shoulders/clavicle do not dominate)
+				float bestAvgR = -1.0f;
+				int32 craniumStartSlice = max(max(0, lowestPopulated), headSurface.SliceForZ(midZ));
+				int32 bestSlice = craniumStartSlice;
+				for (int32 sl = craniumStartSlice; sl < HeadSurfaceData::PROXY_SLICES; sl++)
+				{
+					float avgR = 0.0f;
+					for (int32 a = 0; a < HeadSurfaceData::PROXY_SECTORS; a++) avgR += headSurface.proxyRadius[sl][a];
+					avgR /= (float)HeadSurfaceData::PROXY_SECTORS;
+					if (avgR > bestAvgR)
+					{
+						bestAvgR = avgR;
+						bestSlice = sl;
+					}
+				}
+				float spanZ = max(0.01f, headSurface.proxyZMax - headSurface.proxyZMin);
+				headSurface.widestZ = headSurface.proxyZMin + spanZ * ((float)bestSlice / (float)(HeadSurfaceData::PROXY_SLICES - 1));
+				headSurface.valid = !headSurface.tris.empty();
+			}
+
+			void BuildCardMesh(PlacedHairCard& card, bool isPreview)
+			{
+				if (!cardTextures) return;
+				cardTextures->EnsureGenerated(cardSettings);
+
+				const float L = clamp(card.length, HAIR_CARD_MIN_LENGTH, HAIR_CARD_MAX_LENGTH);
+				const float tipW = clamp(card.tipWidth, HAIR_CARD_MIN_TIP_WIDTH, HAIR_CARD_MAX_TIP_WIDTH);
+				const float rootW = min(0.028f, tipW);
+				const int32 segCount = clamp((int32)roundf((float)HAIR_CARD_MIN_SEGMENTS + (float)(HAIR_CARD_MAX_SEGMENTS - HAIR_CARD_MIN_SEGMENTS) * (L - HAIR_CARD_MIN_LENGTH) / (HAIR_CARD_MAX_LENGTH - HAIR_CARD_MIN_LENGTH)), HAIR_CARD_MIN_SEGMENTS, HAIR_CARD_MAX_SEGMENTS);
+
+				// Fine draped integration along the scalp, then falling under gravity past the widest part of the head
+				const int32 fineSteps = max(16, (int32)ceilf(L / 0.004f));
+				const float ds = L / (float)fineSteps;
+				std::vector<Vec3> finePos((size_t)fineSteps + 1);
+				std::vector<Vec3> fineNorm((size_t)fineSteps + 1);
+
+				Vec3 rootN = NormalizeOr(card.rootNormal, Vec3{ 0.0f, 0.0f, 1.0f });
+				Vec3 grav{ 0.0f, 0.0f, -1.0f };
+				Vec3 dir = grav - rootN * Dot(grav, rootN);
+				if (LengthSq(dir) < 0.006f)
+				{
+					Vec3 radial{ card.rootPos.x - headSurface.axisOrigin.x, card.rootPos.y - headSurface.axisOrigin.y, 0.0f };
+					if (LengthSq(radial) < 1.0e-5f) radial = -headSurface.headFront;
+					dir = radial - rootN * Dot(radial, rootN);
+				}
+				dir = NormalizeOr(dir, Vec3{ 0.0f, 0.0f, -1.0f });
+
+				Vec3 p = card.rootPos + rootN * HAIR_CARD_ROOT_CLEARANCE;
+				finePos[0] = p;
+				fineNorm[0] = rootN;
+				bool detached = false;
+
+				for (int32 i = 1; i <= fineSteps; i++)
+				{
+					float u = (float)i / (float)fineSteps;
+					float clearance = HAIR_CARD_ROOT_CLEARANCE + (HAIR_CARD_MAX_CLEARANCE - HAIR_CARD_ROOT_CLEARANCE) * u;
+
+					float proxyR = 0.0f;
+					float dRdz = 0.0f;
+					Vec3 surfN = rootN;
+					if (headSurface.valid)
+					{
+						headSurface.QueryProxy(p, OUT proxyR, OUT dRdz, OUT surfN);
+					}
+
+					// Past the widest part of the head (where the local surface starts sloping inward beneath the equator), let gravity take over
+					if (!detached && (p.z <= headSurface.widestZ - 0.005f || dRdz > 0.08f))
+					{
+						detached = true;
+					}
+
+					if (!detached)
+					{
+						// Follow the scalp surface smoothly toward gravity
+						Vec3 gravTan = grav - surfN * Dot(grav, surfN);
+						if (LengthSq(gravTan) > 1.0e-4f)
+						{
+							dir = NormalizeOr(dir + NormalizeOr(gravTan, dir) * 0.25f, dir);
+						}
+						Vec3 projDir = dir - surfN * Dot(dir, surfN);
+						if (LengthSq(projDir) > 1.0e-4f) dir = NormalizeOr(projDir, dir);
+					}
+					else
+					{
+						// Hang freely under gravity, smoothly turning vertical
+						dir = NormalizeOr(dir + grav * 0.35f, grav);
+					}
+
+					p = p + dir * ds;
+
+					if (headSurface.valid)
+					{
+						Vec3 pushN = surfN;
+						headSurface.PushOutside(p, clearance, &pushN);
+
+						// While still hugging the upper scalp dome, prevent drifting off tangentially
+						if (!detached && pushN.z > 0.12f)
+						{
+							float dx = p.x - headSurface.axisOrigin.x;
+							float dy = p.y - headSurface.axisOrigin.y;
+							float r = hypotf(dx, dy);
+							float curProxyR = 0.0f;
+							float curDrDz = 0.0f;
+							Vec3 curN = pushN;
+							headSurface.QueryProxy(p, OUT curProxyR, OUT curDrDz, OUT curN);
+							if (curDrDz < 0.05f && r > curProxyR + clearance + 0.002f && p.z < headSurface.crownZ - 0.005f)
+							{
+								float targetR = curProxyR + clearance;
+								p.x = headSurface.axisOrigin.x + (dx / r) * targetR;
+								p.y = headSurface.axisOrigin.y + (dy / r) * targetR;
+							}
+						}
+						surfN = pushN;
+					}
+
+					finePos[(size_t)i] = p;
+					fineNorm[(size_t)i] = NormalizeOr(surfN, fineNorm[(size_t)(i - 1)]);
+				}
+
+				// Resample base draped curve to segCount + 1 evenly spaced stations
+				std::vector<float> arc((size_t)fineSteps + 1, 0.0f);
+				for (int32 i = 1; i <= fineSteps; i++)
+				{
+					arc[(size_t)i] = arc[(size_t)(i - 1)] + Length(finePos[(size_t)i] - finePos[(size_t)(i - 1)]);
+				}
+				float totalArc = max(1.0e-4f, arc.back());
+
+				const int32 rows = segCount + 1;
+				Vec3 pos[HairCardOverlay::MAX_ROWS] = {};
+				Vec3 norm[HairCardOverlay::MAX_ROWS] = {};
+				Vec3 tang[HairCardOverlay::MAX_ROWS] = {};
+				Vec3 side[HairCardOverlay::MAX_ROWS] = {};
+
+				int32 cursor = 0;
+				for (int32 k = 0; k < rows; k++)
+				{
+					float targetS = totalArc * ((float)k / (float)segCount);
+					while (cursor < fineSteps - 1 && arc[(size_t)(cursor + 1)] < targetS) cursor++;
+					float segLen = max(1.0e-6f, arc[(size_t)(cursor + 1)] - arc[(size_t)cursor]);
+					float alpha = clamp((targetS - arc[(size_t)cursor]) / segLen, 0.0f, 1.0f);
+					pos[k] = finePos[(size_t)cursor] + (finePos[(size_t)(cursor + 1)] - finePos[(size_t)cursor]) * alpha;
+					norm[k] = NormalizeOr(fineNorm[(size_t)cursor] + (fineNorm[(size_t)(cursor + 1)] - fineNorm[(size_t)cursor]) * alpha, rootN);
+				}
+
+				// Compute initial tangents & sides for lateral waviness and end curl
+				for (int32 k = 0; k < rows; k++)
+				{
+					Vec3 t = (k == 0) ? (pos[1] - pos[0]) : (k == rows - 1 ? (pos[k] - pos[k - 1]) : (pos[k + 1] - pos[k - 1]));
+					tang[k] = NormalizeOr(t, Vec3{ 0.0f, 0.0f, -1.0f });
+					Vec3 sVec = Cross(norm[k], tang[k]);
+					if (LengthSq(sVec) < 1.0e-5f) sVec = Cross(Vec3{ 1.0f, 0.0f, 0.0f }, tang[k]);
+					side[k] = NormalizeOr(sVec, Vec3{ 1.0f, 0.0f, 0.0f });
+					norm[k] = NormalizeOr(Cross(tang[k], side[k]), norm[k]);
+				}
+
+				// Apply lateral waviness (Numpad 1..9, independent lateralSeed)
+				if (card.lateralLevel > 1)
+				{
+					float latStrength = (float)(clamp(card.lateralLevel, 1, 9) - 1) / 8.0f;
+					uint32 rng = SplitMix32Card(card.lateralSeed ^ 0x517CC1B7u);
+					float sign = CardRand01(rng) < 0.5f ? -1.0f : 1.0f;
+					float freq1 = 1.0f + 1.5f * CardRand01(rng);
+					float phase1 = 2.0f * PI() * CardRand01(rng);
+					float freq2 = 2.0f + 2.2f * CardRand01(rng);
+					float phase2 = 2.0f * PI() * CardRand01(rng);
+					float drift = (CardRand01(rng) * 2.0f - 1.0f) * 0.45f;
+					float maxAmp = latStrength * min(0.048f, 0.010f + 0.12f * L);
+
+					for (int32 k = 1; k < rows; k++)
+					{
+						float v = (float)k / (float)segCount;
+						float env = SmoothStep01(v / 0.18f);
+						float wave = sign * (0.65f * sinf(2.0f * PI() * freq1 * v + phase1) + 0.35f * sinf(2.0f * PI() * freq2 * v + phase2) + drift * v);
+						pos[k] = pos[k] + side[k] * (maxAmp * env * wave);
+						float clearance = HAIR_CARD_ROOT_CLEARANCE + (HAIR_CARD_MAX_CLEARANCE - HAIR_CARD_ROOT_CLEARANCE) * v;
+						headSurface.PushOutside(pos[k], clearance, &norm[k]);
+					}
+				}
+
+				// Apply end curl/bend toward the tip (Top-row 1..9, independent curlSeed)
+				if (card.curlLevel > 1)
+				{
+					float curlStrength = (float)(clamp(card.curlLevel, 1, 9) - 1) / 8.0f;
+					uint32 rng = SplitMix32Card(card.curlSeed ^ 0x2F6E2B1u);
+					float outSign = CardRand01(rng) < 0.65f ? 1.0f : -1.0f; // Slightly favour outward flip so it reads clearly against the head
+					float sideFlick = (CardRand01(rng) * 2.0f - 1.0f) * 0.70f;
+					float curlStart = 0.32f + 0.18f * CardRand01(rng);
+					float liftBias = 0.18f + 0.25f * CardRand01(rng);
+					float maxCurl = curlStrength * min(0.068f, 0.010f + 0.19f * L);
+
+					for (int32 k = 1; k < rows; k++)
+					{
+						float v = (float)k / (float)segCount;
+						if (v <= curlStart) continue;
+						float t = (v - curlStart) / max(0.05f, 1.0f - curlStart);
+						float w = t * t;
+						Vec3 bendDir = norm[k] * outSign + side[k] * sideFlick - tang[k] * (liftBias * t);
+						pos[k] = pos[k] + bendDir * (maxCurl * w);
+						float clearance = HAIR_CARD_ROOT_CLEARANCE + (HAIR_CARD_MAX_CLEARANCE - HAIR_CARD_ROOT_CLEARANCE) * v;
+						headSurface.PushOutside(pos[k], clearance, &norm[k]);
+					}
+				}
+
+				// Recompute smooth ribbon frames from final displaced centreline
+				for (int32 k = 0; k < rows; k++)
+				{
+					Vec3 t = (k == 0) ? (pos[1] - pos[0]) : (k == rows - 1 ? (pos[k] - pos[k - 1]) : (pos[k + 1] - pos[k - 1]));
+					tang[k] = NormalizeOr(t, Vec3{ 0.0f, 0.0f, -1.0f });
+					if (k == 0)
+					{
+						Vec3 s0 = Cross(rootN, tang[0]);
+						if (LengthSq(s0) < 1.0e-5f) s0 = Cross(Vec3{ 1.0f, 0.0f, 0.0f }, tang[0]);
+						side[0] = NormalizeOr(s0, Vec3{ 1.0f, 0.0f, 0.0f });
+						norm[0] = NormalizeOr(Cross(tang[0], side[0]), rootN);
+					}
+					else
+					{
+						// Parallel transport previous side vector so the ribbon stays twist-free
+						Vec3 prevS = side[k - 1] - tang[k] * Dot(side[k - 1], tang[k]);
+						if (LengthSq(prevS) < 1.0e-5f) prevS = Cross(norm[k], tang[k]);
+						side[k] = NormalizeOr(prevS, side[k - 1]);
+						norm[k] = NormalizeOr(Cross(tang[k], side[k]), norm[k - 1]);
+					}
+				}
+
+				// Emit 3 vertices per row (2 quads across) with subtle centre arch and head/neck clearance on edges
+				ObjectVertex grid[HairCardOverlay::MAX_ROWS][3] = {};
+				const auto mat = MaterialVertexData::Untextured(RGBAb(255, 255, 255, 255), 0.5f);
+				card.rowCount = rows;
+				card.pickBounds.Empty();
+
+				for (int32 k = 0; k < rows; k++)
+				{
+					float v = (float)k / (float)segCount;
+					float halfW = 0.5f * (rootW + (tipW - rootW) * SmoothStep01(v));
+					float arch = min(0.0025f, halfW * 0.12f);
+					float clearance = HAIR_CARD_ROOT_CLEARANCE + (HAIR_CARD_MAX_CLEARANCE - HAIR_CARD_ROOT_CLEARANCE) * v;
+
+					Vec3 pL = pos[k] - side[k] * halfW;
+					Vec3 pC = pos[k] + norm[k] * arch;
+					Vec3 pR = pos[k] + side[k] * halfW;
+
+					if (headSurface.valid)
+					{
+						headSurface.PushOutside(pL, clearance * 0.85f);
+						headSurface.PushOutside(pC, clearance);
+						headSurface.PushOutside(pR, clearance * 0.85f);
+					}
+
+					card.leftEdge[k] = pL;
+					card.centreLine[k] = pC;
+					card.rightEdge[k] = pR;
+					card.pickBounds << pL;
+					card.pickBounds << pC;
+					card.pickBounds << pR;
+
+					Vec3 nL = NormalizeOr(norm[k] - side[k] * 0.15f, norm[k]);
+					Vec3 nC = norm[k];
+					Vec3 nR = NormalizeOr(norm[k] + side[k] * 0.15f, norm[k]);
+
+					float us[3] = { 0.0f, 0.5f, 1.0f };
+					Vec3 ps[3] = { pL, pC, pR };
+					Vec3 ns[3] = { nL, nC, nR };
+					for (int32 c = 0; c < 3; c++)
+					{
+						ObjectVertex ov{};
+						ov.position = ps[c];
+						ov.normal = ns[c];
+						ov.uv = Vec2{ us[c], v };
+						ov.material = mat;
+						grid[k][c] = ov;
+					}
+				}
+
+				if (card.meshName.length() == 0)
+				{
+					if (isPreview)
+					{
+						card.meshName = HAIR_CARD_PREVIEW_MESH;
+					}
+					else
+					{
+						char nameBuf[64];
+						SafeFormat(nameBuf, "animatrix.hair.card.%u", nextCardMeshSerial++);
+						card.meshName = nameBuf;
+					}
+				}
+
+				auto& mb = platform.graphics.meshes;
+
+				card.pickTris.clear();
+				card.pickTris.reserve((size_t)(segCount * HAIR_CARD_ACROSS_QUADS * 2));
+
+				mb.Begin(to_fstring(card.meshName));
+				for (int32 k = 0; k < segCount; k++)
+				{
+					for (int32 c = 0; c < HAIR_CARD_ACROSS_QUADS; c++)
+					{
+						const ObjectVertex& a = grid[k][c];
+						const ObjectVertex& b = grid[k][c + 1];
+						const ObjectVertex& d = grid[k + 1][c];
+						const ObjectVertex& e = grid[k + 1][c + 1];
+						mb.AddTriangle(a, b, e);
+						mb.AddTriangle(a, e, d);
+						card.pickTris.push_back(PlacedHairCard::PickTri{ a.position, b.position, e.position });
+						card.pickTris.push_back(PlacedHairCard::PickTri{ a.position, e.position, d.position });
+					}
+				}
+				mb.End(false, false);
+
+				ID_SYS_MESH meshId;
+				AABB meshBounds{};
+				if (mb.TryGetByName(card.meshName.c_str(), OUT meshId, OUT meshBounds))
+				{
+					mb.SetShadowCasting(to_fstring(card.meshName), true);
+					RAL::RALMeshSection section{};
+					section.firstVertex = 0;
+					section.vertexCount = (uint32)(segCount * HAIR_CARD_ACROSS_QUADS * 6);
+					section.colour = cardTextures->ColourTexture();
+					section.normal = cardTextures->NormalTexture();
+					section.srmf = cardTextures->SrmfTexture();
+					section.hairTangent = cardTextures->TangentTexture();
+					section.psAmbientShader = platform.graphics.renderer.Shaders().CreatePixelShader("!shaders/compiled/doll.g.cns.clip.hair.ps");
+					section.isTwoSided = true;
+					section.isAlphaClipped = true;
+					section.isHidden = false;
+					platform.graphics.renderer.Meshes().SetMeshSections(meshId, &section, 1);
+				}
+
+				if (!card.entityId || !platform.world.ECS.IsActive(card.entityId))
+				{
+					card.entityId = platform.world.ECS.NewROID();
+					auto cardBody = API::ForIBodyComponent::Add(card.entityId);
+					cardBody->SetModelMatrix(Matrix4x4::Identity());
+					cardBody->SetScale(Vec3{ 1.0f, 1.0f, 1.0f });
+					cardBody->SetMeshByName(to_fstring(card.meshName));
+				}
+				else if (auto cardBody = API::ForIBodyComponent::Get(card.entityId))
+				{
+					cardBody->SetMeshByName(to_fstring(card.meshName));
+				}
+
+				card.segmentCount = segCount;
+				card.triangleCount = segCount * HAIR_CARD_ACROSS_QUADS * 2;
+				card.hasMesh = true;
+				card.dirty = false;
+			}
+
+			void UpdateCardEmissive()
+			{
+				for (size_t i = 0; i < placedCards.size(); i++)
+				{
+					if (auto cardBody = API::ForIBodyComponent::Get(placedCards[i].entityId))
+					{
+						cardBody->SetEmissive((int32)i == selectedCardIndex ? 0.18f : 0.0f);
+					}
+				}
+				if (previewCard.entityId)
+				{
+					if (auto cardBody = API::ForIBodyComponent::Get(previewCard.entityId))
+					{
+						cardBody->SetEmissive(0.12f);
+					}
+				}
+			}
+
+			bool TryBuildScreenRay(Vec2i cursor, OUT Vec3& eye, OUT Vec3& dir)
+			{
+				GuiMetrics metrics{};
+				platform.graphics.renderer.GetGuiMetrics(metrics);
+				if (metrics.screenSpan.x <= 0 || metrics.screenSpan.y <= 0) return false;
+				UpdateCamera();
+				Vec2 frustum;
+				frustum.x = 2.0f * (cursor.x + 0.5f) / (float)metrics.screenSpan.x - 1.0f;
+				frustum.y = 1.0f - 2.0f * (cursor.y + 0.5f) / (float)metrics.screenSpan.y;
+				auto& camera = platform.graphics.camera;
+				camera.GetPosition(OUT eye);
+				camera.GetPixelDirection(frustum, OUT dir);
+				return LengthSq(dir) > 1.0e-8f;
+			}
+
+			PlacedHairCard* ActiveEditableCard()
+			{
+				if (isPlanting) return &previewCard;
+				if (selectedCardIndex >= 0 && (size_t)selectedCardIndex < placedCards.size()) return &placedCards[(size_t)selectedCardIndex];
+				if (placedCards.size() == 1) return &placedCards[0];
+				return nullptr;
+			}
+
+			const PlacedHairCard* ActiveEditableCardConst() const
+			{
+				if (isPlanting) return &previewCard;
+				if (selectedCardIndex >= 0 && (size_t)selectedCardIndex < placedCards.size()) return &placedCards[(size_t)selectedCardIndex];
+				if (placedCards.size() == 1) return &placedCards[0];
+				return nullptr;
+			}
+
+			void SyncDefaultsFromCard(const PlacedHairCard& card)
+			{
+				activeLength = card.length;
+				activeTipWidth = card.tipWidth;
+				activeLateralLevel = card.lateralLevel;
+				activeLateralSeed = card.lateralSeed;
+				activeCurlLevel = card.curlLevel;
+				activeCurlSeed = card.curlSeed;
+			}
+
+			void RebuildDirtyCards()
+			{
+				bool sceneChanged = false;
+				for (auto& card : placedCards)
+				{
+					if (card.dirty)
+					{
+						BuildCardMesh(card, false);
+						sceneChanged = true;
+					}
+				}
+				if (isPlanting && hasPreviewHit && previewCard.dirty)
+				{
+					BuildCardMesh(previewCard, true);
+					sceneChanged = true;
+				}
+				UpdateCardEmissive();
+				if (sceneChanged) RebuildSceneList();
 			}
 
 			ROID HeadEntity() const
@@ -794,6 +1745,17 @@ namespace Rococo::Animatrix
 							ROID hid = appendageIds[hairAppendages[i]];
 							if (hid) sb.AddDynamicObject(hid);
 						}
+					}
+				}
+				if (hasDoll && !showHair)
+				{
+					for (const auto& card : placedCards)
+					{
+						if (card.hasMesh && card.entityId) sb.AddDynamicObject(card.entityId);
+					}
+					if (isPlanting && hasPreviewHit && previewCard.hasMesh && previewCard.entityId)
+					{
+						sb.AddDynamicObject(previewCard.entityId);
 					}
 				}
 			}
@@ -1165,6 +2127,8 @@ namespace Rococo::Animatrix
 			void Deactivate() override
 			{
 				if (!isActive) return;
+				DestroyPlacedCards();
+				headSurface.Clear();
 				DestroyDoll();
 				Deprecate(floorId);
 				isActive = false;
@@ -1266,6 +2230,11 @@ namespace Rococo::Animatrix
 			{
 				if (showHair == show) return;
 				showHair = show;
+				if (showHair && isPlanting)
+				{
+					isPlanting = false;
+					hasPreviewHit = false;
+				}
 				status = showHair ? (isApplied ? "Applied hair cards shown" : "Original hair shown") : "Hair hidden (bald head)";
 				RebuildSceneList();
 			}
@@ -1313,6 +2282,313 @@ namespace Rococo::Animatrix
 				RebuildSceneList();
 			}
 
+			void BeginPlantingCard() override
+			{
+				if (!isActive || !hasDoll) return;
+				if (showHair)
+				{
+					showHair = false;
+				}
+				if (isPlanting)
+				{
+					CancelPlantingCard();
+					return;
+				}
+				isPlanting = true;
+				hasPreviewHit = false;
+				previewCard.length = activeLength;
+				previewCard.tipWidth = activeTipWidth;
+				previewCard.lateralLevel = activeLateralLevel;
+				previewCard.lateralSeed = activeLateralSeed;
+				previewCard.curlLevel = activeCurlLevel;
+				previewCard.curlSeed = activeCurlSeed;
+				previewCard.dirty = true;
+				status = "Move mouse over scalp; left-click or Enter to plant, Esc to cancel";
+				RebuildSceneList();
+			}
+
+			void CancelPlantingCard() override
+			{
+				if (!isPlanting) return;
+				isPlanting = false;
+				hasPreviewHit = false;
+				status = "Card planting cancelled";
+				RebuildSceneList();
+			}
+
+			bool IsPlantingCard() const override
+			{
+				return isPlanting;
+			}
+
+			bool ConfirmPlantCard() override
+			{
+				if (!isActive || !isPlanting || !hasPreviewHit) return false;
+
+				if (placedCards.empty())
+				{
+					PlacedHairCard card{};
+					card.rootPos = previewCard.rootPos;
+					card.rootNormal = previewCard.rootNormal;
+					card.length = previewCard.length;
+					card.tipWidth = previewCard.tipWidth;
+					card.lateralLevel = previewCard.lateralLevel;
+					card.lateralSeed = previewCard.lateralSeed;
+					card.curlLevel = previewCard.curlLevel;
+					card.curlSeed = previewCard.curlSeed;
+					card.dirty = true;
+					placedCards.push_back(card);
+					selectedCardIndex = 0;
+				}
+				else
+				{
+					// Single-card workflow for now: replant card 0 cleanly while keeping the multi-card vector intact
+					PlacedHairCard& card = placedCards[0];
+					card.rootPos = previewCard.rootPos;
+					card.rootNormal = previewCard.rootNormal;
+					card.length = previewCard.length;
+					card.tipWidth = previewCard.tipWidth;
+					card.lateralLevel = previewCard.lateralLevel;
+					card.lateralSeed = previewCard.lateralSeed;
+					card.curlLevel = previewCard.curlLevel;
+					card.curlSeed = previewCard.curlSeed;
+					card.dirty = true;
+					selectedCardIndex = 0;
+				}
+
+				isPlanting = false;
+				hasPreviewHit = false;
+				RebuildDirtyCards();
+				RebuildSceneList();
+				const PlacedHairCard& planted = placedCards[(size_t)selectedCardIndex];
+				char buf[160];
+				SafeFormat(buf, "Card planted (%d segs, %d tris). Wheel rotates, arrows resize, 1-9/Num 1-9 curve", planted.segmentCount, planted.triangleCount);
+				status = buf;
+				return true;
+			}
+
+			void RemoveSelectedCard() override
+			{
+				if (!isActive) return;
+				if (isPlanting)
+				{
+					CancelPlantingCard();
+					return;
+				}
+				int32 idx = selectedCardIndex;
+				if (idx < 0 && placedCards.size() == 1) idx = 0;
+				if (idx < 0 || (size_t)idx >= placedCards.size()) return;
+
+				auto& card = placedCards[(size_t)idx];
+				Deprecate(card.entityId);
+				placedCards.erase(placedCards.begin() + idx);
+				selectedCardIndex = -1;
+				status = "Hair card removed";
+				RebuildSceneList();
+			}
+
+			void HoverAt(Vec2i cursor) override
+			{
+				if (!isActive || !isPlanting || showHair || !headSurface.valid) return;
+				Vec3 eye, dir;
+				if (!TryBuildScreenRay(cursor, OUT eye, OUT dir)) return;
+				Vec3 hitPos, hitNormal;
+				if (headSurface.RayPick(eye, dir, OUT hitPos, OUT hitNormal))
+				{
+					bool moved = !hasPreviewHit || LengthSq(hitPos - previewCard.rootPos) > 1.0e-7f;
+					hasPreviewHit = true;
+					if (moved)
+					{
+						previewCard.rootPos = hitPos;
+						previewCard.rootNormal = hitNormal;
+						previewCard.dirty = true;
+						RebuildDirtyCards();
+					}
+				}
+				else if (hasPreviewHit)
+				{
+					hasPreviewHit = false;
+					RebuildSceneList();
+				}
+			}
+
+			void ClickAt(Vec2i cursor) override
+			{
+				if (!isActive || showHair) return;
+				if (isPlanting)
+				{
+					HoverAt(cursor);
+					if (hasPreviewHit)
+					{
+						ConfirmPlantCard();
+					}
+					return;
+				}
+
+				Vec3 eye, dir;
+				if (!TryBuildScreenRay(cursor, OUT eye, OUT dir)) return;
+
+				float bestT = 1.0e30f;
+				int32 bestIdx = -1;
+				for (size_t i = 0; i < placedCards.size(); i++)
+				{
+					const auto& card = placedCards[i];
+					if (!card.hasMesh || card.pickTris.empty()) continue;
+					if (!IntersectRayAABB(eye, dir, card.pickBounds)) continue;
+					for (const auto& tri : card.pickTris)
+					{
+						float t = 0.0f;
+						if (IntersectRayTriangle(eye, dir, tri.a, tri.b, tri.c, true, OUT t) && t < bestT)
+						{
+							bestT = t;
+							bestIdx = (int32)i;
+						}
+					}
+				}
+
+				selectedCardIndex = bestIdx;
+				UpdateCardEmissive();
+				if (selectedCardIndex >= 0)
+				{
+					SyncDefaultsFromCard(placedCards[(size_t)selectedCardIndex]);
+					status = "Card selected: wheel rotates around head, arrows resize, 1-9/Num 1-9 curve";
+				}
+				else
+				{
+					status = "Card deselected";
+				}
+			}
+
+			void DeselectCard() override
+			{
+				if (selectedCardIndex < 0) return;
+				selectedCardIndex = -1;
+				UpdateCardEmissive();
+				status = "Card deselected";
+			}
+
+			bool HasSelectedCard() const override
+			{
+				return !showHair && selectedCardIndex >= 0 && (size_t)selectedCardIndex < placedCards.size();
+			}
+
+			bool RotateSelectedCardBy(int32 wheelClicks) override
+			{
+				if (!HasSelectedCard() || wheelClicks == 0 || !headSurface.valid) return false;
+				PlacedHairCard& card = placedCards[(size_t)selectedCardIndex];
+				float deltaRadians = (float)wheelClicks * HAIR_CARD_WHEEL_DEGREES * (PI() / 180.0f);
+				Vec3 newRoot, newNormal;
+				if (!headSurface.ReseatPointAtAngle(card.rootPos, deltaRadians, OUT newRoot, OUT newNormal))
+				{
+					return false;
+				}
+				card.rootPos = newRoot;
+				card.rootNormal = newNormal;
+				card.dirty = true;
+				RebuildDirtyCards();
+				return true;
+			}
+
+			void SetActiveCardLength(float metres) override
+			{
+				activeLength = clamp(metres, HAIR_CARD_MIN_LENGTH, HAIR_CARD_MAX_LENGTH);
+				if (auto* card = ActiveEditableCard())
+				{
+					if (fabsf(card->length - activeLength) > 1.0e-5f)
+					{
+						card->length = activeLength;
+						card->dirty = true;
+						RebuildDirtyCards();
+					}
+				}
+			}
+
+			void AdjustActiveCardLength(float deltaMetres) override
+			{
+				SetActiveCardLength(activeLength + deltaMetres);
+			}
+
+			void SetActiveCardTipWidth(float metres) override
+			{
+				activeTipWidth = clamp(metres, HAIR_CARD_MIN_TIP_WIDTH, HAIR_CARD_MAX_TIP_WIDTH);
+				if (auto* card = ActiveEditableCard())
+				{
+					if (fabsf(card->tipWidth - activeTipWidth) > 1.0e-5f)
+					{
+						card->tipWidth = activeTipWidth;
+						card->dirty = true;
+						RebuildDirtyCards();
+					}
+				}
+			}
+
+			void AdjustActiveCardTipWidth(float deltaMetres) override
+			{
+				SetActiveCardTipWidth(activeTipWidth + deltaMetres);
+			}
+
+			void SetActiveCardLateralCurve(int32 level) override
+			{
+				activeLateralLevel = clamp(level, 1, 9);
+				activeLateralSeed = SplitMix32Card(nextCardSeed++);
+				if (auto* card = ActiveEditableCard())
+				{
+					card->lateralLevel = activeLateralLevel;
+					card->lateralSeed = activeLateralSeed;
+					card->dirty = true;
+					RebuildDirtyCards();
+					char buf[128];
+					SafeFormat(buf, "Lateral waviness level %d (seed %u)", activeLateralLevel, activeLateralSeed & 0xFFFFu);
+					status = buf;
+				}
+			}
+
+			void SetActiveCardEndCurl(int32 level) override
+			{
+				activeCurlLevel = clamp(level, 1, 9);
+				activeCurlSeed = SplitMix32Card(nextCardSeed++ ^ 0xA5A55A5Au);
+				if (auto* card = ActiveEditableCard())
+				{
+					card->curlLevel = activeCurlLevel;
+					card->curlSeed = activeCurlSeed;
+					card->dirty = true;
+					RebuildDirtyCards();
+					char buf[128];
+					SafeFormat(buf, "End curl level %d (seed %u)", activeCurlLevel, activeCurlSeed & 0xFFFFu);
+					status = buf;
+				}
+			}
+
+			void GetCardOverlay(OUT HairCardOverlay& overlay) const override
+			{
+				overlay = HairCardOverlay{};
+				if (!isActive || showHair) return;
+
+				const PlacedHairCard* card = nullptr;
+				if (isPlanting && hasPreviewHit && previewCard.hasMesh)
+				{
+					card = &previewCard;
+					overlay.isPreview = true;
+				}
+				else if (selectedCardIndex >= 0 && (size_t)selectedCardIndex < placedCards.size() && placedCards[(size_t)selectedCardIndex].hasMesh)
+				{
+					card = &placedCards[(size_t)selectedCardIndex];
+					overlay.isPreview = false;
+				}
+				if (!card || card->rowCount <= 1) return;
+
+				overlay.hasOutline = true;
+				overlay.rowCount = min(card->rowCount, HairCardOverlay::MAX_ROWS);
+				overlay.rootPos = card->rootPos;
+				overlay.rootNormal = card->rootNormal;
+				for (int32 i = 0; i < overlay.rowCount; i++)
+				{
+					overlay.leftEdge[i] = card->leftEdge[i];
+					overlay.centreLine[i] = card->centreLine[i];
+					overlay.rightEdge[i] = card->rightEdge[i];
+				}
+			}
+
 			ID_TEXTURE PreviewStripTexture() override
 			{
 				if (!cardTextures) return ID_TEXTURE::Invalid();
@@ -1326,6 +2602,18 @@ namespace Rococo::Animatrix
 				t.settings = cardSettings;
 				t.showHair = showHair;
 				t.isApplied = isApplied;
+				t.isPlanting = isPlanting;
+				t.hasSelectedCard = HasSelectedCard();
+				t.placedCardCount = (int32)placedCards.size();
+				t.activeCardLength = activeLength;
+				t.activeCardTipWidth = activeTipWidth;
+				t.activeCardLateralLevel = activeLateralLevel;
+				t.activeCardCurlLevel = activeCurlLevel;
+				if (const auto* card = ActiveEditableCardConst())
+				{
+					t.activeCardSegments = card->segmentCount;
+					t.activeCardTriangles = card->triangleCount;
+				}
 				t.status = status;
 				return t;
 			}

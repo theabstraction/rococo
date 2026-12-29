@@ -1571,15 +1571,37 @@ namespace Rococo::Animatrix
 		EHairMapPreview previewMap = EHairMapPreview::Colour;
 	};
 
+	struct HairCardOverlay
+	{
+		static constexpr int32 MAX_ROWS = 17;
+		bool hasOutline = false;
+		bool isPreview = false;
+		int32 rowCount = 0;
+		Vec3 rootPos{ 0.0f, 0.0f, 0.0f };
+		Vec3 rootNormal{ 0.0f, 0.0f, 1.0f };
+		Vec3 leftEdge[MAX_ROWS] = {};
+		Vec3 rightEdge[MAX_ROWS] = {};
+		Vec3 centreLine[MAX_ROWS] = {};
+	};
+
 	struct HairCardTelemetry
 	{
 		HairCardSettings settings;
 		bool showHair = false;
 		bool isApplied = false;
+		bool isPlanting = false;
+		bool hasSelectedCard = false;
+		int32 placedCardCount = 0;
+		float activeCardLength = 0.16f;      // Metres, 0.0127 (0.5 in) .. 0.45 (shoulder length)
+		float activeCardTipWidth = 0.045f;   // Metres, 0.01 .. 0.18
+		int32 activeCardLateralLevel = 1;    // 1 (straight) .. 9 (most lateral waviness)
+		int32 activeCardCurlLevel = 1;       // 1 (straight) .. 9 (most end curl/bend)
+		int32 activeCardSegments = 0;
+		int32 activeCardTriangles = 0;
 		HString status;
 	};
 
-	// The Hair Editor mode: a scene of its own, the doll's head alone, framed by a free WASD + right-drag camera, with a 256x2048 hair card generator
+	// The Hair Editor mode: a scene of its own, the doll's head alone, framed by a free WASD + right-drag camera, with a 256x2048 hair card generator and bald-mode card editor
 	ROCOCO_INTERFACE IHairStage
 	{
 		virtual void Build(const AnimatrixConfig& config) = 0;
@@ -1600,6 +1622,23 @@ namespace Rococo::Animatrix
 		virtual void SetCardSettings(const HairCardSettings& settings) = 0;
 		[[nodiscard]] virtual const HairCardSettings& CardSettings() const = 0;
 		virtual void ApplyToHairCards() = 0;
+		virtual void BeginPlantingCard() = 0;
+		virtual void CancelPlantingCard() = 0;
+		[[nodiscard]] virtual bool IsPlantingCard() const = 0;
+		virtual bool ConfirmPlantCard() = 0;
+		virtual void RemoveSelectedCard() = 0;
+		virtual void HoverAt(Vec2i cursor) = 0;
+		virtual void ClickAt(Vec2i cursor) = 0;
+		virtual void DeselectCard() = 0;
+		[[nodiscard]] virtual bool HasSelectedCard() const = 0;
+		virtual bool RotateSelectedCardBy(int32 wheelClicks) = 0;
+		virtual void SetActiveCardLength(float metres) = 0;
+		virtual void AdjustActiveCardLength(float deltaMetres) = 0;
+		virtual void SetActiveCardTipWidth(float metres) = 0;
+		virtual void AdjustActiveCardTipWidth(float deltaMetres) = 0;
+		virtual void SetActiveCardLateralCurve(int32 level) = 0;
+		virtual void SetActiveCardEndCurl(int32 level) = 0;
+		virtual void GetCardOverlay(OUT HairCardOverlay& overlay) const = 0;
 		[[nodiscard]] virtual ID_TEXTURE PreviewStripTexture() = 0;
 		[[nodiscard]] virtual HairCardTelemetry Telemetry() const = 0;
 		[[nodiscard]] virtual cstr Status() const = 0;
@@ -2025,7 +2064,9 @@ namespace Rococo::Animatrix
 		HairPreviewNormal,
 		HairPreviewGloss,
 		HairPreviewAO,
-		HairPreviewTangent
+		HairPreviewTangent,
+		HairCardAdd,
+		HairCardRemove
 	};
 
 	// The values the panel's sliders set
@@ -2150,7 +2191,9 @@ namespace Rococo::Animatrix
 		HairTangleChance = 116,    // 0 to 1, likelihood that a hair strand varies in path as it descends
 		HairTangleAmount = 117,    // 0 to 1, lateral amplitude of tangled strand path variation
 		HairSeed = 118,            // 1 to 999, random seed for the procedural hair strands
-		Count = 119
+		HairCardLength = 119,      // 0.0127 to 0.45 m, placed hair card length from 0.5 inch to shoulder length
+		HairCardTipWidth = 120,    // 0.01 to 0.18 m, placed hair card width at the bottom tip
+		Count = 121
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range

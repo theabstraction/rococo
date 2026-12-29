@@ -72,10 +72,25 @@ namespace
 		KEY_G = 0x47,
 		KEY_F5 = 0x74,
 		KEY_F9 = 0x78,
+		KEY_DELETE = 0x2E,
 		KEY_1 = 0x31,
 		KEY_2 = 0x32,
 		KEY_3 = 0x33,
 		KEY_4 = 0x34,
+		KEY_5 = 0x35,
+		KEY_6 = 0x36,
+		KEY_7 = 0x37,
+		KEY_8 = 0x38,
+		KEY_9 = 0x39,
+		KEY_NUMPAD1 = 0x61,
+		KEY_NUMPAD2 = 0x62,
+		KEY_NUMPAD3 = 0x63,
+		KEY_NUMPAD4 = 0x64,
+		KEY_NUMPAD5 = 0x65,
+		KEY_NUMPAD6 = 0x66,
+		KEY_NUMPAD7 = 0x67,
+		KEY_NUMPAD8 = 0x68,
+		KEY_NUMPAD9 = 0x69,
 		KEY_R = 0x52,
 		KEY_B = 0x42,
 		KEY_ADD = 0x6B,       // Numpad +
@@ -296,9 +311,91 @@ namespace
 			UNUSED(screenSpan);
 		}
 
+		void RenderHairCardOverlay(IGuiRenderContext& g)
+		{
+			if (mode != EAnimatrixMode::HairEditor) return;
+			HairCardOverlay overlay{};
+			hairStage->GetCardOverlay(OUT overlay);
+			if (!overlay.hasOutline || overlay.rowCount < 2) return;
+
+			Matrix4x4 worldToScreen, world, proj;
+			Vec4 eye, viewDir;
+			platform.graphics.scene.GetCamera(OUT worldToScreen, OUT world, OUT proj, OUT eye, OUT viewDir);
+			GuiMetrics metrics{};
+			g.Renderer().GetGuiMetrics(metrics);
+			if (metrics.screenSpan.x <= 0 || metrics.screenSpan.y <= 0) return;
+
+			auto project = [&](cr_vec3 wp, OUT Vec2i& outPt) -> bool
+			{
+				Vec4 clip = worldToScreen * Vec4{ wp.x, wp.y, wp.z, 1.0f };
+				if (!isfinite(clip.w) || clip.w <= 0.001f) return false;
+				float nx = clip.x / clip.w;
+				float ny = clip.y / clip.w;
+				outPt.x = (int32)floorf((nx + 1.0f) * 0.5f * (float)metrics.screenSpan.x);
+				outPt.y = (int32)floorf((1.0f - ny) * 0.5f * (float)metrics.screenSpan.y);
+				return true;
+			};
+
+			const RGBAb borderCol = overlay.isPreview ? RGBAb(96, 224, 255, 235) : RGBAb(255, 212, 64, 240);
+			const RGBAb centreCol = overlay.isPreview ? RGBAb(180, 244, 255, 190) : RGBAb(255, 236, 140, 190);
+
+			auto drawStrip = [&](const Vec3* pts, int32 count, RGBAb col, int32 thickness)
+			{
+				Vec2i prev{};
+				bool hasPrev = false;
+				for (int32 i = 0; i < count; i++)
+				{
+					Vec2i cur{};
+					if (project(pts[i], OUT cur))
+					{
+						if (hasPrev) Graphics::DrawLine(g, thickness, prev, cur, col);
+						prev = cur;
+						hasPrev = true;
+					}
+					else
+					{
+						hasPrev = false;
+					}
+				}
+			};
+
+			drawStrip(overlay.leftEdge, overlay.rowCount, borderCol, 2);
+			drawStrip(overlay.rightEdge, overlay.rowCount, borderCol, 2);
+			drawStrip(overlay.centreLine, overlay.rowCount, centreCol, 1);
+
+			// Top (root) and bottom (tip) cap bars
+			Vec2i p0{}, p1{};
+			if (project(overlay.leftEdge[0], OUT p0) && project(overlay.rightEdge[0], OUT p1))
+			{
+				Graphics::DrawLine(g, 2, p0, p1, borderCol);
+			}
+			int32 last = overlay.rowCount - 1;
+			if (project(overlay.leftEdge[last], OUT p0) && project(overlay.rightEdge[last], OUT p1))
+			{
+				Graphics::DrawLine(g, 2, p0, p1, borderCol);
+			}
+
+			// Root anchor ring
+			Vec2i rootPt{};
+			if (project(overlay.rootPos, OUT rootPt))
+			{
+				constexpr int32 SEGS = 16;
+				constexpr float R = 6.0f;
+				Vec2i prev{ rootPt.x + (int32)R, rootPt.y };
+				for (int32 i = 1; i <= SEGS; i++)
+				{
+					Radians theta{ 2.0f * PI() * (float)i / (float)SEGS };
+					Vec2i next{ rootPt.x + (int32)roundf(R * Cos(theta)), rootPt.y + (int32)roundf(R * Sin(theta)) };
+					Graphics::DrawLine(g, 2, prev, next, borderCol);
+					prev = next;
+				}
+			}
+		}
+
 		void RenderGui(IGuiRenderContext& g) override
 		{
 			RenderFaceNodes(g); // Before the panel, which covers a node behind it
+			RenderHairCardOverlay(g);
 			RenderCombatBubbles(g);
 
 			if (platform.graphics.GR.IsVisible())
@@ -2094,6 +2191,8 @@ namespace
 			case EAnimatrixAction::ModeHairEditor: SetMode(EAnimatrixMode::HairEditor); break;
 			case EAnimatrixAction::HairToggleShow: hairStage->SetShowHair(!hairStage->ShowHair()); break;
 			case EAnimatrixAction::HairApplyCards: hairStage->ApplyToHairCards(); break;
+			case EAnimatrixAction::HairCardAdd: hairStage->BeginPlantingCard(); break;
+			case EAnimatrixAction::HairCardRemove: hairStage->RemoveSelectedCard(); break;
 			case EAnimatrixAction::HairViewFront: SyncHairViewRect(); hairStage->SetViewAngle(EHairViewAngle::Front); break;
 			case EAnimatrixAction::HairViewBack: SyncHairViewRect(); hairStage->SetViewAngle(EHairViewAngle::Back); break;
 			case EAnimatrixAction::HairViewLeft: SyncHairViewRect(); hairStage->SetViewAngle(EHairViewAngle::Left); break;
@@ -3002,6 +3101,12 @@ namespace
 				hairStage->SetCardSettings(hs);
 				break;
 			}
+			case EAnimatrixSetting::HairCardLength:
+				hairStage->SetActiveCardLength(value);
+				break;
+			case EAnimatrixSetting::HairCardTipWidth:
+				hairStage->SetActiveCardTipWidth(value);
+				break;
 			case EAnimatrixSetting::PoseBonePitch: poseStage->SetSelectedBonePitch(value); break;
 			case EAnimatrixSetting::PoseBoneYaw: poseStage->SetSelectedBoneYaw(value); break;
 			case EAnimatrixSetting::PoseBoneRoll: poseStage->SetSelectedBoneRoll(value); break;
@@ -3355,6 +3460,7 @@ namespace
 			hoverNode = Face::FaceNodeIndex::Invalid();
 
 			EAnimatrixMode oldMode = mode;
+			if (oldMode != newMode) ReleaseCameraKeys();
 			mode = newMode;
 			hasFaceSkin = false;
 			gui->SetMode(mode);
@@ -3961,7 +4067,7 @@ namespace
 				return;
 			}
 
-			// The free camera of the Weapons mode moves while W A S D and the Up and Down arrows are held. They are tracked in every mode, so a key let go in another mode is not left held
+			// The free camera moves while W A S D are held (and Up/Down arrows outside HairEditor; HairEditor uses E/Q for camera up/down so arrows edit the hair card)
 			{
 				bool* held = nullptr;
 				switch (key.VKey)
@@ -3970,8 +4076,10 @@ namespace
 				case KEY_S: held = &freeBackKey; break;
 				case KEY_A: held = &freeLeftKey; break;
 				case KEY_D: held = &freeRightKey; break;
-				case KEY_UP: held = &freeUpKey; break;
-				case KEY_DOWN: held = &freeDownKey; break;
+				case KEY_UP: if (mode != EAnimatrixMode::HairEditor) held = &freeUpKey; break;
+				case KEY_DOWN: if (mode != EAnimatrixMode::HairEditor) held = &freeDownKey; break;
+				case KEY_E: if (mode == EAnimatrixMode::HairEditor) held = &freeUpKey; break;
+				case KEY_Q: if (mode == EAnimatrixMode::HairEditor) held = &freeDownKey; break;
 				default: break;
 				}
 				if (held)
@@ -3980,8 +4088,8 @@ namespace
 					return;
 				}
 			}
-			// Q and Left turn her one way and E and Right the other, for as long as they are held
-			if (key.VKey == KEY_Q || key.VKey == KEY_LEFT || key.VKey == KEY_E || key.VKey == KEY_RIGHT)
+			// Q and Left turn her one way and E and Right the other, for as long as they are held (except HairEditor, where E/Q move camera up/down and Left/Right resize card tip width)
+			if (mode != EAnimatrixMode::HairEditor && (key.VKey == KEY_Q || key.VKey == KEY_LEFT || key.VKey == KEY_E || key.VKey == KEY_RIGHT))
 			{
 				int32& held = (key.VKey == KEY_Q || key.VKey == KEY_LEFT) ? turnLeftKeys : turnRightKeys;
 				int32 bit = (key.VKey == KEY_Q || key.VKey == KEY_E) ? 1 : 2;
@@ -4067,6 +4175,69 @@ namespace
 					}
 					return;
 				}
+			}
+			else if (mode == EAnimatrixMode::HairEditor)
+			{
+				// Hair Editor has its own card editor keys and never fires walk shortcuts
+				if (!key.IsUp())
+				{
+					bool isRepeat = (key.Flags & 0x4000) != 0;
+					switch (key.VKey)
+					{
+					case KEY_LEFT:
+						hairStage->AdjustActiveCardTipWidth(-0.005f);
+						return;
+					case KEY_RIGHT:
+						hairStage->AdjustActiveCardTipWidth(0.005f);
+						return;
+					case KEY_UP:
+						hairStage->AdjustActiveCardLength(0.015f);
+						return;
+					case KEY_DOWN:
+						hairStage->AdjustActiveCardLength(-0.015f);
+						return;
+					case KEY_NUMPAD1: case KEY_NUMPAD2: case KEY_NUMPAD3:
+					case KEY_NUMPAD4: case KEY_NUMPAD5: case KEY_NUMPAD6:
+					case KEY_NUMPAD7: case KEY_NUMPAD8: case KEY_NUMPAD9:
+						if (!isRepeat) hairStage->SetActiveCardLateralCurve(1 + (int32)(key.VKey - KEY_NUMPAD1));
+						return;
+					case KEY_1: case KEY_2: case KEY_3:
+					case KEY_4: case KEY_5: case KEY_6:
+					case KEY_7: case KEY_8: case KEY_9:
+						if (!isRepeat) hairStage->SetActiveCardEndCurl(1 + (int32)(key.VKey - KEY_1));
+						return;
+					case KEY_ENTER:
+					case KEY_SPACE:
+						if (!isRepeat && hairStage->IsPlantingCard()) hairStage->ConfirmPlantCard();
+						return;
+					case KEY_ESCAPE:
+						if (!isRepeat)
+						{
+							if (hairStage->IsPlantingCard()) hairStage->CancelPlantingCard();
+							else hairStage->DeselectCard();
+						}
+						return;
+					case KEY_DELETE:
+						if (!isRepeat) hairStage->RemoveSelectedCard();
+						return;
+					case KEY_R:
+						if (!isRepeat)
+						{
+							SyncHairViewRect();
+							hairStage->ResetView();
+						}
+						return;
+					case KEY_F5:
+						if (!isRepeat) Execute(EAnimatrixAction::ReloadConfig);
+						return;
+					case KEY_TAB:
+						if (!isRepeat) Execute(EAnimatrixAction::TogglePanel);
+						return;
+					default:
+						break;
+					}
+				}
+				return;
 			}
 			else if (mode == EAnimatrixMode::Cloth)
 			{
@@ -4180,6 +4351,7 @@ namespace
 					if (mode == EAnimatrixMode::ShoeDesign) shoeStage->ClickAt(me.cursorPos);
 					else if (auto* gs = ActiveGarmentStage()) gs->ClickAt(me.cursorPos);
 					else if (mode == EAnimatrixMode::KeyFramePose) poseStage->ClickAt(me.cursorPos);
+					else if (mode == EAnimatrixMode::HairEditor) hairStage->ClickAt(me.cursorPos);
 				}
 			}
 
@@ -4227,7 +4399,7 @@ namespace
 					applyActivePaint(me.cursorPos, false);
 				}
 			}
-			else if ((mode == EAnimatrixMode::ShoeDesign || IsGarmentMode(mode) || mode == EAnimatrixMode::KeyFramePose) && me.HasFlag(MouseEvent::LDown) && !isOverPanel)
+			else if ((mode == EAnimatrixMode::ShoeDesign || IsGarmentMode(mode) || mode == EAnimatrixMode::KeyFramePose || mode == EAnimatrixMode::HairEditor) && me.HasFlag(MouseEvent::LDown) && !isOverPanel)
 			{
 				isShoePress = true;
 				shoePressPos = me.cursorPos;
@@ -4236,6 +4408,11 @@ namespace
 			else if (isShoePress)
 			{
 				shoePressTravel = max(shoePressTravel, max(abs(me.cursorPos.x - shoePressPos.x), abs(me.cursorPos.y - shoePressPos.y)));
+			}
+
+			if (mode == EAnimatrixMode::HairEditor && !isOverPanel && !isDragging && hairStage->IsPlantingCard())
+			{
+				hairStage->HoverAt(me.cursorPos);
 			}
 
 			if (me.HasFlag(MouseEvent::RUp))
@@ -4263,7 +4440,11 @@ namespace
 				else if (mode == EAnimatrixMode::ShoeDesign) shoeStage->ZoomBy(clicks);
 				else if (auto* gs = ActiveGarmentStage()) gs->ZoomBy(clicks);
 				else if (mode == EAnimatrixMode::KeyFramePose) poseStage->ZoomBy(clicks);
-				else if (mode == EAnimatrixMode::HairEditor) hairStage->ZoomBy(clicks);
+				else if (mode == EAnimatrixMode::HairEditor)
+				{
+					if (hairStage->HasSelectedCard()) hairStage->RotateSelectedCardBy(clicks);
+					else hairStage->ZoomBy(clicks);
+				}
 				else stage->ZoomBy(clicks);
 			}
 		}

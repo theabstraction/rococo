@@ -644,6 +644,7 @@ namespace
 		case EAnimatrixAction::HairPreviewGloss:
 		case EAnimatrixAction::HairPreviewAO:
 		case EAnimatrixAction::HairPreviewTangent:
+		case EAnimatrixAction::HairCardAdd:
 			return true;
 		default:
 			return false;
@@ -942,6 +943,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			}
 		}
 		HairCardTelemetry hairShown;
+		IGRWidgetText* hairCardSummaryText = nullptr;
 		enum { MAX_TROUSER_ROWS = 10, MAX_CLOTH_ONLY_ROWS = 2, MAX_HEEL_SLOPE_ROWS = 4, MAX_WELLINGTON_ROWS = 8, MAX_SWIMSUIT_ROWS = 12, MAX_MESH_TOP_ROWS = 10, MAX_UNDERBUST_MESH_ROWS = 4, MAX_LEOTARD_ROWS = 10 };
 		IGRWidgetDivision* trouserRows[MAX_TROUSER_ROWS] = { nullptr }; // The trousers, on show in every mode
 		int32 trouserRowCount = 0;
@@ -2758,6 +2760,18 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				ButtonSpec{ "Apply to hair cards", EAnimatrixAction::HairApplyCards }
 			});
 
+			AddHeader("Card editor");
+			AddButtonRow("Card", ERowKind::Choice, {
+				ButtonSpec{ "Add card", EAnimatrixAction::HairCardAdd },
+				ButtonSpec{ "Remove", EAnimatrixAction::HairCardRemove }
+			});
+			AddSlider("Card length", EAnimatrixSetting::HairCardLength, 1.27, 45.0, 0.25, 0.01, "%.1f cm");
+			AddSlider("Tip width", EAnimatrixSetting::HairCardTipWidth, 1.0, 18.0, 0.25, 0.01, "%.1f cm");
+			hairCardSummaryText = &AddReadOnly("State");
+			AddReadOnly("Length/Width").SetText("Up/Dn len, L/R width");
+			AddReadOnly("Curve").SetText("Num 1-9 wave, 1-9 curl");
+			AddReadOnly("Select").SetText("Click card, wheel rot, Esc");
+
 			AddHeader("View Angles");
 			AddButtonRow("Cardinal", ERowKind::Choice, {
 				ButtonSpec{ "Front", EAnimatrixAction::HairViewFront },
@@ -2771,7 +2785,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				ButtonSpec{ "3/4 Rear", EAnimatrixAction::HairViewBackThreeQuarter },
 				ButtonSpec{ "Top", EAnimatrixAction::HairViewTop }
 			});
-			AddReadOnly("WASD move, right drag look, wheel zoom");
+			AddReadOnly("Camera").SetText("WASD, E/Q up/dn, R-drag, wheel");
 			EndPage();
 		}
 
@@ -2781,6 +2795,27 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			ShowColour(25, info.settings.rootColour);
 			ShowColour(26, info.settings.tipColour);
 			ShowColour(27, info.settings.variationColour);
+			if (hairCardSummaryText)
+			{
+				char buf[160];
+				if (info.isPlanting)
+				{
+					SafeFormat(buf, "Planting: click scalp / Enter (%d tris)", info.activeCardTriangles);
+				}
+				else if (info.hasSelectedCard)
+				{
+					SafeFormat(buf, "Selected: %d segs, %d tris | Lat %d, Curl %d", info.activeCardSegments, info.activeCardTriangles, info.activeCardLateralLevel, info.activeCardCurlLevel);
+				}
+				else if (info.placedCardCount > 0)
+				{
+					SafeFormat(buf, "%d card (%d tris) | click to select", info.placedCardCount, info.activeCardTriangles);
+				}
+				else
+				{
+					SafeFormat(buf, "None (bald mode: click Add card)");
+				}
+				hairCardSummaryText->SetText(buf);
+			}
 		}
 
 		GuiRect HairViewRect(Vec2i span) const override
@@ -3441,6 +3476,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixSetting::HairTangleChance: return hairShown.settings.tangleChance;
 			case EAnimatrixSetting::HairTangleAmount: return hairShown.settings.tangleAmount;
 			case EAnimatrixSetting::HairSeed: return (float)hairShown.settings.seed;
+			case EAnimatrixSetting::HairCardLength: return hairShown.activeCardLength;
+			case EAnimatrixSetting::HairCardTipWidth: return hairShown.activeCardTipWidth;
 			case EAnimatrixSetting::WindSpeed: return clothShown.windSpeed;
 			case EAnimatrixSetting::WindYaw: return clothShown.windYaw.degrees;
 			case EAnimatrixSetting::Gustiness: return clothShown.gustiness;
@@ -4033,6 +4070,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixAction::HairPreviewGloss: return hairShown.settings.previewMap == EHairMapPreview::Gloss;
 			case EAnimatrixAction::HairPreviewAO: return hairShown.settings.previewMap == EHairMapPreview::AO;
 			case EAnimatrixAction::HairPreviewTangent: return hairShown.settings.previewMap == EHairMapPreview::Tangent;
+			case EAnimatrixAction::HairCardAdd: return hairShown.isPlanting;
 			default: return IsPressed(action, t);
 			}
 		}
