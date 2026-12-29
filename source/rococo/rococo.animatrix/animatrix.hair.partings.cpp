@@ -11,6 +11,7 @@
 #include <RAL/RAL.h>
 #include <algorithm>
 #include <math.h>
+#include <exception>
 #include <utility>
 #include <vector>
 
@@ -133,6 +134,9 @@ namespace Rococo::Animatrix
 				if (surface.IsValid())
 				{
 					surface.ProjectToScalp(pt, OUT n);
+					// Keep the endpoints where the user placed them.
+					if (i == 0) pt = controls.front();
+					else if (i == PARTING_CURVE_SAMPLES - 1) pt = controls.back();
 				}
 				outPts[(size_t)i] = pt;
 				outNormals[(size_t)i] = n;
@@ -149,6 +153,12 @@ namespace Rococo::Animatrix
 			}
 		}
 
+		Vec3 PartingSideDirection(cr_vec3 baseN, cr_vec3 baseT, int32 sideIdx)
+		{
+			const float sideSign = (sideIdx == 0) ? 1.0f : -1.0f;
+			return NormalizeOr(Cross(baseN, baseT), Vec3{ 0.0f, 1.0f, 0.0f }) * sideSign;
+		}
+
 		struct HairParting
 		{
 			uint32 id = 0;
@@ -163,7 +173,9 @@ namespace Rococo::Animatrix
 			bool sideHasMesh[2] = { false, false };
 			int32 sideCardCount[2] = { 0, 0 };
 			int32 sideTriCount[2] = { 0, 0 };
+			char sideError[2][96] = {};
 			bool dirty = true;
+			bool generated = false;
 		};
 
 		void EmitDrapedCardTriangles(
@@ -461,10 +473,59 @@ namespace Rococo::Animatrix
 			bool cursorValid = false;
 			Vec3 cursorPos{ 0.0f, 0.0f, 0.0f };
 			std::vector<Vec3> previewCurvePts;
+			std::vector<Vec3> previewControlPts, previewControlNormals, previewNormals, previewTangents;
+			Vec3 previewControlNormalCache[5] = {};
+			bool previewCached = false;
+			Vec3 previewStart{ 0.0f, 0.0f, 0.0f };
+			Vec3 previewEnd{ 0.0f, 0.0f, 0.0f };
+
+			struct HoverCache
+			{
+				bool valid = false;
+				bool dragging = false;
+				Vec2i cursor{ 0, 0 };
+				Vec3 eye{ 0.0f, 0.0f, 0.0f };
+				Vec3 dir{ 0.0f, 0.0f, 0.0f };
+				Matrix4x4 matrix{};
+				Vec2i span{ 0, 0 };
+				char spot[128] = {};
+			};
+			HoverCache hoverCache;
+
+			static bool SameVec(cr_vec3 a, cr_vec3 b)
+			{
+				return a.x == b.x && a.y == b.y && a.z == b.z;
+			}
+
+			static bool SameMatrix(const Matrix4x4& a, const Matrix4x4& b)
+			{
+				const Vec4* ar[4] = { &a.row0, &a.row1, &a.row2, &a.row3 };
+				const Vec4* br[4] = { &b.row0, &b.row1, &b.row2, &b.row3 };
+				for (int32 i = 0; i < 4; ++i)
+				{
+					if (ar[i]->x != br[i]->x || ar[i]->y != br[i]->y || ar[i]->z != br[i]->z || ar[i]->w != br[i]->w) return false;
+				}
+				return true;
+			}
+
 
 			// Vertex drag state
 			int32 hoveredVertex = -1;
 			int32 draggedVertex = -1;
+			int32 dragRejection = 0;
+			HairPartingDebug debug;
+
+			void RecordSpot(cr_vec3 hitPos, const IHairHeadSurface& surface)
+			{
+				debug.hasSpot = true;
+				debug.height = Dot(hitPos, surface.PartingUp());
+				debug.limit = surface.PartingLimit(hitPos);
+				debug.hasDistance = creating && hasFirstPoint;
+				debug.distance = debug.hasDistance ? Length(hitPos - firstPoint) : 0.0f;
+				if (!surface.IsPartingPoint(hitPos)) SafeFormat(debug.spot, "rejected - below limit");
+				else if (debug.hasDistance && debug.distance < PARTING_MIN_ENDPOINTS_DIST) SafeFormat(debug.spot, "rejected - too close to start");
+				else SafeFormat(debug.spot, "accepted");
+			}
 
 			void ReleaseSideMesh(HairParting& part, int32 sideIdx)
 			{
@@ -504,8 +565,10 @@ namespace Rococo::Animatrix
 				const HairCardSettings& cardSettings)
 			{
 				const HairPartingSideSettings& side = part.sides[sideIdx];
+				part.sideError[sideIdx][0] = 0;
 				if (!side.enabled || part.curvePts.size() < 2 || !surface.IsValid())
 				{
+					if (side.enabled) SafeFormat(part.sideError[sideIdx], "failed - %s", part.curvePts.size() < 2 ? "curve has fewer than 2 points" : "no head surface");
 					ReleaseSideMesh(part, sideIdx);
 					return;
 				}
@@ -528,7 +591,6 @@ namespace Rococo::Animatrix
 					}
 				}
 
-				const float sideSign = (sideIdx == 0) ? 1.0f : -1.0f;
 				const int32 sampleCount = (int32)part.curvePts.size();
 				int32 totalTris = 0;
 				int32 totalCards = 0;
@@ -549,7 +611,7 @@ namespace Rococo::Animatrix
 						Vec3 basePos = part.curvePts[(size_t)i0] + (part.curvePts[(size_t)i1] - part.curvePts[(size_t)i0]) * frac;
 						Vec3 baseN = NormalizeOr(part.curveNormals[(size_t)i0] + (part.curveNormals[(size_t)i1] - part.curveNormals[(size_t)i0]) * frac, Vec3{ 0.0f, 0.0f, 1.0f });
 						Vec3 baseT = NormalizeOr(part.curveTangents[(size_t)i0] + (part.curveTangents[(size_t)i1] - part.curveTangents[(size_t)i0]) * frac, Vec3{ 1.0f, 0.0f, 0.0f });
-						Vec3 sideDir = NormalizeOr(Cross(baseN, baseT), Vec3{ 0.0f, 1.0f, 0.0f }) * sideSign;
+						Vec3 sideDir = PartingSideDirection(baseN, baseT, sideIdx);
 
 						Vec3 anchor = basePos + sideDir * latOffset;
 						Vec3 anchorN = baseN;
@@ -581,10 +643,11 @@ namespace Rococo::Animatrix
 					section.firstVertex = 0;
 					section.vertexCount = (uint32)(totalTris * 3);
 					section.colour = textures.ColourTexture();
+						section.hairPalette = textures.PaletteTexture();
 					section.normal = textures.NormalTexture();
 					section.srmf = textures.SrmfTexture();
 					section.hairTangent = textures.TangentTexture();
-					section.psAmbientShader = platform.graphics.renderer.Shaders().CreatePixelShader("!shaders/compiled/doll.g.cns.clip.hair.ps");
+					section.psAmbientShader = platform.graphics.renderer.Shaders().CreatePixelShader("!shaders/compiled/doll.g.cns.clip.hair.scales.ps");
 					section.isTwoSided = true;
 					section.isAlphaClipped = true;
 					section.isHidden = false;
@@ -603,6 +666,19 @@ namespace Rococo::Animatrix
 				else if (auto body = API::ForIBodyComponent::Get(entityId))
 				{
 					body->SetMeshByName(to_fstring(part.sideMeshName[sideIdx]));
+				}
+
+				if (!mb.TryGetByName(part.sideMeshName[sideIdx].c_str(), OUT meshId, OUT meshBounds))
+				{
+					SafeFormat(part.sideError[sideIdx], "failed - mesh not found");
+				}
+				else if (totalCards == 0 || totalTris == 0)
+				{
+					SafeFormat(part.sideError[sideIdx], "failed - no triangles generated");
+				}
+				else if (!platform.world.ECS.IsActive(entityId))
+				{
+					SafeFormat(part.sideError[sideIdx], "failed - mesh entity inactive");
 				}
 
 				part.sideHasMesh[sideIdx] = true;
@@ -657,6 +733,8 @@ namespace Rococo::Animatrix
 
 			void Clear() override
 			{
+				hoverCache.valid = false;
+				debug = HairPartingDebug{};
 				for (auto& part : partings)
 				{
 					ReleaseParting(part);
@@ -674,6 +752,11 @@ namespace Rococo::Animatrix
 
 			void BeginNewParting() override
 			{
+				hoverCache.valid = false;
+				debug.hasSpot = false;
+				debug.hasDistance = false;
+				debug.previewMs = -1.0f;
+				SafeFormat(debug.spot, "waiting for cursor");
 				creating = true;
 				hasFirstPoint = false;
 				hasCursor = false;
@@ -685,6 +768,7 @@ namespace Rococo::Animatrix
 
 			void CancelNewParting() override
 			{
+				hoverCache.valid = false;
 				creating = false;
 				hasFirstPoint = false;
 				hasCursor = false;
@@ -699,6 +783,7 @@ namespace Rococo::Animatrix
 
 			void SelectParting(int32 index) override
 			{
+				hoverCache.valid = false;
 				if (index < 0 || (size_t)index >= partings.size())
 				{
 					selectedIndex = -1;
@@ -713,6 +798,7 @@ namespace Rococo::Animatrix
 
 			void DeleteSelectedParting() override
 			{
+				hoverCache.valid = false;
 				if (selectedIndex < 0 || (size_t)selectedIndex >= partings.size()) return;
 				ReleaseParting(partings[(size_t)selectedIndex]);
 				partings.erase(partings.begin() + selectedIndex);
@@ -735,6 +821,7 @@ namespace Rococo::Animatrix
 
 			void MoveSelectedPartingUp() override
 			{
+				hoverCache.valid = false;
 				if (selectedIndex <= 0 || (size_t)selectedIndex >= partings.size()) return;
 				std::swap(partings[(size_t)selectedIndex], partings[(size_t)(selectedIndex - 1)]);
 				partings[(size_t)selectedIndex].dirty = true;
@@ -744,6 +831,7 @@ namespace Rococo::Animatrix
 
 			void MoveSelectedPartingDown() override
 			{
+				hoverCache.valid = false;
 				if (selectedIndex < 0 || (size_t)(selectedIndex + 1) >= partings.size()) return;
 				std::swap(partings[(size_t)selectedIndex], partings[(size_t)(selectedIndex + 1)]);
 				partings[(size_t)selectedIndex].dirty = true;
@@ -753,6 +841,7 @@ namespace Rococo::Animatrix
 
 			void SetSelectedSide(int32 side) override
 			{
+				hoverCache.valid = false;
 				selectedSide = (side == 1) ? 1 : 0;
 			}
 
@@ -780,9 +869,41 @@ namespace Rococo::Animatrix
 				}
 			}
 
+			void InvalidateHover() override { hoverCache.valid = false; }
+
 			void HoverAt(Vec2i cursor, cr_vec3 rayOrig, cr_vec3 rayDir, const Matrix4x4& worldToScreen, Vec2i screenSpan, const IHairHeadSurface& surface) override
 			{
-				if (!surface.IsValid()) return;
+				if (hoverCache.valid && !hoverCache.dragging && surface.IsValid() &&
+					hoverCache.cursor.x == cursor.x && hoverCache.cursor.y == cursor.y &&
+					SameVec(hoverCache.eye, rayOrig) && SameVec(hoverCache.dir, rayDir) &&
+					hoverCache.span.x == screenSpan.x && hoverCache.span.y == screenSpan.y &&
+					SameMatrix(hoverCache.matrix, worldToScreen) && strcmp(hoverCache.spot, debug.spot) == 0)
+				{
+					debug.hoverSkipped = true;
+					return;
+				}
+				debug.hoverSkipped = false;
+				hoverCache.valid = false;
+				UpdateHover(cursor, rayOrig, rayDir, worldToScreen, screenSpan, surface);
+				hoverCache.valid = true;
+				hoverCache.dragging = false;
+				hoverCache.cursor = cursor;
+				hoverCache.eye = rayOrig;
+				hoverCache.dir = rayDir;
+				hoverCache.matrix = worldToScreen;
+				hoverCache.span = screenSpan;
+				SafeFormat(hoverCache.spot, "%s", debug.spot);
+			}
+
+			void UpdateHover(Vec2i cursor, cr_vec3 rayOrig, cr_vec3 rayDir, const Matrix4x4& worldToScreen, Vec2i screenSpan, const IHairHeadSurface& surface)
+			{
+				debug.previewMs = -1.0f;
+				previewCached = false;
+				if (!surface.IsValid())
+				{
+					SafeFormat(debug.spot, "rejected - no head surface");
+					return;
+				}
 				if (creating)
 				{
 					Vec3 hitPos{ 0.0f, 0.0f, 0.0f };
@@ -791,9 +912,11 @@ namespace Rococo::Animatrix
 					{
 						hasCursor = true;
 						cursorPos = hitPos;
-						cursorValid = (hitPos.z >= surface.MinPartingZ());
+						cursorValid = surface.IsPartingPoint(hitPos);
+						RecordSpot(hitPos, surface);
 						if (hasFirstPoint && cursorValid && Length(hitPos - firstPoint) >= PARTING_MIN_ENDPOINTS_DIST)
 						{
+							PartingTimerScope previewTimer(&debug.previewMs);
 							std::vector<Vec3> tmpCtrl((size_t)PARTING_CONTROL_COUNT);
 							for (int32 k = 0; k < PARTING_CONTROL_COUNT; k++)
 							{
@@ -801,10 +924,21 @@ namespace Rococo::Animatrix
 								Vec3 pt = firstPoint + (hitPos - firstPoint) * t;
 								Vec3 n{ 0.0f, 0.0f, 1.0f };
 								surface.ProjectToScalp(pt, OUT n);
+								if (k == 0) pt = firstPoint;
+								else if (k == PARTING_CONTROL_COUNT - 1)
+								{
+									pt = hitPos;
+									n = hitNormal;
+								}
 								tmpCtrl[(size_t)k] = pt;
+								previewControlNormalCache[(size_t)k] = n;
 							}
-							std::vector<Vec3> dummyN, dummyT;
-							BuildCurveFromControls(tmpCtrl, surface, OUT previewCurvePts, OUT dummyN, OUT dummyT);
+							previewControlPts = tmpCtrl;
+							previewControlNormals.assign(previewControlNormalCache, previewControlNormalCache + PARTING_CONTROL_COUNT);
+							BuildCurveFromControls(tmpCtrl, surface, OUT previewCurvePts, OUT previewNormals, OUT previewTangents);
+							previewCached = true;
+							previewStart = firstPoint;
+							previewEnd = hitPos;
 						}
 						else
 						{
@@ -813,6 +947,9 @@ namespace Rococo::Animatrix
 					}
 					else
 					{
+						debug.hasSpot = false;
+						debug.hasDistance = false;
+						SafeFormat(debug.spot, "rejected - off the head");
 						hasCursor = false;
 						cursorValid = false;
 						previewCurvePts.clear();
@@ -824,21 +961,31 @@ namespace Rococo::Animatrix
 				{
 					hoveredVertex = FindClosestVertex(cursor, rayOrig, worldToScreen, screenSpan);
 				}
+				debug.hasSpot = false;
+				debug.hasDistance = false;
+				SafeFormat(debug.spot, "not creating - press New to start a parting");
 			}
 
 			bool ClickAt(cr_vec3 rayOrig, cr_vec3 rayDir, const IHairHeadSurface& surface, OUT HString& outStatus) override
 			{
-				if (!creating || !surface.IsValid()) return false;
+				hoverCache.valid = false;
+				if (!creating || !surface.IsValid())
+				{
+					SafeFormat(debug.click, creating ? "rejected - no head surface" : "ignored - not creating a parting");
+					return false;
+				}
 				Vec3 hitPos{ 0.0f, 0.0f, 0.0f };
 				Vec3 hitNormal{ 0.0f, 0.0f, 1.0f };
 				if (!surface.RayPick(rayOrig, rayDir, OUT hitPos, OUT hitNormal))
 				{
 					outStatus = "Click on the scalp above eye and ear level";
+					SafeFormat(debug.click, "rejected - off the head");
 					return true;
 				}
-				if (hitPos.z < surface.MinPartingZ())
+				if (!surface.IsPartingPoint(hitPos))
 				{
 					outStatus = "Parting points must be above eye and ear level";
+					SafeFormat(debug.click, "rejected - below limit");
 					return true;
 				}
 
@@ -850,31 +997,50 @@ namespace Rococo::Animatrix
 					cursorPos = hitPos;
 					cursorValid = true;
 					outStatus = "Parting start set: click end point above eye and ear level (Esc cancels)";
+					SafeFormat(debug.click, "start point set");
 					return true;
 				}
 
 				if (Length(hitPos - firstPoint) < PARTING_MIN_ENDPOINTS_DIST)
 				{
 					outStatus = "End point is too close to the start point";
+					SafeFormat(debug.click, "rejected - too close (%.2f cm)", (double)(Length(hitPos - firstPoint) * 100.0f));
 					return true;
 				}
 
 				HairParting part;
 				part.id = nextPartingId++;
-				part.controlPts.resize((size_t)PARTING_CONTROL_COUNT);
-				part.controlNormals.resize((size_t)PARTING_CONTROL_COUNT);
-				for (int32 k = 0; k < PARTING_CONTROL_COUNT; k++)
+				if (previewCached && SameVec(previewStart, firstPoint) && SameVec(previewEnd, hitPos))
 				{
-					float t = (float)k / (float)(PARTING_CONTROL_COUNT - 1);
-					Vec3 pt = firstPoint + (hitPos - firstPoint) * t;
-					Vec3 n{ 0.0f, 0.0f, 1.0f };
-					surface.ProjectToScalp(pt, OUT n);
-					part.controlPts[(size_t)k] = pt;
-					part.controlNormals[(size_t)k] = n;
+					part.controlPts = previewControlPts;
+					part.controlNormals = previewControlNormals;
+					part.curvePts = previewCurvePts;
+					part.curveNormals = previewNormals;
+					part.curveTangents = previewTangents;
+				}
+				else
+				{
+					part.controlPts.resize((size_t)PARTING_CONTROL_COUNT);
+				part.controlNormals.resize((size_t)PARTING_CONTROL_COUNT);
+					for (int32 k = 0; k < PARTING_CONTROL_COUNT; k++)
+					{
+						float t = (float)k / (float)(PARTING_CONTROL_COUNT - 1);
+						Vec3 pt = firstPoint + (hitPos - firstPoint) * t;
+						Vec3 n{ 0.0f, 0.0f, 1.0f };
+						surface.ProjectToScalp(pt, OUT n);
+						if (k == 0) pt = firstPoint;
+						else if (k == PARTING_CONTROL_COUNT - 1)
+						{
+							pt = hitPos;
+							n = hitNormal;
+						}
+						part.controlPts[(size_t)k] = pt;
+						part.controlNormals[(size_t)k] = n;
+					}
+					BuildCurveFromControls(part.controlPts, surface, OUT part.curvePts, OUT part.curveNormals, OUT part.curveTangents);
 				}
 				part.sides[0].seed = (int32)((part.id * 17u) % 999u) + 1;
 				part.sides[1].seed = (int32)((part.id * 31u + 7u) % 999u) + 1;
-				BuildCurveFromControls(part.controlPts, surface, OUT part.curvePts, OUT part.curveNormals, OUT part.curveTangents);
 				part.dirty = true;
 
 				partings.push_back(std::move(part));
@@ -886,19 +1052,42 @@ namespace Rococo::Animatrix
 				previewCurvePts.clear();
 
 				char msg[128];
-				SafeFormat(msg, "Parting %u created: drag vertices or adjust Left/Right side", partings[(size_t)selectedIndex].id);
+				SafeFormat(msg, "Parting %u curve added: drag vertices, then press Generate for cards", partings[(size_t)selectedIndex].id);
 				outStatus = msg;
+				SafeFormat(debug.click, "stored parting %u", partings[(size_t)selectedIndex].id);
 				return true;
 			}
 
 			bool BeginVertexDrag(Vec2i cursor, cr_vec3 eyePos, const Matrix4x4& worldToScreen, Vec2i screenSpan, const IHairHeadSurface& surface) override
 			{
+				hoverCache.valid = false;
 				if (creating || !surface.IsValid()) return false;
 				int32 idx = FindClosestVertex(cursor, eyePos, worldToScreen, screenSpan);
 				if (idx < 0) return false;
 				draggedVertex = idx;
+				dragRejection = 0;
 				hoveredVertex = idx;
 				return true;
+			}
+
+			void DragVertexAt(Vec2i cursor, cr_vec3 rayOrig, cr_vec3 rayDir, const IHairHeadSurface& surface, OUT HString& outStatus) override
+			{
+				if (hoverCache.valid && hoverCache.dragging &&
+					hoverCache.cursor.x == cursor.x && hoverCache.cursor.y == cursor.y &&
+					SameVec(hoverCache.eye, rayOrig) && SameVec(hoverCache.dir, rayDir))
+				{
+					debug.hoverSkipped = true;
+					return;
+				}
+				hoverCache.valid = false;
+				debug.previewMs = -1.0f;
+				DragVertex(rayOrig, rayDir, surface, OUT outStatus);
+				hoverCache.valid = true;
+				hoverCache.dragging = true;
+				hoverCache.cursor = cursor;
+				hoverCache.eye = rayOrig;
+				hoverCache.dir = rayDir;
+				SafeFormat(hoverCache.spot, "%s", debug.spot);
 			}
 
 			void DragVertex(cr_vec3 rayOrig, cr_vec3 rayDir, const IHairHeadSurface& surface, OUT HString& outStatus) override
@@ -909,20 +1098,33 @@ namespace Rococo::Animatrix
 
 				Vec3 hitPos{ 0.0f, 0.0f, 0.0f };
 				Vec3 hitNormal{ 0.0f, 0.0f, 1.0f };
-				if (!surface.RayPick(rayOrig, rayDir, OUT hitPos, OUT hitNormal)) return;
-				if (hitPos.z < surface.MinPartingZ())
+				if (!surface.RayPick(rayOrig, rayDir, OUT hitPos, OUT hitNormal))
 				{
+					dragRejection = 2;
+					debug.hasSpot = false;
+					debug.hasDistance = false;
+					SafeFormat(debug.spot, "rejected - off the head (drag)");
+					return;
+				}
+				RecordSpot(hitPos, surface);
+				if (!surface.IsPartingPoint(hitPos))
+				{
+					dragRejection = 1;
 					outStatus = "Parting vertices must stay above eye and ear level";
 					return;
 				}
 
+				dragRejection = 0;
 				part.controlPts[(size_t)draggedVertex] = hitPos;
 				part.controlNormals[(size_t)draggedVertex] = hitNormal;
+				part.dirty = true;
+				PartingTimerScope curveTimer(&debug.previewMs);
 				BuildCurveFromControls(part.controlPts, surface, OUT part.curvePts, OUT part.curveNormals, OUT part.curveTangents);
 			}
 
 			void EndVertexDrag() override
 			{
+				hoverCache.valid = false;
 				if (draggedVertex < 0) return;
 				draggedVertex = -1;
 				if (selectedIndex >= 0 && (size_t)selectedIndex < partings.size())
@@ -936,19 +1138,61 @@ namespace Rococo::Animatrix
 				return draggedVertex >= 0;
 			}
 
-			bool RebuildDirty(const IHairHeadSurface& surface, IHairCardTextures& textures, const HairCardSettings& cardSettings) override
+			bool GenerateSelected(const IHairHeadSurface& surface, IHairCardTextures& textures, const HairCardSettings& cardSettings) override
 			{
-				bool anyChanged = false;
-				for (size_t i = 0; i < partings.size(); i++)
+				if (selectedIndex < 0 || (size_t)selectedIndex >= partings.size()) return false;
 				{
+					const size_t i = (size_t)selectedIndex;
 					HairParting& part = partings[i];
-					if (!part.dirty) continue;
-					BuildSideMesh(part, (int32)i, 0, surface, textures, cardSettings);
-					BuildSideMesh(part, (int32)i, 1, surface, textures, cardSettings);
+					for (int32 sideIdx = 0; sideIdx < 2; ++sideIdx)
+					{
+						try
+						{
+							BuildSideMesh(part, (int32)i, sideIdx, surface, textures, cardSettings);
+						}
+						catch (IException& ex)
+						{
+							SafeFormat(part.sideError[sideIdx], "failed - %.80s", ex.Message());
+							throw;
+						}
+						catch (const std::exception& ex)
+						{
+							SafeFormat(part.sideError[sideIdx], "failed - %.80s", ex.what());
+							throw;
+						}
+					}
 					part.dirty = false;
-					anyChanged = true;
+					part.generated = true;
 				}
-				return anyChanged;
+				return true;
+			}
+
+			void RefreshTextures(IHairCardTextures& textures) override
+			{
+				auto& mb = platform.graphics.meshes;
+				for (auto& part : partings)
+				{
+					for (int32 sideIdx = 0; sideIdx < 2; ++sideIdx)
+					{
+						if (!part.sideHasMesh[sideIdx]) continue;
+						ID_SYS_MESH meshId;
+						AABB meshBounds{};
+						if (!mb.TryGetByName(part.sideMeshName[sideIdx].c_str(), OUT meshId, OUT meshBounds)) continue;
+						RAL::RALMeshSection section{};
+						section.firstVertex = 0;
+						section.vertexCount = (uint32)(part.sideTriCount[sideIdx] * 3);
+						section.colour = textures.ColourTexture();
+						section.hairPalette = textures.PaletteTexture();
+						section.normal = textures.NormalTexture();
+						section.srmf = textures.SrmfTexture();
+						section.hairTangent = textures.TangentTexture();
+						section.psAmbientShader = platform.graphics.renderer.Shaders().CreatePixelShader("!shaders/compiled/doll.g.cns.clip.hair.scales.ps");
+						section.isTwoSided = true;
+						section.isAlphaClipped = true;
+						section.isHidden = false;
+						platform.graphics.renderer.Meshes().SetMeshSections(meshId, &section, 1);
+					}
+				}
 			}
 
 			void AppendSceneEntities(ISceneBuilder& sb) const override
@@ -974,6 +1218,7 @@ namespace Rococo::Animatrix
 					overlay.hasCursorMarker = hasCursor;
 					overlay.cursorValid = cursorValid;
 					overlay.cursorPos = cursorPos;
+					overlay.cursorTooClose = hasFirstPoint && cursorValid && Length(cursorPos - firstPoint) < PARTING_MIN_ENDPOINTS_DIST;
 					if (hasFirstPoint)
 					{
 						overlay.vertexCount = 1;
@@ -1004,11 +1249,52 @@ namespace Rococo::Animatrix
 					for (int32 i = 0; i < vc; i++) overlay.vertices[i] = part.controlPts[(size_t)i];
 					overlay.selectedVertex = draggedVertex;
 					overlay.hoveredVertex = hoveredVertex;
+					overlay.dragRejection = draggedVertex >= 0 ? dragRejection : 0;
+
+					const int32 count = (int32)part.curvePts.size();
+					if (count >= 2 && part.curveNormals.size() >= (size_t)count && part.curveTangents.size() >= (size_t)count)
+					{
+						const int32 sideIdx = selectedSide == 1 ? 1 : 0;
+						overlay.sideCombCount = HairPartingOverlay::SIDE_COMB_PTS;
+						overlay.sideCombSide = sideIdx;
+						overlay.sideCombEnabled = part.sides[sideIdx].enabled;
+						for (int32 k = 0; k < HairPartingOverlay::SIDE_COMB_PTS; ++k)
+						{
+							const float u = (float)k / (float)(HairPartingOverlay::SIDE_COMB_PTS - 1);
+							const float fIdx = u * (float)(count - 1);
+							const int32 i0 = clamp((int32)floorf(fIdx), 0, count - 1);
+							const int32 i1 = min(i0 + 1, count - 1);
+							const float frac = fIdx - (float)i0;
+							const Vec3 baseN = NormalizeOr(part.curveNormals[(size_t)i0] + (part.curveNormals[(size_t)i1] - part.curveNormals[(size_t)i0]) * frac, Vec3{ 0.0f, 0.0f, 1.0f });
+							const Vec3 baseT = NormalizeOr(part.curveTangents[(size_t)i0] + (part.curveTangents[(size_t)i1] - part.curveTangents[(size_t)i0]) * frac, Vec3{ 1.0f, 0.0f, 0.0f });
+							overlay.sideCombBase[k] = part.curvePts[(size_t)i0] + (part.curvePts[(size_t)i1] - part.curvePts[(size_t)i0]) * frac;
+							overlay.sideCombDir[k] = PartingSideDirection(baseN, baseT, sideIdx);
+						}
+					}
 				}
 			}
 
+			HairPartingDebug& Debug() override { return debug; }
+
 			void FillTelemetry(OUT HairCardTelemetry& telemetry) const override
 			{
+				telemetry.partingDebug = debug;
+				telemetry.partingCardsState = 0;
+				if (selectedIndex >= 0 && (size_t)selectedIndex < partings.size())
+				{
+					const HairParting& part = partings[(size_t)selectedIndex];
+					telemetry.partingCardsState = !part.generated ? 1 : part.dirty ? 2 : 3;
+					char* m = telemetry.partingDebug.mesh;
+					if (part.sideError[0][0]) SafeFormat(m, sizeof(telemetry.partingDebug.mesh), "#%u L %s", part.id, part.sideError[0]);
+					else if (part.sideError[1][0]) SafeFormat(m, sizeof(telemetry.partingDebug.mesh), "#%u R %s", part.id, part.sideError[1]);
+					else if (!part.generated) SafeFormat(m, sizeof(telemetry.partingDebug.mesh), "#%u curve only - press Generate", part.id);
+					else if (part.dirty) SafeFormat(m, sizeof(telemetry.partingDebug.mesh), "#%u stale - press Generate", part.id);
+					else SafeFormat(m, sizeof(telemetry.partingDebug.mesh), "#%u %d cards (L %d, R %d)", part.id, part.sideCardCount[0] + part.sideCardCount[1], part.sideCardCount[0], part.sideCardCount[1]);
+				}
+				else
+				{
+					SafeFormat(telemetry.partingDebug.mesh, "no parting selected");
+				}
 				telemetry.isCreatingParting = creating;
 				telemetry.partingPickStep = !creating ? 0 : (hasFirstPoint ? 2 : 1);
 				telemetry.partingCount = (int32)partings.size();

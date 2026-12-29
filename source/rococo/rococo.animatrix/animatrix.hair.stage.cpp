@@ -17,6 +17,7 @@
 #include <RAL/RAL.h>
 #include <algorithm>
 #include <math.h>
+#include <exception>
 #include <utility>
 #include <vector>
 
@@ -147,6 +148,90 @@ namespace Rococo::Animatrix
 			return tmax >= 0.0f;
 		}
 
+		bool PartingListContains(cstr list, cstr name)
+		{
+			if (!list || !name || !*name) return false;
+			auto separator = [](char c) { return c == ' ' || c == '\t' || c == ',' || c == ';' || c == '\r' || c == '\n'; };
+			while (*list)
+			{
+				while (*list && separator(*list)) ++list;
+				cstr start = list;
+				while (*list && !separator(*list)) ++list;
+				size_t n = (size_t)(list - start);
+				if (n == 0 || strlen(name) != n) continue;
+				bool same = true;
+				for (size_t i = 0; i < n; ++i)
+				{
+					char a = start[i], b = name[i];
+					if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
+					if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
+					if (a != b) { same = false; break; }
+				}
+				if (same) return true;
+			}
+			return false;
+		}
+
+		// Recognize whole words, so eyelids, eye sacks, eyelashes and unrelated names do not raise the parting limit
+		bool PartingFeatureName(cstr name, bool ear, bool* outNumbered = nullptr)
+		{
+			auto upper = [](char c) { return c >= 'A' && c <= 'Z'; };
+			auto lower = [](char c) { return c >= 'a' && c <= 'z'; };
+			auto alpha = [&](char c) { return upper(c) || lower(c); };
+			bool found = false;
+			bool numbered = false;
+			for (size_t i = 0; name[i]; )
+			{
+				if (!alpha(name[i]))
+				{
+					if (name[i] >= '0' && name[i] <= '9') numbered = true;
+					++i;
+					continue;
+				}
+				char token[64] = {};
+				size_t n = 0;
+				bool tooLong = false;
+				while (alpha(name[i]))
+				{
+					char c = name[i++];
+					if (n < sizeof(token) - 1) token[n++] = upper(c) ? (char)(c - 'A' + 'a') : c;
+					else tooLong = true;
+					char next = name[i];
+					if (upper(next) && (lower(c) || (upper(c) && lower(name[i + 1])))) break;
+				}
+				token[n] = 0;
+				if (tooLong) continue;
+				if (ear)
+				{
+					if (strcmp(token, "ear") == 0 || strcmp(token, "ears") == 0 ||
+						strcmp(token, "leftear") == 0 || strcmp(token, "rightear") == 0) found = true;
+				}
+				else
+				{
+					if (strcmp(token, "eye") == 0 || strcmp(token, "eyes") == 0 ||
+						strcmp(token, "eyeball") == 0 || strcmp(token, "eyeballs") == 0 ||
+						strcmp(token, "lefteye") == 0 || strcmp(token, "righteye") == 0 ||
+						strcmp(token, "leye") == 0 || strcmp(token, "reye") == 0) found = true;
+				}
+				if (strcmp(token, "lid") == 0 || strcmp(token, "lids") == 0 ||
+					strcmp(token, "brow") == 0 || strcmp(token, "brows") == 0 ||
+					strcmp(token, "lash") == 0 || strcmp(token, "lashes") == 0 ||
+					strcmp(token, "upper") == 0 || strcmp(token, "lower") == 0 ||
+					strcmp(token, "lobe") == 0 || strcmp(token, "top") == 0 ||
+					strcmp(token, "bottom") == 0) return false;
+			}
+			if (outNumbered) *outNumbered = numbered;
+			return found;
+		}
+
+		struct PartingHeightAverage
+		{
+			float sum = 0.0f;
+			int32 count = 0;
+			void Add(float h) { sum += h; ++count; }
+			float Value() const { return count > 0 ? sum / (float)count : 0.0f; }
+		};
+
 		struct HeadSurfaceData : public IHairHeadSurface
 		{
 			static constexpr int32 PROXY_SLICES = 128;
@@ -164,13 +249,24 @@ namespace Rococo::Animatrix
 			std::vector<Vec3> verts;
 			std::vector<Tri> tris;
 			AABB bounds{};
+			static constexpr int32 GRID_N = 20;
+			float gridMin[3] = { 0.0f, 0.0f, 0.0f };
+			float gridMax[3] = { 0.0f, 0.0f, 0.0f };
+			float gridCell[3] = { 1.0f, 1.0f, 1.0f };
+			std::vector<uint32> gridOffsets;
+			std::vector<uint32> gridTris;
+			mutable std::vector<uint32> gridVisited;
+			mutable uint32 gridSerial = 0;
 			Vec3 axisOrigin{ 0.0f, 0.0f, 1.5f };
 			Vec3 headFront{ 1.0f, 0.0f, 0.0f };
 			float proxyZMin = 1.0f;
 			float proxyZMax = 1.8f;
 			float crownZ = 1.75f;
 			float widestZ = 1.55f;
-			float minPartingZ = 1.55f;
+			float partingFrontHeight = 1.55f;
+			float partingBackHeight = 1.55f;
+			Vec3 partingUp{ 0.0f, 0.0f, 1.0f };
+			Vec3 partingCentre{ 0.0f, 0.0f, 1.5f };
 			float proxyRadius[PROXY_SLICES][PROXY_SECTORS] = {};
 			// Outer hull of the cranium measured from craniumCentre, by elevation band (0 at the horizon, SPHERE_BANDS-1 at the crown) and sector
 			Vec3 craniumCentre{ 0.0f, 0.0f, 1.6f };
@@ -181,6 +277,9 @@ namespace Rococo::Animatrix
 			{
 				verts.clear();
 				tris.clear();
+				gridOffsets.clear();
+				gridTris.clear();
+				gridVisited.clear();
 				bounds.Empty();
 				valid = false;
 			}
@@ -261,7 +360,26 @@ namespace Rococo::Animatrix
 			Vec3 HeadFront() const override { return headFront; }
 			float CrownZ() const override { return crownZ; }
 			float WidestZ() const override { return widestZ; }
-			float MinPartingZ() const override { return minPartingZ; }
+			Vec3 PartingUp() const override { return partingUp; }
+			bool IsPartingPoint(cr_vec3 p) const override
+			{
+				return Dot(p, partingUp) >= PartingLimit(p);
+			}
+			float PartingLimit(cr_vec3 p) const override
+			{
+				float limit = partingFrontHeight;
+				Vec3 d = p - partingCentre;
+				d = d - partingUp * Dot(d, partingUp);
+				float len = Length(d);
+				if (len > 1.0e-5f)
+				{
+					// Front and sides use eye/ear level. Behind the ears the limit falls smoothly toward the base of the skull.
+					float t = clamp((-Dot(d, headFront) / len) / 0.70710678f, 0.0f, 1.0f);
+					t = t * t * (3.0f - 2.0f * t);
+					limit = partingFrontHeight + (partingBackHeight - partingFrontHeight) * t;
+				}
+				return limit;
+			}
 
 			bool UseSphere(cr_vec3 p) const override
 			{
@@ -353,21 +471,159 @@ namespace Rococo::Animatrix
 				}
 			}
 
+			int32 GridIndex(int32 axis, float value) const
+			{
+				float f = (value - gridMin[axis]) / gridCell[axis];
+				if (!(f > 0.0f)) return 0;
+				if (f >= (float)GRID_N) return GRID_N - 1;
+				return (int32)f;
+			}
+
+			void BuildPickGrid()
+			{
+				const int32 cells = GRID_N * GRID_N * GRID_N;
+				gridOffsets.assign((size_t)cells + 1, 0);
+				gridTris.clear();
+				gridVisited.assign(tris.size(), 0);
+				gridSerial = 0;
+				if (tris.empty()) return;
+
+				float lo[3] = { bounds.minXYZ.x, bounds.minXYZ.y, bounds.minXYZ.z };
+				float hi[3] = { bounds.maxXYZ.x, bounds.maxXYZ.y, bounds.maxXYZ.z };
+				for (int32 a = 0; a < 3; ++a)
+				{
+					gridMin[a] = lo[a] - 0.0001f;
+					gridMax[a] = hi[a] + 0.0001f;
+					gridCell[a] = (gridMax[a] - gridMin[a]) / (float)GRID_N;
+				}
+
+				for (int32 pass = 0; pass < 2; ++pass)
+				{
+					std::vector<uint32> next;
+					if (pass == 1)
+					{
+						for (int32 c = 0; c < cells; ++c) gridOffsets[(size_t)c + 1] += gridOffsets[(size_t)c];
+						gridTris.resize(gridOffsets.back());
+						next = gridOffsets;
+					}
+					for (size_t i = 0; i < tris.size(); ++i)
+					{
+						const Tri& tri = tris[i];
+						const Vec3& a = verts[tri.a];
+						const Vec3& b = verts[tri.b];
+						const Vec3& c = verts[tri.c];
+						const float av[3] = { a.x, a.y, a.z };
+						const float bv[3] = { b.x, b.y, b.z };
+						const float cv[3] = { c.x, c.y, c.z };
+						int32 first[3] = {}, last[3] = {};
+						for (int32 k = 0; k < 3; ++k)
+						{
+							first[k] = GridIndex(k, min(av[k], min(bv[k], cv[k])) - 0.00001f);
+							last[k] = GridIndex(k, max(av[k], max(bv[k], cv[k])) + 0.00001f);
+						}
+						for (int32 z = first[2]; z <= last[2]; ++z)
+							for (int32 y = first[1]; y <= last[1]; ++y)
+								for (int32 x = first[0]; x <= last[0]; ++x)
+								{
+									const int32 cell = (z * GRID_N + y) * GRID_N + x;
+									if (pass == 0) ++gridOffsets[(size_t)cell + 1];
+									else gridTris[next[(size_t)cell]++] = (uint32)i;
+								}
+					}
+				}
+			}
+
 			bool RayPick(cr_vec3 orig, cr_vec3 dir, OUT Vec3& outPos, OUT Vec3& outNormal) const override
 			{
 				if (!valid || tris.empty() || !IntersectRayAABB(orig, dir, bounds)) return false;
 				float bestT = 1.0e30f;
 				int32 bestTri = -1;
-				for (size_t i = 0; i < tris.size(); i++)
+
+				auto test = [&](size_t i)
 				{
 					const Tri& tri = tris[i];
 					float t = 0.0f;
-					if (IntersectRayTriangle(orig, dir, verts[tri.a], verts[tri.b], verts[tri.c], true, OUT t) && t < bestT)
+					if (IntersectRayTriangle(orig, dir, verts[tri.a], verts[tri.b], verts[tri.c], true, OUT t) &&
+						(t < bestT || (t == bestT && (int32)i < bestTri)))
 					{
 						bestT = t;
 						bestTri = (int32)i;
 					}
+				};
+
+				if (gridOffsets.empty())
+				{
+					for (size_t i = 0; i < tris.size(); ++i) test(i);
 				}
+				else
+				{
+					const float o[3] = { orig.x, orig.y, orig.z };
+					const float d[3] = { dir.x, dir.y, dir.z };
+					float enter = 0.0f;
+					float leave = 1.0e30f;
+					for (int32 a = 0; a < 3; ++a)
+					{
+						if (d[a] == 0.0f)
+						{
+							if (o[a] < gridMin[a] || o[a] > gridMax[a]) return false;
+						}
+						else
+						{
+							float t0 = (gridMin[a] - o[a]) / d[a];
+							float t1 = (gridMax[a] - o[a]) / d[a];
+							if (t0 > t1) std::swap(t0, t1);
+							enter = max(enter, t0);
+							leave = min(leave, t1);
+						}
+					}
+					if (enter > leave) return false;
+
+					int32 cell[3] = {}, step[3] = {};
+					float tNext[3] = {};
+					for (int32 a = 0; a < 3; ++a)
+					{
+						cell[a] = GridIndex(a, o[a] + d[a] * enter);
+						if (d[a] == 0.0f)
+						{
+							tNext[a] = 1.0e30f;
+						}
+						else
+						{
+							step[a] = d[a] > 0.0f ? 1 : -1;
+							const int32 edge = cell[a] + (step[a] > 0 ? 1 : 0);
+							tNext[a] = (gridMin[a] + (float)edge * gridCell[a] - o[a]) / d[a];
+						}
+					}
+
+					if (++gridSerial == 0)
+					{
+						std::fill(gridVisited.begin(), gridVisited.end(), 0u);
+						gridSerial = 1;
+					}
+
+					for (int32 iteration = 0; iteration <= 3 * GRID_N; ++iteration)
+					{
+						const int32 index = (cell[2] * GRID_N + cell[1]) * GRID_N + cell[0];
+						for (uint32 j = gridOffsets[(size_t)index]; j < gridOffsets[(size_t)index + 1]; ++j)
+						{
+							const uint32 ti = gridTris[j];
+							if (gridVisited[ti] == gridSerial) continue;
+							gridVisited[ti] = gridSerial;
+							test(ti);
+						}
+
+						int32 axis = 0;
+						if (tNext[1] < tNext[axis]) axis = 1;
+						if (tNext[2] < tNext[axis]) axis = 2;
+						if (bestTri >= 0 && bestT < tNext[axis] - 0.00001f) break;
+						if (tNext[axis] > leave) break;
+						cell[axis] += step[axis];
+						if (cell[axis] < 0 || cell[axis] >= GRID_N) break;
+						const int32 edge = cell[axis] + (step[axis] > 0 ? 1 : 0);
+						tNext[axis] = (gridMin[axis] + (float)edge * gridCell[axis] - o[axis]) / d[axis];
+					}
+				}
+
 				if (bestTri < 0) return false;
 				outPos = orig + dir * bestT;
 				Vec3 n = tris[(size_t)bestTri].normal;
@@ -1057,12 +1313,13 @@ namespace Rococo::Animatrix
 					section.vertexCount = (uint32)range.vertexCount;
 					section.isHidden = SectionIsHiddenInConfig(subName, s);
 					section.colour = cardTextures->ColourTexture();
+					section.hairPalette = cardTextures->PaletteTexture();
 					section.normal = cardTextures->NormalTexture();
 					section.srmf = cardTextures->SrmfTexture();
 					section.hairTangent = cardTextures->TangentTexture();
 					section.isAlphaClipped = true;
 					section.isTwoSided = true;
-					section.psAmbientShader = ResolveSectionShader(section);
+					section.psAmbientShader = platform.graphics.renderer.Shaders().CreatePixelShader("!shaders/compiled/doll.g.cns.clip.hair.scales.ps");
 				}
 				platform.graphics.renderer.Meshes().SetMeshSections(meshId, sections.data(), (uint32)sections.size());
 
@@ -1505,36 +1762,123 @@ namespace Rococo::Animatrix
 				}
 				headSurface.widestZ = headSurface.SliceCentreZ(bestSlice);
 
-				// Model-agnostic eye/ear level threshold: prefer eye or ear bones from the doll skeleton, else a fraction of head height
-				float headSpan = max(0.05f, maxMeshZ - minMeshZ);
-				float fallbackMinZ = minMeshZ + 0.62f * headSpan;
-				float highestFeatureZ = -1.0e9f;
-				bool foundFeatureBone = false;
-				if (pose && pose->BoneCount() == (int32)bones.nElements)
+				// Measure along the doll's up axis. Morphs rewrite the doll's bind data; the current pose is the space of the skinned mesh.
+				const Vec3 partingUp = NormalizeOr(TransformDirection(model, Vec3{ 0.0f, 0.0f, scale.z < 0.0f ? -1.0f : 1.0f }), Vec3{ 0.0f, 0.0f, 1.0f });
+				headSurface.partingUp = partingUp;
+				float lowH = 1.0e9f, highH = -1.0e9f;
+				for (size_t i = 0; i < vertices.nElements; ++i)
 				{
-					cstr gazeEyes = config.doll.gaze.eyes.c_str();
-					for (size_t b = 0; b < bones.nElements; b++)
+					if (!used[i]) continue;
+					float h = Dot(headSurface.verts[i], partingUp);
+					lowH = min(lowH, h);
+					highH = max(highH, h);
+				}
+
+				cstr headBoneName = config.doll.gaze.headChain.c_str();
+				for (cstr c = headBoneName; *c; ++c)
+				{
+					if (*c == ' ' || *c == ',') headBoneName = c + 1;
+				}
+
+				PartingHeightAverage configuredEyes, genericEyes, ears, otherEars;
+				bool hasHeadBone = false;
+				Vec3 headBonePos = headSurface.craniumCentre;
+
+				// Look first on the head, then on the body and the other appendages for landmarks that the head skeleton does not contain.
+				std::vector<ROID> featureEntities;
+				featureEntities.push_back(head);
+				if (bodyId && bodyId != head) featureEntities.push_back(bodyId);
+				for (int32 i = 0; i < appendageCount; ++i)
+				{
+					ROID id = appendageIds[i];
+					if (id && id != head && id != bodyId) featureEntities.push_back(id);
+				}
+				for (ROID entity : featureEntities)
+				{
+					auto featureBody = entity ? API::ForIBodyComponent::Get(entity) : Ref<IBodyComponent>();
+					auto featureSkeleton = entity ? API::ForISkeletonComponent::Get(entity) : Ref<ISkeletonComponent>();
+					if (!featureBody || !featureSkeleton) continue;
+					auto* featureModel = featureSkeleton->DollSubModel();
+					auto* featurePose = featureSkeleton->DollPose();
+					if (!featureModel || !featurePose) continue;
+					auto featureBones = featureModel->GetBoneArray();
+					if (featurePose->BoneCount() != (int32)featureBones.nElements) continue;
+
+					PartingHeightAverage localConfigured, localGeneric, localEars, localOtherEars;
+					const Matrix4x4 featureTransform = featureBody->Model();
+					const Vec3 featureScale = featureBody->Scale();
+					for (size_t b = 0; b < featureBones.nElements; ++b)
 					{
-						cstr bn = bones.data[b].boneName;
+						cstr bn = featureBones.data[b].boneName;
 						if (!bn || !*bn) continue;
-						bool isEyeOrEar = false;
-						if (gazeEyes && *gazeEyes && ContainsIgnoreCase(gazeEyes, bn)) isEyeOrEar = true;
-						else if ((ContainsIgnoreCase(bn, "eye") && !ContainsIgnoreCase(bn, "brow") && !ContainsIgnoreCase(bn, "lid"))
-							|| ContainsIgnoreCase(bn, "ear")) isEyeOrEar = true;
-						if (!isEyeOrEar) continue;
-						Vec3 bp = pose->GetBindWorld((int32)b).GetPosition();
-						Vec3 scaled{ bp.x * scale.x, bp.y * scale.y, bp.z * scale.z };
-						Vec3 wp = TransformPosition(model, scaled);
-						if (wp.z > minMeshZ && wp.z < maxMeshZ)
+						bool isHead = entity == head && *headBoneName && EqI(bn, headBoneName);
+						bool configuredEye = PartingListContains(config.doll.gaze.eyes.c_str(), bn);
+						bool genericEye = !configuredEye && PartingFeatureName(bn, false);
+						bool numberedEar = false;
+						bool ear = PartingFeatureName(bn, true, &numberedEar);
+						if (!isHead && !configuredEye && !genericEye && !ear) continue;
+
+						Vec3 bp = featurePose->GetBoneWorld((int32)b).GetPosition();
+						Vec3 scaledBone{ bp.x * featureScale.x, bp.y * featureScale.y, bp.z * featureScale.z };
+						Vec3 wp = TransformPosition(featureTransform, scaledBone);
+						float h = Dot(wp, partingUp);
+						if (!isfinite(h) || h <= lowH || h >= highH) continue;
+						if (isHead)
 						{
-							if (wp.z > highestFeatureZ) highestFeatureZ = wp.z;
-							foundFeatureBone = true;
+							hasHeadBone = true;
+							headBonePos = wp;
+						}
+						if (configuredEye) localConfigured.Add(h);
+						if (genericEye) localGeneric.Add(h);
+						if (ear)
+						{
+							if (numberedEar) localOtherEars.Add(h);
+							else localEars.Add(h);
 						}
 					}
+					if (configuredEyes.count == 0) configuredEyes = localConfigured;
+					if (genericEyes.count == 0) genericEyes = localGeneric;
+					if (ears.count == 0) ears = localEars;
+					if (otherEars.count == 0) otherEars = localOtherEars;
 				}
-				headSurface.minPartingZ = foundFeatureBone
-					? clamp(highestFeatureZ + 0.015f, minMeshZ + 0.45f * headSpan, maxMeshZ - 0.04f)
-					: clamp(fallbackMinZ, minMeshZ + 0.45f * headSpan, maxMeshZ - 0.04f);
+
+				const PartingHeightAverage& eyes = configuredEyes.count > 0 ? configuredEyes : genericEyes;
+				const PartingHeightAverage& earLevel = ears.count > 0 ? ears : otherEars;
+				float frontH = 0.0f;
+				if (eyes.count > 0) frontH = eyes.Value();
+				else if (earLevel.count > 0) frontH = earLevel.Value();
+				else if (hasHeadBone)
+				{
+					float baseH = Dot(headBonePos, partingUp);
+					frontH = baseH + 0.37f * (highH - baseH);
+				}
+				else
+				{
+					// Base the fallback on the breadth of the upper cranium, not on how far the face mesh extends down the neck.
+					Vec3 lateral = NormalizeOr(Cross(partingUp, headSurface.headFront), Vec3{ 0.0f, 1.0f, 0.0f });
+					float lateralMin = 1.0e9f, lateralMax = -1.0e9f;
+					for (size_t i = 0; i < vertices.nElements; ++i)
+					{
+						if (!used[i]) continue;
+						const Vec3& wp = headSurface.verts[i];
+						if (Dot(wp, partingUp) < 0.5f * (lowH + highH)) continue;
+						float l = Dot(wp, lateral);
+						lateralMin = min(lateralMin, l);
+						lateralMax = max(lateralMax, l);
+					}
+					float breadth = lateralMax > lateralMin ? lateralMax - lateralMin : 0.0f;
+					float depth = breadth > 0.01f ? 0.58f * breadth : 0.3f * (highH - lowH);
+					frontH = max(lowH, highH - depth);
+				}
+				if (eyes.count > 0 && earLevel.count > 0) frontH = max(frontH, earLevel.Value());
+
+				// The scalp at the back of the head extends down to the base of the skull.
+				float capDepth = max(0.0f, highH - frontH);
+				float backH = hasHeadBone ? Dot(headBonePos, partingUp) : frontH - 0.5f * capDepth;
+				backH = clamp(backH, max(lowH, frontH - 0.75f * capDepth), frontH);
+				headSurface.partingFrontHeight = frontH;
+				headSurface.partingBackHeight = backH;
+				headSurface.partingCentre = hasHeadBone ? headBonePos : headSurface.craniumCentre;
 
 				// Below the widest part of the cranium the hull never narrows as it descends, so falling hair clears the jaw, ears and neck
 				for (int32 sl = bestSlice - 1; sl >= 0; sl--)
@@ -1544,7 +1888,9 @@ namespace Rococo::Animatrix
 						headSurface.proxyRadius[sl][a] = max(headSurface.proxyRadius[sl][a], headSurface.proxyRadius[sl + 1][a]);
 					}
 				}
+				headSurface.BuildPickGrid();
 				headSurface.valid = !headSurface.tris.empty();
+				partings->InvalidateHover();
 			}
 
 			void BuildCardMesh(PlacedHairCard& card)
@@ -1878,10 +2224,11 @@ namespace Rococo::Animatrix
 					section.firstVertex = 0;
 					section.vertexCount = (uint32)(segCount * HAIR_CARD_ACROSS_QUADS * 6);
 					section.colour = cardTextures->ColourTexture();
+					section.hairPalette = cardTextures->PaletteTexture();
 					section.normal = cardTextures->NormalTexture();
 					section.srmf = cardTextures->SrmfTexture();
 					section.hairTangent = cardTextures->TangentTexture();
-					section.psAmbientShader = platform.graphics.renderer.Shaders().CreatePixelShader("!shaders/compiled/doll.g.cns.clip.hair.ps");
+					section.psAmbientShader = platform.graphics.renderer.Shaders().CreatePixelShader("!shaders/compiled/doll.g.cns.clip.hair.scales.ps");
 					section.isTwoSided = true;
 					section.isAlphaClipped = true;
 					section.isHidden = false;
@@ -1980,10 +2327,6 @@ namespace Rococo::Animatrix
 				if (isPlanting && hasPreviewHit && previewCard.dirty)
 				{
 					BuildCardMesh(previewCard);
-					sceneChanged = true;
-				}
-				if (partings && cardTextures && partings->RebuildDirty(headSurface, *cardTextures, cardSettings))
-				{
 					sceneChanged = true;
 				}
 				UpdateCardEmissive();
@@ -2534,6 +2877,7 @@ namespace Rococo::Animatrix
 				if (isActive && cardTextures)
 				{
 					cardTextures->EnsureGenerated(cardSettings);
+					if (partings) partings->RefreshTextures(*cardTextures);
 				}
 			}
 
@@ -2543,6 +2887,7 @@ namespace Rococo::Animatrix
 			{
 				if (!isActive || !hasDoll || !cardTextures) return;
 				cardTextures->EnsureGenerated(cardSettings);
+				if (partings) partings->RefreshTextures(*cardTextures);
 				if (!isApplied)
 				{
 					DestroyAppliedHair();
@@ -2647,13 +2992,43 @@ namespace Rococo::Animatrix
 				RebuildSceneList();
 			}
 
+			HairPartingDebug& PartingDebug() override
+			{
+				return partings->Debug();
+			}
+
 			void HoverAt(Vec2i cursor) override
 			{
-				if (!isActive || showHair || !headSurface.valid) return;
+				HairPartingDebug& dbg = partings->Debug();
+				dbg.hoverSkipped = false;
+				PartingTimerScope timer(&dbg.hoverMs);
+				timer.skipped = &dbg.hoverSkipped;
+				if (!isActive || showHair || !headSurface.valid)
+				{
+					partings->InvalidateHover();
+					dbg.hasSpot = false;
+					dbg.hasDistance = false;
+					dbg.previewMs = -1.0f;
+					SafeFormat(dbg.spot, !isActive ? "rejected - stage inactive" : showHair ? "rejected - hair is shown" : "rejected - no head surface");
+					return;
+				}
 				Vec3 eye, dir;
-				if (!TryBuildScreenRay(cursor, OUT eye, OUT dir)) return;
+				if (!TryBuildScreenRay(cursor, OUT eye, OUT dir))
+				{
+					partings->InvalidateHover();
+					dbg.hasSpot = false;
+					dbg.hasDistance = false;
+					dbg.previewMs = -1.0f;
+					SafeFormat(dbg.spot, "rejected - no ray");
+					return;
+				}
 				if (isPlanting)
 				{
+					partings->InvalidateHover();
+					dbg.hasSpot = false;
+					dbg.hasDistance = false;
+					dbg.previewMs = -1.0f;
+					SafeFormat(dbg.spot, "rejected - planting a hair card");
 					Vec3 hitPos, hitNormal;
 					if (headSurface.RayPick(eye, dir, OUT hitPos, OUT hitNormal))
 					{
@@ -2676,20 +3051,39 @@ namespace Rococo::Animatrix
 				}
 				if (partings)
 				{
-					Matrix4x4 worldToScreen, world, proj;
-					Vec4 camEye, viewDir;
-					platform.graphics.scene.GetCamera(OUT worldToScreen, OUT world, OUT proj, OUT camEye, OUT viewDir);
-					GuiMetrics metrics{};
-					platform.graphics.renderer.GetGuiMetrics(metrics);
-					partings->HoverAt(cursor, eye, dir, worldToScreen, metrics.screenSpan, headSurface);
+					try
+					{
+						Matrix4x4 worldToScreen, world, proj;
+						Vec4 camEye, viewDir;
+						platform.graphics.scene.GetCamera(OUT worldToScreen, OUT world, OUT proj, OUT camEye, OUT viewDir);
+						GuiMetrics metrics{};
+						platform.graphics.renderer.GetGuiMetrics(metrics);
+						partings->HoverAt(cursor, eye, dir, worldToScreen, metrics.screenSpan, headSurface);
+					}
+					catch (IException& ex)
+					{
+						SafeFormat(dbg.spot, "error - %.110s", ex.Message());
+						throw;
+					}
+					catch (const std::exception& ex)
+					{
+						SafeFormat(dbg.spot, "error - %.110s", ex.what());
+						throw;
+					}
 				}
 			}
 
 			void ClickAt(Vec2i cursor) override
 			{
-				if (!isActive || showHair) return;
+				HairPartingDebug& dbg = partings->Debug();
+				if (!isActive || showHair)
+				{
+					SafeFormat(dbg.click, !isActive ? "ignored - stage inactive" : "ignored - hair is shown");
+					return;
+				}
 				if (isPlanting)
 				{
+					SafeFormat(dbg.click, "ignored - planting a hair card");
 					HoverAt(cursor);
 					if (hasPreviewHit)
 					{
@@ -2703,15 +3097,32 @@ namespace Rococo::Animatrix
 					if (TryBuildScreenRay(cursor, OUT eye, OUT dir))
 					{
 						HString msg;
-						if (partings->ClickAt(eye, dir, headSurface, OUT msg))
+						try
 						{
-							if (msg.length() > 0) status = msg;
-							RebuildDirtyCards();
+							if (partings->ClickAt(eye, dir, headSurface, OUT msg))
+							{
+								if (msg.length() > 0) status = msg;
+							}
 						}
+						catch (IException& ex)
+						{
+							SafeFormat(dbg.click, "error - %.110s", ex.Message());
+							throw;
+						}
+						catch (const std::exception& ex)
+						{
+							SafeFormat(dbg.click, "error - %.110s", ex.what());
+							throw;
+						}
+					}
+					else
+					{
+						SafeFormat(dbg.click, "ignored - no ray");
 					}
 					return;
 				}
 
+				SafeFormat(dbg.click, "ignored - not creating a parting");
 				Vec3 eye, dir;
 				if (!TryBuildScreenRay(cursor, OUT eye, OUT dir)) return;
 
@@ -2924,6 +3335,45 @@ namespace Rococo::Animatrix
 				partings->SelectParting(index);
 			}
 
+			void GenerateSelectedParting() override
+			{
+				if (!isActive || !hasDoll || !headSurface.valid)
+				{
+					status = "Cannot generate: Hair Editor has no active head";
+					return;
+				}
+				if (partings->IsCreatingParting())
+				{
+					status = "Finish or cancel the new parting before generating cards";
+					return;
+				}
+				if (!cardTextures)
+				{
+					status = "Cannot generate: hair card textures unavailable";
+					return;
+				}
+				try
+				{
+					if (!partings->GenerateSelected(headSurface, *cardTextures, cardSettings))
+					{
+						status = "Select a parting curve before pressing Generate";
+						return;
+					}
+				}
+				catch (...)
+				{
+					RebuildSceneList();
+					throw;
+				}
+				UpdateCardEmissive();
+				RebuildSceneList();
+				HairCardTelemetry t{};
+				partings->FillTelemetry(OUT t);
+				char msg[192];
+				SafeFormat(msg, "Parting cards: %s", t.partingDebug.mesh);
+				status = msg;
+			}
+
 			void DeleteSelectedParting() override
 			{
 				if (!partings) return;
@@ -2978,11 +3428,31 @@ namespace Rococo::Animatrix
 
 			void DragPartingVertex(Vec2i cursor) override
 			{
-				if (!isActive || showHair || !partings || !headSurface.valid) return;
+				HairPartingDebug& dbg = partings->Debug();
+				dbg.hoverSkipped = false;
+				PartingTimerScope timer(&dbg.hoverMs);
+				timer.skipped = &dbg.hoverSkipped;
+				if (!isActive || showHair || !headSurface.valid)
+				{
+					partings->InvalidateHover();
+					dbg.previewMs = -1.0f;
+					dbg.hasSpot = false;
+					dbg.hasDistance = false;
+					SafeFormat(dbg.spot, !isActive ? "rejected - stage inactive" : showHair ? "rejected - hair is shown" : "rejected - no head surface");
+					return;
+				}
 				Vec3 eye, dir;
-				if (!TryBuildScreenRay(cursor, OUT eye, OUT dir)) return;
+				if (!TryBuildScreenRay(cursor, OUT eye, OUT dir))
+				{
+					partings->InvalidateHover();
+					dbg.previewMs = -1.0f;
+					dbg.hasSpot = false;
+					dbg.hasDistance = false;
+					SafeFormat(dbg.spot, "rejected - no ray");
+					return;
+				}
 				HString msg;
-				partings->DragVertex(eye, dir, headSurface, OUT msg);
+				partings->DragVertexAt(cursor, eye, dir, headSurface, OUT msg);
 				if (msg.length() > 0) status = msg;
 			}
 
@@ -3035,6 +3505,10 @@ namespace Rococo::Animatrix
 					t.activeCardTriangles = card->triangleCount;
 				}
 				if (partings) partings->FillTelemetry(OUT t);
+				if (!cardTextures && t.selectedPartingIndex >= 0 && t.partingCardsState >= 2)
+				{
+					SafeFormat(t.partingDebug.mesh, "failed - hair card textures unavailable");
+				}
 				t.status = status;
 				return t;
 			}

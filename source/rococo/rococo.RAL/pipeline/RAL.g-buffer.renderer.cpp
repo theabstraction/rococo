@@ -140,6 +140,7 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 	ID_VERTEX_SHADER idObjVS_ShadowsClip;
 	ID_VERTEX_SHADER idSkinnedObjVS_ShadowsClip;
 	ID_PIXEL_SHADER idObjPS_ShadowsClip;
+	ID_PIXEL_SHADER idObjPS_ShadowsClipScales;
 
 	// True while RenderToShadowBuffer draws the skinned casters, so DrawSections knows which shadow vertex shaders are in use
 	bool isSkinnedShadowPass = false;
@@ -306,6 +307,7 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		idObjPS_Shadows = ral.Shaders().CreatePixelShader("!shaders/compiled/shadow.ps");
 		idObjVS_ShadowsClip = ral.Shaders().CreateObjectVertexShader("!shaders/compiled/shadow.clip.vs");
 		idObjPS_ShadowsClip = ral.Shaders().CreatePixelShader("!shaders/compiled/shadow.clip.ps");
+		idObjPS_ShadowsClipScales = ral.Shaders().CreatePixelShader("!shaders/compiled/shadow.clip.scales.ps");
 		idFinalPassPS = ral.Shaders().CreatePixelShader("!shaders/compiled/g.final_pass.ps");
 		idSSAOPS = ral.Shaders().CreatePixelShader("!shaders/compiled/g.ssao.ps");
 		idSSAOBlurPS = ral.Shaders().CreatePixelShader("!shaders/compiled/g.ssao.blur.ps");
@@ -1964,6 +1966,7 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 				if (s.normal) ral.RALTextures().AssignToPS(TXUNIT_DOLL_NORMAL, s.normal);
 				if (s.srmf) ral.RALTextures().AssignToPS(TXUNIT_DOLL_SRMF, s.srmf);
 				if (s.hairTangent) ral.RALTextures().AssignToPS(TXUNIT_DOLL_HAIR_TANGENT, s.hairTangent);
+				if (s.hairPalette) ral.RALTextures().AssignToPS(TXUNIT_DOLL_HAIR_PALETTE, s.hairPalette);
 			}
 
 			bool drawBackFaces = s.isTwoSided && phase == RenderPhase::DetermineAmbient;
@@ -1973,10 +1976,11 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 			}
 
 			bool clipShadow = s.isAlphaClipped && s.colour && phase == RenderPhase::DetermineShadowVolumes;
+			bool scaleShadow = clipShadow && (bool)s.hairPalette;
 			bool castBackFaces = clipShadow && s.isTwoSided;
 			if (clipShadow)
 			{
-				ral.Shaders().UseShaders(isSkinnedShadowPass ? idSkinnedObjVS_ShadowsClip : idObjVS_ShadowsClip, idObjPS_ShadowsClip);
+				ral.Shaders().UseShaders(isSkinnedShadowPass ? idSkinnedObjVS_ShadowsClip : idObjVS_ShadowsClip, scaleShadow ? idObjPS_ShadowsClipScales : idObjPS_ShadowsClip);
 				ral.RALTextures().AssignToPS(TXUNIT_DOLL_COLOUR, s.colour);
 
 				if (castBackFaces)

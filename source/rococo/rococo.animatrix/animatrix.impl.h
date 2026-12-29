@@ -8,6 +8,7 @@
 #include <components/rococo.components.skeleton.h>
 #include <rococo.tailor.h>
 #include <rococo.apparel.rendering.h>
+#include <chrono>
 #include <vector>
 
 namespace Rococo::Animatrix
@@ -281,6 +282,7 @@ namespace Rococo::Animatrix
 	{
 		virtual void EnsureGenerated(const HairCardSettings& settings) = 0;
 		[[nodiscard]] virtual ID_TEXTURE ColourTexture() const = 0;
+		[[nodiscard]] virtual ID_TEXTURE PaletteTexture() const = 0;
 		[[nodiscard]] virtual ID_TEXTURE NormalTexture() const = 0;
 		[[nodiscard]] virtual ID_TEXTURE SrmfTexture() const = 0;
 		[[nodiscard]] virtual ID_TEXTURE TangentTexture() const = 0;
@@ -301,13 +303,44 @@ namespace Rococo::Animatrix
 		[[nodiscard]] virtual Vec3 HeadFront() const = 0;
 		[[nodiscard]] virtual float CrownZ() const = 0;
 		[[nodiscard]] virtual float WidestZ() const = 0;
-		[[nodiscard]] virtual float MinPartingZ() const = 0;
+		[[nodiscard]] virtual bool IsPartingPoint(cr_vec3 p) const = 0;
+		[[nodiscard]] virtual float PartingLimit(cr_vec3 p) const = 0;
+		[[nodiscard]] virtual Vec3 PartingUp() const = 0;
 		[[nodiscard]] virtual bool UseSphere(cr_vec3 p) const = 0;
 		virtual void QueryProxy(cr_vec3 p, OUT float& outRadius, OUT float& outDrDz, OUT Vec3& outNormal) const = 0;
 		[[nodiscard]] virtual float HullExcess(cr_vec3 p) const = 0;
 		virtual void PushOutside(Vec3& p, float clearance, OUT Vec3* outNormal = nullptr, float hullShrink = 0.0f) const = 0;
 		virtual bool RayPick(cr_vec3 orig, cr_vec3 dir, OUT Vec3& outPos, OUT Vec3& outNormal) const = 0;
 		virtual void ProjectToScalp(Vec3& p, OUT Vec3& outNormal) const = 0;
+	};
+
+	struct PartingTimer
+	{
+		std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+		float Ms() const
+		{
+			return std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start).count();
+		}
+	};
+
+	struct PartingTimerScope
+	{
+		float* target = nullptr;
+		const bool* skipped = nullptr;
+		PartingTimer timer;
+		explicit PartingTimerScope(float* t) : target(t) {}
+		PartingTimerScope(const PartingTimerScope&) = delete;
+		PartingTimerScope& operator=(const PartingTimerScope&) = delete;
+		void Stop()
+		{
+			if (target && skipped && *skipped) target = nullptr;
+			if (target)
+			{
+				*target = timer.Ms();
+				target = nullptr;
+			}
+		}
+		~PartingTimerScope() { Stop(); }
 	};
 
 	ROCOCO_INTERFACE IHairPartingSystem
@@ -327,13 +360,17 @@ namespace Rococo::Animatrix
 		virtual void HoverAt(Vec2i cursor, cr_vec3 rayOrig, cr_vec3 rayDir, const Matrix4x4& worldToScreen, Vec2i screenSpan, const IHairHeadSurface& surface) = 0;
 		virtual bool ClickAt(cr_vec3 rayOrig, cr_vec3 rayDir, const IHairHeadSurface& surface, OUT HString& outStatus) = 0;
 		virtual bool BeginVertexDrag(Vec2i cursor, cr_vec3 eyePos, const Matrix4x4& worldToScreen, Vec2i screenSpan, const IHairHeadSurface& surface) = 0;
+		virtual void DragVertexAt(Vec2i cursor, cr_vec3 rayOrig, cr_vec3 rayDir, const IHairHeadSurface& surface, OUT HString& outStatus) = 0;
 		virtual void DragVertex(cr_vec3 rayOrig, cr_vec3 rayDir, const IHairHeadSurface& surface, OUT HString& outStatus) = 0;
 		virtual void EndVertexDrag() = 0;
 		[[nodiscard]] virtual bool IsDraggingVertex() const = 0;
-		virtual bool RebuildDirty(const IHairHeadSurface& surface, IHairCardTextures& textures, const HairCardSettings& cardSettings) = 0;
+		virtual bool GenerateSelected(const IHairHeadSurface& surface, IHairCardTextures& textures, const HairCardSettings& cardSettings) = 0;
+		virtual void RefreshTextures(IHairCardTextures& textures) = 0;
+		virtual void InvalidateHover() = 0;
 		virtual void AppendSceneEntities(Graphics::ISceneBuilder& sb) const = 0;
 		virtual void GetOverlay(OUT HairPartingOverlay& overlay) const = 0;
 		virtual void FillTelemetry(OUT HairCardTelemetry& telemetry) const = 0;
+		virtual HairPartingDebug& Debug() = 0;
 		virtual void Free() = 0;
 	};
 

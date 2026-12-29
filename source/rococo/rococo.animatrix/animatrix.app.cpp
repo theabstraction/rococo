@@ -5,6 +5,7 @@
 #include <rococo.apparel.rendering.h>
 #include <rococo.mplat.h>
 #include <rococo.renderer.h>
+#include <rococo.fonts.h>
 #include <rococo.strings.h>
 #include <rococo.io.h>
 #include <rococo.os.h>
@@ -406,6 +407,37 @@ namespace
 			if (hasPartOverlay)
 			{
 				const RGBAb curveCol = partOverlay.isPreview ? RGBAb(110, 255, 160, 235) : RGBAb(64, 240, 224, 245);
+				if (partOverlay.sideCombCount >= 2)
+				{
+					const RGBAb sideCol = partOverlay.sideCombEnabled ? RGBAb(255, 64, 220, 255) : RGBAb(150, 80, 140, 105);
+					const int32 sideThickness = partOverlay.sideCombEnabled ? 2 : 1;
+					Vec2i outer[HairPartingOverlay::SIDE_COMB_PTS] = {};
+					bool visible[HairPartingOverlay::SIDE_COMB_PTS] = {};
+					constexpr float PROBE = 0.01f;
+					for (int32 k = 0; k < partOverlay.sideCombCount && k < HairPartingOverlay::SIDE_COMB_PTS; ++k)
+					{
+						Vec2i a{}, b{};
+						if (!project(partOverlay.sideCombBase[k], OUT a)) continue;
+						if (!project(partOverlay.sideCombBase[k] + partOverlay.sideCombDir[k] * PROBE, OUT b)) continue;
+						const float dx = (float)(b.x - a.x);
+						const float dy = (float)(b.y - a.y);
+						const float len = sqrtf(dx * dx + dy * dy);
+						if (len < 0.001f) continue;
+						const float stroke = clamp(len, 18.0f, 40.0f);
+						outer[k] = Vec2i{ a.x + (int32)roundf(dx * stroke / len), a.y + (int32)roundf(dy * stroke / len) };
+						visible[k] = true;
+						Graphics::DrawLine(g, sideThickness, a, outer[k], sideCol);
+						if (k > 0 && visible[k - 1]) Graphics::DrawLine(g, sideThickness + 1, outer[k - 1], outer[k], sideCol);
+					}
+					const int32 mid = partOverlay.sideCombCount / 2;
+					if (visible[mid])
+					{
+						cstr sideLabel = partOverlay.sideCombSide == 0 ?
+							(partOverlay.sideCombEnabled ? "Left" : "Left (disabled)") :
+							(partOverlay.sideCombEnabled ? "Right" : "Right (disabled)");
+						Graphics::RenderVerticalCentredText(g, sideLabel, sideCol, 16, Vec2i{ outer[mid].x + 6, outer[mid].y - 12 }, nullptr);
+					}
+				}
 				if (partOverlay.hasCurve && partOverlay.curveCount >= 2)
 				{
 					drawStrip(partOverlay.curvePts, partOverlay.curveCount, curveCol, 3);
@@ -436,10 +468,185 @@ namespace
 			}
 		}
 
+		void RenderPartingHint(IGuiRenderContext& g)
+		{
+			if (mode != EAnimatrixMode::HairEditor || !hairStage) return;
+			HairPartingOverlay overlay{};
+			hairStage->GetPartingOverlay(OUT overlay);
+			if (!overlay.isPreview && (overlay.vertexCount == 0 || hairStage->IsPlantingCard())) return;
+
+			GuiMetrics metrics{};
+			g.Renderer().GetGuiMetrics(metrics);
+			if (metrics.screenSpan.x <= 0 || metrics.screenSpan.y <= 0) return;
+			GuiRect view{ 0, 0, metrics.screenSpan.x, metrics.screenSpan.y };
+			if (platform.graphics.GR.IsVisible() && gui) view = gui->HairViewRect(metrics.screenSpan);
+			view.left = max(0, view.left);
+			view.top = max(0, view.top);
+			view.right = min(metrics.screenSpan.x, view.right);
+			view.bottom = min(metrics.screenSpan.y, view.bottom);
+
+			constexpr int32 MARGIN = 10;
+			constexpr int32 PADDING = 8;
+			constexpr int32 FONT = 16;
+			int32 available = view.right - view.left - 2 * MARGIN;
+			if (available <= 2 * PADDING || view.bottom - view.top <= 2 * (MARGIN + PADDING)) return;
+			int32 boxWidth = min(620, available);
+			int32 textWidth = boxWidth - 2 * PADDING;
+
+			const RGBAb titleColour(255, 168, 24, 255);
+			const RGBAb textColour(235, 235, 245, 255);
+			const RGBAb errorColour(255, 120, 120, 255);
+			cstr title = "Edit parting";
+			struct Message { cstr text; RGBAb colour; };
+			std::vector<Message> messages;
+			if (overlay.isPreview)
+			{
+				if (overlay.vertexCount == 0)
+				{
+					title = "New parting - step 1 of 2";
+					messages.push_back({ "Left-click a green circle on the scalp to set the start of the parting curve.", textColour });
+				}
+				else
+				{
+					title = "New parting - step 2 of 2";
+					messages.push_back({ "Left-click a green circle on the scalp to finish the parting curve. No hair cards are generated yet.", textColour });
+				}
+				if (overlay.hasCursorMarker && !overlay.cursorValid)
+				{
+					messages.push_back({ "Red cursor: this point is below the allowed scalp area. Move above eye and ear level, or higher on the back of the head.", errorColour });
+				}
+				else if (!overlay.hasCursorMarker)
+				{
+					messages.push_back({ "Move the cursor onto the scalp. The back of the head is allowed down to the base of the skull.", textColour });
+				}
+				else if (overlay.vertexCount > 0 && overlay.cursorTooClose)
+				{
+					messages.push_back({ "End point is too close to the start point. Choose a point at least 1.5 cm away.", errorColour });
+				}
+			}
+			else if (overlay.selectedVertex >= 0)
+			{
+				title = "Edit parting - dragging vertex";
+				messages.push_back({ "Move the mouse over the scalp and release the left button to place the vertex. Existing cards will be marked stale until you press Generate.", textColour });
+				if (overlay.dragRejection == 1)
+					messages.push_back({ "Cannot move here: this point is below the allowed scalp area. Move above eye and ear level, or higher on the back of the head.", errorColour });
+				else if (overlay.dragRejection == 2)
+					messages.push_back({ "The cursor is not on the head. Move back onto the scalp to keep moving the vertex.", errorColour });
+			}
+			else
+			{
+				messages.push_back({ "Left-drag a vertex to reshape the selected parting curve on the scalp.", textColour });
+				messages.push_back({ "Press Generate in Partings to build or rebuild hair cards for the selected parting.", textColour });
+				messages.push_back({ overlay.sideCombEnabled ? "The pink comb shows the selected Left/Right side, where that side's cards grow." : "The dimmed comb shows the selected side, which is disabled.", overlay.sideCombEnabled ? RGBAb(255, 110, 230, 255) : RGBAb(190, 150, 180, 255) });
+			}
+			messages.push_back({ overlay.isPreview ? "Right-drag: turn the view. Esc: cancel this parting." : "Right-drag: turn the view.", textColour });
+
+			struct MeasureJob : Fonts::IDrawTextJob
+			{
+				cstr text = "";
+				void OnDraw(Fonts::IGlyphBuilder& builder) override
+				{
+					builder.SetFontIndex(0);
+					builder.SetFontHeight(16);
+					builder.SetShadow(false);
+					for (cstr c = text; *c; ++c)
+					{
+						GuiRectf glyph{};
+						builder.AppendChar(*c, glyph);
+					}
+				}
+			};
+			auto measure = [&](cstr text) -> Vec2i
+			{
+				MeasureJob job;
+				job.text = text;
+				return g.EvalSpan(Vec2i{ 0, 0 }, job);
+			};
+
+			struct Line { char text[192] = {}; RGBAb colour; };
+			std::vector<Line> lines;
+			auto addWrapped = [&](cstr text, RGBAb colour)
+			{
+				cstr p = text;
+				while (*p)
+				{
+					while (*p == ' ') ++p;
+					if (!*p) break;
+					Line line;
+					line.colour = colour;
+					size_t len = 0;
+					while (*p)
+					{
+						size_t word = 0;
+						while (p[word] && p[word] != ' ') ++word;
+						size_t gap = len > 0 ? 1 : 0;
+						if (len + gap + word >= sizeof(line.text))
+						{
+							if (len == 0)
+							{
+								len = sizeof(line.text) - 1;
+								memcpy(line.text, p, len);
+								line.text[len] = 0;
+								p += len;
+							}
+							break;
+						}
+						char candidate[192] = {};
+						memcpy(candidate, line.text, len);
+						if (gap) candidate[len] = ' ';
+						memcpy(candidate + len + gap, p, word);
+						size_t candidateLen = len + gap + word;
+						candidate[candidateLen] = 0;
+						if (len > 0 && measure(candidate).x > textWidth) break;
+						if (len == 0 && measure(candidate).x > textWidth)
+						{
+							// A single word wider than a very narrow viewport is split to keep it inside the box.
+							size_t part = word;
+							while (part > 1)
+							{
+								candidate[--part] = 0;
+								if (measure(candidate).x <= textWidth) break;
+							}
+							memcpy(line.text, candidate, part + 1);
+							len = part;
+							p += part;
+							break;
+						}
+						memcpy(line.text, candidate, candidateLen + 1);
+						len = candidateLen;
+						p += word;
+						while (*p == ' ') ++p;
+					}
+					lines.push_back(line);
+				}
+			};
+			addWrapped(title, titleColour);
+			for (const auto& message : messages) addWrapped(message.text, message.colour);
+
+			int32 lineHeight = max(FONT, (int32)measure("Ag").y) + 3;
+			int32 maxLines = (view.bottom - view.top - 2 * (MARGIN + PADDING)) / lineHeight;
+			if (maxLines <= 0) return;
+			int32 count = min((int32)lines.size(), maxLines);
+			int32 boxHeight = count * lineHeight + 2 * PADDING;
+			int32 left = view.left + (view.right - view.left - boxWidth) / 2;
+			int32 top = view.bottom - MARGIN - boxHeight;
+			GuiRect box{ left, top, left + boxWidth, top + boxHeight };
+			const RGBAb back(0, 0, 24, 240);
+			const RGBAb edge(160, 160, 176, 255);
+			Graphics::DrawRectangle(g, box, back, back);
+			Graphics::DrawBorderAround(g, box, Vec2i{ 1, 1 }, edge, edge);
+			for (int32 i = 0; i < count; ++i)
+			{
+				Graphics::RenderVerticalCentredText(g, lines[(size_t)i].text, lines[(size_t)i].colour,
+					FONT, Vec2i{ left + PADDING, top + PADDING + i * lineHeight + lineHeight / 2 }, &box);
+			}
+		}
+
 		void RenderGui(IGuiRenderContext& g) override
 		{
 			RenderFaceNodes(g); // Before the panel, which covers a node behind it
 			RenderHairCardOverlay(g);
+			RenderPartingHint(g);
 			RenderCombatBubbles(g);
 
 			if (platform.graphics.GR.IsVisible())
@@ -2239,6 +2446,7 @@ namespace
 			case EAnimatrixAction::HairCardRemove: hairStage->RemoveSelectedCard(); break;
 			case EAnimatrixAction::HairPartingNew: hairStage->BeginNewParting(); break;
 			case EAnimatrixAction::HairPartingDelete: hairStage->DeleteSelectedParting(); break;
+			case EAnimatrixAction::HairPartingGenerate: hairStage->GenerateSelectedParting(); break;
 			case EAnimatrixAction::HairPartingMoveUp: hairStage->MoveSelectedPartingUp(); break;
 			case EAnimatrixAction::HairPartingMoveDown: hairStage->MoveSelectedPartingDown(); break;
 			case EAnimatrixAction::HairPartingSideLeft: hairStage->SetSelectedPartingSide(0); break;
@@ -4451,6 +4659,7 @@ namespace
 
 			UpdateHighlight();
 
+			bool endedPartingDrag = me.HasFlag(MouseEvent::LUp) && isDraggingPartingVertex;
 			if (me.HasFlag(MouseEvent::LUp))
 			{
 				isLeftPainting = false;
@@ -4470,6 +4679,12 @@ namespace
 			{
 				isShoePress = false;
 				shoePressTravel = max(shoePressTravel, max(abs(me.cursorPos.x - shoePressPos.x), abs(me.cursorPos.y - shoePressPos.y)));
+				if (mode == EAnimatrixMode::HairEditor && hairStage)
+				{
+					HairPartingDebug& dbg = hairStage->PartingDebug();
+					if (isOverPanel) SafeFormat(dbg.click, "ignored - released over a panel");
+					else if (shoePressTravel > CLICK_SLOP_PIXELS) SafeFormat(dbg.click, "ignored - moved %d px (max %d)", (int)shoePressTravel, (int)CLICK_SLOP_PIXELS);
+				}
 				if (shoePressTravel <= CLICK_SLOP_PIXELS && !isOverPanel)
 				{
 					if (mode == EAnimatrixMode::ShoeDesign) shoeStage->ClickAt(me.cursorPos);
@@ -4477,6 +4692,11 @@ namespace
 					else if (mode == EAnimatrixMode::KeyFramePose) poseStage->ClickAt(me.cursorPos);
 					else if (mode == EAnimatrixMode::HairEditor) hairStage->ClickAt(me.cursorPos);
 				}
+			}
+
+			if (mode == EAnimatrixMode::HairEditor && hairStage && endedPartingDrag)
+			{
+				SafeFormat(hairStage->PartingDebug().click, "vertex drag finished");
 			}
 
 			if (mode == EAnimatrixMode::Face && OnFaceMouse(me, isOverPanel))
@@ -4526,6 +4746,7 @@ namespace
 			else if (mode == EAnimatrixMode::HairEditor && me.HasFlag(MouseEvent::LDown) && !isOverPanel && hairStage->BeginPartingVertexDrag(me.cursorPos))
 			{
 				isDraggingPartingVertex = true;
+				SafeFormat(hairStage->PartingDebug().click, "dragging an existing parting vertex");
 			}
 			else if (isDraggingPartingVertex && mode == EAnimatrixMode::HairEditor)
 			{
@@ -4536,6 +4757,7 @@ namespace
 				isShoePress = true;
 				shoePressPos = me.cursorPos;
 				shoePressTravel = 0;
+				if (mode == EAnimatrixMode::HairEditor && hairStage) SafeFormat(hairStage->PartingDebug().click, "pressed - awaiting release");
 			}
 			else if (isShoePress)
 			{
@@ -4545,6 +4767,10 @@ namespace
 			if (mode == EAnimatrixMode::HairEditor && !isOverPanel && !isDragging && !isDraggingPartingVertex)
 			{
 				hairStage->HoverAt(me.cursorPos);
+			}
+			else if (mode == EAnimatrixMode::HairEditor && !isOverPanel && isDragging && hairStage)
+			{
+				SafeFormat(hairStage->PartingDebug().spot, "ignored - turning the view");
 			}
 
 			if (me.HasFlag(MouseEvent::RUp))

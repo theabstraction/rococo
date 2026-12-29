@@ -1613,6 +1613,30 @@ namespace Rococo::Animatrix
 		Vec3 vertices[MAX_VERTICES] = {};
 		int32 selectedVertex = -1;
 		int32 hoveredVertex = -1;
+		bool cursorTooClose = false;
+		int32 dragRejection = 0;        // 1 = below the allowed scalp area, 2 = off the head
+		static constexpr int32 SIDE_COMB_PTS = 9;
+		int32 sideCombCount = 0;
+		Vec3 sideCombBase[SIDE_COMB_PTS] = {};
+		Vec3 sideCombDir[SIDE_COMB_PTS] = {};
+		int32 sideCombSide = 0;          // 0 = Left, 1 = Right
+		bool sideCombEnabled = true;
+	};
+
+	struct HairPartingDebug
+	{
+		static constexpr int32 LINE_COUNT = 7;
+		bool hasSpot = false;
+		bool hasDistance = false;
+		float distance = 0.0f;   // Metres from the start point
+		float height = 0.0f;     // Metres along the head's up axis
+		float limit = 0.0f;
+		float hoverMs = -1.0f;
+		bool hoverSkipped = false;
+		float previewMs = -1.0f;
+		char spot[128] = "no hover yet";
+		char click[128] = "no click yet";
+		char mesh[160] = "no mesh yet";
 	};
 
 	struct HairCardTelemetry
@@ -1639,6 +1663,8 @@ namespace Rococo::Animatrix
 		HairPartingSideSettings activeSide;
 		int32 activePartingCards = 0;
 		int32 activePartingTriangles = 0;
+		HairPartingDebug partingDebug;
+		int32 partingCardsState = 0;   // 0 = none selected, 1 = curve only, 2 = stale cards, 3 = generated cards
 		HString status;
 	};
 
@@ -1685,6 +1711,7 @@ namespace Rococo::Animatrix
 		[[nodiscard]] virtual bool IsCreatingParting() const = 0;
 		virtual void SelectParting(int32 index) = 0;
 		virtual void DeleteSelectedParting() = 0;
+		virtual void GenerateSelectedParting() = 0;
 		virtual void MoveSelectedPartingUp() = 0;
 		virtual void MoveSelectedPartingDown() = 0;
 		virtual void SetSelectedPartingSide(int32 side) = 0;
@@ -1695,6 +1722,7 @@ namespace Rococo::Animatrix
 		virtual void EndPartingVertexDrag() = 0;
 		[[nodiscard]] virtual bool IsDraggingPartingVertex() const = 0;
 		virtual void GetPartingOverlay(OUT HairPartingOverlay& overlay) const = 0;
+		virtual HairPartingDebug& PartingDebug() = 0;
 		[[nodiscard]] virtual ID_TEXTURE PreviewStripTexture() = 0;
 		[[nodiscard]] virtual HairCardTelemetry Telemetry() const = 0;
 		[[nodiscard]] virtual cstr Status() const = 0;
@@ -2129,7 +2157,8 @@ namespace Rococo::Animatrix
 		HairPartingMoveDown,
 		HairPartingSideLeft,
 		HairPartingSideRight,
-		HairPartingSideToggle
+		HairPartingSideToggle,
+		HairPartingGenerate
 	};
 
 	// The values the panel's sliders set

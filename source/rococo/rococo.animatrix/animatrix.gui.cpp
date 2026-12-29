@@ -944,6 +944,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				hairStripPreviewBox->Panel().SetPanelRenderer(renderer ? &hairPreviewPanelRenderer : nullptr);
 			}
 		}
+		IGRWidgetText* hairPartingDebugText[HairPartingDebug::LINE_COUNT] = {};
+		HString hairPartingDebugShown[HairPartingDebug::LINE_COUNT];
 		HairCardTelemetry hairShown;
 		IGRWidgetText* hairCardSummaryText = nullptr;
 		IGRWidgetComboBox* hairPartingCombo = nullptr;
@@ -2799,6 +2801,17 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddButtonRow("Active", ERowKind::Toggle, {
 				ButtonSpec{ "Side enabled", EAnimatrixAction::HairPartingSideToggle }
 			});
+			AddButtonRow("Part cards", ERowKind::Choice, {
+				ButtonSpec{ "Generate", EAnimatrixAction::HairPartingGenerate }
+			});
+			AddHeader("Parting debug");
+			for (int32 i = 0; i < HairPartingDebug::LINE_COUNT; ++i)
+			{
+				auto& debugRow = AddRowDivision(ROW_HEIGHT - 3);
+				debugRow.Panel().SetClipChildren(true);
+				hairPartingDebugText[i] = &AddText(debugRow.Widget(), "", fontId, TEXT_INDENT);
+			}
+
 			AddSlider("Cards / layer", EAnimatrixSetting::HairPartingCardsPerLayer, 1.0, 24.0, 1.0, 1.0, "%.0f");
 			AddSlider("Layers", EAnimatrixSetting::HairPartingLayers, 1.0, 6.0, 1.0, 1.0, "%.0f");
 			AddSlider("Layer space", EAnimatrixSetting::HairPartingLayerSpacing, 0.2, 3.0, 0.1, 0.01, "%.1f cm");
@@ -2825,9 +2838,37 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			EndPage();
 		}
 
-		void UpdateHairPage(const HairCardTelemetry& info) override
+			void UpdateHairPage(const HairCardTelemetry& info) override
 		{
 			hairShown = info;
+			{
+				const HairPartingDebug& d = info.partingDebug;
+				char lines[HairPartingDebug::LINE_COUNT][200] = {};
+				cstr step = "idle";
+				if (info.isCreatingParting) step = info.partingPickStep <= 1 ? "1 - pick start" : "2 - pick end";
+				else if (info.isPlanting) step = "planting a card";
+				else if (info.selectedPartingIndex >= 0) step = "editing parting";
+				SafeFormat(lines[0], "Step: %s | stored %d", step, (int)info.partingCount);
+				SafeFormat(lines[1], "Spot: %s", d.spot);
+				if (d.hasDistance) SafeFormat(lines[2], "Dist: %.2f cm / min 1.50 cm", (double)(d.distance * 100.0f));
+				else SafeFormat(lines[2], "Dist: - / min 1.50 cm");
+				if (d.hasSpot) SafeFormat(lines[3], "Height: %.1f cm / limit %.1f cm", (double)(d.height * 100.0f), (double)(d.limit * 100.0f));
+				else SafeFormat(lines[3], "Height: - / limit -");
+				SafeFormat(lines[4], "Click: %s", d.click);
+				char hover[32] = "-", preview[32] = "-";
+				if (d.hoverMs >= 0.0f) SafeFormat(hover, "%.2f ms", (double)d.hoverMs);
+				if (d.previewMs >= 0.0f) SafeFormat(preview, "%.2f ms", (double)d.previewMs);
+				SafeFormat(lines[5], "Time: hover %s | preview %s", hover, preview);
+				SafeFormat(lines[6], "Mesh: %s", d.mesh);
+				for (int32 i = 0; i < HairPartingDebug::LINE_COUNT; ++i)
+				{
+					if (hairPartingDebugText[i] && !Eq(hairPartingDebugShown[i], lines[i]))
+					{
+						hairPartingDebugShown[i] = lines[i];
+						hairPartingDebugText[i]->SetText(lines[i]);
+					}
+				}
+			}
 			ShowColour(25, info.settings.rootColour);
 			ShowColour(26, info.settings.tipColour);
 			ShowColour(27, info.settings.variationColour);
@@ -2883,7 +2924,9 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				}
 				else if (info.partingCount > 0 && info.selectedPartingIndex >= 0)
 				{
-					SafeFormat(buf, "Parting %d/%d | %d cards (%d tris)", info.selectedPartingIndex + 1, info.partingCount, info.activePartingCards, info.activePartingTriangles);
+					if (info.partingCardsState == 1) SafeFormat(buf, "Parting %d/%d | curve only - press Generate", info.selectedPartingIndex + 1, info.partingCount);
+					else if (info.partingCardsState == 2) SafeFormat(buf, "Parting %d/%d | cards stale - press Generate", info.selectedPartingIndex + 1, info.partingCount);
+					else SafeFormat(buf, "Parting %d/%d | %d cards (%d tris)", info.selectedPartingIndex + 1, info.partingCount, info.activePartingCards, info.activePartingTriangles);
 				}
 				else if (info.placedCardCount > 0)
 				{

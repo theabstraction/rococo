@@ -92,7 +92,10 @@ namespace Rococo::Graphics
 		TXUNIT_MATERIALS_ORM_SLOTS = 27,
 
 		// The strand direction map of a hair section of a doll, linear RGB, read by the hair variants of the doll pixel shaders. See IDollHouse.SetSectionHairShading and hair.api.hlsl
-		TXUNIT_DOLL_HAIR_TANGENT = 28
+		TXUNIT_DOLL_HAIR_TANGENT = 28,
+
+		// The palette of an Animatrix generated hair section: root, tip and variation colours as sRGB bytes in texels 0, 1 and 2, read by doll.g.cns.clip.hair.scales.ps. See RAL::RALMeshSection::hairPalette
+		TXUNIT_DOLL_HAIR_PALETTE = 29
 	};
 
 	namespace Fonts

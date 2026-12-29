@@ -47,7 +47,7 @@ namespace Rococo::Animatrix
 			return (uint8)(c * 255.0f + 0.5f);
 		}
 
-		inline bool SameSettings(const HairCardSettings& a, const HairCardSettings& b)
+		inline bool SameColours(const HairCardSettings& a, const HairCardSettings& b)
 		{
 			return a.rootColour.red == b.rootColour.red &&
 				a.rootColour.green == b.rootColour.green &&
@@ -57,8 +57,12 @@ namespace Rococo::Animatrix
 				a.tipColour.blue == b.tipColour.blue &&
 				a.variationColour.red == b.variationColour.red &&
 				a.variationColour.green == b.variationColour.green &&
-				a.variationColour.blue == b.variationColour.blue &&
-				a.strandCount == b.strandCount &&
+				a.variationColour.blue == b.variationColour.blue;
+		}
+
+		inline bool SameSettings(const HairCardSettings& a, const HairCardSettings& b)
+		{
+			return a.strandCount == b.strandCount &&
 				fabsf(a.hairLength - b.hairLength) < 1.0e-5f &&
 				fabsf(a.tangleChance - b.tangleChance) < 1.0e-5f &&
 				fabsf(a.tangleAmount - b.tangleAmount) < 1.0e-5f &&
@@ -265,7 +269,7 @@ namespace Rococo::Animatrix
 		}
 
 		// Builds renormalised vector mips (used for tangent-space normal map and hair tangent map)
-		void BuildRenormalisedVectorMips(MipChain& chain, const MipChain& alphaRef)
+		void BuildRenormalisedVectorMips(MipChain& chain, const MipChain& alphaRef, bool keepSourceAlpha = false)
 		{
 			uint32 sw = STRIP_W;
 			uint32 sh = STRIP_H;
@@ -316,7 +320,22 @@ namespace Rococo::Animatrix
 						dst[didx].red = ToByte(n.x * 0.5f + 0.5f);
 						dst[didx].green = ToByte(n.y * 0.5f + 0.5f);
 						dst[didx].blue = ToByte(n.z * 0.5f + 0.5f);
-						dst[didx].alpha = dstAlpha[didx].alpha;
+						if (keepSourceAlpha)
+						{
+							// The alpha is the per strand shade, averaged over the covered texels so transparent neighbours do not darken it
+							float aW = 0.0f, aP = 0.0f;
+							for (int32 k = 0; k < 4; k++)
+							{
+								float w = (float)srcAlpha[idx[k]].alpha * (1.0f / 255.0f);
+								aW += (float)src[idx[k]].alpha * w;
+								aP += (float)src[idx[k]].alpha;
+							}
+							dst[didx].alpha = (uint8)clamp((wSum > 1.0e-5f ? aW / wSum : aP * 0.25f) + 0.5f, 0.0f, 255.0f);
+						}
+						else
+						{
+							dst[didx].alpha = dstAlpha[didx].alpha;
+						}
 					}
 				}
 
@@ -396,6 +415,50 @@ namespace Rococo::Animatrix
 			}
 		}
 
+
+		// Copies the alpha of covered texels into neighbouring transparent texels, so filtering the shade stored in the normal map alpha does not darken strand edges
+		void DilateAlpha(std::vector<RGBAb>& img, uint32 w, uint32 h, int32 passes)
+		{
+			std::vector<uint8> valid((size_t)w * (size_t)h, 0);
+			for (size_t i = 0; i < img.size(); i++) valid[i] = img[i].alpha > 0 ? 1 : 0;
+			for (int32 pass = 0; pass < passes; pass++)
+			{
+				std::vector<RGBAb> next = img;
+				std::vector<uint8> nextValid = valid;
+				bool anyChanged = false;
+				for (uint32 y = 0; y < h; y++)
+				{
+					for (uint32 x = 0; x < w; x++)
+					{
+						size_t idx = (size_t)y * w + x;
+						if (valid[idx]) continue;
+						int32 sum = 0, cnt = 0;
+						const int32 ox[4] = { -1, 1, 0, 0 };
+						const int32 oy[4] = { 0, 0, -1, 1 };
+						for (int32 k = 0; k < 4; k++)
+						{
+							int32 nx = (int32)x + ox[k];
+							int32 ny = (int32)y + oy[k];
+							if (nx < 0 || ny < 0 || nx >= (int32)w || ny >= (int32)h) continue;
+							size_t nidx = (size_t)ny * w + (size_t)nx;
+							if (!valid[nidx]) continue;
+							sum += img[nidx].alpha;
+							cnt++;
+						}
+						if (cnt > 0)
+						{
+							next[idx].alpha = (uint8)(sum / cnt);
+							nextValid[idx] = 1;
+							anyChanged = true;
+						}
+					}
+				}
+				img = next;
+				valid.swap(nextValid);
+				if (!anyChanged) break;
+			}
+		}
+
 		class HairCardTextures final : public IHairCardTextures
 		{
 			Platform& platform;
@@ -403,13 +466,17 @@ namespace Rococo::Animatrix
 			bool hasGenerated = false;
 
 			MipChain colourMips;
+			std::vector<uint8> scaleMips[MIP_COUNT];
+			const uint8* scalePtrs[MIP_COUNT] = {};
+			RGBAb palette[4] = {};
 			MipChain normalMips;
 			MipChain srmfMips;
 			MipChain tangentMips;
 			MipChain glossPreviewMips;
 			MipChain aoPreviewMips;
 
-			ID_TEXTURE texColour;         // sRGB for 3D hair cards
+			ID_TEXTURE texColour;         // R8G8_UNORM colour scales for 3D hair cards: R 0 transparent else main scale 1..255, G third colour blend
+			ID_TEXTURE texPalette;        // 4x1 RGBA8 UNORM: root, tip and variation colours as sRGB bytes
 			ID_TEXTURE texColourPreview;  // Linear/UNORM for GUI display
 			ID_TEXTURE texNormal;
 			ID_TEXTURE texSrmf;
@@ -431,9 +498,9 @@ namespace Rococo::Animatrix
 				std::vector<float> topTx(total, 0.0f);
 				std::vector<float> topTy(total, 1.0f);
 				std::vector<float> topCross(total, 0.0f);
-				std::vector<float> topR(total, 0.0f);
-				std::vector<float> topG(total, 0.0f);
-				std::vector<float> topB(total, 0.0f);
+				std::vector<float> topScale(total, 0.0f);
+				std::vector<float> topBlend(total, 0.0f);
+				std::vector<float> topShade(total, 1.0f);
 				std::vector<uint16> overlap(total, 0);
 
 				const int32 strandCount = clamp(s.strandCount, 20, 256);
@@ -518,9 +585,6 @@ namespace Rococo::Animatrix
 						float ty = invLen;
 
 						float v = (float)y / (float)(STRIP_H - 1);
-						float r = Lerp(Lerp(rootR, tipR, v), varR, varMix) * shadeMul;
-						float g = Lerp(Lerp(rootG, tipG, v), varG, varMix) * shadeMul;
-						float b = Lerp(Lerp(rootB, tipB, v), varB, varMix) * shadeMul;
 
 						int32 curXi = clamp((int32)(xf + 0.5f), 0, (int32)STRIP_W - 1);
 						int32 step = curXi >= prevXi ? 1 : -1;
@@ -536,9 +600,9 @@ namespace Rococo::Animatrix
 								topTy[idx] = ty;
 								// Sub-pixel cylindrical cross-section offset across the 1-px thread
 								topCross[idx] = clamp(((float)px + 0.5f - xf) * 1.45f, -0.82f, 0.82f);
-								topR[idx] = clamp(r, 0.0f, 1.0f);
-								topG[idx] = clamp(g, 0.0f, 1.0f);
-								topB[idx] = clamp(b, 0.0f, 1.0f);
+								topScale[idx] = v;
+								topBlend[idx] = varMix;
+								topShade[idx] = shadeMul;
 							}
 							if (px == curXi) break;
 							px += step;
@@ -549,6 +613,15 @@ namespace Rococo::Animatrix
 				}
 
 				auto& col0 = colourMips.levels[0];
+				{
+					uint32 sw = STRIP_W, sh = STRIP_H;
+					for (uint32 m = 0; m < MIP_COUNT; m++)
+					{
+						scaleMips[m].assign((size_t)sw * sh * 2, 0);
+						sw = sw > 1 ? sw >> 1 : 1;
+						sh = sh > 1 ? sh >> 1 : 1;
+					}
+				}
 				auto& nrm0 = normalMips.levels[0];
 				auto& srmf0 = srmfMips.levels[0];
 				auto& tan0 = tangentMips.levels[0];
@@ -614,8 +687,14 @@ namespace Rococo::Animatrix
 						uint8 aoByte = ToByte(ao);
 
 						// Bake AO into colour RGB so doll.g.cns.clip.hair.ps shows inter-strand occlusion immediately
-						col0[idx] = RGBAb(ToByte(topR[idx] * ao), ToByte(topG[idx] * ao), ToByte(topB[idx] * ao), 255);
-						nrm0[idx] = RGBAb(ToByte(n.x * 0.5f + 0.5f), ToByte(n.y * 0.5f + 0.5f), ToByte(n.z * 0.5f + 0.5f), 255);
+						float cr = Lerp(Lerp(rootR, tipR, topScale[idx]), varR, topBlend[idx]) * topShade[idx];
+						float cg = Lerp(Lerp(rootG, tipG, topScale[idx]), varG, topBlend[idx]) * topShade[idx];
+						float cb = Lerp(Lerp(rootB, tipB, topScale[idx]), varB, topBlend[idx]) * topShade[idx];
+						col0[idx] = RGBAb(ToByte(cr * ao), ToByte(cg * ao), ToByte(cb * ao), 255);
+						scaleMips[0][idx * 2] = (uint8)(1 + (int32)(clamp(topScale[idx], 0.0f, 1.0f) * 254.0f + 0.5f));
+						scaleMips[0][idx * 2 + 1] = ToByte(topBlend[idx]);
+						// Alpha holds the per strand shade, divided by 1.25 so that the largest shade (1.14) fits in 8 bits. The scales shader multiplies it back
+						nrm0[idx] = RGBAb(ToByte(n.x * 0.5f + 0.5f), ToByte(n.y * 0.5f + 0.5f), ToByte(n.z * 0.5f + 0.5f), ToByte(topShade[idx] / 1.25f));
 						// SRMF: R=specular (1.0), G=roughness (1-gloss), B=metallic (0), A=AO
 						srmf0[idx] = RGBAb(255, ToByte(1.0f - glossVal), 0, aoByte);
 						tan0[idx] = RGBAb(ToByte(tx * 0.5f + 0.5f), ToByte(ty * 0.5f + 0.5f), 128, 255);
@@ -627,6 +706,7 @@ namespace Rococo::Animatrix
 				// Dilate RGB into transparent texels before mip generation so edges never bleed dark fringes
 				DilateRGB(col0, STRIP_W, STRIP_H, 5);
 				DilateRGB(nrm0, STRIP_W, STRIP_H, 5);
+				DilateAlpha(nrm0, STRIP_W, STRIP_H, 5);
 				DilateRGB(srmf0, STRIP_W, STRIP_H, 5);
 				DilateRGB(tan0, STRIP_W, STRIP_H, 5);
 				DilateRGB(gloss0, STRIP_W, STRIP_H, 5);
@@ -634,11 +714,155 @@ namespace Rococo::Animatrix
 
 				// Build full 12-level mip chains
 				BuildColourAlphaMips(colourMips);
-				BuildRenormalisedVectorMips(normalMips, colourMips);
+				BuildScaleMips();
+				palette[0] = RGBAb(s.rootColour.red, s.rootColour.green, s.rootColour.blue, 255);
+				palette[1] = RGBAb(s.tipColour.red, s.tipColour.green, s.tipColour.blue, 255);
+				palette[2] = RGBAb(s.variationColour.red, s.variationColour.green, s.variationColour.blue, 255);
+				palette[3] = RGBAb(255, 255, 255, 255);
+				BuildRenormalisedVectorMips(normalMips, colourMips, true);
 				BuildRenormalisedVectorMips(tangentMips, colourMips);
 				BuildLinearDataMips(srmfMips, colourMips, false);
 				BuildLinearDataMips(glossPreviewMips, colourMips, true);
 				BuildLinearDataMips(aoPreviewMips, colourMips, true);
+			}
+
+
+			void BuildScaleMips()
+			{
+				uint32 sw = STRIP_W;
+				uint32 sh = STRIP_H;
+				for (uint32 m = 1; m < MIP_COUNT; m++)
+				{
+					uint32 dw = sw > 1 ? (sw >> 1) : 1;
+					uint32 dh = sh > 1 ? (sh >> 1) : 1;
+					const auto& src = scaleMips[m - 1];
+					const auto& srcAlpha = colourMips.levels[m - 1];
+					const auto& dstAlpha = colourMips.levels[m];
+					auto& dst = scaleMips[m];
+
+					for (uint32 dy = 0; dy < dh; dy++)
+					{
+						uint32 sy0 = dy * 2;
+						uint32 sy1 = (sy0 + 1 < sh) ? (sy0 + 1) : sy0;
+						for (uint32 dx = 0; dx < dw; dx++)
+						{
+							uint32 sx0 = dx * 2;
+							uint32 sx1 = (sx0 + 1 < sw) ? (sx0 + 1) : sx0;
+							const size_t idx[4] = {
+								(size_t)sy0 * sw + sx0,
+								(size_t)sy0 * sw + sx1,
+								(size_t)sy1 * sw + sx0,
+								(size_t)sy1 * sw + sx1
+							};
+
+							float wSum = 0.0f;
+							float sW = 0.0f, bW = 0.0f;
+							float sP = 0.0f, bP = 0.0f;
+							int32 covered = 0;
+							for (int32 k = 0; k < 4; k++)
+							{
+								uint8 r = src[idx[k] * 2];
+								if (r == 0) continue;
+								float scale = (float)(r - 1) * (1.0f / 254.0f);
+								float blend = (float)src[idx[k] * 2 + 1] * (1.0f / 255.0f);
+								float w = (float)srcAlpha[idx[k]].alpha * (1.0f / 255.0f);
+								wSum += w;
+								sW += scale * w;
+								bW += blend * w;
+								sP += scale;
+								bP += blend;
+								covered++;
+							}
+
+							size_t didx = (size_t)dy * dw + dx;
+							if (dstAlpha[didx].alpha < 128 || covered == 0)
+							{
+								dst[didx * 2] = 0;
+								dst[didx * 2 + 1] = 0;
+								continue;
+							}
+
+							float scale = wSum > 1.0e-5f ? sW / wSum : sP / (float)covered;
+							float blend = wSum > 1.0e-5f ? bW / wSum : bP / (float)covered;
+							int32 encoded = 1 + (int32)(clamp(scale, 0.0f, 1.0f) * 254.0f + 0.5f);
+							dst[didx * 2] = (uint8)clamp(encoded, 1, 255);
+							dst[didx * 2 + 1] = ToByte(blend);
+						}
+					}
+					sw = dw;
+					sh = dh;
+				}
+			}
+
+
+			void UploadOrUpdateScales()
+			{
+				for (uint32 m = 0; m < MIP_COUNT; m++) scalePtrs[m] = scaleMips[m].data();
+				auto& tm = platform.graphics.renderer.Textures();
+				if (!texColour)
+				{
+					texColour = tm.CreateRG8Texture("animatrix.hair.card.scales", STRIP_W, STRIP_H, MIP_COUNT, scalePtrs);
+				}
+				else
+				{
+					tm.UpdateRG8Texture(texColour, MIP_COUNT, scalePtrs);
+				}
+			}
+
+			void UploadOrUpdatePalette()
+			{
+				auto& tm = platform.graphics.renderer.Textures();
+				const RGBAb* mips[1] = { palette };
+				if (!texPalette)
+				{
+					texPalette = tm.CreateRGBATexture("animatrix.hair.card.palette", 4, 1, 1, false, mips);
+				}
+				else
+				{
+					tm.UpdateRGBATexture(texPalette, 1, mips);
+				}
+			}
+
+			// Rebuilds the composited colour preview from the stored scales, shade and AO, so a colour change does not regenerate the strip
+			void RebuildColourPreview(const HairCardSettings& s)
+			{
+				const float rootR = (float)s.rootColour.red / 255.0f;
+				const float rootG = (float)s.rootColour.green / 255.0f;
+				const float rootB = (float)s.rootColour.blue / 255.0f;
+				const float tipR = (float)s.tipColour.red / 255.0f;
+				const float tipG = (float)s.tipColour.green / 255.0f;
+				const float tipB = (float)s.tipColour.blue / 255.0f;
+				const float varR = (float)s.variationColour.red / 255.0f;
+				const float varG = (float)s.variationColour.green / 255.0f;
+				const float varB = (float)s.variationColour.blue / 255.0f;
+
+				auto& col0 = colourMips.levels[0];
+				const auto& nrm0 = normalMips.levels[0];
+				const auto& srmf0 = srmfMips.levels[0];
+				const auto& scales = scaleMips[0];
+				for (size_t i = 0; i < col0.size(); i++)
+				{
+					uint8 r = scales[i * 2];
+					if (r == 0)
+					{
+						col0[i] = RGBAb(0, 0, 0, 0);
+						continue;
+					}
+					float scale = (float)(r - 1) / 254.0f;
+					float blend = (float)scales[i * 2 + 1] / 255.0f;
+					float shade = (float)nrm0[i].alpha / 255.0f * 1.25f;
+					float ao = (float)srmf0[i].alpha / 255.0f;
+					float cr = Lerp(Lerp(rootR, tipR, scale), varR, blend) * shade;
+					float cg = Lerp(Lerp(rootG, tipG, scale), varG, blend) * shade;
+					float cb = Lerp(Lerp(rootB, tipB, scale), varB, blend) * shade;
+					col0[i] = RGBAb(ToByte(cr * ao), ToByte(cg * ao), ToByte(cb * ao), 255);
+				}
+				DilateRGB(col0, STRIP_W, STRIP_H, 5);
+				BuildColourAlphaMips(colourMips);
+				palette[0] = RGBAb(s.rootColour.red, s.rootColour.green, s.rootColour.blue, 255);
+				palette[1] = RGBAb(s.tipColour.red, s.tipColour.green, s.tipColour.blue, 255);
+				palette[2] = RGBAb(s.variationColour.red, s.variationColour.green, s.variationColour.blue, 255);
+				palette[3] = RGBAb(255, 255, 255, 255);
 			}
 
 			void UploadOrUpdate(ID_TEXTURE& tex, cstr name, bool sRGB, MipChain& chain)
@@ -671,11 +895,19 @@ namespace Rococo::Animatrix
 			{
 				if (hasGenerated && SameSettings(settings, cachedSettings) && texColour)
 				{
+					if (!SameColours(settings, cachedSettings))
+					{
+						cachedSettings = settings;
+						RebuildColourPreview(settings);
+						UploadOrUpdate(texColourPreview, "animatrix.hair.card.colour.preview", false, colourMips);
+						UploadOrUpdatePalette();
+					}
 					return;
 				}
 				cachedSettings = settings;
 				GenerateCpuMaps(settings);
-				UploadOrUpdate(texColour, "animatrix.hair.card.colour", true, colourMips);
+				UploadOrUpdateScales();
+				UploadOrUpdatePalette();
 				UploadOrUpdate(texColourPreview, "animatrix.hair.card.colour.preview", false, colourMips);
 				UploadOrUpdate(texNormal, "animatrix.hair.card.normal", false, normalMips);
 				UploadOrUpdate(texSrmf, "animatrix.hair.card.srmf", false, srmfMips);
@@ -686,6 +918,7 @@ namespace Rococo::Animatrix
 			}
 
 			ID_TEXTURE ColourTexture() const override { return texColour; }
+			ID_TEXTURE PaletteTexture() const override { return texPalette; }
 			ID_TEXTURE NormalTexture() const override { return texNormal; }
 			ID_TEXTURE SrmfTexture() const override { return texSrmf; }
 			ID_TEXTURE TangentTexture() const override { return texTangent; }
@@ -714,6 +947,7 @@ namespace Rococo::Animatrix
 					}
 				};
 				release(texColour);
+				release(texPalette);
 				release(texColourPreview);
 				release(texNormal);
 				release(texSrmf);

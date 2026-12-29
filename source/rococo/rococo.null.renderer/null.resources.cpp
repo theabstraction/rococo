@@ -254,6 +254,20 @@ namespace
 			UNUSED(mipPixels);
 		}
 
+		ID_TEXTURE CreateRG8Texture(cstr name, uint32 width, uint32 height, uint32 mipCount, const uint8* const* mipPixels) override
+		{
+			UNUSED(mipCount);
+			UNUSED(mipPixels);
+			return AddTexture(name ? name : "rg8", { (int32)width, (int32)height }, TextureFormat::F_UNKNOWN, ETextureKind::Loaded);
+		}
+
+		void UpdateRG8Texture(ID_TEXTURE id, uint32 mipCount, const uint8* const* mipPixels) override
+		{
+			UNUSED(id);
+			UNUSED(mipCount);
+			UNUSED(mipPixels);
+		}
+
 		void ReleaseTexture(ID_TEXTURE id) override
 		{
 			UNUSED(id);

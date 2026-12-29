@@ -99,6 +99,9 @@ namespace Rococo::RAL
 		// The strand direction map of a hair section, assigned to TXUNIT_DOLL_HAIR_TANGENT in the ambient phase, for the hair variants of the doll pixel shaders. Invalid for other sections
 		ID_TEXTURE hairTangent;
 
+		// The palette of an Animatrix generated hair section, assigned to TXUNIT_DOLL_HAIR_PALETTE. When set, the section's colour map is R8G8_UNORM colour scales, and the shadow pass clips it with shadow.clip.scales.ps
+		ID_TEXTURE hairPalette;
+
 		// A hidden section is not drawn in any phase
 		bool isHidden;
 

@@ -100,6 +100,11 @@ namespace Rococo::Graphics
 		// Update its contents in place with UpdateRGBATexture and free its GPU resources with ReleaseTexture
 		[[nodiscard]] virtual ID_TEXTURE CreateRGBATexture(cstr name, uint32 width, uint32 height, uint32 mipCount, bool sRGB, const RGBAb* const* mipPixels) = 0;
 		virtual void UpdateRGBATexture(ID_TEXTURE id, uint32 mipCount, const RGBAb* const* mipPixels) = 0;
+
+		// Creates a 2D R8G8_UNORM texture of width x height with mipCount mip levels, filled from mipPixels[0..mipCount-1], two bytes per texel, R then G.
+		// Update its contents in place with UpdateRG8Texture and free its GPU resources with ReleaseTexture
+		[[nodiscard]] virtual ID_TEXTURE CreateRG8Texture(cstr name, uint32 width, uint32 height, uint32 mipCount, const uint8* const* mipPixels) = 0;
+		virtual void UpdateRG8Texture(ID_TEXTURE id, uint32 mipCount, const uint8* const* mipPixels) = 0;
 		virtual void ReleaseTexture(ID_TEXTURE id) = 0;
 		virtual ICubeTextures& CubeTextures() = 0;
 		virtual void SetGenericTextureArray(ID_TEXTURE id) = 0;

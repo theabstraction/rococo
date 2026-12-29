@@ -16,6 +16,14 @@
 #define DOLL_HAIR_TANGENT 0
 #endif
 
+#ifndef DOLL_HAIR_COLOUR_SCALES
+#define DOLL_HAIR_COLOUR_SCALES 0
+#endif
+
+#if DOLL_HAIR_COLOUR_SCALES
+#include "hair.scales.api.hlsl"
+#endif
+
 #ifndef DOLL_NORMAL_MAP
 #error "Define DOLL_NORMAL_MAP as 0 or 1 before including doll.g.api.hlsl"
 #endif
@@ -83,7 +91,13 @@ GBufferOutput main(ObjectPixelVertex p, bool isFrontFace : SV_IsFrontFace)
     ClipScreenDoor(p.position);
 
     float2 uv = p.uv_and_gloss.xy;
+#if DOLL_HAIR_COLOUR_SCALES
+    // The colour map holds the main colour scale and the third colour blend, see hair.scales.api.hlsl
+    HairScaleSample hairScales = SampleHairScales(uv);
+    float4 texel = float4(0.0f, 0.0f, 0.0f, hairScales.coverage);
+#else
     float4 texel = tx_dollColour.Sample(matSampler, uv);
+#endif
 
 #if DOLL_ALPHA_CLIP
     clip(texel.w - DOLL_ALPHA_CLIP_THRESHOLD);
@@ -111,7 +125,13 @@ GBufferOutput main(ObjectPixelVertex p, bool isFrontFace : SV_IsFrontFace)
 #endif
 
     GBufferOutput output;
+#if DOLL_HAIR_COLOUR_SCALES
+    // Per strand shade is in the alpha of the normal map, and the ambient occlusion in the alpha of the SRMF map
+    float hairShade = tx_dollNormal.Sample(normalSampler, uv).w * 1.25f;
+    output.colour = float4(ComposeHairScaleColour(hairScales, hairShade, srmf.w), gloss);
+#else
     output.colour = float4(texel.xyz, gloss);
+#endif
     output.normal = float4(normal, metalness);
 #if DOLL_HAIR_TANGENT
     // The y of the depth target carries the strand direction instead of a material occlusion, see hair.api.hlsl
