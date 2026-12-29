@@ -17,6 +17,7 @@
 #include <RAL/RAL.h>
 #include <algorithm>
 #include <math.h>
+#include <utility>
 #include <vector>
 
 using namespace Rococo;
@@ -58,7 +59,6 @@ namespace Rococo::Animatrix
 			return false;
 		}
 
-		constexpr cstr HAIR_CARD_PREVIEW_MESH = "animatrix.hair.card.preview";
 		constexpr float HAIR_CARD_MIN_LENGTH = 0.0127f;     // 0.5 inch
 		constexpr float HAIR_CARD_MAX_LENGTH = 0.45f;       // Shoulder length
 		constexpr float HAIR_CARD_DEFAULT_LENGTH = 0.16f;
@@ -387,11 +387,12 @@ namespace Rococo::Animatrix
 			std::vector<PlacedHairCard> placedCards;
 			PlacedHairCard previewCard;
 			int32 selectedCardIndex = -1;
+			int32 selectionBeforePlanting = -1;
 			bool isPlanting = false;
 			bool hasPreviewHit = false;
 			uint32 nextCardSeed = 1001u;
 			uint32 nextCardMeshSerial = 1u;
-			// Defaults carried into new / replanted cards and kept synced with GUI sliders even before a card exists
+			// Last-used settings, copied into a new card when planting starts
 			float activeLength = HAIR_CARD_DEFAULT_LENGTH;
 			float activeTipWidth = HAIR_CARD_DEFAULT_TIP_WIDTH;
 			int32 activeLateralLevel = 1;
@@ -1080,19 +1081,56 @@ namespace Rococo::Animatrix
 				}
 			}
 
+			void ReleaseCard(PlacedHairCard& card)
+			{
+				if (card.entityId && platform.world.ECS.IsActive(card.entityId))
+				{
+					// Deprecation can be deferred, so detach the body from the mesh before freeing the mesh
+					if (auto cardBody = API::ForIBodyComponent::Get(card.entityId))
+					{
+						cardBody->SetMesh(ID_SYS_MESH::Invalid());
+						cardBody->SetTransparency(1.0f);
+					}
+				}
+				Deprecate(card.entityId);
+				if (card.meshName.length() > 0)
+				{
+					platform.graphics.meshes.Delete(to_fstring(card.meshName));
+				}
+				card = PlacedHairCard{};
+			}
+
 			void DestroyPlacedCards()
 			{
 				for (auto& card : placedCards)
 				{
-					Deprecate(card.entityId);
+					ReleaseCard(card);
 				}
 				placedCards.clear();
 				selectedCardIndex = -1;
+				selectionBeforePlanting = -1;
 
-				Deprecate(previewCard.entityId);
-				previewCard.hasMesh = false;
+				ReleaseCard(previewCard);
 				isPlanting = false;
 				hasPreviewHit = false;
+			}
+
+			void EndPlanting(bool restoreSelection)
+			{
+				ReleaseCard(previewCard);
+				isPlanting = false;
+				hasPreviewHit = false;
+				selectedCardIndex = -1;
+				if (restoreSelection)
+				{
+					selectedCardIndex = selectionBeforePlanting;
+					if (selectedCardIndex >= 0 && (size_t)selectedCardIndex < placedCards.size())
+					{
+						SyncDefaultsFromCard(placedCards[(size_t)selectedCardIndex]);
+					}
+				}
+				selectionBeforePlanting = -1;
+				UpdateCardEmissive();
 			}
 
 			void BuildHeadSurfaceData()
@@ -1309,7 +1347,7 @@ namespace Rococo::Animatrix
 				headSurface.valid = !headSurface.tris.empty();
 			}
 
-			void BuildCardMesh(PlacedHairCard& card, bool isPreview)
+			void BuildCardMesh(PlacedHairCard& card)
 			{
 				if (!cardTextures) return;
 				cardTextures->EnsureGenerated(cardSettings);
@@ -1563,21 +1601,23 @@ namespace Rococo::Animatrix
 					}
 				}
 
+				auto& mb = platform.graphics.meshes;
 				if (card.meshName.length() == 0)
 				{
-					if (isPreview)
-					{
-						card.meshName = HAIR_CARD_PREVIEW_MESH;
-					}
-					else
+					// Serial numbers are never reused, so removing another card does not change or take over this card's name
+					for (;;)
 					{
 						char nameBuf[64];
 						SafeFormat(nameBuf, "animatrix.hair.card.%u", nextCardMeshSerial++);
-						card.meshName = nameBuf;
+						ID_SYS_MESH existingId;
+						AABB existingBounds{};
+						if (!mb.TryGetByName(nameBuf, OUT existingId, OUT existingBounds))
+						{
+							card.meshName = nameBuf;
+							break;
+						}
 					}
 				}
-
-				auto& mb = platform.graphics.meshes;
 
 				card.pickTris.clear();
 				card.pickTris.reserve((size_t)(segCount * HAIR_CARD_ACROSS_QUADS * 2));
@@ -1672,17 +1712,17 @@ namespace Rococo::Animatrix
 
 			PlacedHairCard* ActiveEditableCard()
 			{
+				if (!isActive || showHair) return nullptr;
 				if (isPlanting) return &previewCard;
 				if (selectedCardIndex >= 0 && (size_t)selectedCardIndex < placedCards.size()) return &placedCards[(size_t)selectedCardIndex];
-				if (placedCards.size() == 1) return &placedCards[0];
 				return nullptr;
 			}
 
 			const PlacedHairCard* ActiveEditableCardConst() const
 			{
+				if (!isActive || showHair) return nullptr;
 				if (isPlanting) return &previewCard;
 				if (selectedCardIndex >= 0 && (size_t)selectedCardIndex < placedCards.size()) return &placedCards[(size_t)selectedCardIndex];
-				if (placedCards.size() == 1) return &placedCards[0];
 				return nullptr;
 			}
 
@@ -1703,13 +1743,13 @@ namespace Rococo::Animatrix
 				{
 					if (card.dirty)
 					{
-						BuildCardMesh(card, false);
+						BuildCardMesh(card);
 						sceneChanged = true;
 					}
 				}
 				if (isPlanting && hasPreviewHit && previewCard.dirty)
 				{
-					BuildCardMesh(previewCard, true);
+					BuildCardMesh(previewCard);
 					sceneChanged = true;
 				}
 				UpdateCardEmissive();
@@ -2232,8 +2272,7 @@ namespace Rococo::Animatrix
 				showHair = show;
 				if (showHair && isPlanting)
 				{
-					isPlanting = false;
-					hasPreviewHit = false;
+					EndPlanting(true);
 				}
 				status = showHair ? (isApplied ? "Applied hair cards shown" : "Original hair shown") : "Hair hidden (bald head)";
 				RebuildSceneList();
@@ -2272,6 +2311,7 @@ namespace Rococo::Animatrix
 				}
 				if (isApplied)
 				{
+					if (isPlanting) EndPlanting(true);
 					showHair = true;
 					status = "Generated 256x2048 hair strip applied to hair cards";
 				}
@@ -2294,6 +2334,9 @@ namespace Rococo::Animatrix
 					CancelPlantingCard();
 					return;
 				}
+				ReleaseCard(previewCard);
+				selectionBeforePlanting = selectedCardIndex;
+				selectedCardIndex = -1;
 				isPlanting = true;
 				hasPreviewHit = false;
 				previewCard.length = activeLength;
@@ -2304,14 +2347,14 @@ namespace Rococo::Animatrix
 				previewCard.curlSeed = activeCurlSeed;
 				previewCard.dirty = true;
 				status = "Move mouse over scalp; left-click or Enter to plant, Esc to cancel";
+				UpdateCardEmissive();
 				RebuildSceneList();
 			}
 
 			void CancelPlantingCard() override
 			{
 				if (!isPlanting) return;
-				isPlanting = false;
-				hasPreviewHit = false;
+				EndPlanting(true);
 				status = "Card planting cancelled";
 				RebuildSceneList();
 			}
@@ -2325,62 +2368,32 @@ namespace Rococo::Animatrix
 			{
 				if (!isActive || !isPlanting || !hasPreviewHit) return false;
 
-				if (placedCards.empty())
-				{
-					PlacedHairCard card{};
-					card.rootPos = previewCard.rootPos;
-					card.rootNormal = previewCard.rootNormal;
-					card.length = previewCard.length;
-					card.tipWidth = previewCard.tipWidth;
-					card.lateralLevel = previewCard.lateralLevel;
-					card.lateralSeed = previewCard.lateralSeed;
-					card.curlLevel = previewCard.curlLevel;
-					card.curlSeed = previewCard.curlSeed;
-					card.dirty = true;
-					placedCards.push_back(card);
-					selectedCardIndex = 0;
-				}
-				else
-				{
-					// Single-card workflow for now: replant card 0 cleanly while keeping the multi-card vector intact
-					PlacedHairCard& card = placedCards[0];
-					card.rootPos = previewCard.rootPos;
-					card.rootNormal = previewCard.rootNormal;
-					card.length = previewCard.length;
-					card.tipWidth = previewCard.tipWidth;
-					card.lateralLevel = previewCard.lateralLevel;
-					card.lateralSeed = previewCard.lateralSeed;
-					card.curlLevel = previewCard.curlLevel;
-					card.curlSeed = previewCard.curlSeed;
-					card.dirty = true;
-					selectedCardIndex = 0;
-				}
+				// The preview already has its own mesh and entity: transfer both to the new card
+				placedCards.emplace_back();
+				PlacedHairCard& card = placedCards.back();
+				std::swap(card, previewCard);
+				selectedCardIndex = (int32)placedCards.size() - 1;
+				selectionBeforePlanting = -1;
 
 				isPlanting = false;
 				hasPreviewHit = false;
+				SyncDefaultsFromCard(card);
 				RebuildDirtyCards();
 				RebuildSceneList();
 				const PlacedHairCard& planted = placedCards[(size_t)selectedCardIndex];
 				char buf[160];
-				SafeFormat(buf, "Card planted (%d segs, %d tris). Wheel rotates, arrows resize, 1-9/Num 1-9 curve", planted.segmentCount, planted.triangleCount);
+				SafeFormat(buf, "Card %d planted (%d segs, %d tris). Wheel rotates, arrows resize, 1-9/Num 1-9 curve", selectedCardIndex + 1, planted.segmentCount, planted.triangleCount);
 				status = buf;
 				return true;
 			}
 
 			void RemoveSelectedCard() override
 			{
-				if (!isActive) return;
-				if (isPlanting)
-				{
-					CancelPlantingCard();
-					return;
-				}
+				if (!isActive || showHair || isPlanting) return;
 				int32 idx = selectedCardIndex;
-				if (idx < 0 && placedCards.size() == 1) idx = 0;
 				if (idx < 0 || (size_t)idx >= placedCards.size()) return;
 
-				auto& card = placedCards[(size_t)idx];
-				Deprecate(card.entityId);
+				ReleaseCard(placedCards[(size_t)idx]);
 				placedCards.erase(placedCards.begin() + idx);
 				selectedCardIndex = -1;
 				status = "Hair card removed";
@@ -2430,6 +2443,15 @@ namespace Rococo::Animatrix
 
 				float bestT = 1.0e30f;
 				int32 bestIdx = -1;
+				// Cards behind the head are hidden by it and cannot be picked through it
+				Vec3 headHit{ 0.0f, 0.0f, 0.0f };
+				Vec3 headHitNormal{ 0.0f, 0.0f, 1.0f };
+				constexpr float HEAD_OCCLUSION_TOLERANCE = 0.005f;
+				float visibleLimit = 1.0e30f;
+				if (headSurface.RayPick(eye, dir, OUT headHit, OUT headHitNormal))
+				{
+					visibleLimit = Length(headHit - eye) / max(1.0e-6f, Length(dir)) + HEAD_OCCLUSION_TOLERANCE;
+				}
 				for (size_t i = 0; i < placedCards.size(); i++)
 				{
 					const auto& card = placedCards[i];
@@ -2438,7 +2460,7 @@ namespace Rococo::Animatrix
 					for (const auto& tri : card.pickTris)
 					{
 						float t = 0.0f;
-						if (IntersectRayTriangle(eye, dir, tri.a, tri.b, tri.c, true, OUT t) && t < bestT)
+						if (IntersectRayTriangle(eye, dir, tri.a, tri.b, tri.c, true, OUT t) && t < bestT && t <= visibleLimit)
 						{
 							bestT = t;
 							bestIdx = (int32)i;
@@ -2491,9 +2513,9 @@ namespace Rococo::Animatrix
 
 			void SetActiveCardLength(float metres) override
 			{
-				activeLength = clamp(metres, HAIR_CARD_MIN_LENGTH, HAIR_CARD_MAX_LENGTH);
 				if (auto* card = ActiveEditableCard())
 				{
+					activeLength = clamp(metres, HAIR_CARD_MIN_LENGTH, HAIR_CARD_MAX_LENGTH);
 					if (fabsf(card->length - activeLength) > 1.0e-5f)
 					{
 						card->length = activeLength;
@@ -2505,14 +2527,14 @@ namespace Rococo::Animatrix
 
 			void AdjustActiveCardLength(float deltaMetres) override
 			{
-				SetActiveCardLength(activeLength + deltaMetres);
+				if (auto* card = ActiveEditableCard()) SetActiveCardLength(card->length + deltaMetres);
 			}
 
 			void SetActiveCardTipWidth(float metres) override
 			{
-				activeTipWidth = clamp(metres, HAIR_CARD_MIN_TIP_WIDTH, HAIR_CARD_MAX_TIP_WIDTH);
 				if (auto* card = ActiveEditableCard())
 				{
+					activeTipWidth = clamp(metres, HAIR_CARD_MIN_TIP_WIDTH, HAIR_CARD_MAX_TIP_WIDTH);
 					if (fabsf(card->tipWidth - activeTipWidth) > 1.0e-5f)
 					{
 						card->tipWidth = activeTipWidth;
@@ -2524,15 +2546,15 @@ namespace Rococo::Animatrix
 
 			void AdjustActiveCardTipWidth(float deltaMetres) override
 			{
-				SetActiveCardTipWidth(activeTipWidth + deltaMetres);
+				if (auto* card = ActiveEditableCard()) SetActiveCardTipWidth(card->tipWidth + deltaMetres);
 			}
 
 			void SetActiveCardLateralCurve(int32 level) override
 			{
-				activeLateralLevel = clamp(level, 1, 9);
-				activeLateralSeed = SplitMix32Card(nextCardSeed++);
 				if (auto* card = ActiveEditableCard())
 				{
+					activeLateralLevel = clamp(level, 1, 9);
+					activeLateralSeed = SplitMix32Card(nextCardSeed++);
 					card->lateralLevel = activeLateralLevel;
 					card->lateralSeed = activeLateralSeed;
 					card->dirty = true;
@@ -2545,10 +2567,10 @@ namespace Rococo::Animatrix
 
 			void SetActiveCardEndCurl(int32 level) override
 			{
-				activeCurlLevel = clamp(level, 1, 9);
-				activeCurlSeed = SplitMix32Card(nextCardSeed++ ^ 0xA5A55A5Au);
 				if (auto* card = ActiveEditableCard())
 				{
+					activeCurlLevel = clamp(level, 1, 9);
+					activeCurlSeed = SplitMix32Card(nextCardSeed++ ^ 0xA5A55A5Au);
 					card->curlLevel = activeCurlLevel;
 					card->curlSeed = activeCurlSeed;
 					card->dirty = true;
@@ -2611,6 +2633,10 @@ namespace Rococo::Animatrix
 				t.activeCardCurlLevel = activeCurlLevel;
 				if (const auto* card = ActiveEditableCardConst())
 				{
+					t.activeCardLength = card->length;
+					t.activeCardTipWidth = card->tipWidth;
+					t.activeCardLateralLevel = card->lateralLevel;
+					t.activeCardCurlLevel = card->curlLevel;
 					t.activeCardSegments = card->segmentCount;
 					t.activeCardTriangles = card->triangleCount;
 				}

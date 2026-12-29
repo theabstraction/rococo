@@ -2804,11 +2804,11 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				}
 				else if (info.hasSelectedCard)
 				{
-					SafeFormat(buf, "Selected: %d segs, %d tris | Lat %d, Curl %d", info.activeCardSegments, info.activeCardTriangles, info.activeCardLateralLevel, info.activeCardCurlLevel);
+					SafeFormat(buf, "Selected, %d total | %d tris | Lat %d, Curl %d", info.placedCardCount, info.activeCardTriangles, info.activeCardLateralLevel, info.activeCardCurlLevel);
 				}
 				else if (info.placedCardCount > 0)
 				{
-					SafeFormat(buf, "%d card (%d tris) | click to select", info.placedCardCount, info.activeCardTriangles);
+					SafeFormat(buf, "%d planted | click to select", info.placedCardCount);
 				}
 				else
 				{
