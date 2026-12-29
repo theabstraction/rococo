@@ -174,8 +174,8 @@ namespace Rococo::Animatrix
 			int32 sideCardCount[2] = { 0, 0 };
 			int32 sideTriCount[2] = { 0, 0 };
 			char sideError[2][96] = {};
-			bool dirty = true;
-			bool generated = false;
+			bool sideDirty[2] = { true, true };
+			bool sideGenerated[2] = { false, false };
 		};
 
 		void EmitDrapedCardTriangles(
@@ -463,7 +463,6 @@ namespace Rococo::Animatrix
 			uint32 nextPartingId = 1;
 			uint32 nextMeshSerial = 1;
 			int32 selectedIndex = -1;
-			int32 selectedSide = 0; // 0 = Left, 1 = Right
 
 			// Creation state
 			bool creating = false;
@@ -566,9 +565,9 @@ namespace Rococo::Animatrix
 			{
 				const HairPartingSideSettings& side = part.sides[sideIdx];
 				part.sideError[sideIdx][0] = 0;
-				if (!side.enabled || part.curvePts.size() < 2 || !surface.IsValid())
+				if (part.curvePts.size() < 2 || !surface.IsValid())
 				{
-					if (side.enabled) SafeFormat(part.sideError[sideIdx], "failed - %s", part.curvePts.size() < 2 ? "curve has fewer than 2 points" : "no head surface");
+					SafeFormat(part.sideError[sideIdx], "failed - %s", part.curvePts.size() < 2 ? "curve has fewer than 2 points" : "no head surface");
 					ReleaseSideMesh(part, sideIdx);
 					return;
 				}
@@ -812,7 +811,7 @@ namespace Rococo::Animatrix
 					// Remaining partings after the deleted slot shift down in order
 					for (size_t i = (size_t)selectedIndex; i < partings.size(); i++)
 					{
-						partings[i].dirty = true;
+						partings[i].sideDirty[0] = partings[i].sideDirty[1] = true;
 					}
 				}
 				hoveredVertex = -1;
@@ -824,8 +823,8 @@ namespace Rococo::Animatrix
 				hoverCache.valid = false;
 				if (selectedIndex <= 0 || (size_t)selectedIndex >= partings.size()) return;
 				std::swap(partings[(size_t)selectedIndex], partings[(size_t)(selectedIndex - 1)]);
-				partings[(size_t)selectedIndex].dirty = true;
-				partings[(size_t)(selectedIndex - 1)].dirty = true;
+				partings[(size_t)selectedIndex].sideDirty[0] = partings[(size_t)selectedIndex].sideDirty[1] = true;
+				partings[(size_t)(selectedIndex - 1)].sideDirty[0] = partings[(size_t)(selectedIndex - 1)].sideDirty[1] = true;
 				selectedIndex--;
 			}
 
@@ -834,29 +833,25 @@ namespace Rococo::Animatrix
 				hoverCache.valid = false;
 				if (selectedIndex < 0 || (size_t)(selectedIndex + 1) >= partings.size()) return;
 				std::swap(partings[(size_t)selectedIndex], partings[(size_t)(selectedIndex + 1)]);
-				partings[(size_t)selectedIndex].dirty = true;
-				partings[(size_t)(selectedIndex + 1)].dirty = true;
+				partings[(size_t)selectedIndex].sideDirty[0] = partings[(size_t)selectedIndex].sideDirty[1] = true;
+				partings[(size_t)(selectedIndex + 1)].sideDirty[0] = partings[(size_t)(selectedIndex + 1)].sideDirty[1] = true;
 				selectedIndex++;
 			}
 
-			void SetSelectedSide(int32 side) override
-			{
-				hoverCache.valid = false;
-				selectedSide = (side == 1) ? 1 : 0;
-			}
-
-			void SetActiveSideSettings(const HairPartingSideSettings& settings) override
+			void SetSideSettings(int32 side, const HairPartingSideSettings& settings) override
 			{
 				if (selectedIndex < 0 || (size_t)selectedIndex >= partings.size()) return;
-				partings[(size_t)selectedIndex].sides[selectedSide] = ClampSideSettings(settings);
-				partings[(size_t)selectedIndex].dirty = true;
+				int32 sideIdx = side == 1 ? 1 : 0;
+				HairParting& part = partings[(size_t)selectedIndex];
+				part.sides[sideIdx] = ClampSideSettings(settings);
+				part.sideDirty[sideIdx] = true;
 			}
 
-			HairPartingSideSettings ActiveSideSettings() const override
+			HairPartingSideSettings SideSettings(int32 side) const override
 			{
 				if (selectedIndex >= 0 && (size_t)selectedIndex < partings.size())
 				{
-					return partings[(size_t)selectedIndex].sides[selectedSide];
+					return partings[(size_t)selectedIndex].sides[side == 1 ? 1 : 0];
 				}
 				return HairPartingSideSettings{};
 			}
@@ -865,7 +860,7 @@ namespace Rococo::Animatrix
 			{
 				for (auto& part : partings)
 				{
-					part.dirty = true;
+					part.sideDirty[0] = part.sideDirty[1] = true;
 				}
 			}
 
@@ -1041,7 +1036,7 @@ namespace Rococo::Animatrix
 				}
 				part.sides[0].seed = (int32)((part.id * 17u) % 999u) + 1;
 				part.sides[1].seed = (int32)((part.id * 31u + 7u) % 999u) + 1;
-				part.dirty = true;
+				part.sideDirty[0] = part.sideDirty[1] = true;
 
 				partings.push_back(std::move(part));
 				selectedIndex = (int32)partings.size() - 1;
@@ -1117,7 +1112,7 @@ namespace Rococo::Animatrix
 				dragRejection = 0;
 				part.controlPts[(size_t)draggedVertex] = hitPos;
 				part.controlNormals[(size_t)draggedVertex] = hitNormal;
-				part.dirty = true;
+				part.sideDirty[0] = part.sideDirty[1] = true;
 				PartingTimerScope curveTimer(&debug.previewMs);
 				BuildCurveFromControls(part.controlPts, surface, OUT part.curvePts, OUT part.curveNormals, OUT part.curveTangents);
 			}
@@ -1129,7 +1124,7 @@ namespace Rococo::Animatrix
 				draggedVertex = -1;
 				if (selectedIndex >= 0 && (size_t)selectedIndex < partings.size())
 				{
-					partings[(size_t)selectedIndex].dirty = true;
+					partings[(size_t)selectedIndex].sideDirty[0] = partings[(size_t)selectedIndex].sideDirty[1] = true;
 				}
 			}
 
@@ -1138,32 +1133,40 @@ namespace Rococo::Animatrix
 				return draggedVertex >= 0;
 			}
 
-			bool GenerateSelected(const IHairHeadSurface& surface, IHairCardTextures& textures, const HairCardSettings& cardSettings) override
+			bool GenerateSelectedSide(int32 side, const IHairHeadSurface& surface, IHairCardTextures& textures, const HairCardSettings& cardSettings) override
 			{
 				if (selectedIndex < 0 || (size_t)selectedIndex >= partings.size()) return false;
+				const size_t i = (size_t)selectedIndex;
+				HairParting& part = partings[i];
+				int32 sideIdx = side == 1 ? 1 : 0;
+				try
 				{
-					const size_t i = (size_t)selectedIndex;
-					HairParting& part = partings[i];
-					for (int32 sideIdx = 0; sideIdx < 2; ++sideIdx)
-					{
-						try
-						{
-							BuildSideMesh(part, (int32)i, sideIdx, surface, textures, cardSettings);
-						}
-						catch (IException& ex)
-						{
-							SafeFormat(part.sideError[sideIdx], "failed - %.80s", ex.Message());
-							throw;
-						}
-						catch (const std::exception& ex)
-						{
-							SafeFormat(part.sideError[sideIdx], "failed - %.80s", ex.what());
-							throw;
-						}
-					}
-					part.dirty = false;
-					part.generated = true;
+					BuildSideMesh(part, (int32)i, sideIdx, surface, textures, cardSettings);
 				}
+				catch (IException& ex)
+				{
+					SafeFormat(part.sideError[sideIdx], "failed - %.80s", ex.Message());
+					throw;
+				}
+				catch (const std::exception& ex)
+				{
+					SafeFormat(part.sideError[sideIdx], "failed - %.80s", ex.what());
+					throw;
+				}
+				part.sideDirty[sideIdx] = false;
+				part.sideGenerated[sideIdx] = part.sideHasMesh[sideIdx];
+				return true;
+			}
+
+			bool ClearSelectedSide(int32 side) override
+			{
+				if (selectedIndex < 0 || (size_t)selectedIndex >= partings.size()) return false;
+				HairParting& part = partings[(size_t)selectedIndex];
+				int32 sideIdx = side == 1 ? 1 : 0;
+				ReleaseSideMesh(part, sideIdx);
+				part.sideError[sideIdx][0] = 0;
+				part.sideGenerated[sideIdx] = false;
+				part.sideDirty[sideIdx] = false;
 				return true;
 			}
 
@@ -1254,10 +1257,7 @@ namespace Rococo::Animatrix
 					const int32 count = (int32)part.curvePts.size();
 					if (count >= 2 && part.curveNormals.size() >= (size_t)count && part.curveTangents.size() >= (size_t)count)
 					{
-						const int32 sideIdx = selectedSide == 1 ? 1 : 0;
 						overlay.sideCombCount = HairPartingOverlay::SIDE_COMB_PTS;
-						overlay.sideCombSide = sideIdx;
-						overlay.sideCombEnabled = part.sides[sideIdx].enabled;
 						for (int32 k = 0; k < HairPartingOverlay::SIDE_COMB_PTS; ++k)
 						{
 							const float u = (float)k / (float)(HairPartingOverlay::SIDE_COMB_PTS - 1);
@@ -1268,7 +1268,8 @@ namespace Rococo::Animatrix
 							const Vec3 baseN = NormalizeOr(part.curveNormals[(size_t)i0] + (part.curveNormals[(size_t)i1] - part.curveNormals[(size_t)i0]) * frac, Vec3{ 0.0f, 0.0f, 1.0f });
 							const Vec3 baseT = NormalizeOr(part.curveTangents[(size_t)i0] + (part.curveTangents[(size_t)i1] - part.curveTangents[(size_t)i0]) * frac, Vec3{ 1.0f, 0.0f, 0.0f });
 							overlay.sideCombBase[k] = part.curvePts[(size_t)i0] + (part.curvePts[(size_t)i1] - part.curvePts[(size_t)i0]) * frac;
-							overlay.sideCombDir[k] = PartingSideDirection(baseN, baseT, sideIdx);
+							overlay.sideCombDir[k] = PartingSideDirection(baseN, baseT, 0);
+							overlay.sideCombDirRight[k] = PartingSideDirection(baseN, baseT, 1);
 						}
 					}
 				}
@@ -1283,13 +1284,20 @@ namespace Rococo::Animatrix
 				if (selectedIndex >= 0 && (size_t)selectedIndex < partings.size())
 				{
 					const HairParting& part = partings[(size_t)selectedIndex];
-					telemetry.partingCardsState = !part.generated ? 1 : part.dirty ? 2 : 3;
+					for (int32 s = 0; s < 2; s++)
+					{
+						telemetry.sideCardsState[s] = !part.sideGenerated[s] ? 1 : part.sideDirty[s] ? 2 : 3;
+					}
+					telemetry.partingCardsState = (telemetry.sideCardsState[0] == 2 || telemetry.sideCardsState[1] == 2) ? 2 : (telemetry.sideCardsState[0] == 3 || telemetry.sideCardsState[1] == 3) ? 3 : 1;
 					char* m = telemetry.partingDebug.mesh;
-					if (part.sideError[0][0]) SafeFormat(m, sizeof(telemetry.partingDebug.mesh), "#%u L %s", part.id, part.sideError[0]);
-					else if (part.sideError[1][0]) SafeFormat(m, sizeof(telemetry.partingDebug.mesh), "#%u R %s", part.id, part.sideError[1]);
-					else if (!part.generated) SafeFormat(m, sizeof(telemetry.partingDebug.mesh), "#%u curve only - press Generate", part.id);
-					else if (part.dirty) SafeFormat(m, sizeof(telemetry.partingDebug.mesh), "#%u stale - press Generate", part.id);
-					else SafeFormat(m, sizeof(telemetry.partingDebug.mesh), "#%u %d cards (L %d, R %d)", part.id, part.sideCardCount[0] + part.sideCardCount[1], part.sideCardCount[0], part.sideCardCount[1]);
+					auto sideWord = [&](int32 s) -> cstr
+					{
+						if (part.sideError[s][0]) return part.sideError[s];
+						if (!part.sideGenerated[s]) return "no cards";
+						if (part.sideDirty[s]) return "stale";
+						return "generated";
+					};
+					SafeFormat(m, sizeof(telemetry.partingDebug.mesh), "#%u L %s (%d) R %s (%d)", part.id, sideWord(0), part.sideCardCount[0], sideWord(1), part.sideCardCount[1]);
 				}
 				else
 				{
@@ -1299,7 +1307,6 @@ namespace Rococo::Animatrix
 				telemetry.partingPickStep = !creating ? 0 : (hasFirstPoint ? 2 : 1);
 				telemetry.partingCount = (int32)partings.size();
 				telemetry.selectedPartingIndex = selectedIndex;
-				telemetry.selectedPartingSide = selectedSide;
 				int32 listed = min((int32)partings.size(), HairCardTelemetry::MAX_PARTING_NAMES);
 				for (int32 i = 0; i < listed; i++)
 				{
@@ -1308,13 +1315,15 @@ namespace Rococo::Animatrix
 				if (selectedIndex >= 0 && (size_t)selectedIndex < partings.size())
 				{
 					const HairParting& part = partings[(size_t)selectedIndex];
-					telemetry.activeSide = part.sides[selectedSide];
+					telemetry.sides[0] = part.sides[0];
+					telemetry.sides[1] = part.sides[1];
 					telemetry.activePartingCards = part.sideCardCount[0] + part.sideCardCount[1];
 					telemetry.activePartingTriangles = part.sideTriCount[0] + part.sideTriCount[1];
 				}
 				else
 				{
-					telemetry.activeSide = HairPartingSideSettings{};
+					telemetry.sides[0] = HairPartingSideSettings{};
+					telemetry.sides[1] = HairPartingSideSettings{};
 					telemetry.activePartingCards = 0;
 					telemetry.activePartingTriangles = 0;
 				}

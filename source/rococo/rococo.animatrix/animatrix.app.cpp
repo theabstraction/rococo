@@ -320,6 +320,7 @@ namespace
 			hairStage->GetCardOverlay(OUT overlay);
 			HairPartingOverlay partOverlay{};
 			hairStage->GetPartingOverlay(OUT partOverlay);
+			if (gui) partOverlay.highlightSide = gui->HoveredPartingGenerateSide(lastCursor);
 			bool hasCardOverlay = overlay.hasOutline && overlay.rowCount >= 2;
 			bool hasPartOverlay = partOverlay.hasCurve || partOverlay.vertexCount > 0 || partOverlay.hasCursorMarker;
 			if (!hasCardOverlay && !hasPartOverlay) return;
@@ -407,10 +408,12 @@ namespace
 			if (hasPartOverlay)
 			{
 				const RGBAb curveCol = partOverlay.isPreview ? RGBAb(110, 255, 160, 235) : RGBAb(64, 240, 224, 245);
-				if (partOverlay.sideCombCount >= 2)
+				if (partOverlay.sideCombCount >= 2 && partOverlay.highlightSide >= 0)
 				{
-					const RGBAb sideCol = partOverlay.sideCombEnabled ? RGBAb(255, 64, 220, 255) : RGBAb(150, 80, 140, 105);
-					const int32 sideThickness = partOverlay.sideCombEnabled ? 2 : 1;
+					const bool rightSide = partOverlay.highlightSide == 1;
+					const RGBAb sideCol = rightSide ? RGBAb(255, 168, 32, 255) : RGBAb(255, 64, 220, 255);
+					const int32 sideThickness = 2;
+					const Vec3* sideDir = rightSide ? partOverlay.sideCombDirRight : partOverlay.sideCombDir;
 					Vec2i outer[HairPartingOverlay::SIDE_COMB_PTS] = {};
 					bool visible[HairPartingOverlay::SIDE_COMB_PTS] = {};
 					constexpr float PROBE = 0.01f;
@@ -418,7 +421,7 @@ namespace
 					{
 						Vec2i a{}, b{};
 						if (!project(partOverlay.sideCombBase[k], OUT a)) continue;
-						if (!project(partOverlay.sideCombBase[k] + partOverlay.sideCombDir[k] * PROBE, OUT b)) continue;
+						if (!project(partOverlay.sideCombBase[k] + sideDir[k] * PROBE, OUT b)) continue;
 						const float dx = (float)(b.x - a.x);
 						const float dy = (float)(b.y - a.y);
 						const float len = sqrtf(dx * dx + dy * dy);
@@ -432,9 +435,7 @@ namespace
 					const int32 mid = partOverlay.sideCombCount / 2;
 					if (visible[mid])
 					{
-						cstr sideLabel = partOverlay.sideCombSide == 0 ?
-							(partOverlay.sideCombEnabled ? "Left" : "Left (disabled)") :
-							(partOverlay.sideCombEnabled ? "Right" : "Right (disabled)");
+						cstr sideLabel = rightSide ? "Right" : "Left";
 						Graphics::RenderVerticalCentredText(g, sideLabel, sideCol, 16, Vec2i{ outer[mid].x + 6, outer[mid].y - 12 }, nullptr);
 					}
 				}
@@ -527,7 +528,7 @@ namespace
 			else if (overlay.selectedVertex >= 0)
 			{
 				title = "Edit parting - dragging vertex";
-				messages.push_back({ "Move the mouse over the scalp and release the left button to place the vertex. Existing cards will be marked stale until you press Generate.", textColour });
+				messages.push_back({ "Move the mouse over the scalp and release the left button to place the vertex. Existing cards on both sides will be marked stale until you press that side's Generate.", textColour });
 				if (overlay.dragRejection == 1)
 					messages.push_back({ "Cannot move here: this point is below the allowed scalp area. Move above eye and ear level, or higher on the back of the head.", errorColour });
 				else if (overlay.dragRejection == 2)
@@ -536,8 +537,8 @@ namespace
 			else
 			{
 				messages.push_back({ "Left-drag a vertex to reshape the selected parting curve on the scalp.", textColour });
-				messages.push_back({ "Press Generate in Partings to build or rebuild hair cards for the selected parting.", textColour });
-				messages.push_back({ overlay.sideCombEnabled ? "The pink comb shows the selected Left/Right side, where that side's cards grow." : "The dimmed comb shows the selected side, which is disabled.", overlay.sideCombEnabled ? RGBAb(255, 110, 230, 255) : RGBAb(190, 150, 180, 255) });
+				messages.push_back({ "Press Generate under Left or Right to build that side's cards. Clear removes that side's cards and keeps its settings.", textColour });
+				messages.push_back({ "Hover a side's Generate button to show that side: Left is the pink comb, Right is the orange comb.", RGBAb(255, 190, 120, 255) });
 			}
 			messages.push_back({ overlay.isPreview ? "Right-drag: turn the view. Esc: cancel this parting." : "Right-drag: turn the view.", textColour });
 
@@ -2446,18 +2447,12 @@ namespace
 			case EAnimatrixAction::HairCardRemove: hairStage->RemoveSelectedCard(); break;
 			case EAnimatrixAction::HairPartingNew: hairStage->BeginNewParting(); break;
 			case EAnimatrixAction::HairPartingDelete: hairStage->DeleteSelectedParting(); break;
-			case EAnimatrixAction::HairPartingGenerate: hairStage->GenerateSelectedParting(); break;
+			case EAnimatrixAction::HairPartingGenerateLeft: hairStage->GenerateSelectedPartingSide(0); break;
+			case EAnimatrixAction::HairPartingGenerateRight: hairStage->GenerateSelectedPartingSide(1); break;
+			case EAnimatrixAction::HairPartingClearLeft: hairStage->ClearSelectedPartingSide(0); break;
+			case EAnimatrixAction::HairPartingClearRight: hairStage->ClearSelectedPartingSide(1); break;
 			case EAnimatrixAction::HairPartingMoveUp: hairStage->MoveSelectedPartingUp(); break;
 			case EAnimatrixAction::HairPartingMoveDown: hairStage->MoveSelectedPartingDown(); break;
-			case EAnimatrixAction::HairPartingSideLeft: hairStage->SetSelectedPartingSide(0); break;
-			case EAnimatrixAction::HairPartingSideRight: hairStage->SetSelectedPartingSide(1); break;
-			case EAnimatrixAction::HairPartingSideToggle:
-			{
-				HairPartingSideSettings ps = hairStage->ActivePartingSideSettings();
-				ps.enabled = !ps.enabled;
-				hairStage->SetActivePartingSideSettings(ps);
-				break;
-			}
 			case EAnimatrixAction::HairViewFront: SyncHairViewRect(); hairStage->SetViewAngle(EHairViewAngle::Front); break;
 			case EAnimatrixAction::HairViewBack: SyncHairViewRect(); hairStage->SetViewAngle(EHairViewAngle::Back); break;
 			case EAnimatrixAction::HairViewLeft: SyncHairViewRect(); hairStage->SetViewAngle(EHairViewAngle::Left); break;
@@ -3379,58 +3374,114 @@ namespace
 				break;
 			case EAnimatrixSetting::HairPartingCardsPerLayer:
 			{
-				HairPartingSideSettings ps = hairStage->ActivePartingSideSettings();
+				HairPartingSideSettings ps = hairStage->PartingSideSettings(0);
 				ps.cardsPerLayer = (int32)roundf(value);
-				hairStage->SetActivePartingSideSettings(ps);
+				hairStage->SetPartingSideSettings(0, ps);
 				break;
 			}
 			case EAnimatrixSetting::HairPartingLayers:
 			{
-				HairPartingSideSettings ps = hairStage->ActivePartingSideSettings();
+				HairPartingSideSettings ps = hairStage->PartingSideSettings(0);
 				ps.layerCount = (int32)roundf(value);
-				hairStage->SetActivePartingSideSettings(ps);
+				hairStage->SetPartingSideSettings(0, ps);
 				break;
 			}
 			case EAnimatrixSetting::HairPartingLayerSpacing:
 			{
-				HairPartingSideSettings ps = hairStage->ActivePartingSideSettings();
+				HairPartingSideSettings ps = hairStage->PartingSideSettings(0);
 				ps.layerSpacing = value;
-				hairStage->SetActivePartingSideSettings(ps);
+				hairStage->SetPartingSideSettings(0, ps);
 				break;
 			}
 			case EAnimatrixSetting::HairPartingFanAngle:
 			{
-				HairPartingSideSettings ps = hairStage->ActivePartingSideSettings();
+				HairPartingSideSettings ps = hairStage->PartingSideSettings(0);
 				ps.fanAngleDeg = value;
-				hairStage->SetActivePartingSideSettings(ps);
+				hairStage->SetPartingSideSettings(0, ps);
 				break;
 			}
 			case EAnimatrixSetting::HairPartingLength:
 			{
-				HairPartingSideSettings ps = hairStage->ActivePartingSideSettings();
+				HairPartingSideSettings ps = hairStage->PartingSideSettings(0);
 				ps.length = value;
-				hairStage->SetActivePartingSideSettings(ps);
+				hairStage->SetPartingSideSettings(0, ps);
 				break;
 			}
 			case EAnimatrixSetting::HairPartingTipWidth:
 			{
-				HairPartingSideSettings ps = hairStage->ActivePartingSideSettings();
+				HairPartingSideSettings ps = hairStage->PartingSideSettings(0);
 				ps.tipWidth = value;
-				hairStage->SetActivePartingSideSettings(ps);
+				hairStage->SetPartingSideSettings(0, ps);
 				break;
 			}
 			case EAnimatrixSetting::HairPartingLateral:
 			{
-				HairPartingSideSettings ps = hairStage->ActivePartingSideSettings();
+				HairPartingSideSettings ps = hairStage->PartingSideSettings(0);
 				ps.lateralLevel = (int32)roundf(value);
-				hairStage->SetActivePartingSideSettings(ps);
+				hairStage->SetPartingSideSettings(0, ps);
 				break;
 			}
 			case EAnimatrixSetting::HairPartingCurl:
 			{
-				HairPartingSideSettings ps = hairStage->ActivePartingSideSettings();
+				HairPartingSideSettings ps = hairStage->PartingSideSettings(0);
 				ps.curlLevel = (int32)roundf(value);
-				hairStage->SetActivePartingSideSettings(ps);
+				hairStage->SetPartingSideSettings(0, ps);
+				break;
+			}
+			case EAnimatrixSetting::HairPartingRightCardsPerLayer:
+			{
+				HairPartingSideSettings ps = hairStage->PartingSideSettings(1);
+				ps.cardsPerLayer = (int32)roundf(value);
+				hairStage->SetPartingSideSettings(1, ps);
+				break;
+			}
+			case EAnimatrixSetting::HairPartingRightLayers:
+			{
+				HairPartingSideSettings ps = hairStage->PartingSideSettings(1);
+				ps.layerCount = (int32)roundf(value);
+				hairStage->SetPartingSideSettings(1, ps);
+				break;
+			}
+			case EAnimatrixSetting::HairPartingRightLayerSpacing:
+			{
+				HairPartingSideSettings ps = hairStage->PartingSideSettings(1);
+				ps.layerSpacing = value;
+				hairStage->SetPartingSideSettings(1, ps);
+				break;
+			}
+			case EAnimatrixSetting::HairPartingRightFanAngle:
+			{
+				HairPartingSideSettings ps = hairStage->PartingSideSettings(1);
+				ps.fanAngleDeg = value;
+				hairStage->SetPartingSideSettings(1, ps);
+				break;
+			}
+			case EAnimatrixSetting::HairPartingRightLength:
+			{
+				HairPartingSideSettings ps = hairStage->PartingSideSettings(1);
+				ps.length = value;
+				hairStage->SetPartingSideSettings(1, ps);
+				break;
+			}
+			case EAnimatrixSetting::HairPartingRightTipWidth:
+			{
+				HairPartingSideSettings ps = hairStage->PartingSideSettings(1);
+				ps.tipWidth = value;
+				hairStage->SetPartingSideSettings(1, ps);
+				break;
+			}
+			case EAnimatrixSetting::HairPartingRightLateral:
+			{
+				HairPartingSideSettings ps = hairStage->PartingSideSettings(1);
+				ps.lateralLevel = (int32)roundf(value);
+				hairStage->SetPartingSideSettings(1, ps);
+				break;
+			}
+			case EAnimatrixSetting::HairPartingRightCurl:
+			{
+				HairPartingSideSettings ps = hairStage->PartingSideSettings(1);
+				ps.curlLevel = (int32)roundf(value);
+				hairStage->SetPartingSideSettings(1, ps);
 				break;
 			}
 			case EAnimatrixSetting::PoseBonePitch: poseStage->SetSelectedBonePitch(value); break;

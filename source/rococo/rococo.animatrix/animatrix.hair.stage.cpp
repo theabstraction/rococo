@@ -3335,7 +3335,7 @@ namespace Rococo::Animatrix
 				partings->SelectParting(index);
 			}
 
-			void GenerateSelectedParting() override
+			void GenerateSelectedPartingSide(int32 side) override
 			{
 				if (!isActive || !hasDoll || !headSurface.valid)
 				{
@@ -3354,7 +3354,7 @@ namespace Rococo::Animatrix
 				}
 				try
 				{
-					if (!partings->GenerateSelected(headSurface, *cardTextures, cardSettings))
+					if (!partings->GenerateSelectedSide(side, headSurface, *cardTextures, cardSettings))
 					{
 						status = "Select a parting curve before pressing Generate";
 						return;
@@ -3370,7 +3370,7 @@ namespace Rococo::Animatrix
 				HairCardTelemetry t{};
 				partings->FillTelemetry(OUT t);
 				char msg[192];
-				SafeFormat(msg, "Parting cards: %s", t.partingDebug.mesh);
+				SafeFormat(msg, "%s cards: %s", side == 1 ? "Right" : "Left", t.partingDebug.mesh);
 				status = msg;
 			}
 
@@ -3397,22 +3397,27 @@ namespace Rococo::Animatrix
 				RebuildDirtyCards();
 			}
 
-			void SetSelectedPartingSide(int32 side) override
+			void ClearSelectedPartingSide(int32 side) override
 			{
 				if (!partings) return;
-				partings->SetSelectedSide(side);
+				if (!partings->ClearSelectedSide(side))
+				{
+					status = "Select a parting before pressing Clear";
+					return;
+				}
+				RebuildSceneList();
+				status = side == 1 ? "Right parting cards cleared" : "Left parting cards cleared";
 			}
 
-			void SetActivePartingSideSettings(const HairPartingSideSettings& settings) override
+			void SetPartingSideSettings(int32 side, const HairPartingSideSettings& settings) override
 			{
 				if (!partings) return;
-				partings->SetActiveSideSettings(settings);
-				RebuildDirtyCards();
+				partings->SetSideSettings(side, settings);
 			}
 
-			HairPartingSideSettings ActivePartingSideSettings() const override
+			HairPartingSideSettings PartingSideSettings(int32 side) const override
 			{
-				return partings ? partings->ActiveSideSettings() : HairPartingSideSettings{};
+				return partings ? partings->SideSettings(side) : HairPartingSideSettings{};
 			}
 
 			bool BeginPartingVertexDrag(Vec2i cursor) override

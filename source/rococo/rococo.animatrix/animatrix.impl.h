@@ -353,9 +353,8 @@ namespace Rococo::Animatrix
 		virtual void DeleteSelectedParting() = 0;
 		virtual void MoveSelectedPartingUp() = 0;
 		virtual void MoveSelectedPartingDown() = 0;
-		virtual void SetSelectedSide(int32 side) = 0;
-		virtual void SetActiveSideSettings(const HairPartingSideSettings& settings) = 0;
-		[[nodiscard]] virtual HairPartingSideSettings ActiveSideSettings() const = 0;
+		virtual void SetSideSettings(int32 side, const HairPartingSideSettings& settings) = 0;
+		[[nodiscard]] virtual HairPartingSideSettings SideSettings(int32 side) const = 0;
 		virtual void MarkAllDirty() = 0;
 		virtual void HoverAt(Vec2i cursor, cr_vec3 rayOrig, cr_vec3 rayDir, const Matrix4x4& worldToScreen, Vec2i screenSpan, const IHairHeadSurface& surface) = 0;
 		virtual bool ClickAt(cr_vec3 rayOrig, cr_vec3 rayDir, const IHairHeadSurface& surface, OUT HString& outStatus) = 0;
@@ -364,7 +363,8 @@ namespace Rococo::Animatrix
 		virtual void DragVertex(cr_vec3 rayOrig, cr_vec3 rayDir, const IHairHeadSurface& surface, OUT HString& outStatus) = 0;
 		virtual void EndVertexDrag() = 0;
 		[[nodiscard]] virtual bool IsDraggingVertex() const = 0;
-		virtual bool GenerateSelected(const IHairHeadSurface& surface, IHairCardTextures& textures, const HairCardSettings& cardSettings) = 0;
+		virtual bool GenerateSelectedSide(int32 side, const IHairHeadSurface& surface, IHairCardTextures& textures, const HairCardSettings& cardSettings) = 0;
+		virtual bool ClearSelectedSide(int32 side) = 0;
 		virtual void RefreshTextures(IHairCardTextures& textures) = 0;
 		virtual void InvalidateHover() = 0;
 		virtual void AppendSceneEntities(Graphics::ISceneBuilder& sb) const = 0;

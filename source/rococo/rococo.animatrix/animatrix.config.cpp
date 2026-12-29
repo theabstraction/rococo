@@ -2038,12 +2038,20 @@ namespace Rococo::Animatrix
 	{ "Tip width", "Width at the bottom tip of the active hair card (1 to 18 cm). Also adjusted with Left and Right arrow keys." },
 	{ "Cards / layer", "Number of hair cards distributed along the selected side of the parting in each layer (1 to 24)." },
 	{ "Layers", "Number of stacked layers of hair cards stepping away from the parting on the selected side (1 to 6)." },
-	{ "Layer space", "Distance along the scalp between successive layers of cards on the selected parting side (0.2 to 3.0 cm)." },
+	{ "Layer space", "Distance along the scalp between successive layers of cards on the left side of the selected parting (0.2 to 3.0 cm)." },
 	{ "Fan angle", "Angular spread of card departure directions from one end of the parting to the other (0 to 90 degrees)." },
 	{ "Part length", "Length of hair cards generated on the selected side of the parting (1.3 to 45 cm)." },
 	{ "Part width", "Tip width of hair cards generated on the selected side of the parting (1 to 18 cm)." },
-	{ "Part wave", "Lateral waviness level (1 straight to 9 widest wave) for cards on the selected parting side." },
-	{ "Part curl", "End curl level (1 straight to 9 strongest curl) for cards on the selected parting side." }
+	{ "Part wave", "Lateral waviness level (1 straight to 9 widest wave) for cards on the left side of the selected parting." },
+	{ "Part curl", "End curl level (1 straight to 9 strongest curl) for cards on the left side of the selected parting." },
+	{ "Cards / layer", "Number of hair cards distributed along the right side of the parting in each layer (1 to 24)." },
+	{ "Layers", "Number of stacked layers of hair cards stepping away from the parting on the right side (1 to 6)." },
+	{ "Layer space", "Distance along the scalp between successive layers of cards on the right side of the parting (0.2 to 3.0 cm)." },
+	{ "Fan angle", "Angular spread of card departure directions from one end of the parting to the other on the right side (0 to 90 degrees)." },
+	{ "Part length", "Length of hair cards generated on the right side of the parting (1.3 to 45 cm)." },
+	{ "Part width", "Tip width of hair cards generated on the right side of the parting (1 to 18 cm)." },
+	{ "Part wave", "Lateral waviness level (1 straight to 9 widest wave) for cards on the right side of the selected parting." },
+	{ "Part curl", "End curl level (1 straight to 9 strongest curl) for cards on the right side of the selected parting." }
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");

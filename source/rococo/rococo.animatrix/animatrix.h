@@ -1586,7 +1586,6 @@ namespace Rococo::Animatrix
 
 	struct HairPartingSideSettings
 	{
-		bool enabled = true;
 		int32 cardsPerLayer = 8;        // 1 .. 24 cards distributed along the parting
 		int32 layerCount = 2;           // 1 .. 6 layers stepping away from the parting
 		float layerSpacing = 0.008f;    // Metres, 0.002 .. 0.030 between layers along the scalp
@@ -1619,8 +1618,8 @@ namespace Rococo::Animatrix
 		int32 sideCombCount = 0;
 		Vec3 sideCombBase[SIDE_COMB_PTS] = {};
 		Vec3 sideCombDir[SIDE_COMB_PTS] = {};
-		int32 sideCombSide = 0;          // 0 = Left, 1 = Right
-		bool sideCombEnabled = true;
+		Vec3 sideCombDirRight[SIDE_COMB_PTS] = {};
+		int32 highlightSide = -1;        // 0 = Left, 1 = Right, while the cursor is over that side's Generate button, otherwise -1
 	};
 
 	struct HairPartingDebug
@@ -1658,9 +1657,9 @@ namespace Rococo::Animatrix
 		int32 partingPickStep = 0;           // 0 = idle, 1 = pick start point, 2 = pick end point
 		int32 partingCount = 0;
 		int32 selectedPartingIndex = -1;
-		int32 selectedPartingSide = 0;       // 0 = Left, 1 = Right
 		uint32 partingIds[MAX_PARTING_NAMES] = {};
-		HairPartingSideSettings activeSide;
+		HairPartingSideSettings sides[2];    // 0 = Left, 1 = Right
+		int32 sideCardsState[2] = { 0, 0 };  // 0 = no parting selected, 1 = no cards, 2 = stale cards, 3 = generated cards
 		int32 activePartingCards = 0;
 		int32 activePartingTriangles = 0;
 		HairPartingDebug partingDebug;
@@ -1711,12 +1710,12 @@ namespace Rococo::Animatrix
 		[[nodiscard]] virtual bool IsCreatingParting() const = 0;
 		virtual void SelectParting(int32 index) = 0;
 		virtual void DeleteSelectedParting() = 0;
-		virtual void GenerateSelectedParting() = 0;
+		virtual void GenerateSelectedPartingSide(int32 side) = 0;
+		virtual void ClearSelectedPartingSide(int32 side) = 0;
 		virtual void MoveSelectedPartingUp() = 0;
 		virtual void MoveSelectedPartingDown() = 0;
-		virtual void SetSelectedPartingSide(int32 side) = 0;
-		virtual void SetActivePartingSideSettings(const HairPartingSideSettings& settings) = 0;
-		[[nodiscard]] virtual HairPartingSideSettings ActivePartingSideSettings() const = 0;
+		virtual void SetPartingSideSettings(int32 side, const HairPartingSideSettings& settings) = 0;
+		[[nodiscard]] virtual HairPartingSideSettings PartingSideSettings(int32 side) const = 0;
 		virtual bool BeginPartingVertexDrag(Vec2i cursor) = 0;
 		virtual void DragPartingVertex(Vec2i cursor) = 0;
 		virtual void EndPartingVertexDrag() = 0;
@@ -2155,10 +2154,10 @@ namespace Rococo::Animatrix
 		HairPartingDelete,
 		HairPartingMoveUp,
 		HairPartingMoveDown,
-		HairPartingSideLeft,
-		HairPartingSideRight,
-		HairPartingSideToggle,
-		HairPartingGenerate
+		HairPartingGenerateLeft,
+		HairPartingGenerateRight,
+		HairPartingClearLeft,
+		HairPartingClearRight
 	};
 
 	// The values the panel's sliders set
@@ -2285,15 +2284,23 @@ namespace Rococo::Animatrix
 		HairSeed = 118,            // 1 to 999, random seed for the procedural hair strands
 		HairCardLength = 119,      // 0.0127 to 0.45 m, placed hair card length from 0.5 inch to shoulder length
 		HairCardTipWidth = 120,    // 0.01 to 0.18 m, placed hair card width at the bottom tip
-		HairPartingCardsPerLayer = 121, // 1 to 24 cards per layer along the selected parting side
+		HairPartingCardsPerLayer = 121, // 1 to 24 cards per layer along the left side of the selected parting
 		HairPartingLayers = 122,        // 1 to 6 layers stepping outward from the parting
 		HairPartingLayerSpacing = 123,  // 0.002 to 0.030 m between parting layers
 		HairPartingFanAngle = 124,      // 0 to 90 degrees fan spread along the parting
-		HairPartingLength = 125,        // 0.0127 to 0.45 m card length for the selected parting side
-		HairPartingTipWidth = 126,      // 0.01 to 0.18 m card tip width for the selected parting side
-		HairPartingLateral = 127,       // 1 to 9 lateral wave level for the selected parting side
-		HairPartingCurl = 128,          // 1 to 9 end curl level for the selected parting side
-		Count = 129
+		HairPartingLength = 125,        // 0.0127 to 0.45 m card length for the left side of the selected parting
+		HairPartingTipWidth = 126,      // 0.01 to 0.18 m card tip width for the left side of the selected parting
+		HairPartingLateral = 127,       // 1 to 9 lateral wave level for the left side of the selected parting
+		HairPartingCurl = 128,          // 1 to 9 end curl level for the left side of the selected parting
+		HairPartingRightCardsPerLayer = 129, // 1 to 24 cards per layer along the right side
+		HairPartingRightLayers = 130,        // 1 to 6 layers stepping outward from the parting on the right
+		HairPartingRightLayerSpacing = 131,  // 0.002 to 0.030 m between layers on the right
+		HairPartingRightFanAngle = 132,      // 0 to 90 degrees fan spread on the right
+		HairPartingRightLength = 133,        // 0.0127 to 0.45 m card length on the right
+		HairPartingRightTipWidth = 134,      // 0.01 to 0.18 m card tip width on the right
+		HairPartingRightLateral = 135,       // 1 to 9 lateral wave level on the right
+		HairPartingRightCurl = 136,          // 1 to 9 end curl level on the right
+		Count = 137
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range
@@ -2387,6 +2394,9 @@ namespace Rococo::Animatrix
 
 		// True if the screen point is on the panel, when it shows, so a drag there is the panel's, not the camera's
 		[[nodiscard]] virtual bool IsOverPanel(Vec2i screenPoint) const = 0;
+
+		// 0 if the cursor is over the Left Generate button, 1 if it is over the Right Generate button, otherwise -1
+		[[nodiscard]] virtual int32 HoveredPartingGenerateSide(Vec2i screenPoint) const = 0;
 
 		// The screen span given to Layout, and the panel's rectangle as GR last laid it out
 		virtual void GetLayout(Vec2i& screenSpan, GuiRect& panelRect) const = 0;
