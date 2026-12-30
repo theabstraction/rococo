@@ -24,7 +24,7 @@
 // Unarmed kickboxing: no held weapon or shield, hands up in a boxing guard, punches and kicks
 (Weapon (Name Unarmed) (Unarmed true))
 
-(Stance (#Vec3 LeadFoot 0.22 0.15 0) (#Vec3 RearFoot -0.24 -0.17 0) (LeadFootYaw 10) (RearFootYaw -35) (Lead Left) (Crouch 0.06) (HipYaw -20) (Twist 10) (Lean 4) (KneePole 0.5))
+(Stance (#Vec3 LeadFoot 0.10 0.10 0) (#Vec3 RearFoot -0.10 -0.12 0) (LeadFootYaw 10) (RearFootYaw -35) (Lead Left) (Crouch 0.05) (HipYaw -20) (Twist 10) (Lean 4) (KneePole 0.5))
 
 // ---- HEMA, the German longsword ----
 (Guard (Name VomTag) (#List Weapons TwoHandSword) (#Vec3 Hold 0.20 -0.30 1.42) (#Vec3 Point -0.3 0 1) (#Vec3 Edge 1 0 0))
@@ -53,7 +53,7 @@
 (Guard (Name HighGuard) (#List Weapons Staff) (#Vec3 Hold 0.316 -0.025 1.435) (#Vec3 Point 0.552 0.784 -0.285) (#Vec3 Edge 0 0 -1))
 
 // ---- Unarmed kickboxing ----
-(Guard (Name KickboxingGuard) (#List Weapons Unarmed) (#Vec3 Hold 0.30 0.08 1.38) (#Vec3 Point 1 0 0) (#Vec3 Edge 0 0 1) (Lead Left) (Crouch 0.07) (Twist 12) (Lean 6))
+(Guard (Name KickboxingGuard) (#List Weapons Unarmed) (#Vec3 Hold 0.30 0.08 1.38) (#Vec3 Point 1 0 0) (#Vec3 Edge 0 0 1) (Lead Left) (Crouch 0.05) (Twist 12) (Lean 6))
 
 // ---- HEMA cuts ----
 // The cut from above, from the roof down the middle
@@ -184,8 +184,8 @@
 // The boxer's footwork. Planted: both feet flat, a wider braced base, the knees flexed to take momentum. Arched: up on the balls of the feet, bouncing, for quick advances and retreats.
 // An advance is a step-drag, the lead foot first; a retreat moves the rear foot first. Metres, seconds, degrees
 (Footwork
-	(PlantedWidth 0.06)       // Each foot further out to its side than the guard's stance
-	(PlantedCrouch 0.06)      // Her pelvis sinks further, bending the knees
+	(PlantedWidth 0.03)       // Each foot further out to its side than the guard's stance
+	(PlantedCrouch 0.04)      // Her pelvis sinks further, bending the knees
 	(ArchedWidth 0.0)
 	(ArchedCrouch 0.02)
 	(HeelLift 0.045)          // The heels rise this much at the ankle, arched, the feet pivoting about their balls
