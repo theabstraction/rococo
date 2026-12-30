@@ -836,6 +836,7 @@ namespace
 		bool hasRagdollRecoverStart = false;
 		Matrix4x4 ragdollCaptureWeaponWorld = Matrix4x4::Identity(); // Weapon in the world as drawn when ragdollRecoverFrom was captured
 		bool hasRagdollCaptureWeapon = false;
+		bool ragdollCaptureWasOnGrip[2] = { false, false }; // Which hands held the weapon when ragdollRecoverFrom was captured
 		bool isRagdollRising = false; // Staged IK get-up (gather legs -> arm lift -> extend legs to stand), or fallback rise into guard
 		float ragdollRiseElapsed = 0.0f;
 		bool isRagdollGuardHandoff = false; // Blending the last recovery pose into the guard after the recovery walk, or after a get-up with no walker
@@ -2060,6 +2061,44 @@ namespace
 			Vec3 myLeft{ -myFacing.y, myFacing.x, 0.0f };
 			Vec3 dir = Normalize(toOther);
 			return atan2f(Dot(dir, myLeft), Dot(dir, myFacing));
+		}
+
+		float ArenaHalfFloor() const
+		{
+			return max(1.0f, Weapons().arena.floorSize * 0.45f);
+		}
+
+		bool IsOutsideArena(cr_vec3 worldPos, float margin = 0.0f) const
+		{
+			float limit = ArenaHalfFloor() + margin;
+			return fabsf(worldPos.x) > limit || fabsf(worldPos.y) > limit;
+		}
+
+		// Horizontal room from originWorld along unit dirWorld before leaving [-halfFloor, halfFloor]^2, capped at maxDist
+		float ArenaRoomAlong(cr_vec3 originWorld, cr_vec3 dirWorld, float maxDist) const
+		{
+			float halfFloor = ArenaHalfFloor();
+			float room = max(0.0f, maxDist);
+			if (dirWorld.x > 1.0e-4f) room = min(room, (halfFloor - originWorld.x) / dirWorld.x);
+			else if (dirWorld.x < -1.0e-4f) room = min(room, (-halfFloor - originWorld.x) / dirWorld.x);
+			if (dirWorld.y > 1.0e-4f) room = min(room, (halfFloor - originWorld.y) / dirWorld.y);
+			else if (dirWorld.y < -1.0e-4f) room = min(room, (-halfFloor - originWorld.y) / dirWorld.y);
+			return max(0.0f, room);
+		}
+
+		// Backward footwork travel limit in facing space: bounded by footwork.maxTravel and the arena room behind placement,
+		// without pulling ahead of current travel if she is already outside the floor
+		float BehindTravelLimit() const
+		{
+			float maxTravel = Weapons().footwork.maxTravel;
+			Vec3 origin = placement.GetPosition();
+			origin.z = 0.0f;
+			Vec3 backWorld = NormalizeOr(TransformDirection(placement, Vec3{ -1, 0, 0 }), Vec3{ -1, 0, 0 });
+			backWorld.z = 0.0f;
+			backWorld = NormalizeOr(backWorld, Vec3{ -1, 0, 0 });
+			float room = ArenaRoomAlong(origin, backWorld, maxTravel);
+			float curTravel = footwork ? footwork->Travel() : 0.0f;
+			return min(-room, min(0.0f, curTravel));
 		}
 
 		// True if this fighter faces the other closely enough to attack it: within ATTACK_FACING_TOLERANCE_RAD of the direction to it.
@@ -4403,16 +4442,26 @@ namespace
 			bool tryEvade = (bestParry == EReactiveDefenceOption::None) || (bestParryCost > 1.55f && Random::NextFloat(attackRng, 0.0f, 1.0f) < 0.35f);
 			if (tryEvade && !isSwinging && tContact >= 0.085f)
 			{
-				// Prefer step back if not near floor edge and strike is coming straight; otherwise sidestep away from threat side
+				// Prefer step back if there is room inside the floor and the strike comes straight; otherwise sidestep into available room
+				constexpr float EVADE_BACK_ROOM_METRES = 0.45f; // Minimum room behind her to step back without leaving the floor
+				constexpr float EVADE_SIDE_ROOM_METRES = 0.35f; // Minimum room sideways to sidestep without leaving the floor
 				Vec3 curWorld = BaseInWorld();
 				Vec3 backWorld = NormalizeOr(TransformDirection(placement, Vec3{ -1, 0, 0 }), Vec3{ -1, 0, 0 });
-				float halfFloor = max(1.0f, Weapons().arena.floorSize * 0.45f);
-				Vec3 afterBack = curWorld + backWorld * 0.75f;
-				bool canStepBack = fabsf(afterBack.x) < halfFloor && fabsf(afterBack.y) < halfFloor;
-				bool preferSide = !canStepBack || (fabsf(predVel.y) < 0.45f * max(0.5f, fabsf(predVel.x)) && Random::NextFloat(attackRng, 0.0f, 1.0f) < 0.50f);
+				backWorld.z = 0.0f;
+				backWorld = NormalizeOr(backWorld, Vec3{ -1, 0, 0 });
+				Vec3 leftWorld = NormalizeOr(TransformDirection(placement, Vec3{ 0, 1, 0 }), Vec3{ 0, 1, 0 });
+				leftWorld.z = 0.0f;
+				leftWorld = NormalizeOr(leftWorld, Vec3{ 0, 1, 0 });
+				bool canStepBack = ArenaRoomAlong(curWorld, backWorld, 0.75f) >= EVADE_BACK_ROOM_METRES;
+				int32 prefSide = (threatAtContact.y >= 0.0f) ? -1 : 1; // Step away from the side the blade threatens
+				float roomPref = ArenaRoomAlong(curWorld, leftWorld * (float)prefSide, 0.75f);
+				float roomOther = ArenaRoomAlong(curWorld, leftWorld * (float)(-prefSide), 0.75f);
+				int32 sideDir = (roomPref < EVADE_SIDE_ROOM_METRES && roomOther > roomPref + 0.10f) ? -prefSide : prefSide;
+				bool canSide = max(roomPref, roomOther) >= EVADE_SIDE_ROOM_METRES;
+				bool hasEvadeRoom = canStepBack || canSide || bestParry == EReactiveDefenceOption::None;
+				bool preferSide = !canStepBack || (canSide && fabsf(predVel.y) < 0.45f * max(0.5f, fabsf(predVel.x)) && Random::NextFloat(attackRng, 0.0f, 1.0f) < 0.50f);
 				EReactiveDefenceOption evadeOpt = preferSide ? EReactiveDefenceOption::EvadeSide : EReactiveDefenceOption::EvadeBack;
-				int32 sideDir = (threatAtContact.y >= 0.0f) ? -1 : 1; // Step away from the side the blade threatens
-				if (BeginEvade(evadeOpt, sideDir))
+				if (hasEvadeRoom && BeginEvade(evadeOpt, sideDir))
 				{
 					reactiveDefence.phase = EReactiveDefencePhase::Idle;
 					reactiveDefence.option = evadeOpt;
@@ -5766,7 +5815,7 @@ namespace
 			float distance = target && target->TryGetSpot(chest, OUT spot) ? spot.worldPosition.x - travel : 0.0f;
 
 			bool isSettled = !footwork->IsBusy() && !isSwinging;
-			float behind = -Weapons().footwork.maxTravel;
+			float behind = BehindTravelLimit();
 			bool canWithdraw = travel > behind + 0.02f || !isSettled;
 			exchangeCommand = exchange->Advance(dt, distance, canWithdraw);
 
@@ -5864,10 +5913,11 @@ namespace
 				tooCloseSeconds = max(0.0f, tooCloseSeconds - 2.0f * max(0.0f, dt));
 			}
 
+			float behindLimit = BehindTravelLimit();
 			float attackStandOff = IsUnarmed() ? min(Weapons().attack.minStandOff, 0.45f) : (isCrosspieceJab ? min(Weapons().attack.minStandOff, 0.60f) : Weapons().attack.minStandOff);
 			float standOff = isAttacking ? attackStandOff : minRestDist;
-			float ahead = hasPost ? max(-maxTravel, post - standOff) : maxTravel;
-			footwork->SetTravelLimits(-maxTravel, ahead);
+			float ahead = hasPost ? max(behindLimit, post - standOff) : maxTravel;
+			footwork->SetTravelLimits(behindLimit, ahead);
 			bool hasTarget = Target() != nullptr;
 
 			if (exchange && hasTarget)
@@ -5964,7 +6014,7 @@ namespace
 					else SafeFormat(senseLog.attackResult, "Not called");
 				}
 				constexpr float TOO_CLOSE_RETREAT_SECONDS = 0.45f;
-				bool canRetreat = currentTravel > -maxTravel + 0.05f;
+				bool canRetreat = currentTravel > behindLimit + 0.05f;
 				bool sustainedTooClose = isTooClose && tooCloseSeconds >= TOO_CLOSE_RETREAT_SECONDS;
 
 				if (canTryStartAttack)
@@ -6034,9 +6084,10 @@ namespace
 								tauntState.cooldown = Random::NextFloat(attackRng, 1.6f, 3.0f);
 							}
 						}
-						if (strafeState.cooldown <= 0.0f && baseDist >= minRestDist + 0.15f && !footwork->IsBusy())
+						bool outsideFloor = IsOutsideArena(BaseInWorld(), 0.10f);
+						if (strafeState.cooldown <= 0.0f && !footwork->IsBusy() && (outsideFloor || baseDist >= minRestDist + 0.15f))
 						{
-							if (Random::NextFloat(attackRng, 0.0f, 1.0f) < 0.26f)
+							if (outsideFloor || Random::NextFloat(attackRng, 0.0f, 1.0f) < 0.26f)
 							{
 								int32 dirSign = Random::NextFloat(attackRng, 0.0f, 1.0f) < 0.5f ? 1 : -1;
 								float dur = Random::NextFloat(attackRng, 0.75f, 1.30f);
@@ -8025,6 +8076,7 @@ namespace
 				ApplyTauntBodyLayer(*pose);
 				if (weapon && tauntSnap.count > 0) AdjustWeaponFrameForVariation(*pose, model, *weapon, tauntSnap);
 			}
+			if (weapon && EnforceWeaponGrips(*pose, model)) SolveGrasps(*pose, model, weapon);
 			UpdateBalance(dt, model);
 
 			if (eyeAppendage == -1) AimEyes(*pose, model, dt);
@@ -8500,6 +8552,8 @@ namespace
 			hasRagdollRecoverStart = false;
 			ragdollCaptureWeaponWorld = weaponWorld; // Every caller captures the pose as last drawn, together with this weapon
 			hasRagdollCaptureWeapon = HeldWeapon() != nullptr && hasWeaponWorld && !isWeaponDropped && fabsf(Determinant(weaponWorld)) > 1.0e-12f;
+			ragdollCaptureWasOnGrip[0] = isOnGrip[0];
+			ragdollCaptureWasOnGrip[1] = isOnGrip[1];
 			ragdollRecoverDuration = max(0.05f, blendSeconds);
 			ragdollRecoverWeight = 1.0f;
 		}
@@ -8721,10 +8775,8 @@ namespace
 			{
 				CaptureRagdollPose(*finishedPose, finishedBodyToWorld, RAGDOLL_GUARD_HANDOFF_SECONDS);
 			}
-			float halfFloor = max(1.0f, Weapons().arena.floorSize * 0.45f);
+			// Keep placement where her recovered body actually stands, so the guard handoff does not teleport her base or weapon
 			Vec3 endWorld = finalBodyToWorld.GetPosition();
-			endWorld.x = clamp(endWorld.x, -halfFloor, halfFloor);
-			endWorld.y = clamp(endWorld.y, -halfFloor, halfFloor);
 			endWorld.z = 0.0f;
 
 			// Preserve the fighter's actual recovered world heading rather than snapping to the opponent;
@@ -9114,10 +9166,8 @@ namespace
 				CaptureRagdollPose(*finishedPose, posedBodyToWorld, 0.20f);
 			}
 
-			float halfFloor = max(1.0f, Weapons().arena.floorSize * 0.45f);
+			// Keep placement where her body actually stands at the end of the strafe, so the guard pose and weapon do not teleport
 			Vec3 endWorld = finalBodyToWorld.GetPosition();
-			endWorld.x = clamp(endWorld.x, -halfFloor, halfFloor);
-			endWorld.y = clamp(endWorld.y, -halfFloor, halfFloor);
 			endWorld.z = 0.0f;
 
 			Vec3 oldFacing = NormalizeOr(TransformDirection(placement, Vec3{ 1, 0, 0 }), Vec3{ 1, 0, 0 });
@@ -9230,13 +9280,28 @@ namespace
 				travelWorld = NormalizeOr(tangent + toOtherDirWorld * (radialErr * 0.45f), tangent);
 			}
 
-			// Keep inside arena bounds
-			float halfFloor = max(1.0f, Weapons().arena.floorSize * 0.45f);
-			bool atEdge =
-				(curWorldPos.x >= halfFloor && travelWorld.x > 0.0f) ||
-				(curWorldPos.x <= -halfFloor && travelWorld.x < 0.0f) ||
-				(curWorldPos.y >= halfFloor && travelWorld.y > 0.0f) ||
-				(curWorldPos.y <= -halfFloor && travelWorld.y < 0.0f);
+			// Ease down as she approaches the arena edge, and if already outside (e.g. knock-back), steer inward so she walks back onto the floor
+			constexpr float EDGE_EASE_METRES = 0.60f;      // Distance from the arena edge over which strafe speed eases to zero
+			constexpr float INWARD_TARGET_MARGIN = 0.25f;  // Metres inside the edge that an outside fighter steers toward
+			constexpr float INWARD_PULL_WEIGHT = 1.25f;    // Inward bias added to travelWorld when outside the arena
+			float halfFloor = ArenaHalfFloor();
+			float edgeScale = 1.0f;
+			if (IsOutsideArena(curWorldPos))
+			{
+				if (curWorldPos.x > halfFloor && travelWorld.x > 0.0f) travelWorld.x = 0.0f;
+				if (curWorldPos.x < -halfFloor && travelWorld.x < 0.0f) travelWorld.x = 0.0f;
+				if (curWorldPos.y > halfFloor && travelWorld.y > 0.0f) travelWorld.y = 0.0f;
+				if (curWorldPos.y < -halfFloor && travelWorld.y < 0.0f) travelWorld.y = 0.0f;
+				float inner = max(0.5f, halfFloor - INWARD_TARGET_MARGIN);
+				Vec3 targetIn{ clamp(curWorldPos.x, -inner, inner), clamp(curWorldPos.y, -inner, inner), 0.0f };
+				Vec3 inward = NormalizeOr(targetIn - curWorldPos, Vec3{ 0, 0, 0 });
+				travelWorld = NormalizeOr(travelWorld + inward * INWARD_PULL_WEIGHT, inward);
+			}
+			else
+			{
+				float room = ArenaRoomAlong(curWorldPos, travelWorld, EDGE_EASE_METRES);
+				edgeScale = Maths::SmoothStep01(room / EDGE_EASE_METRES);
+			}
 
 			// She strafes until activeEnd, easing from her speed to STRAFE_END_SPEED_FRACTION of it, then slows to a stop by the end of the strafe.
 			// Dropping the speed to 0 at activeEnd moved the swinging foot's landing back in one frame, and the foot flicked backwards
@@ -9244,7 +9309,7 @@ namespace
 			constexpr float STRAFE_END_SPEED_FRACTION = 0.72f;   // Share of the strafe speed still asked for at activeEnd
 			float activeEnd = strafeState.duration * STRAFE_ACTIVE_FRACTION;
 			float desiredSpeed = 0.0f;
-			if (!atEdge && activeEnd > 1.0e-4f)
+			if (activeEnd > 1.0e-4f)
 			{
 				if (strafeState.elapsed < activeEnd)
 				{
@@ -9256,6 +9321,7 @@ namespace
 					float u = clamp((strafeState.elapsed - activeEnd) / (strafeState.duration - activeEnd), 0.0f, 1.0f);
 					desiredSpeed = strafeState.speed * STRAFE_END_SPEED_FRACTION * (1.0f - u);
 				}
+				desiredSpeed *= edgeScale;
 			}
 
 			Vec3 dirFacing = NormalizeOr(TransformDirection(worldToFacing, travelWorld), Vec3{ 0, 1, 0 });
@@ -9362,6 +9428,7 @@ namespace
 			{
 				weaponFrame = placementWeaponFrame;
 				HoldGripsThroughBlend(*pose, model, solvedWorld);
+				EnforceWeaponGrips(*pose, model);
 				SolveGrasps(*pose, model, weapon);
 			}
 			else if (IsUnarmed())
@@ -9393,7 +9460,7 @@ namespace
 				}
 			}
 
-			Matrix4x4 newWeaponWorld = placement * placementWeaponFrame;
+			Matrix4x4 newWeaponWorld = placement * weaponFrame;
 			if (auto weaponBody = API::ForIBodyComponent::Get(weaponId))
 			{
 				weaponBody->SetModelMatrix(newWeaponWorld);
@@ -9918,6 +9985,12 @@ namespace
 			if (held)
 			{
 				HoldGripsThroughBlend(*pose, model, solvedWorld);
+				if (EnforceWeaponGrips(*pose, model))
+				{
+					Matrix4x4 newWeaponWorld = placement * weaponFrame;
+					if (auto weaponBody = API::ForIBodyComponent::Get(weaponId)) weaponBody->SetModelMatrix(newWeaponWorld);
+					weaponWorld = newWeaponWorld;
+				}
 				SolveGrasps(*pose, model, held);
 				UpdateCapsules(*pose, model);
 			}
@@ -10312,8 +10385,7 @@ namespace
 			int32 nBones = min(pose.BoneCount(), (int32)ragdollRecoverFrom.size());
 			if ((int32)solvedWorld.size() < pose.BoneCount()) return;
 
-			constexpr float GRIP_HOLD_MAX_DISTANCE = 0.10f; // Metres between the captured and solved wrist in weapon space, beyond which the hand was off the grip
-			constexpr float LATE_GRIP_START = 0.60f;        // Share of the blend after which a hand that was off the grip eases onto it
+			constexpr float LATE_GRIP_START = 0.60f; // Share of the blend after which a deliberately released ragdoll off-hand eases back onto its grip
 			float t = 1.0f - Maths::SmoothStep01(ragdollRecoverWeight); // 0 at the captured pose, 1 when the blend has finished
 			Matrix4x4 drawnWeapon = placement * weaponFrame;
 			Matrix4x4 bodyToWorld = placement * model;
@@ -10325,26 +10397,163 @@ namespace
 				int32 hand = handBones[i];
 				if (hand >= nBones) continue;
 				Matrix4x4 rel1 = InvertMatrix(drawnWeapon) * bodyToWorld * solvedWorld[(size_t)hand];
-				Matrix4x4 rel0 = Matrix4x4::Identity();
-				if (hasRagdollCaptureWeapon)
-				{
-					rel0 = InvertMatrix(ragdollCaptureWeaponWorld) * ragdollCaptureModelToWorld * ragdollRecoverFrom[(size_t)hand];
-				}
 				Matrix4x4 wanted = Matrix4x4::Identity();
-				if (hasRagdollCaptureWeapon && Length(rel0.GetPosition() - rel1.GetPosition()) <= GRIP_HOLD_MAX_DISTANCE)
+				if (hasRagdollCaptureWeapon && ragdollCaptureWasOnGrip[i])
 				{
+					// Hand held the weapon at capture: keep it on the weapon in weapon space throughout the blend
+					Matrix4x4 rel0 = InvertMatrix(ragdollCaptureWeaponWorld) * ragdollCaptureModelToWorld * ragdollRecoverFrom[(size_t)hand];
 					wanted = toPose * drawnWeapon * BlendRigid(rel0, rel1, t);
 				}
 				else
 				{
-					// A hand far from the grip, as after ragdoll dragging, follows the existing blend and closes onto the grip only at the end,
-					// so it does not swing around with the weapon or cross the blade and body sooner than that blend
+					// Deliberately released off-hand returning from ragdoll drag: close onto the grip over the end of the blend
 					if (t <= LATE_GRIP_START) continue;
 					float late = Maths::SmoothStep01((t - LATE_GRIP_START) / (1.0f - LATE_GRIP_START));
 					wanted = BlendRigid(pose.GetBoneWorld(hand), solvedWorld[(size_t)hand], late);
 				}
 				SolveArmToHand(pose, i, wanted);
 			}
+		}
+
+		// Final grip invariant shared by every upright armed pose path: every hand meant to hold the weapon ends with its palm on the shaft.
+		// If an arm cannot reach its grip on weaponFrame (e.g. after blend or opponent push-out), weaponFrame moves to the hands and for a
+		// two-handed weapon fits directly through both palms, so the grip always wins over a gap. Returns true if pose or weaponFrame changed.
+		bool EnforceWeaponGrips(Skinning::ISkeletonPose& pose, cr_m4x4 model)
+		{
+			auto* weapon = HeldWeapon();
+			if (!weapon || !rig || isDead || isWeaponDropped || isHitRagdoll || isRagdollWalking || isRagdollRising) return false;
+
+			int32 arms[2] = { -1, -1 };
+			float alongs[2] = { 0.0f, 0.0f };
+			Vec3 endPos[2] = { Vec3{ 0, 0, 0 }, Vec3{ 0, 0, 0 } };
+			int32 count = 0;
+
+			for (int32 i = 0; i < 2; i++)
+			{
+				if (!IsGrippingArm(pose, *weapon, i)) continue;
+				if (!config.doll.weaponRig.hands[i].isDefined) continue;
+				// Exempt an off-hand that was deliberately released during ragdoll drag while it eases back onto the grip
+				if (ragdollRecoverWeight > 1.0e-4f && !ragdollRecoverFrom.empty() && !ragdollCaptureWasOnGrip[i]) continue;
+				const WeaponGrip* grip = nullptr;
+				for (int32 j = 0; j < weapon->gripCount; j++)
+				{
+					if (weapon->grips[j].hand == (EWeaponHand)i) grip = &weapon->grips[j];
+				}
+				if (!grip) continue;
+				arms[count] = i;
+				alongs[count] = grip->along;
+				endPos[count] = rig->Limbs().LimbEndFrame(ArmOf((EWeaponHand)i)).GetPosition();
+				count++;
+			}
+			if (count <= 0) return false;
+
+			constexpr float GRIP_SEAT_TOLERANCE = 0.002f; // Metres of palm-to-grip error below which the hand is already seated
+			float maxErr = 0.0f;
+			for (int32 k = 0; k < count; k++)
+			{
+				Matrix4x4 handInPlacement = model * pose.GetBoneWorld(handBones[arms[k]]);
+				Vec3 palmNow{ 0, 0, 0 };
+				TransformPosition(handInPlacement, endPos[k], palmNow);
+				maxErr = max(maxErr, Length(palmNow - WeaponPointAt(*weapon, weaponFrame, alongs[k])));
+			}
+			if (maxErr <= GRIP_SEAT_TOLERANCE) return false;
+
+			// First bring weaponFrame within pure arm reach of the current shoulders (no collision push-back: grip wins)
+			Matrix4x4 oldWeaponFrame = weaponFrame;
+			if (count == 1)
+			{
+				IK::LimbMeasure m = rig->Limbs().MeasureLimb(pose, model, ArmOf((EWeaponHand)arms[0]));
+				if (m.length > 0.0f)
+				{
+					Vec3 gripPos = WeaponPointAt(*weapon, weaponFrame, alongs[0]);
+					Vec3 delta = gripPos - m.rootWorld;
+					float dist = Length(delta);
+					float maxReach = REACH_FRACTION * m.length;
+					if (dist > maxReach && dist > 1.0e-5f)
+					{
+						weaponFrame.SetPosition(weaponFrame.GetPosition() + (m.rootWorld + delta * (maxReach / dist)) - gripPos);
+					}
+				}
+			}
+			else
+			{
+				IK::LimbMeasure m0 = rig->Limbs().MeasureLimb(pose, model, ArmOf((EWeaponHand)arms[0]));
+				IK::LimbMeasure m1 = rig->Limbs().MeasureLimb(pose, model, ArmOf((EWeaponHand)arms[1]));
+				if (m0.length > 0.0f && m1.length > 0.0f)
+				{
+					Maths::Kinematics::TwoPointReachProblem problem;
+					problem.centreA = m0.rootWorld;
+					problem.radiusA = REACH_FRACTION * m0.length;
+					problem.centreB = m1.rootWorld;
+					problem.radiusB = REACH_FRACTION * m1.length;
+					problem.pointA = WeaponPointAt(*weapon, weaponFrame, alongs[0]);
+					problem.pointB = WeaponPointAt(*weapon, weaponFrame, alongs[1]);
+					problem.passes = 8;
+					bool isOut = Maths::Kinematics::GetDistanceOutsideBall(problem.pointA, problem.centreA, problem.radiusA) > 1.0e-5f
+						|| Maths::Kinematics::GetDistanceOutsideBall(problem.pointB, problem.centreB, problem.radiusB) > 1.0e-5f;
+					if (isOut)
+					{
+						Maths::Kinematics::RigidMotion motion = Maths::Kinematics::SolveTwoPointReach(problem);
+						Maths::Kinematics::ApplyRigidMotion(motion, weaponFrame);
+					}
+				}
+			}
+
+			// Solve each gripping arm so its palm lands on its grip point on weaponFrame
+			Matrix4x4 frameDelta = weaponFrame * InvertMatrix(oldWeaponFrame);
+			Matrix4x4 toPose = InvertMatrix(model);
+			for (int32 k = 0; k < count; k++)
+			{
+				Matrix4x4 handNow = model * pose.GetBoneWorld(handBones[arms[k]]);
+				Matrix4x4 wanted = frameDelta * handNow;
+				Vec3 palmOffset{ 0, 0, 0 };
+				TransformDirection(wanted, endPos[k], palmOffset);
+				wanted.SetPosition(WeaponPointAt(*weapon, weaponFrame, alongs[k]) - palmOffset);
+				SolveArmToHand(pose, arms[k], toPose * wanted);
+			}
+
+			// Guarantee zero perpendicular gap: if any arm still clamped short of its grip, fit weaponFrame directly to the solved palms
+			Vec3 palmAfter[2] = { Vec3{ 0, 0, 0 }, Vec3{ 0, 0, 0 } };
+			float residual = 0.0f;
+			for (int32 k = 0; k < count; k++)
+			{
+				TransformPosition(model * pose.GetBoneWorld(handBones[arms[k]]), endPos[k], palmAfter[k]);
+				residual = max(residual, Length(palmAfter[k] - WeaponPointAt(*weapon, weaponFrame, alongs[k])));
+			}
+
+			constexpr float FIT_TOLERANCE = 0.001f; // Metres of residual palm-to-grip error above which the weapon fits to the palms
+			if (residual > FIT_TOLERANCE)
+			{
+				if (count == 1)
+				{
+					Vec3 gripPos = WeaponPointAt(*weapon, weaponFrame, alongs[0]);
+					weaponFrame.SetPosition(weaponFrame.GetPosition() + (palmAfter[0] - gripPos));
+				}
+				else
+				{
+					float alongSpan = alongs[1] - alongs[0];
+					Vec3 oldZ = NormalizeOr(Maths::GetColumn(weaponFrame, 2), Vec3{ 0, 0, 1 });
+					Vec3 newZ = oldZ;
+					Vec3 span = (palmAfter[1] - palmAfter[0]) * (alongSpan >= 0.0f ? 1.0f : -1.0f);
+					if (Length(span) > 0.02f) newZ = Normalize(span);
+
+					Vec3 oldX = Maths::GetColumn(weaponFrame, 0);
+					Vec3 newX = oldX - newZ * Dot(oldX, newZ);
+					if (!TryNormalize(newX, newX))
+					{
+						Vec3 fallback = fabsf(newZ.z) < 0.9f ? Vec3{ 0, 0, 1 } : Vec3{ 1, 0, 0 };
+						newX = NormalizeOr(fallback - newZ * Dot(fallback, newZ), Vec3{ 1, 0, 0 });
+					}
+					Vec3 newY = Cross(newZ, newX);
+
+					float midAlong = 0.5f * (alongs[0] + alongs[1]);
+					float holdAlong = WeaponHoldAlong(*weapon);
+					Vec3 midPalm = (palmAfter[0] + palmAfter[1]) * 0.5f;
+					Vec3 newHold = midPalm + newZ * (holdAlong - midAlong);
+					weaponFrame = Maths::FrameFromAxes(newX, newY, newZ, newHold);
+				}
+			}
+			return true;
 		}
 
 		// Moves the gripping arms with the weapon after weaponFrame was adjusted in Sport mode, so the rendered frame never shows weapon penetration.
@@ -10404,6 +10613,14 @@ namespace
 						Matrix4x4 wanted = toPose * delta * handNow;
 						SolveArmToHand(*pose, i, wanted);
 					}
+				}
+				if (EnforceWeaponGrips(*pose, model))
+				{
+					SolveGrasps(*pose, model, weapon);
+					weaponPose.hold = weaponFrame.GetPosition() - lastCarry;
+					Matrix4x4::GetRotationQuat(weaponFrame, weaponPose.rotation);
+					simulatedFrame = weaponFrame;
+					lastIntention = weaponFrame;
 				}
 			}
 			if (eyeAppendage == -1) AimEyes(*pose, lastModel, 0.0f);
@@ -11823,7 +12040,7 @@ namespace
 			Combat::TargetSpotIndex crampedSpot = Combat::TargetSpotIndex::Invalid();
 			float crampedWeight = 0.0f;
 			float travel = footwork ? footwork->Travel() : 0.0f;
-			bool canStepBack = travel > -Weapons().footwork.maxTravel + 0.05f;
+			bool canStepBack = travel > BehindTravelLimit() + 0.05f;
 
 			for (int32 pi = 0; pi < profileCount; pi++)
 			{
@@ -11908,7 +12125,7 @@ namespace
 				EUnarmedFit fit = UnarmedMoveFit(unarmedRoomProfile, spot.worldPosition, true);
 				if (fit == EUnarmedFit::Fits) done = true;
 				else if (unarmedRoomDir > 0) done = true; // Too far: the attack's own approach closes the distance
-				else if (footwork->Travel() <= -Weapons().footwork.maxTravel + 0.05f) done = true;
+				else if (footwork->Travel() <= BehindTravelLimit() + 0.05f) done = true;
 			}
 			if (!done)
 			{

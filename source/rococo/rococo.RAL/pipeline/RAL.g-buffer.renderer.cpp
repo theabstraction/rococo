@@ -142,8 +142,8 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 	ID_PIXEL_SHADER idObjPS_ShadowsClip;
 	ID_PIXEL_SHADER idObjPS_ShadowsClipScales;
 
-	// True while RenderToShadowBuffer draws the skinned casters, so DrawSections knows which shadow vertex shaders are in use
-	bool isSkinnedShadowPass = false;
+	// True when the mesh being drawn in the shadow pass has bone weights, so DrawSections picks the skinned or the object shadow vertex shaders for it
+	bool isSkinnedShadowMesh = false;
 	ID_VERTEX_SHADER idFSQuadVS;
 	ID_PIXEL_SHADER idFinalPassPS;
 	ID_PIXEL_SHADER idSSAOPS;
@@ -645,9 +645,7 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		phase = RenderPhase::DetermineShadowVolumes;
 
 		// The scene will callback with the Draw(...) method of this class for each skinned shadow casters, such as a viking warrior
-		isSkinnedShadowPass = true;
 		scene.RenderShadowPass(shadowRenderData, ral.RenderContext(), EShadowCasterFilter::SkinnedCastersOnly);
-		isSkinnedShadowPass = false;
 
 		ral.Shaders().UseShaders(idObjVS_Shadows, idObjPS_Shadows);
 
@@ -1861,6 +1859,16 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 
 		entitiesThisFrame += (int64)nInstances;
 
+		// The scene draws every dynamic entity in the skinned shadow pass and every static one in the unskinned pass, but a dynamic entity need not be skinned:
+		// the weapons of the Animatrix weapons stage are rigid meshes added as dynamic objects. Such a mesh has no bone weights, and drawn with the skinned
+		// shadow vertex shader it would read the bone weights of the skinned mesh drawn before it, from the vertex buffer left bound in slot 1, and the bone
+		// palette of that mesh, so its shadow would be moved by another model's bones. So the shadow pass chooses the shaders by the mesh, as the ambient pass does
+		if (phase == RenderPhase::DetermineShadowVolumes)
+		{
+			isSkinnedShadowMesh = m.weightsBuffer != nullptr;
+			ral.Shaders().UseShaders(isSkinnedShadowMesh ? idSkinnedObjVS_Shadows : idObjVS_Shadows, idObjPS_Shadows);
+		}
+
 		switch (phase)
 		{
 		case RenderPhase::DetermineAmbient:
@@ -1980,7 +1988,7 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 			bool castBackFaces = clipShadow && s.isTwoSided;
 			if (clipShadow)
 			{
-				ral.Shaders().UseShaders(isSkinnedShadowPass ? idSkinnedObjVS_ShadowsClip : idObjVS_ShadowsClip, scaleShadow ? idObjPS_ShadowsClipScales : idObjPS_ShadowsClip);
+				ral.Shaders().UseShaders(isSkinnedShadowMesh ? idSkinnedObjVS_ShadowsClip : idObjVS_ShadowsClip, scaleShadow ? idObjPS_ShadowsClipScales : idObjPS_ShadowsClip);
 				ral.RALTextures().AssignToPS(TXUNIT_DOLL_COLOUR, s.colour);
 
 				if (castBackFaces)
@@ -1999,7 +2007,7 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 
 			if (clipShadow)
 			{
-				ral.Shaders().UseShaders(isSkinnedShadowPass ? idSkinnedObjVS_Shadows : idObjVS_Shadows, idObjPS_Shadows);
+				ral.Shaders().UseShaders(isSkinnedShadowMesh ? idSkinnedObjVS_Shadows : idObjVS_Shadows, idObjPS_Shadows);
 
 				if (castBackFaces)
 				{
