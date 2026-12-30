@@ -644,6 +644,7 @@ namespace
 			float cooldown = 0.0f;
 			Vec3 facingWorld{ 1, 0, 0 };        // Bounded-yaw target facing in world space
 			Vec3 evadeDirWorld{ -1, 0, 0 };     // Fixed evade travel direction in world space
+			bool isFirstStep = false;           // The next step takes over from the pose and the weapon as they were last drawn
 		};
 		StrafeState strafeState;
 
@@ -8475,8 +8476,17 @@ namespace
 			auto* pose = BodyPose();
 			if (!pose || !rig || !walker) return false;
 
+			// She starts from where her body is drawn, not from her footwork's base: at the end of a lunge her body is still well ahead of the base,
+			// and starting from the base would drag her back to it within the handoff blend
 			float travel = footwork && IsAIOn() ? footwork->Travel() : 0.0f;
 			Vec3 startPosFacing{ travel, 0.0f, 0.0f };
+			if (isSnapped)
+			{
+				constexpr float MAX_BODY_OFFSET = 1.5f; // Metres from the base, beyond any lunge: further is a body that is not posed in this placement
+				Vec3 drawn = TransformPosition(InvertMatrix(placement), posedBodyToWorld.GetPosition());
+				drawn.z = 0.0f;
+				if (Length(drawn - startPosFacing) <= MAX_BODY_OFFSET) startPosFacing = drawn;
+			}
 			Matrix4x4 startModel = Maths::GetHeadingMatrix(config.doll.modelForward, 0.0_degrees, startPosFacing);
 
 			Vec3 curFacingWorld = NormalizeOr(TransformDirection(placement, Vec3{ 1, 0, 0 }), Vec3{ 1, 0, 0 });
@@ -8492,8 +8502,7 @@ namespace
 			moveDirWorld.z = 0.0f;
 			moveDirWorld = NormalizeOr(moveDirWorld, Vec3{ -1, 0, 0 });
 
-			CaptureRagdollPose(*pose, posedBodyToWorld, 0.14f);
-
+			strafeState.isFirstStep = true;
 			strafeState.isActive = true;
 			strafeState.isEvade = isEvade;
 			strafeState.isEvadeBack = isEvadeBack;
@@ -8518,6 +8527,27 @@ namespace
 				return false;
 			}
 			return true;
+		}
+
+		// The seconds to blend from the pose last drawn into the strafe's walk. Short from a stance, and longer the wider her feet are apart, as after a lunge,
+		// so that the feet are gathered at a speed legs can manage
+		float StrafeHandoffSeconds(const Skinning::ISkeletonPose& pose) const
+		{
+			constexpr float SHORTEST_SECONDS = 0.14f;
+			constexpr float LONGEST_SECONDS = 0.40f;
+			constexpr float STANCE_REACH = 0.35f;            // Metres from her base to an ankle, along the floor, that the shortest blend is for
+			constexpr float GATHER_METRES_PER_SECOND = 2.0f;
+
+			Vec3 base = posedBodyToWorld.GetPosition();
+			float reach = 0.0f;
+			for (int32 foot : footBones)
+			{
+				if (foot < 0 || foot >= pose.BoneCount()) continue;
+				Vec3 toAnkle = (posedBodyToWorld * pose.GetBoneWorld(foot)).GetPosition() - base;
+				toAnkle.z = 0.0f;
+				reach = max(reach, Length(toAnkle));
+			}
+			return clamp(SHORTEST_SECONDS + max(0.0f, reach - STANCE_REACH) / GATHER_METRES_PER_SECOND, SHORTEST_SECONDS, LONGEST_SECONDS);
 		}
 
 		bool BeginEvade(EReactiveDefenceOption opt, int32 sideDir)
@@ -8598,6 +8628,20 @@ namespace
 
 			strafeState.elapsed += max(0.0f, dt);
 			Matrix4x4 worldToFacing = InvertMatrix(placement);
+			if (strafeState.isFirstStep)
+			{
+				strafeState.isFirstStep = false;
+				CaptureRagdollPose(*pose, posedBodyToWorld, StrafeHandoffSeconds(*pose));
+				if (HeldWeapon() && hasWeaponWorld)
+				{
+					// The strafe holds the weapon relative to the walker, so it is taken over from where it is drawn and eases into the guard from there
+					Vec3 walkerPos = walker->Model().GetPosition();
+					Matrix4x4 headingToPlacement = Maths::GetHeadingMatrix(Vec3{ 1, 0, 0 }, walker->Report().heading, Vec3{ walkerPos.x, walkerPos.y, 0.0f });
+					Matrix4x4 heldFrame = InvertMatrix(placement * headingToPlacement) * weaponWorld;
+					weaponPose.hold = heldFrame.GetPosition();
+					Matrix4x4::GetRotationQuat(heldFrame, weaponPose.rotation);
+				}
+			}
 			Vec3 curWorldPos = TransformPosition(placement, walker->Model().GetPosition());
 			curWorldPos.z = 0.0f;
 
@@ -11336,7 +11380,9 @@ namespace
 
 		void FillCombatEquipment(OUT CombatFighterEquipment& eq) const
 		{
-			eq = CombatFighterEquipment{};
+			// Copied whole from a static, whose padding is zero, as the recorder compares the bytes of the struct to find changes
+			static const CombatFighterEquipment blank;
+			memcpy(&eq, &blank, sizeof(eq));
 			const WeaponStage& h = host ? *host : *this;
 			int32 party = host ? 1 : 0;
 			CopyFixedText(eq.dollName, sizeof(eq.dollName), config.doll.path.c_str());

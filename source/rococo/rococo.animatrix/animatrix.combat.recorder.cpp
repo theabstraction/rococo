@@ -562,7 +562,7 @@ namespace Rococo::Animatrix
 							equipEvents[equipEventCount].equip = currentEquip[f];
 							++equipEventCount;
 						}
-						lastEquip[f] = currentEquip[f];
+						memcpy(&lastEquip[f], &currentEquip[f], sizeof(CombatFighterEquipment));
 					}
 				}
 
