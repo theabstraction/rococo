@@ -683,6 +683,11 @@ namespace
 			Vec3 facingWorld{ 1, 0, 0 };        // Bounded-yaw target facing in world space
 			Vec3 evadeDirWorld{ -1, 0, 0 };     // Fixed evade travel direction in world space
 			bool isFirstStep = false;           // The next step takes over from the pose and the weapon as they were last drawn
+			bool isWeaponTakeover = false;      // The weapon is easing from where it was drawn into the strafe's weapon path
+			Matrix4x4 weaponDrawn = Matrix4x4::Identity();      // Weapon in placement space when the strafe took it over
+			Matrix4x4 weaponStartModel = Matrix4x4::Identity(); // Body in placement space on the first strafe frame, which the drawn weapon rides with
+			float weaponTakeoverStart = 0.0f;   // Seconds of the strafe elapsed on its first frame
+			float weaponTakeoverSeconds = 0.2f; // Seconds over which the drawn weapon eases into the strafe path
 		};
 		StrafeState strafeState;
 
@@ -829,6 +834,8 @@ namespace
 		Matrix4x4 ragdollCaptureModelToWorld = Matrix4x4::Identity(); // Her body matrix when ragdollRecoverFrom was captured
 		Matrix4x4 ragdollRecoverStartBodyToWorld = Matrix4x4::Identity(); // Her body matrix on the first recovery frame, which the captured pose rides with
 		bool hasRagdollRecoverStart = false;
+		Matrix4x4 ragdollCaptureWeaponWorld = Matrix4x4::Identity(); // Weapon in the world as drawn when ragdollRecoverFrom was captured
+		bool hasRagdollCaptureWeapon = false;
 		bool isRagdollRising = false; // Staged IK get-up (gather legs -> arm lift -> extend legs to stand), or fallback rise into guard
 		float ragdollRiseElapsed = 0.0f;
 		bool isRagdollGuardHandoff = false; // Blending the last recovery pose into the guard after the recovery walk, or after a get-up with no walker
@@ -2473,6 +2480,7 @@ namespace
 			ragdollCaptureModelToWorld = Matrix4x4::Identity();
 			ragdollRecoverStartBodyToWorld = Matrix4x4::Identity();
 			hasRagdollRecoverStart = false;
+			hasRagdollCaptureWeapon = false;
 			isRagdollRising = false;
 			ragdollRiseElapsed = 0.0f;
 			ragdollGetUp = RagdollGetUpState();
@@ -8490,6 +8498,8 @@ namespace
 			}
 			ragdollCaptureModelToWorld = captureModelToWorld;
 			hasRagdollRecoverStart = false;
+			ragdollCaptureWeaponWorld = weaponWorld; // Every caller captures the pose as last drawn, together with this weapon
+			hasRagdollCaptureWeapon = HeldWeapon() != nullptr && hasWeaponWorld && !isWeaponDropped && fabsf(Determinant(weaponWorld)) > 1.0e-12f;
 			ragdollRecoverDuration = max(0.05f, blendSeconds);
 			ragdollRecoverWeight = 1.0f;
 		}
@@ -9033,6 +9043,7 @@ namespace
 			moveDirWorld = NormalizeOr(moveDirWorld, Vec3{ -1, 0, 0 });
 
 			strafeState.isFirstStep = true;
+			strafeState.isWeaponTakeover = false;
 			strafeState.isActive = true;
 			strafeState.isEvade = isEvade;
 			strafeState.isEvadeBack = isEvadeBack;
@@ -9054,6 +9065,7 @@ namespace
 			catch (IException&)
 			{
 				strafeState.isActive = false;
+				strafeState.isWeaponTakeover = false;
 				return false;
 			}
 			return true;
@@ -9125,6 +9137,7 @@ namespace
 			lastCarry = Vec3{ 0, 0, 0 };
 
 			strafeState.isActive = false;
+			strafeState.isWeaponTakeover = false;
 			strafeState.isEvade = false;
 			strafeState.isEvadeBack = false;
 			strafeState.isFacingCorrection = false;
@@ -9153,11 +9166,13 @@ namespace
 			if (!pose || !rig || !walker)
 			{
 				strafeState.isActive = false;
+				strafeState.isWeaponTakeover = false;
 				return;
 			}
 
 			strafeState.elapsed += max(0.0f, dt);
 			Matrix4x4 worldToFacing = InvertMatrix(placement);
+			bool tookOverWeapon = false;
 			if (strafeState.isFirstStep)
 			{
 				strafeState.isFirstStep = false;
@@ -9170,6 +9185,12 @@ namespace
 					Matrix4x4 heldFrame = InvertMatrix(placement * headingToPlacement) * weaponWorld;
 					weaponPose.hold = heldFrame.GetPosition();
 					Matrix4x4::GetRotationQuat(heldFrame, weaponPose.rotation);
+					// The guard draws the weapon offset by its carry, which the strafe path does not add, so ease from the weapon as drawn
+					strafeState.weaponDrawn = InvertMatrix(placement) * weaponWorld;
+					strafeState.isWeaponTakeover = true;
+					tookOverWeapon = true;
+					strafeState.weaponTakeoverStart = strafeState.elapsed;
+					strafeState.weaponTakeoverSeconds = max(0.05f, StrafeHandoffSeconds(*pose));
 				}
 			}
 			Vec3 curWorldPos = TransformPosition(placement, walker->Model().GetPosition());
@@ -9264,6 +9285,26 @@ namespace
 			Matrix4x4 localHeadingToPlacement = Maths::GetHeadingMatrix(Vec3{ 1, 0, 0 }, walker->Report().heading, Vec3{ modelPos.x, modelPos.y, 0.0f });
 			Matrix4x4 localWeaponFrame = WeaponPoseMatrix(weaponPose);
 			Matrix4x4 placementWeaponFrame = localHeadingToPlacement * localWeaponFrame;
+			if (strafeState.isWeaponTakeover)
+			{
+				// Carry the drawn weapon with the body, as BlendRagdollRecovery carries the captured pose, and ease it into the strafe path
+				float u = clamp((strafeState.elapsed - strafeState.weaponTakeoverStart) / max(0.05f, strafeState.weaponTakeoverSeconds), 0.0f, 1.0f);
+				u = Maths::SmoothStep01(u);
+				if (u >= 1.0f - 1.0e-4f)
+				{
+					strafeState.isWeaponTakeover = false;
+				}
+				else if (tookOverWeapon)
+				{
+					strafeState.weaponStartModel = model;
+					placementWeaponFrame = strafeState.weaponDrawn;
+				}
+				else
+				{
+					Matrix4x4 drawnNow = model * InvertMatrix(strafeState.weaponStartModel) * strafeState.weaponDrawn;
+					placementWeaponFrame = BlendRigid(drawnNow, placementWeaponFrame, u);
+				}
+			}
 
 			auto* weapon = HeldWeapon();
 			if (weapon)
@@ -9309,11 +9350,18 @@ namespace
 			rig->Solve(*pose, model, dt, surroundings);
 			poseLogSolveCount++;
 			Matrix4x4 bodyToWorld = placement * model;
+			std::vector<Matrix4x4> solvedWorld;
+			if (weapon && ragdollRecoverWeight > 1.0e-4f && !ragdollRecoverFrom.empty())
+			{
+				solvedWorld.resize((size_t)pose->BoneCount(), Matrix4x4::Identity());
+				for (int32 b = 0; b < pose->BoneCount(); b++) solvedWorld[(size_t)b] = pose->GetBoneWorld(b);
+			}
 			BlendRagdollRecovery(*pose, bodyToWorld, dt);
 
 			if (weapon)
 			{
 				weaponFrame = placementWeaponFrame;
+				HoldGripsThroughBlend(*pose, model, solvedWorld);
 				SolveGrasps(*pose, model, weapon);
 			}
 			else if (IsUnarmed())
@@ -9858,7 +9906,21 @@ namespace
 			}
 
 			Matrix4x4 bodyToWorld = posedBodyToWorld;
+			Matrix4x4 model = InvertMatrix(placement) * bodyToWorld;
+			std::vector<Matrix4x4> solvedWorld;
+			auto* held = HeldWeapon();
+			if (held && ragdollRecoverWeight > 1.0e-4f && !ragdollRecoverFrom.empty())
+			{
+				solvedWorld.resize((size_t)pose->BoneCount(), Matrix4x4::Identity());
+				for (int32 b = 0; b < pose->BoneCount(); b++) solvedWorld[(size_t)b] = pose->GetBoneWorld(b);
+			}
 			BlendRagdollRecovery(*pose, bodyToWorld, dt);
+			if (held)
+			{
+				HoldGripsThroughBlend(*pose, model, solvedWorld);
+				SolveGrasps(*pose, model, held);
+				UpdateCapsules(*pose, model);
+			}
 
 			auto skeleton = API::ForISkeletonComponent::Get(bodyId);
 			if (skeleton) skeleton->MarkPaletteStale();
@@ -10185,6 +10247,106 @@ namespace
 			return false;
 		}
 
+		// Position lerped and rotation slerped between two rigid transforms given in the same space
+		static Matrix4x4 BlendRigid(cr_m4x4 from, cr_m4x4 to, float t)
+		{
+			if (t <= 0.0f) return from;
+			if (t >= 1.0f) return to;
+			Quat qFrom = Quat{ Vec3{ 0, 0, 0 }, 1.0f };
+			Quat qTo = Quat{ Vec3{ 0, 0, 0 }, 1.0f };
+			Matrix4x4::GetRotationQuat(from, qFrom);
+			Matrix4x4::GetRotationQuat(to, qTo);
+			Matrix4x4 blended = Matrix4x4::Identity();
+			Matrix4x4::FromQuat(InterpolateRotations(qFrom, qTo, t), blended);
+			blended.SetPosition(Lerp(from.GetPosition(), to.GetPosition(), t));
+			return blended;
+		}
+
+		[[nodiscard]] bool IsGrippingArm(const Skinning::ISkeletonPose& pose, const WeaponSettings& weapon, int32 arm) const
+		{
+			if (!isOnGrip[arm]) return false; // A free hand or a shield hand stays as it was posed
+			const int32 chain[3] = { shoulderBones[arm], elbowBones[arm], handBones[arm] };
+			for (int32 b : chain)
+			{
+				if (b < 0 || b >= pose.BoneCount()) return false;
+			}
+			for (int32 j = 0; j < weapon.gripCount; j++)
+			{
+				if (weapon.grips[j].hand == (EWeaponHand)arm) return true;
+			}
+			return false;
+		}
+
+		// Moves one gripping arm so its hand takes handInModel, both in the pose's model space, keeping the elbow on its current side
+		void SolveArmToHand(Skinning::ISkeletonPose& pose, int32 arm, cr_m4x4 handInModel)
+		{
+			const int32 chain[3] = { shoulderBones[arm], elbowBones[arm], handBones[arm] };
+			int32 nBones = pose.BoneCount();
+			std::vector<Matrix4x4> world((size_t)nBones, Matrix4x4::Identity());
+			for (int32 b = 0; b < nBones; b++) world[(size_t)b] = pose.GetBoneWorld(b);
+			SolveTwoBoneInWorld(pose, world, chain[0], chain[1], chain[2], handInModel.GetPosition(), world[(size_t)chain[1]].GetPosition(), 1.0f);
+			Matrix4x4 wanted = handInModel;
+			wanted.SetPosition(world[(size_t)chain[2]].GetPosition()); // Out of reach, the hand stays where the solver clamped it
+			world[(size_t)chain[2]] = wanted;
+
+			// Parents first. Fingers and other descendants inherit these three corrections unchanged
+			for (int32 k = 0; k < 3; k++)
+			{
+				int32 b = chain[k];
+				int32 parent = pose.Parent(b);
+				Matrix4x4 local = world[(size_t)b];
+				if (parent >= 0 && parent < nBones) local = InvertMatrix(world[(size_t)parent]) * world[(size_t)b];
+				Matrix4x4 underlying = pose.GetBoneLocal(b);
+				if (fabsf(Determinant(underlying)) > 1.0e-12f) pose.SetIKCorrection(b, InvertMatrix(underlying) * local);
+			}
+		}
+
+		// Keeps each gripping hand on the drawn weapon during a handoff blend. The hand's transform in weapon space eases from its transform
+		// relative to the captured weapon into its transform relative to this frame's weapon in the unblended solve.
+		// model and solvedWorld describe the body in placement space and the pose in model space before the blend.
+		void HoldGripsThroughBlend(Skinning::ISkeletonPose& pose, cr_m4x4 model, const std::vector<Matrix4x4>& solvedWorld)
+		{
+			auto* weapon = HeldWeapon();
+			if (!weapon || solvedWorld.empty()) return;
+			if (ragdollRecoverWeight <= 1.0e-4f || ragdollRecoverFrom.empty()) return;
+			int32 nBones = min(pose.BoneCount(), (int32)ragdollRecoverFrom.size());
+			if ((int32)solvedWorld.size() < pose.BoneCount()) return;
+
+			constexpr float GRIP_HOLD_MAX_DISTANCE = 0.10f; // Metres between the captured and solved wrist in weapon space, beyond which the hand was off the grip
+			constexpr float LATE_GRIP_START = 0.60f;        // Share of the blend after which a hand that was off the grip eases onto it
+			float t = 1.0f - Maths::SmoothStep01(ragdollRecoverWeight); // 0 at the captured pose, 1 when the blend has finished
+			Matrix4x4 drawnWeapon = placement * weaponFrame;
+			Matrix4x4 bodyToWorld = placement * model;
+			Matrix4x4 toPose = InvertMatrix(bodyToWorld);
+
+			for (int32 i = 0; i < 2; i++)
+			{
+				if (!IsGrippingArm(pose, *weapon, i)) continue;
+				int32 hand = handBones[i];
+				if (hand >= nBones) continue;
+				Matrix4x4 rel1 = InvertMatrix(drawnWeapon) * bodyToWorld * solvedWorld[(size_t)hand];
+				Matrix4x4 rel0 = Matrix4x4::Identity();
+				if (hasRagdollCaptureWeapon)
+				{
+					rel0 = InvertMatrix(ragdollCaptureWeaponWorld) * ragdollCaptureModelToWorld * ragdollRecoverFrom[(size_t)hand];
+				}
+				Matrix4x4 wanted = Matrix4x4::Identity();
+				if (hasRagdollCaptureWeapon && Length(rel0.GetPosition() - rel1.GetPosition()) <= GRIP_HOLD_MAX_DISTANCE)
+				{
+					wanted = toPose * drawnWeapon * BlendRigid(rel0, rel1, t);
+				}
+				else
+				{
+					// A hand far from the grip, as after ragdoll dragging, follows the existing blend and closes onto the grip only at the end,
+					// so it does not swing around with the weapon or cross the blade and body sooner than that blend
+					if (t <= LATE_GRIP_START) continue;
+					float late = Maths::SmoothStep01((t - LATE_GRIP_START) / (1.0f - LATE_GRIP_START));
+					wanted = BlendRigid(pose.GetBoneWorld(hand), solvedWorld[(size_t)hand], late);
+				}
+				SolveArmToHand(pose, i, wanted);
+			}
+		}
+
 		// Moves the gripping arms with the weapon after weaponFrame was adjusted in Sport mode, so the rendered frame never shows weapon penetration.
 		// previousWeaponFrame is the frame this frame's pose was made with, in placement space like weaponFrame.
 		// The legs, hips, root and spine stay as this frame's pose path left them, including a strafe walk and a handoff blend: re-posing the guard here
@@ -10233,40 +10395,14 @@ namespace
 
 				if (moved)
 				{
-					int32 nBones = pose->BoneCount();
 					Matrix4x4 toPose = InvertMatrix(model);
 					for (int32 i = 0; i < 2; i++)
 					{
-						bool gripping = false;
-						for (int32 j = 0; j < weapon->gripCount; j++)
-						{
-							if (weapon->grips[j].hand == (EWeaponHand)i) gripping = true;
-						}
-						const int32 chain[3] = { shoulderBones[i], elbowBones[i], handBones[i] };
-						if (!gripping || !isOnGrip[i]) continue; // A free hand or a shield hand stays as it was posed
-						if (chain[0] < 0 || chain[1] < 0 || chain[2] < 0 || chain[0] >= nBones || chain[1] >= nBones || chain[2] >= nBones) continue;
-
-						std::vector<Matrix4x4> world((size_t)nBones, Matrix4x4::Identity());
-						for (int32 b = 0; b < nBones; b++) world[(size_t)b] = pose->GetBoneWorld(b);
-
+						if (!IsGrippingArm(*pose, *weapon, i)) continue; // A free hand or a shield hand stays as it was posed
 						// Carry the whole hand with the weapon, so the wrist keeps its offset from the shaft and its turn about it
-						Matrix4x4 handNow = model * world[(size_t)chain[2]];
-						Matrix4x4 wantedHand = delta * handNow;
-						Matrix4x4 wanted = toPose * wantedHand;
-						SolveTwoBoneInWorld(*pose, world, chain[0], chain[1], chain[2], wanted.GetPosition(), world[(size_t)chain[1]].GetPosition(), 1.0f);
-						wanted.SetPosition(world[(size_t)chain[2]].GetPosition()); // Out of reach, the hand stays where the solver clamped it
-						world[(size_t)chain[2]] = wanted;
-
-						// Parents first. Fingers and other descendants inherit these three corrections unchanged
-						for (int32 k = 0; k < 3; k++)
-						{
-							int32 b = chain[k];
-							int32 parent = pose->Parent(b);
-							Matrix4x4 local = world[(size_t)b];
-							if (parent >= 0 && parent < nBones) local = InvertMatrix(world[(size_t)parent]) * world[(size_t)b];
-							Matrix4x4 underlying = pose->GetBoneLocal(b);
-							if (fabsf(Determinant(underlying)) > 1.0e-12f) pose->SetIKCorrection(b, InvertMatrix(underlying) * local);
-						}
+						Matrix4x4 handNow = model * pose->GetBoneWorld(handBones[i]);
+						Matrix4x4 wanted = toPose * delta * handNow;
+						SolveArmToHand(*pose, i, wanted);
 					}
 				}
 			}
