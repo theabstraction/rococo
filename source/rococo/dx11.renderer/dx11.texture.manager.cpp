@@ -1,5 +1,6 @@
 #include "dx11.renderer.h"
 #include "rococo.io.h"
+#include "rococo.os.h"
 #include "rococo.renderer.h"
 #include "dx11helpers.inl"
 #include "dx11buffers.inl"
@@ -622,9 +623,13 @@ RAL::IRenderTargetSupervisor* CreateDynamicHalfFloatTargetObject(cstr name, IDX1
 
 struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 {
+	IO::IInstallation& installation;
 	ID3D11Device& device;
 	ID3D11DeviceContext& dc;
 	IDX11SpecialResources& specialResources;
+	stringmap<ID3D11ComputeShader*> computeShaders;
+	AutoRelease<ID3D11Buffer> computeConstantBuffer;
+	uint32 computeConstantBufferBytes = 0;
 	AutoFree<IExpandingBuffer> loadBuffer;
 	DX11::TextureLoader textureLoader;
 	std::vector<DX11::TextureBind> textures;
@@ -639,7 +644,8 @@ struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 	TextureBind backBuffer;
 	DynamicTargetRegistry dynamicTargets;
 
-	DX11TextureManager(IO::IInstallation& installation, ID3D11Device& _device, ID3D11DeviceContext& _dc, IDX11SpecialResources& _specialResources):
+	DX11TextureManager(IO::IInstallation& _installation, ID3D11Device& _device, ID3D11DeviceContext& _dc, IDX11SpecialResources& _specialResources):
+		installation(_installation),
 		device(_device),
 		dc(_dc),
 		specialResources(_specialResources),
@@ -887,10 +893,12 @@ struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 		if (t.shaderView) t.shaderView->Release();
 		if (t.renderView) t.renderView->Release();
 		if (t.depthView) t.depthView->Release();
+		if (t.uav) t.uav->Release();
 		t.texture = nullptr;
 		t.shaderView = nullptr;
 		t.renderView = nullptr;
 		t.depthView = nullptr;
+		t.uav = nullptr;
 	}
 
 	void ReleaseCubeRenderTarget(const CubeRenderTarget& target) override
@@ -961,7 +969,14 @@ struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 			if (t.shaderView) t.shaderView->Release();
 			if (t.renderView) t.renderView->Release();
 			if (t.depthView) t.depthView->Release();
+			if (t.uav) t.uav->Release();
 		}
+
+		for (auto& cs : computeShaders)
+		{
+			if (cs.second) cs.second->Release();
+		}
+		computeShaders.clear();
 
 		for (auto& t : genericTextureArray)
 		{
@@ -1438,6 +1453,171 @@ struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 				dc.UpdateSubresource(t.texture, m, nullptr, mipPixels[m], mw * 2, 0);
 			}
 			mw = mw > 1 ? (mw >> 1) : 1;
+		}
+	}
+
+	ID_TEXTURE CreateComputeTexture(cstr name, uint32 width, uint32 height, TextureFormat format, bool withMips) override
+	{
+		if (width == 0 || height == 0)
+		{
+			Throw(E_INVALIDARG, "%s: invalid texture span (%ux%u)", __ROCOCO_FUNCTION__, width, height);
+		}
+
+		DXGI_FORMAT dxgiFormat = DXGI_FORMAT_UNKNOWN;
+		switch (format)
+		{
+		case TextureFormat::F_RGBA_32_BIT: dxgiFormat = DXGI_FORMAT_R8G8B8A8_UNORM; break;
+		case TextureFormat::F_RG8_UNORM:   dxgiFormat = DXGI_FORMAT_R8G8_UNORM; break;
+		default:
+			Throw(E_INVALIDARG, "%s: unsupported compute texture format %u", __ROCOCO_FUNCTION__, (uint32)format);
+		}
+
+		D3D11_TEXTURE2D_DESC desc = { 0 };
+		desc.Width = width;
+		desc.Height = height;
+		desc.MipLevels = withMips ? 0u : 1u;
+		desc.ArraySize = 1;
+		desc.Format = dxgiFormat;
+		desc.SampleDesc.Count = 1;
+		desc.SampleDesc.Quality = 0;
+		desc.Usage = D3D11_USAGE_DEFAULT;
+		desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS | (withMips ? D3D11_BIND_RENDER_TARGET : 0u);
+		desc.MiscFlags = withMips ? D3D11_RESOURCE_MISC_GENERATE_MIPS : 0u;
+
+		ID3D11Texture2D* tex = nullptr;
+		VALIDATEDX11(device.CreateTexture2D(&desc, nullptr, &tex));
+
+		D3D11_TEXTURE2D_DESC createdDesc = { 0 };
+		tex->GetDesc(&createdDesc);
+
+		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
+		srvDesc.Format = dxgiFormat;
+		srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+		srvDesc.Texture2D.MostDetailedMip = 0;
+		srvDesc.Texture2D.MipLevels = (UINT)-1;
+
+		ID3D11ShaderResourceView* srv = nullptr;
+		HRESULT hr = device.CreateShaderResourceView(tex, &srvDesc, &srv);
+		if (FAILED(hr))
+		{
+			tex->Release();
+			Throw(hr, "%s: CreateShaderResourceView failed for %s", __ROCOCO_FUNCTION__, name ? name : "");
+		}
+
+		D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
+		uavDesc.Format = dxgiFormat;
+		uavDesc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
+		uavDesc.Texture2D.MipSlice = 0;
+
+		ID3D11UnorderedAccessView* uav = nullptr;
+		hr = device.CreateUnorderedAccessView(tex, &uavDesc, &uav);
+		if (FAILED(hr))
+		{
+			srv->Release();
+			tex->Release();
+			Throw(hr, "%s: CreateUnorderedAccessView failed for %s", __ROCOCO_FUNCTION__, name ? name : "");
+		}
+
+		if (name && *name)
+		{
+			NameDX11Object(tex, name);
+			NameDX11Object(srv, name, "srv");
+			NameDX11Object(uav, name, "uav");
+		}
+
+		TextureBind tb{ createdDesc, tex, srv, nullptr, nullptr, uav };
+		textures.push_back(tb);
+		return ID_TEXTURE{ textures.size() };
+	}
+
+	bool DispatchComputeToTextures(cstr shaderPingPath, const void* constantData, uint32 constantBytes, const ID_TEXTURE* outTextures, uint32 outTextureCount, uint32 groupsX, uint32 groupsY, uint32 groupsZ) override
+	{
+		if (!shaderPingPath || !*shaderPingPath || !outTextures || outTextureCount == 0 || outTextureCount > 8 || groupsX == 0 || groupsY == 0 || groupsZ == 0)
+		{
+			return false;
+		}
+
+		ID3D11ComputeShader* cs = nullptr;
+		auto found = computeShaders.find(shaderPingPath);
+		if (found != computeShaders.end())
+		{
+			cs = found->second;
+		}
+		else
+		{
+			try
+			{
+				installation.LoadResource(shaderPingPath, *loadBuffer, 16_megabytes);
+				if (loadBuffer->Length() == 0) return false;
+				VALIDATEDX11(device.CreateComputeShader(loadBuffer->GetData(), loadBuffer->Length(), nullptr, &cs));
+				NameDX11Object(cs, shaderPingPath);
+				computeShaders[shaderPingPath] = cs;
+			}
+			catch (IException& ex)
+			{
+				// Most likely the compiled shader is missing, as the shader compiler has not yet run on it. It is not remembered as missing, so a later call tries again
+				OS::PrintDebug("%s: %s: %s\n", __ROCOCO_FUNCTION__, shaderPingPath, ex.Message());
+				return false;
+			}
+		}
+
+		if (!cs) return false;
+
+		ID3D11UnorderedAccessView* uavs[8] = {};
+		for (uint32 i = 0; i < outTextureCount; i++)
+		{
+			size_t index = outTextures[i].value - 1;
+			if (!outTextures[i] || index >= textures.size() || !textures[index].uav)
+			{
+				return false;
+			}
+			uavs[i] = textures[index].uav;
+		}
+
+		ID3D11Buffer* cb = nullptr;
+		if (constantData && constantBytes > 0)
+		{
+			const uint32 padded = (constantBytes + 15u) & ~15u;
+			if (padded > 4096u) return false;
+			if (!computeConstantBuffer || padded > computeConstantBufferBytes)
+			{
+				D3D11_BUFFER_DESC cbDesc = {};
+				cbDesc.ByteWidth = padded;
+				cbDesc.Usage = D3D11_USAGE_DEFAULT;
+				cbDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+				computeConstantBuffer = nullptr;
+				VALIDATEDX11(device.CreateBuffer(&cbDesc, nullptr, &computeConstantBuffer));
+				NameDX11Object(computeConstantBuffer, "DX11TextureManager.computeCB");
+				computeConstantBufferBytes = padded;
+			}
+			uint8 staging[4096] = {};
+			memcpy(staging, constantData, constantBytes);
+			dc.UpdateSubresource(computeConstantBuffer, 0, nullptr, staging, 0, 0);
+			cb = computeConstantBuffer;
+		}
+
+		// Binding a texture as a UAV makes D3D11 unbind any shader resource view of it. The other pixel shader textures are left alone, as this may be called while the GUI is drawn
+		dc.CSSetShader(cs, nullptr, 0);
+		if (cb) dc.CSSetConstantBuffers(0, 1, &cb);
+		dc.CSSetUnorderedAccessViews(0, outTextureCount, uavs, nullptr);
+		dc.Dispatch(groupsX, groupsY, groupsZ);
+
+		ID3D11UnorderedAccessView* nullUavs[8] = {};
+		ID3D11Buffer* nullCb = nullptr;
+		dc.CSSetUnorderedAccessViews(0, outTextureCount, nullUavs, nullptr);
+		if (cb) dc.CSSetConstantBuffers(0, 1, &nullCb);
+		dc.CSSetShader(nullptr, nullptr, 0);
+		return true;
+	}
+
+	void GenerateTextureMips(ID_TEXTURE id) override
+	{
+		size_t index = id.value - 1;
+		if (!id || index >= textures.size()) return;
+		auto& t = textures[index];
+		if (t.shaderView && t.desc.MipLevels > 1 && (t.desc.MiscFlags & D3D11_RESOURCE_MISC_GENERATE_MIPS) != 0)
+		{
+			dc.GenerateMips(t.shaderView);
 		}
 	}
 

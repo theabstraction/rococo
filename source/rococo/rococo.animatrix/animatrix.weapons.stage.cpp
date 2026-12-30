@@ -777,6 +777,13 @@ namespace
 			float inMass = 2.0f;
 			float inBodyGap = 1.0e9f;
 			float inRemainingStrikeSec = 0.25f;
+			float redirectSeconds = 0.0f;
+			bool hasReplanned = false;
+			bool inHasBrokenOff = false;     // The incoming swing is a feint that has broken off its first line
+			WeaponPose appliedPose;          // Her weapon as the parry left it last frame
+			WeaponPose replanFromPose;       // Where her weapon was when she changed parry, eased out of so it does not jump
+			float replanBlendSeconds = 0.0f;
+			bool isReplanBlending = false;
 		};
 		ReactiveDefenceState reactiveDefence;
 
@@ -1059,9 +1066,7 @@ namespace
 			if (weapon->gripCount < 2) return weapon;
 			// Always the copy, even with no slide, so a caller's pointer to it follows later changes of the slide
 			slidWeapon = *weapon;
-			int32 front = slidWeapon.grips[0].along >= slidWeapon.grips[1].along ? 0 : 1;
-			int32 rear = 1 - front;
-			slidWeapon.grips[front].along = max(slidWeapon.grips[rear].along + 0.15f, slidWeapon.grips[front].along - total);
+			SlideForwardGrip(slidWeapon, total);
 			return &slidWeapon;
 		}
 
@@ -1677,7 +1682,7 @@ namespace
 				p.id = i;
 				p.kind = sw.kind;
 				p.targets = sw.targets;
-				float strikeAlong = weapon->isUnarmed ? 0.0f : (sw.kind == Combat::EAttackKind::Thrust ? weapon->length : holdAlong + 0.75f * (weapon->length - holdAlong));
+				float strikeAlong = weapon->isUnarmed ? 0.0f : (sw.buttStrike ? 0.0f : (sw.kind == Combat::EAttackKind::Thrust ? weapon->length : holdAlong + 0.75f * (weapon->length - holdAlong)));
 
 				Vec3 best{ 0, 0, 1.2f };
 				float bestTime = 0.5f * sw.duration;
@@ -3963,6 +3968,7 @@ namespace
 			}
 			// Automatic guard parry removed: reactive physics-based defence with 33 ms reflex delay runs below once guardPose is known
 			defenceCommand = Combat::DefenceCommand();
+			if (isSwinging) reactiveDefence.isReplanBlending = false; // A swing starts from where her weapon is
 			if (isParryPoseApplied)
 			{
 				weaponPose = guardedPose;
@@ -4128,6 +4134,18 @@ namespace
 					weaponPose.rotation = InterpolateRotations(guardedPose.rotation, reactiveDefence.targetPose.rotation, pw);
 					isParryPoseApplied = true;
 				}
+				if (reactiveDefence.isReplanBlending)
+				{
+					// She changed parry part way: the weapon travels from where it was, whether to the new parry or, if she has none, to her guard
+					constexpr float REPLAN_BLEND_SECONDS = 0.12f;
+					reactiveDefence.replanBlendSeconds += max(0.0f, dt);
+					float u = isGuardTransition ? 1.0f : Maths::SmoothStep01(clamp(reactiveDefence.replanBlendSeconds / REPLAN_BLEND_SECONDS, 0.0f, 1.0f));
+					weaponPose.hold = Lerp(reactiveDefence.replanFromPose.hold, weaponPose.hold, u);
+					weaponPose.rotation = InterpolateRotations(reactiveDefence.replanFromPose.rotation, weaponPose.rotation, u);
+					isParryPoseApplied = true;
+					if (u >= 1.0f) reactiveDefence.isReplanBlending = false;
+				}
+				reactiveDefence.appliedPose = weaponPose;
 			}
 			else
 			{
@@ -4543,6 +4561,8 @@ namespace
 					reactiveDefence.reactionDelay = delay;
 					reactiveDefence.contactImpulseApplied = false;
 					reactiveDefence.hasTargetPose = false;
+					reactiveDefence.redirectSeconds = 0.0f;
+					reactiveDefence.hasReplanned = false;
 				}
 				break;
 
@@ -4565,6 +4585,39 @@ namespace
 				{
 					float rampSec = clamp(reactiveDefence.tIntercept, 0.06f, 0.20f);
 					reactiveDefence.parryWeight = Maths::SmoothStep01(clamp(reactiveDefence.elapsed / rampSec, 0.0f, 1.0f));
+				}
+				// If an incoming feint has broken off and clearly leaves the committed parry line, allow one re-plan after a human re-reaction delay. Any other attack keeps the parry she chose
+				if (reactiveDefence.strikeSeenThisFrame && reactiveDefence.inHasBrokenOff && !reactiveDefence.hasReplanned && !reactiveDefence.contactImpulseApplied && reactiveDefence.elapsed >= 0.12f)
+				{
+					constexpr float FEINT_LINE_SHIFT_METRES = 0.40f;
+					constexpr float FEINT_PREDICT_SECONDS = 0.12f;
+					Vec3 livePt = Lerp(reactiveDefence.inAFacing, reactiveDefence.inBFacing, 0.72f);
+					Vec3 liveVel = Lerp(reactiveDefence.inVelAFacing, reactiveDefence.inVelBFacing, 0.72f);
+					Vec3 livePred = livePt + liveVel * FEINT_PREDICT_SECONDS;
+					float dyShift = livePred.y - reactiveDefence.interceptFacing.y;
+					float dzShift = livePred.z - reactiveDefence.interceptFacing.z;
+					float lineShift = sqrtf(dyShift * dyShift + dzShift * dzShift);
+					if (lineShift >= FEINT_LINE_SHIFT_METRES)
+					{
+						reactiveDefence.redirectSeconds += max(0.0f, dt);
+						float baseReflex = clamp(Root().defenceReactionSeconds, 0.0f, 0.25f);
+						float reReactDelay = max(0.11f, baseReflex * 3.5f);
+						if (reactiveDefence.redirectSeconds >= reReactDelay)
+						{
+							reactiveDefence.hasReplanned = true;
+							reactiveDefence.redirectSeconds = 0.0f;
+							reactiveDefence.replanFromPose = reactiveDefence.appliedPose;
+							reactiveDefence.replanBlendSeconds = 0.0f;
+							reactiveDefence.isReplanBlending = true;
+							PlanReactiveDefence(baseGuard);
+							reactiveDefence.parryWeight = 0.0f; // The new parry, if any, ramps in from her guard under the blend
+							break;
+						}
+					}
+					else
+					{
+						reactiveDefence.redirectSeconds = max(0.0f, reactiveDefence.redirectSeconds - max(0.0f, dt));
+					}
 				}
 				if (!reactiveDefence.strikeSeenThisFrame || reactiveDefence.elapsed > max(0.42f, reactiveDefence.tContact + 0.18f))
 				{
@@ -5494,7 +5547,7 @@ namespace
 			return true;
 		}
 
-		bool TryStartAttack(int32 candidate, IN OUT char(&attackResult)[32])
+		bool TryStartAttack(int32 candidate, IN OUT char(&attackResult)[32], bool mustUseCandidate = false)
 		{
 			attackResult[0] = 0;
 			if (!IsFacingOpponentForAttack())
@@ -5567,17 +5620,53 @@ namespace
 				}
 			}
 
+			if (!IsDummySpotMode() && candidate >= 0 && candidate < profileCount)
+			{
+				auto& candSw = Weapons().swings[swingIndices[attackProfiles[candidate].id]];
+				if (candSw.buttStrike && candSw.targets.bits != 0 && !Combat::HasSpot(candSw.targets, spot.spot))
+				{
+					Combat::TargetSpotIndex buttSpot = Combat::PickSpot(*target, Random::NextFloat(attackRng, 0.0f, 1.0f), candSw.targets);
+					Combat::VulnerableSpot bs;
+					if (target->TryGetSpot(buttSpot, OUT bs))
+					{
+						attackSpot = buttSpot;
+						spot = bs;
+					}
+				}
+			}
 			auto sense = ApproachSenseOf(spot.worldPosition);
 			float distance = Combat::GetDistanceAlongFacing(sense.base, spot.worldPosition, sense.facing);
 			bool ignoredEffective = false; // Whether it suits the spot; the closest alternative is used when none does
-			int32 filteredCandidate = candidate;
-			if (filteredCandidate >= 0 && filteredCandidate < profileCount)
+			Combat::AttackProfile eligible[MAX_SWINGS];
+			int32 eligibleMap[MAX_SWINGS] = { 0 };
+			int32 eligibleCount = 0;
+			int32 filteredCandidate = -1;
+			for (int32 pi = 0; pi < profileCount; pi++)
 			{
-				float freq = Weapons().swings[swingIndices[attackProfiles[filteredCandidate].id]].frequency;
-				if (freq < 0.999f && Random::NextFloat(attackRng, 0.0f, 1.0f) > freq) filteredCandidate = -1;
+				auto& swCheck = Weapons().swings[swingIndices[attackProfiles[pi].id]];
+				if (swCheck.maxRange > 0.0f && distance > swCheck.maxRange) continue;
+				if (pi == candidate)
+				{
+					if (swCheck.frequency >= 0.999f || Random::NextFloat(attackRng, 0.0f, 1.0f) <= swCheck.frequency)
+					{
+						filteredCandidate = eligibleCount;
+					}
+				}
+				eligible[eligibleCount] = attackProfiles[pi];
+				eligibleMap[eligibleCount] = pi;
+				eligibleCount++;
 			}
-			int32 k = Combat::ChooseAttackForSpot(attackProfiles, profileCount, filteredCandidate, spot.spot, spot.worldPosition.z, distance, Random::NextFloat(attackRng, 0.0f, 1.0f), Weapons().exchange.heightTolerance, Weapons().attack.balance, OUT ignoredEffective);
-			if (k >= 0)
+			int32 k = -1;
+			if (mustUseCandidate && candidate >= 0 && candidate < profileCount)
+			{
+				k = candidate; // At close range a butt strike is never swapped for a long thrust or blow
+			}
+			else if (eligibleCount > 0)
+			{
+				int32 ek = Combat::ChooseAttackForSpot(eligible, eligibleCount, filteredCandidate, spot.spot, spot.worldPosition.z, distance, Random::NextFloat(attackRng, 0.0f, 1.0f), Weapons().exchange.heightTolerance, Weapons().attack.balance, OUT ignoredEffective);
+				if (ek >= 0) k = eligibleMap[ek];
+			}
+			if (k >= 0 && !mustUseCandidate)
 			{
 				float freq = Weapons().swings[swingIndices[attackProfiles[k].id]].frequency;
 				if (freq < 0.999f && Random::NextFloat(attackRng, 0.0f, 1.0f) > freq)
@@ -5585,8 +5674,9 @@ namespace
 					Combat::AttackProfile common[MAX_SWINGS];
 					int32 commonMap[MAX_SWINGS] = { 0 };
 					int32 commonCount = 0;
-					for (int32 pi = 0; pi < profileCount; pi++)
+					for (int32 ei = 0; ei < eligibleCount; ei++)
 					{
+						int32 pi = eligibleMap[ei];
 						if (Weapons().swings[swingIndices[attackProfiles[pi].id]].frequency >= 0.999f)
 						{
 							common[commonCount] = attackProfiles[pi];
@@ -5614,7 +5704,7 @@ namespace
 			{
 				int32 room = 0;
 				Combat::TargetSpotIndex si = attackSpot;
-				int32 chosen = ChooseUnarmedAttack(filteredCandidate, attackSpot, OUT si, OUT room);
+				int32 chosen = ChooseUnarmedAttack(filteredCandidate >= 0 ? eligibleMap[filteredCandidate] : -1, attackSpot, OUT si, OUT room);
 				if (chosen >= 0)
 				{
 					k = chosen;
@@ -5914,7 +6004,7 @@ namespace
 			}
 
 			float behindLimit = BehindTravelLimit();
-			float attackStandOff = IsUnarmed() ? min(Weapons().attack.minStandOff, 0.45f) : (isCrosspieceJab ? min(Weapons().attack.minStandOff, 0.60f) : Weapons().attack.minStandOff);
+			float attackStandOff = IsUnarmed() ? min(Weapons().attack.minStandOff, 0.45f) : ((isCrosspieceJab || IsButtStrikeSwing()) ? min(Weapons().attack.minStandOff, 0.65f) : Weapons().attack.minStandOff);
 			float standOff = isAttacking ? attackStandOff : minRestDist;
 			float ahead = hasPost ? max(behindLimit, post - standOff) : maxTravel;
 			footwork->SetTravelLimits(behindLimit, ahead);
@@ -6021,9 +6111,12 @@ namespace
 				{
 					if (isTooClose && !IsUnarmed())
 					{
-						// Never stand and swing a long blade while penetrating at rest
-						bool allowCrosspieceJab = Root().combatRules == ECombatRulesMode::Combat && HasSwordWithCrosspiece();
-						bool preferRetreat = canRetreat && (!allowCrosspieceJab || (sustainedTooClose && Random::NextFloat(attackRng, 0.0f, 1.0f) < 0.80f));
+						// Never stand and swing a long blade while penetrating at rest; allow close-range butt strike or crosspiece jab
+						int32 buttProfile = FindButtStrikeProfile(baseDist);
+						bool allowButtStrike = buttProfile >= 0;
+						bool allowCrosspieceJab = !allowButtStrike && Root().combatRules == ECombatRulesMode::Combat && HasSwordWithCrosspiece();
+						float retreatChance = allowButtStrike ? (sustainedTooClose ? 0.75f : 0.45f) : (sustainedTooClose ? 0.80f : 0.0f);
+						bool preferRetreat = canRetreat && ((!allowButtStrike && !allowCrosspieceJab) || (retreatChance > 0.0f && Random::NextFloat(attackRng, 0.0f, 1.0f) < retreatChance));
 						if (preferRetreat)
 						{
 							if (footwork->TryStart(EFighterMove::Retreat))
@@ -6033,6 +6126,12 @@ namespace
 								canSwitchIntention = false;
 								SafeFormat(senseLog.attackResult, "Retreat (too close)");
 							}
+						}
+						else if (allowButtStrike && TryStartAttack(buttProfile, IN OUT senseLog.attackResult, true))
+						{
+							lastMove = EFighterMove::Swing;
+							intentionClock = 0.0f;
+							canSwitchIntention = false;
 						}
 						else if (allowCrosspieceJab && TryStartCrosspieceJab(IN OUT senseLog.attackResult))
 						{
@@ -10829,15 +10928,79 @@ namespace
 			return false;
 		}
 
+		bool IsButtStrikeSwing() const
+		{
+			auto* sw = Swing();
+			return sw && sw->buttStrike;
+		}
+
+		int32 FindButtStrikeProfile(float distance) const
+		{
+			for (int32 pi = 0; pi < profileCount; pi++)
+			{
+				auto& sw = Weapons().swings[swingIndices[attackProfiles[pi].id]];
+				if (!sw.buttStrike) continue;
+				if (sw.maxRange > 0.0f && distance > sw.maxRange) continue;
+				return pi;
+			}
+			return -1;
+		}
+
+		// Striking segment in world space: for a butt strike, hold-to-butt so only the butt end scores hits and reactive parry tracks the butt; otherwise the full rod
+		bool TryGetStrikingWorldRod(OUT Vec3& a, OUT Vec3& b, OUT float& radius) const
+		{
+			if (IsButtStrikeSwing())
+			{
+				auto* weapon = HeldWeapon();
+				if (weapon && hasDoll)
+				{
+					Matrix4x4 worldFrame = placement * weaponFrame;
+					float holdAlong = WeaponHoldAlong(*weapon);
+					a = WeaponPointAt(*weapon, worldFrame, holdAlong);
+					b = WeaponPointAt(*weapon, worldFrame, 0.0f);
+					radius = weapon->radius;
+					return true;
+				}
+			}
+			return TryGetWorldRod(OUT a, OUT b, OUT radius);
+		}
+
 		// Her swing is coming: from its wind up to its follow through, not yet parried and not yet a hit
 		bool IsStrikeComing() const
 		{
 			return isSwinging && !isStrikeResolved && (phase == ESwingPhase::WindUp || phase == ESwingPhase::Strike || phase == ESwingPhase::FollowThrough);
 		}
 
-		// Her swing can connect: its strike and follow through, not yet parried and not yet a hit
+		// A feint is a swing with a Strike key that a WindUp key follows: it breaks off at that Strike key, and its real strike starts at the last such WindUp key.
+		// Both are seconds into the swing. False for any other swing
+		bool TryGetFeintSeconds(OUT float& breakOffSeconds, OUT float& realStrikeSeconds) const
+		{
+			breakOffSeconds = realStrikeSeconds = 0.0f;
+			auto* sw = HeldWeapon() ? Swing() : nullptr;
+			if (!sw) return false;
+			float start = hasSwingFrom ? max(0.0f, sw->approach) : 0.0f;
+			bool isFeint = false;
+			for (int32 i = 1; i < sw->keyCount; i++)
+			{
+				if (sw->keys[i].phase != ESwingPhase::WindUp || sw->keys[i - 1].phase != ESwingPhase::Strike) continue;
+				if (!isFeint) breakOffSeconds = start + sw->keys[i - 1].time;
+				realStrikeSeconds = start + sw->keys[i].time;
+				isFeint = true;
+			}
+			return isFeint;
+		}
+
+		bool HasFeintBrokenOff() const
+		{
+			float breakOff, realStrike;
+			return isSwinging && TryGetFeintSeconds(OUT breakOff, OUT realStrike) && swingSeconds >= breakOff;
+		}
+
+		// Her swing can connect: its strike and follow through, not yet parried and not yet a hit. The first line of a feint stops short, so it neither hits nor is parried
 		bool IsStrikeLive() const
 		{
+			float breakOff, realStrike;
+			if (isSwinging && TryGetFeintSeconds(OUT breakOff, OUT realStrike) && swingSeconds < realStrike) return false;
 			return isSwinging && !isStrikeResolved && (phase == ESwingPhase::Strike || phase == ESwingPhase::FollowThrough);
 		}
 
@@ -10912,7 +11075,7 @@ namespace
 			Vec3 a{ 0, 0, 0 };
 			Vec3 b{ 0, 0, 0 };
 			float r = 0;
-			if (!attacker.TryGetWorldRod(OUT a, OUT b, OUT r)) return;
+			if (!attacker.TryGetStrikingWorldRod(OUT a, OUT b, OUT r)) return;
 
 			BodyContactInfo bodyContact = defender.FindBodyContact(a, b, r);
 			float bodyGap = bodyContact.gap;
@@ -10941,6 +11104,7 @@ namespace
 				remStrikeSec = clamp(totalStrike - attacker.swingSeconds, 0.05f, 0.45f);
 			}
 			defender.reactiveDefence.strikeSeenThisFrame = true;
+			defender.reactiveDefence.inHasBrokenOff = attacker.HasFeintBrokenOff();
 			defender.reactiveDefence.inAFacing = defender.parryLineA;
 			defender.reactiveDefence.inBFacing = defender.parryLineB;
 			defender.reactiveDefence.inVelAFacing = TransformDirection(worldToDefender, velAWorld);
@@ -11124,7 +11288,7 @@ namespace
 			Vec3 a{ 0, 0, 0 };
 			Vec3 b{ 0, 0, 0 };
 			float r = 0;
-			if (!TryGetWorldRod(OUT a, OUT b, OUT r)) return;
+			if (!TryGetStrikingWorldRod(OUT a, OUT b, OUT r)) return;
 			for (int32 i = 0; i < dummy->SpotCount(); i++)
 			{
 				Combat::VulnerableSpot spot;
@@ -13740,6 +13904,14 @@ namespace
 
 namespace Rococo::Animatrix
 {
+	void SlideForwardGrip(Dolls::Weapons::WeaponSettings& weapon, float slideMetres)
+	{
+		if (weapon.gripCount < 2) return;
+		int32 front = weapon.grips[0].along >= weapon.grips[1].along ? 0 : 1;
+		int32 rear = 1 - front;
+		weapon.grips[front].along = max(weapon.grips[rear].along + 0.15f, weapon.grips[front].along - slideMetres);
+	}
+
 	IWeaponStage* CreateWeaponStage(Platform& platform)
 	{
 		return new WeaponStage(platform);

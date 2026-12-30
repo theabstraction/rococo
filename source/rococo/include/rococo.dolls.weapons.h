@@ -216,6 +216,8 @@ namespace Rococo::Dolls::Weapons
 		float reach = 0;          // (Reach ...): how far ahead of her its striking point gets, standing, metres. 0 measures it from the Strike keys
 		EUnarmedMove unarmedMove = EUnarmedMove::None; // For an unarmed weapon: which kickboxing move drives the limbs
 		float frequency = 1.0f;   // Relative AI selection frequency (0..1; below 1 makes a move occasional, such as a high kick)
+		bool buttStrike = false;  // (ButtStrike true): strikes with the butt end (along 0) rather than the tip or blade
+		float maxRange = 0.0f;    // (MaxRange ...): furthest target distance (metres) at which AI chooses this swing; 0 is unlimited
 		SwingKey keys[MAX_SWING_KEYS];
 		int32 keyCount = 0;
 	};

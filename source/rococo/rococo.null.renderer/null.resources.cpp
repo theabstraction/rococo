@@ -268,6 +268,30 @@ namespace
 			UNUSED(mipPixels);
 		}
 
+		ID_TEXTURE CreateComputeTexture(cstr name, uint32 width, uint32 height, TextureFormat format, bool withMips) override
+		{
+			UNUSED(withMips);
+			return AddTexture(name ? name : "compute", { (int32)width, (int32)height }, format, ETextureKind::Loaded);
+		}
+
+		bool DispatchComputeToTextures(cstr shaderPingPath, const void* constantData, uint32 constantBytes, const ID_TEXTURE* outTextures, uint32 outTextureCount, uint32 groupsX, uint32 groupsY, uint32 groupsZ) override
+		{
+			UNUSED(shaderPingPath);
+			UNUSED(constantData);
+			UNUSED(constantBytes);
+			UNUSED(outTextures);
+			UNUSED(outTextureCount);
+			UNUSED(groupsX);
+			UNUSED(groupsY);
+			UNUSED(groupsZ);
+			return true;
+		}
+
+		void GenerateTextureMips(ID_TEXTURE id) override
+		{
+			UNUSED(id);
+		}
+
 		void ReleaseTexture(ID_TEXTURE id) override
 		{
 			UNUSED(id);

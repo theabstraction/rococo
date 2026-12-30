@@ -1640,12 +1640,11 @@ namespace
 			ID_TEXTURE tex = hairStage->PreviewStripTexture();
 			if (!tex) return;
 
-			// Fit the 256 x 2048 (1:8) strip, or the square braid map, inside the preview box while preserving aspect ratio
+			// Fit the 256 x 2048 (1:8) strip inside the preview box while preserving aspect ratio
 			int32 innerW = max(8, (pad.right - pad.left) - 8);
 			int32 innerH = max(8, (pad.bottom - pad.top) - 8);
-			const bool braidSquare = hairStage->BraidPreview() > 0;
 			int32 stripH = innerH;
-			int32 stripW = braidSquare ? innerH : max(8, (stripH * (int32)HAIR_CARD_WIDTH) / (int32)HAIR_CARD_HEIGHT);
+			int32 stripW = max(8, (stripH * (int32)HAIR_CARD_WIDTH) / (int32)HAIR_CARD_HEIGHT);
 			if (stripW > innerW)
 			{
 				stripW = innerW;
@@ -1670,6 +1669,92 @@ namespace
 			g.DrawCustomTexturedMesh(fit, tex, "!shaders/compiled/gui.texture.select.ps", quad, 6);
 		}
 
+		void DrawBraidTextureTile(IGuiRenderContext& g, const GuiRect& cell, ID_TEXTURE tex, cstr caption, int32 channelMode)
+		{
+			constexpr int32 CAPTION_H = 18;
+			const int32 cellW = cell.right - cell.left;
+			const int32 cellH = cell.bottom - cell.top - CAPTION_H;
+			if (cellW < 16 || cellH < 16) return;
+
+			const int32 side = min(cellW, cellH);
+			const int32 left = cell.left + (cellW - side) / 2;
+			const int32 top = cell.top + (cellH - side) / 2;
+			GuiRect imgRect{ left, top, left + side, top + side };
+
+			DrawRectangle(g, imgRect, RGBAb(48, 52, 60, 255), RGBAb(48, 52, 60, 255));
+			if (tex)
+			{
+				SpriteVertexData direct{ 0.0f, 0.0f, (float)channelMode, 1.0f };
+				RGBAb white(255, 255, 255, 255);
+				GuiVertex quad[6] =
+				{
+					{ { (float)imgRect.left, (float)imgRect.top },     { { 0, 0 }, 0 }, direct, white },
+					{ { (float)imgRect.right, (float)imgRect.top },    { { 1, 0 }, 0 }, direct, white },
+					{ { (float)imgRect.right, (float)imgRect.bottom }, { { 1, 1 }, 0 }, direct, white },
+					{ { (float)imgRect.right, (float)imgRect.bottom }, { { 1, 1 }, 0 }, direct, white },
+					{ { (float)imgRect.left, (float)imgRect.bottom },  { { 0, 1 }, 0 }, direct, white },
+					{ { (float)imgRect.left, (float)imgRect.top },     { { 0, 0 }, 0 }, direct, white }
+				};
+				g.DrawCustomTexturedMesh(imgRect, tex, "!shaders/compiled/gui.texture.channel.ps", quad, 6);
+			}
+			DrawBorderAround(g, imgRect, { 1, 1 }, RGBAb(90, 98, 114, 255), RGBAb(90, 98, 114, 255));
+			RenderTopLeftAlignedText(g, caption, RGBAb(225, 230, 240, 255), 13, Vec2i{ imgRect.left + 2, imgRect.bottom + 2 });
+		}
+
+		void RenderHairBraidPreview(IGuiRenderContext& g)
+		{
+			GuiRect area = gui->HairBraidPreviewRect();
+			int32 areaW = area.right - area.left;
+			int32 areaH = area.bottom - area.top;
+			if (areaW < 32 || areaH < 32) return;
+
+			GuiRect pad{ area.left + 6, area.top + 6, area.right - 6, area.bottom - 6 };
+			DrawRectangle(g, pad, RGBAb(34, 38, 46, 255), RGBAb(34, 38, 46, 255));
+			DrawBorderAround(g, pad, { 1, 1 }, RGBAb(64, 70, 82, 255), RGBAb(64, 70, 82, 255));
+
+			ID_TEXTURE scales, normal, srmf, tangent;
+			bool isStraight = true;
+			float depthStrength = 1.0f;
+			hairStage->GetLiveBraidTextures(OUT scales, OUT normal, OUT srmf, OUT tangent, OUT isStraight, OUT depthStrength);
+
+			const ID_TEXTURE maps[4] = { scales, normal, srmf, tangent };
+			static constexpr cstr LABELS[4] =
+			{
+				"Colour (RG scales)",
+				"Normal (XY, A=shade)",
+				"SRMF (R=sp G=rgh A=AO)",
+				"Tangent (RG=dir B=slp)"
+			};
+
+			const int32 channel = hairStage->BraidChannel();
+			const int32 zoom = hairStage->BraidZoom();
+			GuiRect inner{ pad.left + 4, pad.top + 4, pad.right - 4, pad.bottom - 4 };
+
+			if (zoom >= 1 && zoom <= 4)
+			{
+				char cap[64] = {};
+				SafeFormat(cap, "%s (click for 2x2)", LABELS[zoom - 1]);
+				DrawBraidTextureTile(g, inner, maps[zoom - 1], cap, channel);
+				return;
+			}
+
+			constexpr int32 GAP = 6;
+			const int32 halfW = (inner.right - inner.left - GAP) / 2;
+			const int32 halfH = (inner.bottom - inner.top - GAP) / 2;
+			for (int32 i = 0; i < 4; i++)
+			{
+				const int32 col = i & 1;
+				const int32 row = i >> 1;
+				GuiRect cell{
+					inner.left + col * (halfW + GAP),
+					inner.top + row * (halfH + GAP),
+					inner.left + col * (halfW + GAP) + halfW,
+					inner.top + row * (halfH + GAP) + halfH
+				};
+				DrawBraidTextureTile(g, cell, maps[i], LABELS[i], channel);
+			}
+		}
+
 		struct HairPreviewCallback : IHairPreviewRenderer
 		{
 			AnimatrixApp& app;
@@ -1677,6 +1762,10 @@ namespace
 			void RenderHairPreview(IGuiRenderContext& g) override
 			{
 				app.RenderHairStripPreview(g);
+			}
+			void RenderHairBraidPreview(IGuiRenderContext& g) override
+			{
+				app.RenderHairBraidPreview(g);
 			}
 		};
 
@@ -2861,28 +2950,16 @@ namespace
 			case EAnimatrixAction::HairViewFrontRight: SyncHairViewRect(); hairStage->SetViewAngle(EHairViewAngle::FrontRight); break;
 			case EAnimatrixAction::HairViewBackThreeQuarter: SyncHairViewRect(); hairStage->SetViewAngle(EHairViewAngle::BackThreeQuarter); break;
 			case EAnimatrixAction::HairViewTop: SyncHairViewRect(); hairStage->SetViewAngle(EHairViewAngle::Top); break;
-			case EAnimatrixAction::HairBraidViewOff:
-			case EAnimatrixAction::HairBraidViewBunColour:
-			case EAnimatrixAction::HairBraidViewBunNormal:
-			case EAnimatrixAction::HairBraidViewBunSRMF:
-			case EAnimatrixAction::HairBraidViewBunTangent:
-			case EAnimatrixAction::HairBraidViewTailColour:
-			case EAnimatrixAction::HairBraidViewTailNormal:
-			case EAnimatrixAction::HairBraidViewTailSRMF:
-			case EAnimatrixAction::HairBraidViewTailTangent:
-			{
-				int32 view = 0;
-				if (action == EAnimatrixAction::HairBraidViewBunColour) view = 1;
-				else if (action == EAnimatrixAction::HairBraidViewBunNormal) view = 2;
-				else if (action == EAnimatrixAction::HairBraidViewBunSRMF) view = 3;
-				else if (action == EAnimatrixAction::HairBraidViewBunTangent) view = 4;
-				else if (action == EAnimatrixAction::HairBraidViewTailColour) view = 5;
-				else if (action == EAnimatrixAction::HairBraidViewTailNormal) view = 6;
-				else if (action == EAnimatrixAction::HairBraidViewTailSRMF) view = 7;
-				else if (action == EAnimatrixAction::HairBraidViewTailTangent) view = 8;
-				hairStage->SetBraidPreview(view);
-				break;
-			}
+			case EAnimatrixAction::HairBraidChannelRGB: hairStage->SetBraidChannel(0); break;
+			case EAnimatrixAction::HairBraidChannelR: hairStage->SetBraidChannel(1); break;
+			case EAnimatrixAction::HairBraidChannelG: hairStage->SetBraidChannel(2); break;
+			case EAnimatrixAction::HairBraidChannelB: hairStage->SetBraidChannel(3); break;
+			case EAnimatrixAction::HairBraidChannelA: hairStage->SetBraidChannel(4); break;
+			case EAnimatrixAction::HairBraidZoomAll: hairStage->SetBraidZoom(0); break;
+			case EAnimatrixAction::HairBraidZoomColour: hairStage->SetBraidZoom(1); break;
+			case EAnimatrixAction::HairBraidZoomNormal: hairStage->SetBraidZoom(2); break;
+			case EAnimatrixAction::HairBraidZoomSRMF: hairStage->SetBraidZoom(3); break;
+			case EAnimatrixAction::HairBraidZoomTangent: hairStage->SetBraidZoom(4); break;
 			case EAnimatrixAction::HairPreviewColour:
 			case EAnimatrixAction::HairPreviewNormal:
 			case EAnimatrixAction::HairPreviewGloss:

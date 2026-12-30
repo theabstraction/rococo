@@ -154,6 +154,10 @@ namespace Rococo::DX11
 				desc.Format = DXGI_FORMAT_R32_TYPELESS;
 				viewDescFormat = DXGI_FORMAT_R32_FLOAT;
 				break;
+			case TextureFormat::F_RG8_UNORM:
+				desc.Format = DXGI_FORMAT_R8G8_UNORM;
+				viewDescFormat = DXGI_FORMAT_R8G8_UNORM;
+				break;
 			default:
 				Throw(0, "%s: unhandled texture format %u", __ROCOCO_FUNCTION__, format);
 			}

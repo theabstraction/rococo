@@ -728,6 +728,10 @@ namespace Rococo::Animatrix
 	using Dolls::Weapons::WeaponGripRadius;
 	using Dolls::Weapons::IsNamedIn;
 	using Dolls::Weapons::FindWeapon;
+
+	// Moves the forward grip of a weapon with two grips back along it by slideMetres, but no nearer than 15 cm to the rear grip, as when a swing slides a staff forward through her hands.
+	// This also moves its hold, see WeaponHoldAlong. The combat simulator and the playback of its logs both use it, so the weapon is drawn at the same place in her hands
+	void SlideForwardGrip(Dolls::Weapons::WeaponSettings& weapon, float slideMetres);
 	using Dolls::Weapons::FindGuard;
 	using Dolls::Weapons::ResolveGuardStance;
 	using Dolls::Weapons::TryGetGuardPose;
@@ -1836,7 +1840,8 @@ namespace Rococo::Animatrix
 		bool selectedPartingHidden = false;
 		bool partingHidden[MAX_PARTING_NAMES] = {};
 		HairBunSettings bunSettings;
-		int32 braidPreview = 0; // 0 card strip, 1-4 bun braid maps, 5-8 untwisted ponytail maps
+		int32 braidChannel = 0; // 0 RGB, 1 R, 2 G, 3 B, 4 A
+		int32 braidZoom = 0;    // 0 = 2x2 grid, 1 = Colour scales, 2 = Normal, 3 = SRMF, 4 = Tangent
 		int32 bunState = 0;                  // 0 = none selected, 1 = no mesh, 2 = stale, 3 = generated
 		int32 activeBunTriangles = 0;
 		bool isViewingBakedModel = false;
@@ -1922,9 +1927,14 @@ namespace Rococo::Animatrix
 		virtual void GetPartingOverlay(OUT HairPartingOverlay& overlay) const = 0;
 		virtual HairPartingDebug& PartingDebug() = 0;
 		[[nodiscard]] virtual ID_TEXTURE PreviewStripTexture() = 0;
-		// 0 shows the hair card strip. 1 to 4 are the bun braid colour, normal, SRMF and tangent. 5 to 8 are the untwisted ponytail maps
-		virtual void SetBraidPreview(int32 view) = 0;
-		[[nodiscard]] virtual int32 BraidPreview() const = 0;
+		// Returns the actual live GPU textures bound on the edited bun or ponytail (colour scales, normal, SRMF, tangent)
+		virtual void GetLiveBraidTextures(OUT ID_TEXTURE& scales, OUT ID_TEXTURE& normal, OUT ID_TEXTURE& srmf, OUT ID_TEXTURE& tangent, OUT bool& isStraight, OUT float& depthStrength) = 0;
+		// Channel display mode for the Braid Textures panel: 0 = RGB, 1 = R, 2 = G, 3 = B, 4 = A
+		virtual void SetBraidChannel(int32 channel) = 0;
+		[[nodiscard]] virtual int32 BraidChannel() const = 0;
+		// Enlarged map index for the Braid Textures panel: 0 = 2x2 grid, 1 = Colour, 2 = Normal, 3 = SRMF, 4 = Tangent
+		virtual void SetBraidZoom(int32 zoom) = 0;
+		[[nodiscard]] virtual int32 BraidZoom() const = 0;
 		[[nodiscard]] virtual HairCardTelemetry Telemetry() const = 0;
 		[[nodiscard]] virtual cstr Status() const = 0;
 		virtual void Free() = 0;
@@ -2394,15 +2404,16 @@ namespace Rococo::Animatrix
 		AnalysisResetView,
 		HairBunShapeRing,                     // Selected bun or ponytail is a ring bun
 		HairBunShapePonytail,                // Selected bun or ponytail is a braided ponytail
-		HairBraidViewOff,                    // Hair texture preview shows the hair card strip
-		HairBraidViewBunColour,
-		HairBraidViewBunNormal,
-		HairBraidViewBunSRMF,
-		HairBraidViewBunTangent,
-		HairBraidViewTailColour,
-		HairBraidViewTailNormal,
-		HairBraidViewTailSRMF,
-		HairBraidViewTailTangent
+		HairBraidChannelRGB,                 // Braid Textures panel channel filter
+		HairBraidChannelR,
+		HairBraidChannelG,
+		HairBraidChannelB,
+		HairBraidChannelA,
+		HairBraidZoomAll,                    // Braid Textures panel view: 2x2 grid or single enlarged map
+		HairBraidZoomColour,
+		HairBraidZoomNormal,
+		HairBraidZoomSRMF,
+		HairBraidZoomTangent
 	};
 
 	// The values the panel's sliders set
@@ -2609,6 +2620,7 @@ namespace Rococo::Animatrix
 	ROCOCO_INTERFACE IHairPreviewRenderer
 	{
 		virtual void RenderHairPreview(Graphics::IGuiRenderContext& g) = 0;
+		virtual void RenderHairBraidPreview(Graphics::IGuiRenderContext& g) = 0;
 	};
 
 	ROCOCO_INTERFACE IAnimatrixGui
@@ -2699,6 +2711,7 @@ namespace Rococo::Animatrix
 		virtual void SetSavedCombatLogNames(const cstr* names, int32 count, int32 selectedIndex) = 0;
 		virtual void UpdateAnalysisPage(const AnalysisTelemetry& info) = 0;
 		[[nodiscard]] virtual GuiRect HairStripPreviewRect() const = 0;
+		[[nodiscard]] virtual GuiRect HairBraidPreviewRect() const = 0;
 		[[nodiscard]] virtual GuiRect HairViewRect(Vec2i span) const = 0;
 
 		// Draws the hair strip preview within the Hair Card panel, under the popups and menus drawn after that panel.

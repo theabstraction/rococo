@@ -489,6 +489,7 @@ namespace Rococo::Animatrix
 		virtual void DeleteSelectedBun() = 0;
 		virtual void SetSelectedSettings(const HairBunSettings& settings) = 0;
 		[[nodiscard]] virtual HairBunSettings SelectedSettings() const = 0;
+		virtual void GetLiveBraidTextures(OUT ID_TEXTURE& scales, OUT ID_TEXTURE& normal, OUT ID_TEXTURE& srmf, OUT ID_TEXTURE& tangent, OUT bool& isStraight, OUT float& depthStrength) = 0;
 		virtual void HoverAt(cr_vec3 rayOrig, cr_vec3 rayDir, const IHairHeadSurface& surface) = 0;
 		virtual bool ClickAt(cr_vec3 rayOrig, cr_vec3 rayDir, const IHairHeadSurface& surface, IHairCardTextures& textures, const HairCardSettings& cardSettings, OUT HString& outStatus) = 0;
 		virtual bool GenerateSelected(const IHairHeadSurface& surface, IHairCardTextures& textures, const HairCardSettings& cardSettings) = 0;

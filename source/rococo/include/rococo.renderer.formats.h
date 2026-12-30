@@ -14,6 +14,7 @@ namespace Rococo::Graphics
 		F_24_BIT_SINT,
 		F_24_BIT_UINT,
 		F_16_BIT_FLOAT,
+		F_RG8_UNORM,
 		F_UNKNOWN
 	};
 }

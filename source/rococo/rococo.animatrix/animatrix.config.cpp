@@ -1776,6 +1776,8 @@ namespace
 			else if (Eq(name, "Reach")) sw.reach = max(0.0f, GetFloat(a));
 			else if (Eq(name, "UnarmedMove")) sw.unarmedMove = (Animatrix::EUnarmedMove)ParseNamed(a, unarmedMoveNames, "unarmed move");
 			else if (Eq(name, "Frequency")) sw.frequency = clamp(GetFloat(a), 0.0f, 1.0f);
+			else if (Eq(name, "ButtStrike")) sw.buttStrike = GetBool(a);
+			else if (Eq(name, "MaxRange")) sw.maxRange = max(0.0f, GetFloat(a));
 			else ThrowUnknown(d, a);
 		}
 

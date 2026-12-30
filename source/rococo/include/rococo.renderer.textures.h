@@ -105,6 +105,17 @@ namespace Rococo::Graphics
 		// Update its contents in place with UpdateRG8Texture and free its GPU resources with ReleaseTexture
 		[[nodiscard]] virtual ID_TEXTURE CreateRG8Texture(cstr name, uint32 width, uint32 height, uint32 mipCount, const uint8* const* mipPixels) = 0;
 		virtual void UpdateRG8Texture(ID_TEXTURE id, uint32 mipCount, const uint8* const* mipPixels) = 0;
+		// Creates a 2D GPU-writable texture (SRV + UAV, and RTV + full mip chain if withMips) for compute shader generation. Free with ReleaseTexture
+		[[nodiscard]] virtual ID_TEXTURE CreateComputeTexture(cstr name, uint32 width, uint32 height, TextureFormat format, bool withMips) = 0;
+
+		// Runs a compiled DirectCompute shader (e.g. "!shaders/compiled/hair.braid.cs") with optional constant buffer bytes (up to 4096 bytes),
+		// binding outTextures[0..outTextureCount-1] as UAVs u0..uN-1 and dispatching (groupsX, groupsY, groupsZ) thread groups.
+		// Unbinds UAVs and compute state on return. Returns false if the compiled shader could not be loaded
+		virtual bool DispatchComputeToTextures(cstr shaderPingPath, const void* constantData, uint32 constantBytes, const ID_TEXTURE* outTextures, uint32 outTextureCount, uint32 groupsX, uint32 groupsY, uint32 groupsZ) = 0;
+
+		// Generates mips 1..N on the GPU for a 2D texture created with CreateComputeTexture(..., withMips = true)
+		virtual void GenerateTextureMips(ID_TEXTURE id) = 0;
+
 		virtual void ReleaseTexture(ID_TEXTURE id) = 0;
 		virtual ICubeTextures& CubeTextures() = 0;
 		virtual void SetGenericTextureArray(ID_TEXTURE id) = 0;

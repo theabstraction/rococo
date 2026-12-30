@@ -144,7 +144,11 @@ GBufferOutput main(ObjectPixelVertex p, bool isFrontFace : SV_IsFrontFace)
     output.normal = float4(normal, metalness);
 #if DOLL_HAIR_TANGENT
     // The y of the depth target carries the strand direction instead of a material occlusion, see hair.api.hlsl
+#if DOLL_HAIR_BRAID_RELIEF
+    output.depth = float4(p.position.w, EncodeBraidHairTangent(GetDollStrandTangent(p, N, uv)), 0.0f, 0.0f);
+#else
     output.depth = float4(p.position.w, EncodeHairTangent(GetDollStrandTangent(p, N, uv)), 0.0f, 0.0f);
+#endif
 #else
     output.depth = float4(p.position.w, 0.0f, 0.0f, 0.0f);
 #endif

@@ -442,7 +442,10 @@ namespace Rococo::Animatrix
 
 				if (weapon && !weapon->isUnarmed)
 				{
-					float hold = (weapon->gripCount > 0 ? weapon->grips[0].along : 0.15f) - slide - gripSlide;
+					// The recorded weapon matrix has its origin at the weapon's hold, which is midway between two grips, so the mesh has its origin there too, as in the simulator
+					WeaponSettings heldWeapon = *weapon;
+					SlideForwardGrip(heldWeapon, slide + gripSlide);
+					float hold = WeaponHoldAlong(heldWeapon);
 					auto at = [hold](float along) { return Vec3{ 0, 0, along - hold }; };
 					bool isWood = weapon->material == EWeaponMaterial::Wood;
 					RGBAb body = isWood ? ANALYSIS_WOOD_COLOUR : ANALYSIS_STEEL_COLOUR;
@@ -761,8 +764,8 @@ namespace Rococo::Animatrix
 						sceneDirty = true;
 					}
 
-					// Rebuild weapon mesh if slide changed significantly
-					if (ffA.hasWeapon && (fabsf(ffA.slide - rf.builtSlide) > 0.005f || fabsf(ffA.gripSlide - rf.builtGripSlide) > 0.005f || !EqI(ffA.weaponName, rf.builtWeaponName)))
+					// Rebuild the weapon mesh when its slide changes, with the tolerance of the simulator
+					if (ffA.hasWeapon && (fabsf(ffA.slide - rf.builtSlide) > 1.0e-4f || fabsf(ffA.gripSlide - rf.builtGripSlide) > 1.0e-4f || !EqI(ffA.weaponName, rf.builtWeaponName)))
 					{
 						BuildFighterWeaponMesh(f, ffA.weaponName, ffA.slide, ffA.gripSlide);
 						sceneDirty = true;

@@ -904,9 +904,12 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 
 		// The clothing panel, docked to the left under the toolbar, shared by every mode except Hair Editor
 		IGRWidgetDivision* clothingPanel = nullptr;
-		// The Hair Card panel, docked in the same left-hand slot in Hair Editor mode
+		// The Hair Card panel, docked in the same left-hand slot in Hair Editor mode (Partings and Styles tabs)
 		IGRWidgetDivision* hairCardPanel = nullptr;
 		IGRWidgetDivision* hairStripPreviewBox = nullptr;
+		// The Braid Textures panel, docked in the left-hand slot when editing a bun or ponytail (Buns tab)
+		IGRWidgetDivision* hairBraidPanel = nullptr;
+		IGRWidgetDivision* hairBraidPreviewBox = nullptr;
 		struct HairPreviewPanelRenderer : IGRPanelRenderer
 		{
 			AnimatrixGui& owner;
@@ -950,7 +953,14 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 						rc.SetNormalBitmapRendering();
 					}
 				} restore{ *rc };
-				callback->RenderHairPreview(*rc);
+				if (owner.hairBraidPreviewBox && &targetPanel == &owner.hairBraidPreviewBox->Panel())
+				{
+					callback->RenderHairBraidPreview(*rc);
+				}
+				else
+				{
+					callback->RenderHairPreview(*rc);
+				}
 			}
 
 			bool IsReplacementForWidgetRendering(IGRPanel& targetPanel) const override
@@ -967,6 +977,10 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			if (hairStripPreviewBox)
 			{
 				hairStripPreviewBox->Panel().SetPanelRenderer(renderer ? &hairPreviewPanelRenderer : nullptr);
+			}
+			if (hairBraidPreviewBox)
+			{
+				hairBraidPreviewBox->Panel().SetPanelRenderer(renderer ? &hairPreviewPanelRenderer : nullptr);
 			}
 		}
 		IGRWidgetText* hairPartingDebugText[HairPartingDebug::LINE_COUNT] = {};
@@ -988,7 +1002,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		int32 shownBunCount = -1;
 		uint32 shownBunIds[HairCardTelemetry::MAX_BUN_NAMES] = {};
 		IGRWidgetText* hairBunStateText = nullptr;
-		IGRWidgetText* hairBraidViewText = nullptr;
+		IGRWidgetText* hairBraidSourceText = nullptr;
+		IGRWidgetText* hairBraidLegendText = nullptr;
 		IGRWidgetComboBox* hairBunSpecCombo = nullptr;
 		IGRWidgetEditBox* hairBunSpecNameEdit = nullptr;
 		IGRWidgetComboBox* hairStyleCombo = nullptr;
@@ -1476,6 +1491,10 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 					if (hairSubTabRows[t][i]) hairSubTabRows[t][i]->Panel().SetCollapsed(hide);
 				}
 			}
+			const bool inHair = (mode == EAnimatrixMode::HairEditor);
+			const bool showBraidPanel = inHair && activeHairSubTab == 1;
+			if (hairCardPanel) hairCardPanel->Panel().SetCollapsed(!inHair || showBraidPanel);
+			if (hairBraidPanel) hairBraidPanel->Panel().SetCollapsed(!showBraidPanel);
 		}
 
 		void GetPoseNameText(OUT char* buffer, int32 capacity) const override
@@ -1784,6 +1803,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			BuildHintBox();
 			BuildClothingPanel();
 			BuildHairCardPanel();
+			BuildHairBraidPanel();
 			BuildToolbar();
 
 			platform.graphics.GR.SetVisible(true);
@@ -2933,18 +2953,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				ButtonSpec{ "AO", EAnimatrixAction::HairPreviewAO },
 				ButtonSpec{ "Tangent", EAnimatrixAction::HairPreviewTangent }
 			});
-			AddComboRow("Braid", {
-				ButtonSpec{ "Card strip", EAnimatrixAction::HairBraidViewOff },
-				ButtonSpec{ "Bun colour", EAnimatrixAction::HairBraidViewBunColour },
-				ButtonSpec{ "Bun normal", EAnimatrixAction::HairBraidViewBunNormal },
-				ButtonSpec{ "Bun SRMF", EAnimatrixAction::HairBraidViewBunSRMF },
-				ButtonSpec{ "Bun tangent", EAnimatrixAction::HairBraidViewBunTangent },
-				ButtonSpec{ "Tail colour", EAnimatrixAction::HairBraidViewTailColour },
-				ButtonSpec{ "Tail normal", EAnimatrixAction::HairBraidViewTailNormal },
-				ButtonSpec{ "Tail SRMF", EAnimatrixAction::HairBraidViewTailSRMF },
-				ButtonSpec{ "Tail tangent", EAnimatrixAction::HairBraidViewTailTangent }
-			});
-			hairBraidViewText = &AddReadOnly("Braid view");
+
 
 			hairStripPreviewBox = &CreateDivision(hairCardPanel->Widget());
 			hairStripPreviewBox->Panel().SetExpandToParentHorizontally().SetExpandToParentVertically();
@@ -2952,6 +2961,45 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 
 			rowParent = nullptr;
 			hairCardPanel->Panel().SetCollapsed(true);
+		}
+
+		void BuildHairBraidPanel()
+		{
+			hairBraidPanel = &CreateDivision(frame->ClientArea().Widget());
+			hairBraidPanel->Panel().SetDesc("Animatrix-HairBraid");
+			hairBraidPanel->Panel().SetConstantWidth(CLOTHING_PANEL_WIDTH).SetConstantHeight(600).SetLayoutDirection(ELayoutDirection::TopToBottom);
+			hairBraidPanel->Panel().Set(GRAnchorPadding{ PANEL_PADDING, PANEL_PADDING, PANEL_PADDING, PANEL_PADDING });
+			ApplySkin(hairBraidPanel->Panel());
+			rowParent = &hairBraidPanel->Widget();
+
+			{
+				auto& titleRow = AddRowDivision(TITLE_HEIGHT);
+				AddText(titleRow.Widget(), "Braid Textures (512x512 GPU)", fontId, TEXT_INDENT);
+			}
+
+			hairBraidSourceText = &AddReadOnly("Live maps");
+			AddComboRow("Channel", {
+				ButtonSpec{ "RGB", EAnimatrixAction::HairBraidChannelRGB },
+				ButtonSpec{ "R", EAnimatrixAction::HairBraidChannelR },
+				ButtonSpec{ "G", EAnimatrixAction::HairBraidChannelG },
+				ButtonSpec{ "B", EAnimatrixAction::HairBraidChannelB },
+				ButtonSpec{ "A", EAnimatrixAction::HairBraidChannelA }
+			});
+			AddComboRow("View", {
+				ButtonSpec{ "All (2x2)", EAnimatrixAction::HairBraidZoomAll },
+				ButtonSpec{ "Colour (scales)", EAnimatrixAction::HairBraidZoomColour },
+				ButtonSpec{ "Normal", EAnimatrixAction::HairBraidZoomNormal },
+				ButtonSpec{ "SRMF", EAnimatrixAction::HairBraidZoomSRMF },
+				ButtonSpec{ "Tangent", EAnimatrixAction::HairBraidZoomTangent }
+			});
+			hairBraidLegendText = &AddReadOnly("Channels");
+
+			hairBraidPreviewBox = &CreateDivision(hairBraidPanel->Widget());
+			hairBraidPreviewBox->Panel().SetExpandToParentHorizontally().SetExpandToParentVertically();
+			MakeBackgroundTransparent(hairBraidPreviewBox->Panel());
+
+			rowParent = nullptr;
+			hairBraidPanel->Panel().SetCollapsed(true);
 		}
 
 		void BuildAnalysisPage()
@@ -3362,22 +3410,24 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				}
 				hairBunCombo->SetSelection(info.selectedBunIndex >= 0 ? info.selectedBunIndex + 1 : 0);
 			}
-			if (hairBraidViewText)
+			if (hairBraidSourceText)
 			{
-				cstr label = "Card strip";
-				switch (hairShown.braidPreview)
+				char srcBuf[96] = {};
+				SafeFormat(srcBuf, "%s | depth %.2f", info.bunSettings.shape == 1 ? "Ponytail" : "Ring bun", info.bunSettings.depthStrength);
+				hairBraidSourceText->SetText(srcBuf);
+			}
+			if (hairBraidLegendText)
+			{
+				cstr legend = "Click map to enlarge | Colour=RG scales";
+				switch (hairShown.braidZoom)
 				{
-				case 1: label = "Bun colour: R shade, G variation"; break;
-				case 2: label = "Bun normal: XY, A strand shade"; break;
-				case 3: label = "Bun SRMF: R spec, G rough, A AO"; break;
-				case 4: label = "Bun tangent: RG direction, B relief"; break;
-				case 5: label = "Tail colour: R shade, G variation"; break;
-				case 6: label = "Tail normal: XY, A strand shade"; break;
-				case 7: label = "Tail SRMF: R spec, G rough, A AO"; break;
-				case 8: label = "Tail tangent: RG direction, B relief"; break;
+				case 1: legend = "R8G8 scales: R grad, G variation"; break;
+				case 2: legend = "Normal: RG XY, B Z, A strand shade"; break;
+				case 3: legend = "SRMF: R spec, G rough, B metal, A AO"; break;
+				case 4: legend = "Tangent: RG UV dir, B relief slope"; break;
 				default: break;
 				}
-				hairBraidViewText->SetText(label);
+				hairBraidLegendText->SetText(legend);
 			}
 			if (hairBunStateText)
 			{
@@ -3532,7 +3582,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		GuiRect HairViewRect(Vec2i span) const override
 		{
 			GuiRect r{ 0, toolbar ? min(TOOLBAR_HEIGHT, span.y) : 0, span.x, span.y };
-			if (hairCardPanel && !hairCardPanel->Panel().IsCollapsed())
+			if ((hairCardPanel && !hairCardPanel->Panel().IsCollapsed()) || (hairBraidPanel && !hairBraidPanel->Panel().IsCollapsed()))
 			{
 				r.left = min(CLOTHING_PANEL_WIDTH, span.x);
 			}
@@ -3550,6 +3600,15 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				return GuiRect{ 0, 0, 0, 0 };
 			}
 			return hairStripPreviewBox->Panel().AbsRect();
+		}
+
+		GuiRect HairBraidPreviewRect() const override
+		{
+			if (!hairBraidPreviewBox || !hairBraidPanel || hairBraidPanel->Panel().IsCollapsed())
+			{
+				return GuiRect{ 0, 0, 0, 0 };
+			}
+			return hairBraidPreviewBox->Panel().AbsRect();
 		}
 
 		void BuildKeyFramePosePage()
@@ -3853,7 +3912,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				EPanelTab::Stage);
 			if (panel && mode != EAnimatrixMode::Locomotion) panel->Panel().SetCollapsed(false);
 			if (clothingPanel) clothingPanel->Panel().SetCollapsed(mode == EAnimatrixMode::HairEditor || mode == EAnimatrixMode::Analysis);
-			if (hairCardPanel) hairCardPanel->Panel().SetCollapsed(mode != EAnimatrixMode::HairEditor);
+			ApplyHairSubTabVisibility();
 			SyncClothingRows();
 		}
 
@@ -3988,6 +4047,12 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				hairCardPanel->Panel().SetConstantWidth(min(CLOTHING_PANEL_WIDTH, span.x));
 				hairCardPanel->Panel().SetConstantHeight(max(0, span.y - TOOLBAR_HEIGHT));
 			}
+			if (hairBraidPanel)
+			{
+				hairBraidPanel->Panel().SetParentOffset({ 0, TOOLBAR_HEIGHT });
+				hairBraidPanel->Panel().SetConstantWidth(min(CLOTHING_PANEL_WIDTH, span.x));
+				hairBraidPanel->Panel().SetConstantHeight(max(0, span.y - TOOLBAR_HEIGHT));
+			}
 			UpdateHint();
 		}
 
@@ -4112,6 +4177,31 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			if (me.HasFlag(MouseEvent::LDown))
 			{
 				draggedSlider = SliderAt(cursor);
+				if (hairBraidPanel && !hairBraidPanel->Panel().IsCollapsed() && hairBraidPreviewBox)
+				{
+					GuiRect area = hairBraidPreviewBox->Panel().AbsRect();
+					if (IsInside(area, cursor))
+					{
+						if (hairShown.braidZoom > 0)
+						{
+							actions.Execute(EAnimatrixAction::HairBraidZoomAll);
+						}
+						else
+						{
+							const int32 midX = (area.left + area.right) / 2;
+							const int32 midY = (area.top + area.bottom) / 2;
+							const int32 idx = (cursor.x >= midX ? 1 : 0) + (cursor.y >= midY ? 2 : 0);
+							static constexpr EAnimatrixAction ZOOM_ACTS[4] =
+							{
+								EAnimatrixAction::HairBraidZoomColour,
+								EAnimatrixAction::HairBraidZoomNormal,
+								EAnimatrixAction::HairBraidZoomSRMF,
+								EAnimatrixAction::HairBraidZoomTangent
+							};
+							actions.Execute(ZOOM_ACTS[idx]);
+						}
+					}
+				}
 			}
 
 			if (me.HasFlag(MouseEvent::LUp))
@@ -4893,15 +4983,16 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixAction::HairPreviewTangent: return hairShown.settings.previewMap == EHairMapPreview::Tangent;
 			case EAnimatrixAction::HairBunShapeRing: return hairShown.bunSettings.shape == 0;
 			case EAnimatrixAction::HairBunShapePonytail: return hairShown.bunSettings.shape == 1;
-			case EAnimatrixAction::HairBraidViewOff: return hairShown.braidPreview == 0;
-			case EAnimatrixAction::HairBraidViewBunColour: return hairShown.braidPreview == 1;
-			case EAnimatrixAction::HairBraidViewBunNormal: return hairShown.braidPreview == 2;
-			case EAnimatrixAction::HairBraidViewBunSRMF: return hairShown.braidPreview == 3;
-			case EAnimatrixAction::HairBraidViewBunTangent: return hairShown.braidPreview == 4;
-			case EAnimatrixAction::HairBraidViewTailColour: return hairShown.braidPreview == 5;
-			case EAnimatrixAction::HairBraidViewTailNormal: return hairShown.braidPreview == 6;
-			case EAnimatrixAction::HairBraidViewTailSRMF: return hairShown.braidPreview == 7;
-			case EAnimatrixAction::HairBraidViewTailTangent: return hairShown.braidPreview == 8;
+			case EAnimatrixAction::HairBraidChannelRGB: return hairShown.braidChannel == 0;
+			case EAnimatrixAction::HairBraidChannelR: return hairShown.braidChannel == 1;
+			case EAnimatrixAction::HairBraidChannelG: return hairShown.braidChannel == 2;
+			case EAnimatrixAction::HairBraidChannelB: return hairShown.braidChannel == 3;
+			case EAnimatrixAction::HairBraidChannelA: return hairShown.braidChannel == 4;
+			case EAnimatrixAction::HairBraidZoomAll: return hairShown.braidZoom == 0;
+			case EAnimatrixAction::HairBraidZoomColour: return hairShown.braidZoom == 1;
+			case EAnimatrixAction::HairBraidZoomNormal: return hairShown.braidZoom == 2;
+			case EAnimatrixAction::HairBraidZoomSRMF: return hairShown.braidZoom == 3;
+			case EAnimatrixAction::HairBraidZoomTangent: return hairShown.braidZoom == 4;
 			case EAnimatrixAction::HairCardAdd: return hairShown.isPlanting;
 			case EAnimatrixAction::HairPartingNew: return hairShown.isCreatingParting;
 			default: return IsPressed(action, t);

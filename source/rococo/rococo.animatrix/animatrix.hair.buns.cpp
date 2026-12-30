@@ -334,6 +334,14 @@ namespace Rococo::Animatrix
 				}
 			}
 
+			void GetLiveBraidTextures(OUT ID_TEXTURE& scales, OUT ID_TEXTURE& normal, OUT ID_TEXTURE& srmf, OUT ID_TEXTURE& tangent, OUT bool& isStraight, OUT float& depthStrength) override
+			{
+				const HairBunSettings s = SelectedSettings();
+				isStraight = (s.shape == 1);
+				depthStrength = s.depthStrength;
+				braidTextures->GetMaps(s.depthStrength, isStraight, OUT scales, OUT normal, OUT srmf, OUT tangent);
+			}
+
 			HairBunSettings SelectedSettings() const override
 			{
 				if (selectedIndex >= 0 && (size_t)selectedIndex < buns.size())

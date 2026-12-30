@@ -60,6 +60,7 @@ namespace Rococo
          ID3D11ShaderResourceView* shaderView = nullptr;
 		 ID3D11RenderTargetView* renderView = nullptr;
 		 ID3D11DepthStencilView* depthView = nullptr;
+		 ID3D11UnorderedAccessView* uav = nullptr;
       };
 
 	  struct IColourBitmapLoadEvent
