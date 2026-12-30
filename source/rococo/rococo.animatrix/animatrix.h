@@ -643,6 +643,10 @@ namespace Rococo::Animatrix
 		float modelMorphTorsoLength = 1.0f;
 		bool hasModelMorphArmSize = false;
 		float modelMorphArmSize = 1.0f;
+		bool hasModelMorphHeadSize = false;
+		float modelMorphHeadSize = 1.0f;
+		bool hasModelMorphLegSize = false;
+		float modelMorphLegSize = 1.0f;
 		bool hasArmour = false;
 		ArmourSettings armour;
 	};
@@ -2533,7 +2537,9 @@ namespace Rococo::Animatrix
 		AnalysisSpeed = 148,                 // 0.05 to 2.0 slow-motion playback speed in Analysis mode
 		AnalysisLoopStart = 149,             // 0 to frameCount-1 loop start frame in Analysis mode
 		AnalysisLoopEnd = 150,               // 0 to frameCount-1 loop end frame in Analysis mode
-		Count = 151
+		ModelMorphHeadSize = 151,            // 0 to 20, percent increase of the head and neck size (headSize 1.0 to 1.2)
+		ModelMorphLegSize = 152,             // -20 to 50, percent change of the leg bulk (legSize 0.8 to 1.5)
+		Count = 153
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range

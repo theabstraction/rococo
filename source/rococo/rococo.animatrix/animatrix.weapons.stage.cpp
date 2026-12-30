@@ -5810,7 +5810,7 @@ namespace
 				tooCloseSeconds = max(0.0f, tooCloseSeconds - 2.0f * max(0.0f, dt));
 			}
 
-			float attackStandOff = (IsUnarmed() || isCrosspieceJab) ? min(Weapons().attack.minStandOff, 0.60f) : Weapons().attack.minStandOff;
+			float attackStandOff = IsUnarmed() ? min(Weapons().attack.minStandOff, 0.45f) : (isCrosspieceJab ? min(Weapons().attack.minStandOff, 0.60f) : Weapons().attack.minStandOff);
 			float standOff = isAttacking ? attackStandOff : minRestDist;
 			float ahead = hasPost ? max(-maxTravel, post - standOff) : maxTravel;
 			footwork->SetTravelLimits(-maxTravel, ahead);
@@ -6596,7 +6596,7 @@ namespace
 					float ku = 0.0f;
 					if (poseSeconds <= contactAt)
 					{
-						ku = Maths::SmoothStep01(clamp((poseSeconds - approachSec) / dur, 0.0f, 1.0f));
+						ku = IsAIOn() && isAttacking ? StrikeThroughTiming((poseSeconds - approachSec) / dur) : Maths::SmoothStep01(clamp((poseSeconds - approachSec) / dur, 0.0f, 1.0f));
 					}
 					else
 					{
@@ -6658,14 +6658,14 @@ namespace
 						ku = 1.0f;
 						fromFrame = 1;
 						toFrame = 2;
-						blend = Maths::SmoothStep01(clamp((poseSeconds - midAt) / max(0.001f, contactAt - midAt), 0.0f, 1.0f));
+						blend = IsAIOn() && isAttacking ? StrikeThroughTiming((poseSeconds - midAt) / max(0.001f, contactAt - midAt)) : Maths::SmoothStep01(clamp((poseSeconds - midAt) / max(0.001f, contactAt - midAt), 0.0f, 1.0f));
 					}
 					else if (!useMid && poseSeconds <= contactAt)
 					{
 						ku = 1.0f;
 						fromFrame = 0;
 						toFrame = 2;
-						blend = Maths::SmoothStep01(clamp((poseSeconds - prepAt) / max(0.001f, contactAt - prepAt), 0.0f, 1.0f));
+						blend = IsAIOn() && isAttacking ? StrikeThroughTiming((poseSeconds - prepAt) / max(0.001f, contactAt - prepAt)) : Maths::SmoothStep01(clamp((poseSeconds - prepAt) / max(0.001f, contactAt - prepAt), 0.0f, 1.0f));
 					}
 					else
 					{
@@ -6706,7 +6706,7 @@ namespace
 					float ku = 0.0f;
 					if (poseSeconds <= contactAt)
 					{
-						ku = Maths::SmoothStep01(clamp((poseSeconds - approachSec) / dur, 0.0f, 1.0f));
+						ku = IsAIOn() && isAttacking ? StrikeThroughTiming((poseSeconds - approachSec) / dur) : Maths::SmoothStep01(clamp((poseSeconds - approachSec) / dur, 0.0f, 1.0f));
 					}
 					else
 					{
@@ -10549,12 +10549,16 @@ namespace
 						attacker.score.hits++;
 						defender.score.hitsTaken++;
 						bool hasFailedParry = hadFailedParry;
-						// Stop the attack dead and return attacker to guard from the adjusted non-penetrating pose
-						attacker.ForceIntoGuard(false);
-						if (!attacker.HeldWeapon())
+						// An unarmed AI strike carries on through the spot to its through point. Other strikes stop dead and return to guard from the adjusted non-penetrating pose
+						bool carriesThrough = attacker.IsAIOn() && attacker.IsUnarmed() && !attacker.isCrosspieceJab && !attacker.HeldWeapon();
+						if (!carriesThrough)
 						{
-							attacker.unarmedState = UnarmedStrikeState();
-							attacker.ReposeAfterWeaponAdjust();
+							attacker.ForceIntoGuard(false);
+							if (!attacker.HeldWeapon())
+							{
+								attacker.unarmedState = UnarmedStrikeState();
+								attacker.ReposeAfterWeaponAdjust();
+							}
 						}
 						// If defender already had an attack in progress before being hit, allow 200 ms for it to land; being hit never triggers a new counterattack
 						if (defenderHadAttackInProgress && !defender.isStrikeResolved)
@@ -11136,6 +11140,7 @@ namespace
 		static constexpr float KICK_MIN_DISTANCE = 0.30f;         // Nearer than this to its spot a kick has no room
 		static constexpr float PUNCH_COMMIT_SECONDS = 0.04f;      // The aim stops correcting this long before contact, so a late dodge can still make the punch miss
 		static constexpr float PUNCH_MAX_OFF_LINE_DEG = 40.0f;    // The furthest off straight ahead a punch is aimed
+		static constexpr float STRIKE_THROUGH_METRES = 0.10f;      // An unarmed strike aims this far past the spot, along its attack vector
 		static constexpr float PUNCH_KNUCKLE_AHEAD = 0.07f;       // From the wrist to the knuckles of the closed fist, along the forearm
 		static constexpr float PUNCH_MAX_EXTENSION = 0.985f;      // Of the arm's length: the elbow never locks straight
 		static constexpr float PUNCH_SHOULDER_AIM_DEG = 12.0f;    // The most the chest turns to bring the shoulder behind a punch aimed off the line
@@ -11380,7 +11385,82 @@ namespace
 			return min(byLeg, max(byPose, contact.x)) - KICK_RANGE_MARGIN;
 		}
 
-		// The attack profile the approach closes to: for an unarmed kick, its reach is the kick's own, from its authored pose and leg
+		// The unit direction of an unarmed strike at the spot, in her facing space: forward if it is degenerate
+		Vec3 StrikeVector(EUnarmedMove move, cr_vec3 spot) const
+		{
+			const Vec3 forward{ 1, 0, 0 };
+			Vec3 v = forward;
+			auto* bodyPose = BodyPose();
+			if (move == EUnarmedMove::StraightJab || move == EUnarmedMove::Uppercut)
+			{
+				int32 leadIdx = stance.lead == EWeaponHand::Left ? 0 : 1;
+				int32 arm = move == EUnarmedMove::StraightJab ? leadIdx : 1 - leadIdx;
+				if (isSwinging && unarmedState.isActive && unarmedState.move == move && unarmedState.punchArm >= 0 && unarmedState.punchArm < 2) arm = unarmedState.punchArm;
+				if (bodyPose && shoulderBones[arm] >= 0 && shoulderBones[arm] < bodyPose->BoneCount())
+				{
+					Vec3 shoulder = (lastModel * bodyPose->GetBoneWorld(shoulderBones[arm])).GetPosition();
+					if (move == EUnarmedMove::StraightJab)
+					{
+						v = spot - shoulder;
+					}
+					else
+					{
+						// The uppercut's arc arrives along the line from its loaded position below to the spot: mostly up and slightly forward
+						float loadZ = max(shoulder.z - 0.34f, min(shoulder.z - 0.22f, spot.z - 0.20f));
+						float rise = max(0.20f, spot.z - loadZ);
+						float ahead = clamp(spot.x - (shoulder.x + 0.10f), 0.0f, 0.35f * rise);
+						v = Vec3{ ahead, 0.0f, rise };
+					}
+				}
+			}
+			else if (IsUnarmedKickMove(move))
+			{
+				int32 kickLeg = 0;
+				int32 supportLeg = 0;
+				const LowKickKeyframeVariant* fin = KickFinalPose(move, OUT kickLeg, OUT supportLeg);
+				Vec3 finalRel{ 0, 0, 0 };
+				Vec3 startRel{ 0, 0, 0 };
+				bool have = false;
+				if (fin)
+				{
+					finalRel = fin->kickContact[kickLeg] - fin->kickHipPos[kickLeg];
+					if (move == EUnarmedMove::RoundhouseKick && roundhousePrepVariants[kickLeg].isValid)
+					{
+						const auto& prep = roundhousePrepVariants[kickLeg];
+						startRel = prep.kickContact[kickLeg] - prep.kickHipPos[kickLeg];
+						Vec3 chord = finalRel - startRel;
+						Vec3 radial = NormalizeOr(finalRel, forward);
+						// The tangent of the sweep round her hip where it arrives: across and forward
+						v = chord - radial * Dot(chord, radial);
+						have = true;
+					}
+					else if (bodyPose && hipBones[kickLeg] >= 0 && kneeBones[kickLeg] >= 0 && footBones[kickLeg] >= 0)
+					{
+						// A kick saved as one pose rises from the stance: the way from the bind-pose foot to the authored final contact
+						Vec3 ankle = bodyPose->BindOrigin(footBones[kickLeg]);
+						Vec3 knee = bodyPose->BindOrigin(kneeBones[kickLeg]);
+						Matrix4x4 heading = Maths::GetHeadingMatrix(config.doll.modelForward, Degrees{ 0 }, Vec3{ 0, 0, 0 });
+						Vec3 start = ankle + NormalizeOr(ankle - knee, Vec3{ 1, 0, 0 }) * KICK_CONTACT_PAST_ANKLE - bodyPose->BindOrigin(hipBones[kickLeg]);
+						startRel = TransformDirection(heading, start);
+						v = finalRel - startRel;
+						have = true;
+					}
+				}
+				if (!have) v = forward;
+			}
+			float len = Length(v);
+			return len > 1.0e-4f ? v * (1.0f / len) : forward;
+		}
+
+		// How much nearer she must be to reach the point behind the spot: the forward part of the strike through it. Shared by the fit check, the approach and the last gate
+		float StrikeThroughForward(EUnarmedMove move, cr_vec3 spot) const
+		{
+			if (!IsAIOn() || !IsUnarmed() || move == EUnarmedMove::None) return 0.0f;
+			return max(0.0f, StrikeVector(move, spot).x) * STRIKE_THROUGH_METRES;
+		}
+
+		// The attack profile the approach closes to: for an unarmed kick, its reach is the kick's own, from its authored pose and leg.
+		// Every AI unarmed strike closes far enough to reach past the spot to its through point
 		Combat::AttackProfile ApproachProfileFor(int32 k, cr_vec3 spot) const
 		{
 			Combat::AttackProfile p = attackProfiles[k];
@@ -11392,8 +11472,20 @@ namespace
 					float kickReach = KickForwardReach(move, spot);
 					if (kickReach > 0.0f) p.strikeReach = kickReach;
 				}
+				p.strikeReach = max(0.05f, p.strikeReach - StrikeThroughForward(move, spot));
 			}
 			return p;
+		}
+
+		// Progress of an unarmed strike to its through point: speeding up over the first 80% of the time, so it crosses the spot fast,
+		// then slowing only over the last part as it arrives at the through point
+		static float StrikeThroughTiming(float u)
+		{
+			u = clamp(u, 0.0f, 1.0f);
+			constexpr float SPLIT = 0.80f;
+			if (u <= SPLIT) return u * u / SPLIT;
+			float rest = (1.0f - u) / (1.0f - SPLIT);
+			return 1.0f - (1.0f - SPLIT) * rest * rest;
 		}
 
 		// Whether the move can land on its spot from where she stands, judging where the spot will be when the strike arrives
@@ -11424,6 +11516,7 @@ namespace
 				float kickReach = KickForwardReach(sw.unarmedMove, predicted);
 				if (kickReach > 0.0f) reach = kickReach;
 			}
+			reach -= StrikeThroughForward(sw.unarmedMove, predicted);
 			if (distance > reach + slack) return EUnarmedFit::TooFar;
 			if (distance < range.minDistance - slack) return EUnarmedFit::TooClose;
 			return EUnarmedFit::Fits;
@@ -11675,6 +11768,21 @@ namespace
 			if (load.z > contact.z - 0.20f) load.z = contact.z - 0.20f;
 			if (load.z < shoulder.z - 0.34f) load.z = shoulder.z - 0.34f;
 			Vec3 above = contact + Vec3{ 0.01f, 0.0f, 0.07f };
+			if (punchAimUsable)
+			{
+				// Cross the spot near the strike key and finish at the through point, then hold there until recovery
+				float throughAt = strikeAt + 0.5f * (followAt - strikeAt);
+				if (poseSeconds > loadAt)
+				{
+					float f = StrikeThroughTiming((poseSeconds - loadAt) / max(0.01f, throughAt - loadAt));
+					Vec3 on = Lerp(load, contact, f);
+					float bow = f * (1.0f - f) * (1.0f - f);
+					on.x += 0.24f * bow;
+					on.y += (shoulder.y + sideAxis.y * 0.02f - on.y) * 0.6f * bow;
+					if (poseSeconds > dur) return Lerp(contact, guard, Maths::SmoothStep01(clamp((poseSeconds - dur) / rec, 0.0f, 1.0f)));
+					return on;
+				}
+			}
 
 			if (poseSeconds <= loadAt)
 			{
@@ -11720,12 +11828,23 @@ namespace
 			}
 			float approachSec = hasSwingFrom ? max(0.0f, sw->approach) : 0.0f;
 			float strikeAt = approachSec + max(0.05f, sw->duration);
-			float toContact = strikeAt - swingSeconds;
+			float throughStart = approachSec;
+			if (sw->unarmedMove == EUnarmedMove::RoundhouseKick && hasRoundhousePoses)
+			{
+				int32 kickLeg = 0;
+				int32 supportLeg = 0;
+				KickFinalPose(sw->unarmedMove, OUT kickLeg, OUT supportLeg);
+				bool useMid = hasRoundhouseMidPose && roundhouseMidVariants[kickLeg].isValid;
+				throughStart = approachSec + (useMid ? ROUNDHOUSE_MID_SHARE : ROUNDHOUSE_PREP_SHARE) * max(0.05f, sw->duration);
+			}
+			// The foot crosses the spot at about 80% of its way to the through point
+			float toContact = throughStart + 0.80f * (strikeAt - throughStart) - swingSeconds;
 			if (!kickAimActive)
 			{
 				kickAimActive = true;
 				kickAimCommitted = false;
-				kickAimPoint = spot.worldPosition;
+				const Vec3 kickStrikeVector = StrikeVector(sw->unarmedMove, spot.worldPosition);
+				kickAimPoint = spot.worldPosition + kickStrikeVector * STRIKE_THROUGH_METRES;
 			}
 			if (toContact <= PUNCH_COMMIT_SECONDS) kickAimCommitted = true;
 			if (!kickAimCommitted)
@@ -11734,7 +11853,8 @@ namespace
 				Vec3 ahead = punchSpotVelocity * lead;
 				float len = Length(ahead);
 				if (len > PUNCH_LEAD_MAX_METRES) ahead = ahead * (PUNCH_LEAD_MAX_METRES / len);
-				Vec3 wanted = spot.worldPosition + ahead;
+				const Vec3 kickStrikeVector = StrikeVector(sw->unarmedMove, spot.worldPosition + ahead);
+				Vec3 wanted = spot.worldPosition + ahead + kickStrikeVector * STRIKE_THROUGH_METRES;
 				Vec3 step = wanted - kickAimPoint;
 				float stepLen = Length(step);
 				float most = PUNCH_AIM_SPEED * max(0.0f, dt);
@@ -11817,7 +11937,8 @@ namespace
 			{
 				punchAimActive = true;
 				punchAimCommitted = false;
-				punchAimPoint = spot.worldPosition;
+				const Vec3 punchStrikeVector = StrikeVector(sw->unarmedMove, spot.worldPosition);
+				punchAimPoint = spot.worldPosition + punchStrikeVector * STRIKE_THROUGH_METRES;
 			}
 			if (committed) punchAimCommitted = true;
 			if (!punchAimCommitted)
@@ -11826,7 +11947,8 @@ namespace
 				Vec3 ahead = punchSpotVelocity * lead;
 				float len = Length(ahead);
 				if (len > PUNCH_LEAD_MAX_METRES) ahead = ahead * (PUNCH_LEAD_MAX_METRES / len);
-				Vec3 wanted = spot.worldPosition + ahead;
+				const Vec3 punchStrikeVector = StrikeVector(sw->unarmedMove, spot.worldPosition + ahead);
+				Vec3 wanted = spot.worldPosition + ahead + punchStrikeVector * STRIKE_THROUGH_METRES;
 				Vec3 step = wanted - punchAimPoint;
 				float stepLen = Length(step);
 				float most = PUNCH_AIM_SPEED * max(0.0f, dt);
@@ -11868,6 +11990,27 @@ namespace
 			if (arm < 0 || arm > 1) return;
 			float w = clamp(unarmedState.jabWeight, 0.0f, 1.0f);
 			if (w <= 1.0e-3f) return;
+			// The fist reaches the spot near the strike key and carries on fast to the through point; her body keeps its own jab timing
+			if (auto* jabSwing = Swing())
+			{
+				float poseSeconds = jabPrepSeconds > 0 ? max(0.0f, swingSeconds - jabPrepSeconds) : swingSeconds;
+				float dur = max(0.05f, jabSwing->duration);
+				float strikeAt = 0.55f * dur;
+				for (int32 k = 0; k < jabSwing->keyCount; k++)
+				{
+					if (jabSwing->keys[k].phase == ESwingPhase::Strike)
+					{
+						strikeAt = clamp(jabSwing->keys[k].time, 0.0f, dur);
+						break;
+					}
+				}
+				float approachSec = hasSwingFrom ? max(0.0f, jabSwing->approach) : 0.0f;
+				if (poseSeconds <= approachSec + dur)
+				{
+					float throughAt = min(dur, strikeAt / 0.80f);
+					w = min(w, StrikeThroughTiming(poseSeconds / max(0.01f, throughAt)));
+				}
+			}
 			int32 nBones = pose.BoneCount();
 			int32 sb = shoulderBones[arm];
 			int32 eb = elbowBones[arm];
@@ -11963,7 +12106,7 @@ namespace
 			float reach = 0.78f;
 			for (int32 pi = 0; pi < profileCount; pi++)
 			{
-				if (attackProfiles[pi].id == swingChoice) reach = attackProfiles[pi].strikeReach;
+				if (attackProfiles[pi].id == swingChoice) reach = ApproachProfileFor(pi, chin).strikeReach;
 			}
 			float travel = footwork ? footwork->Travel() : 0.0f;
 			float distance = chin.x - travel;

@@ -123,6 +123,8 @@ namespace Rococo::Dolls
 		float bulk = 1.0f;             // 0.75 to 2.0: multiplies body girth in X and Y about the torso axis, blended to 1 across the neck so the head is not scaled
 		float torsoLength = 1.0f;      // 0.75 to 1.25: lengthens the torso above the pelvis, and the arms along their bones, but not the legs or the head
 		float armSize = 1.0f;          // 0.75 to 3.0: widens the arms perpendicular to their bones (not length), and scales the lower-to-upper shoulder band vertically upward
+		float headSize = 1.0f;         // 1.0 to 1.2: uniform scale of the head and neck about the base of the neck, blended from 1 at the neck/torso join
+		float legSize = 1.0f;          // 0.8 to 1.5: radial scale of the thigh and calf about each leg's bone axis (not length), blended into the pelvis and tapered to 1 at the ankle
 	};
 
 	// Model-agnostic anatomical landmarks for ApplyDollMorph, taken from the doll's configuration and capsules

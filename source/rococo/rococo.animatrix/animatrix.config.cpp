@@ -827,6 +827,16 @@ namespace
 				clothing.modelMorphArmSize = clamp(GetFloat(a), 0.75f, 3.0f);
 				clothing.hasModelMorphArmSize = true;
 			}
+			else if (Eq(a.Name(), "ModelMorphHeadSize"))
+			{
+				clothing.modelMorphHeadSize = clamp(GetFloat(a), 1.0f, 1.2f);
+				clothing.hasModelMorphHeadSize = true;
+			}
+			else if (Eq(a.Name(), "ModelMorphLegSize"))
+			{
+				clothing.modelMorphLegSize = clamp(GetFloat(a), 0.8f, 1.5f);
+				clothing.hasModelMorphLegSize = true;
+			}
 			else if (Eq(a.Name(), "HeadwearType"))
 			{
 				cstr hw = GetString(a);
@@ -2065,7 +2075,9 @@ namespace Rococo::Animatrix
 	{ "Frame", "Scrub directly to a recorded combat frame in Analysis mode." },
 	{ "Speed", "Slow-motion playback speed in Analysis mode (0.05x to 2.00x). Interpolates between recorded frames while playing." },
 	{ "Loop start", "First frame of the Analysis playback loop and Save loop export range (inclusive)." },
-	{ "Loop end", "Last frame of the Analysis playback loop and Save loop export range (inclusive)." }
+	{ "Loop end", "Last frame of the Analysis playback loop and Save loop export range (inclusive)." },
+	{ "Head size", "Scales the head and neck uniformly about the base of the neck by 0% to +20%, blended from the neck/torso join. The face, eyes, hair and headgear follow, and the model grows taller." },
+	{ "Leg size", "Scales the bulk of the thighs and calves about each leg bone by -20% to +50%, without changing leg length. It blends into the pelvis and tapers to the ankle, so the feet keep their size." }
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");
@@ -2566,6 +2578,8 @@ namespace Rococo::Animatrix
 		AppendNumber(b, "ModelMorphBulk", clamp(config.clothing.modelMorphBulk, 0.75f, 2.0f));
 		AppendNumber(b, "ModelMorphTorsoLength", clamp(config.clothing.modelMorphTorsoLength, 0.75f, 1.25f));
 		AppendNumber(b, "ModelMorphArmSize", clamp(config.clothing.modelMorphArmSize, 0.75f, 3.0f));
+		AppendNumber(b, "ModelMorphHeadSize", clamp(config.clothing.modelMorphHeadSize, 1.0f, 1.2f));
+		AppendNumber(b, "ModelMorphLegSize", clamp(config.clothing.modelMorphLegSize, 0.8f, 1.5f));
 		{
 			const ArmourSettings& ar = config.clothing.armour;
 			cstr hwName = "None";

@@ -234,6 +234,8 @@ namespace Rococo::Animatrix
 				AppendFloatAttr(b, "Bulk", eq.morphSettings.bulk);
 				AppendFloatAttr(b, "TorsoLen", eq.morphSettings.torsoLength);
 				AppendFloatAttr(b, "ArmSize", eq.morphSettings.armSize);
+				AppendFloatAttr(b, "HeadSize", eq.morphSettings.headSize);
+				AppendFloatAttr(b, "LegSize", eq.morphSettings.legSize);
 				b.CloseDirective();
 			}
 
@@ -289,6 +291,8 @@ namespace Rococo::Animatrix
 					eq.morphSettings.bulk = ParseFloatAttr(ch, "Bulk", 1.0f);
 					eq.morphSettings.torsoLength = ParseFloatAttr(ch, "TorsoLen", 1.0f);
 					eq.morphSettings.armSize = ParseFloatAttr(ch, "ArmSize", 1.0f);
+					eq.morphSettings.headSize = ParseFloatAttr(ch, "HeadSize", 1.0f);
+					eq.morphSettings.legSize = ParseFloatAttr(ch, "LegSize", 1.0f);
 				}
 			}
 		}

@@ -468,8 +468,12 @@ namespace Rococo::Dolls
 				bool doBulk = fabsf(bulk - 1.0f) > 1.0e-5f;
 				bool doTorso = fabsf(torsoLength - 1.0f) > 1.0e-5f;
 				bool doArmSize = fabsf(armSize - 1.0f) > 1.0e-5f;
+				float headSize = clamp(morph.headSize, 1.0f, 1.2f);
+				float legSize = clamp(morph.legSize, 0.8f, 1.5f);
+				bool doHeadSize = fabsf(headSize - 1.0f) > 1.0e-5f;
+				bool doLegSize = fabsf(legSize - 1.0f) > 1.0e-5f;
 
-				if (nipFrac <= 1.0e-5f && uFrac <= 1.0e-5f && lFrac <= 1.0e-5f && !doBulk && !doTorso && !doArmSize)
+				if (nipFrac <= 1.0e-5f && uFrac <= 1.0e-5f && lFrac <= 1.0e-5f && !doBulk && !doTorso && !doArmSize && !doHeadSize && !doLegSize)
 				{
 					return;
 				}
@@ -830,6 +834,124 @@ namespace Rococo::Dolls
 						+ perpH * (handFactor * handShare);
 				};
 
+				// The position that the other morphs give a body point at rest position q, for points that are not stretched along a leg or an arm
+				auto bodyShift = [&](cr_vec3 q) -> Vec3
+				{
+					Vec3 m = q;
+					if (doLegs) m.z += liftZ;
+					if (doArmSize) m.z += shoulderBandRise(q.z);
+					if (doBulk)
+					{
+						float f = hasHead ? (q.z >= neckBaseZ ? neckBulk(q.z) : bulk) : bulk;
+						m.x = torsoAxis.x + (m.x - torsoAxis.x) * f;
+						m.y = torsoAxis.y + (m.y - torsoAxis.y) * f;
+					}
+					if (doTorso) m.z += torsoRise(q.z);
+					return m;
+				};
+
+				// Head size: uniform scale about the (moved) base of the neck, from 1 at the shoulder height (the neck/torso join) to headSize at the base of the neck and above
+				Vec3 neckPivot = hasHead ? bodyShift(bodyOrigOrigin[(size_t)neckBaseBone]) : Vec3{ 0, 0, 0 };
+				float headJoinZ = shoulderZ;
+				if (hasHead && neckBaseZ < headJoinZ + 0.02f) headJoinZ = neckBaseZ - 0.06f;
+				auto headSizePoint = [&](cr_vec3 q, cr_vec3 m) -> Vec3
+				{
+					if (!hasHead) return m;
+					float b = q.z >= neckBaseZ ? 1.0f : SmoothStep01((q.z - headJoinZ) / (neckBaseZ - headJoinZ));
+					if (b <= 0.0f) return m;
+					float f = 1.0f + (headSize - 1.0f) * b;
+					return neckPivot + (m - neckPivot) * f;
+				};
+
+				// Leg size: radial scale about each leg's axis (hip, knee, ankle, moved by the other morphs), full from the hip down to the lower calf,
+				// faded to 1 over 0.12 m above the hip into the pelvis, and tapered to 1 at the ankle so the foot keeps its size
+				Vec3 legHip[2], legKnee[2], legAnkle[2];
+				float legSideSign[2] = { 1.0f, -1.0f };
+				for (int side = 0; side < 2; side++)
+				{
+					legHip[side] = hipPos[side];
+					legKnee[side] = kneePos[side];
+					legAnkle[side] = anklePos[side];
+					if (!hasLeg[side]) continue;
+					legHip[side] = hipPos[side] + Vec3{ 0, 0, liftZ };
+					legKnee[side] = kneePos[side] + dUpper[side] + Vec3{ 0, 0, liftZ };
+					legAnkle[side] = anklePos[side] + dUpper[side] + dLower[side] + Vec3{ 0, 0, liftZ };
+					if (doBulk)
+					{
+						Vec3* joints[3] = { &legHip[side], &legKnee[side], &legAnkle[side] };
+						for (int j = 0; j < 3; j++)
+						{
+							joints[j]->x = torsoAxis.x + (joints[j]->x - torsoAxis.x) * bulk;
+							joints[j]->y = torsoAxis.y + (joints[j]->y - torsoAxis.y) * bulk;
+						}
+					}
+					legSideSign[side] = Dot(legHip[side] - torsoAxis, leftAxis) >= 0.0f ? 1.0f : -1.0f;
+				}
+
+				auto legSizeDelta = [&](cr_vec3 q, cr_vec3 m, int side, float share) -> Vec3
+				{
+					if (!hasLeg[side] || share <= 1.0e-4f) return Vec3{ 0, 0, 0 };
+					float hipZ0 = hipPos[side].z;
+					float ankleZ0 = anklePos[side].z;
+					float kneeZ0 = kneePos[side].z;
+					float blend = 1.0f;
+					if (q.z > hipZ0) blend = 1.0f - SmoothStep01((q.z - hipZ0) / 0.12f);
+					float taperTop = ankleZ0 + 0.35f * max(0.05f, kneeZ0 - ankleZ0);
+					if (q.z < taperTop) blend *= SmoothStep01((q.z - ankleZ0) / max(0.01f, taperTop - ankleZ0));
+					blend *= share;
+					if (blend <= 1.0e-4f) return Vec3{ 0, 0, 0 };
+
+					// Closest point on the hip-knee-ankle polyline, with the thigh direction continued above the hip
+					Vec3 c = legHip[side];
+					Vec3 dir = dirUpper[side];
+					float tu = Dot(m - legHip[side], dirUpper[side]);
+					float tl = Dot(m - legKnee[side], dirLower[side]);
+					if (tl > 0.0f)
+					{
+						c = legKnee[side] + dirLower[side] * min(tl, lenLower[side]);
+						dir = dirLower[side];
+					}
+					else if (tu > 0.0f)
+					{
+						c = legHip[side] + dirUpper[side] * min(tu, lenUpper[side]);
+					}
+					else
+					{
+						c = legHip[side] + dirUpper[side] * tu;
+					}
+					Vec3 v = m - c;
+					Vec3 radial = v - dir * Dot(v, dir);
+					float k = 1.0f + (legSize - 1.0f) * blend;
+					Vec3 scaled = radial * k;
+
+					// Inner thigh limit: the inward growth stops 4 mm short of the midline, and what it loses goes outward and to the front and back
+					if (legSize > 1.0f)
+					{
+						Vec3 inward = leftAxis * (-legSideSign[side]);
+						inward = inward - dir * Dot(inward, dir);
+						float il = Length(inward);
+						if (il > 1.0e-3f)
+						{
+							inward = inward * (1.0f / il);
+							float inComp = Dot(radial, inward);
+							float axisToMid = legSideSign[side] * Dot(c - torsoAxis, leftAxis);
+							if (inComp > 0.0f && axisToMid > 0.0f)
+							{
+								float limit = max(inComp, (axisToMid - 0.004f) / il);
+								float newIn = Dot(scaled, inward);
+								if (newIn > limit)
+								{
+									float excess = newIn - limit;
+									Vec3 rest = scaled - inward * newIn;
+									float restLen = Length(rest);
+									scaled = inward * limit + (restLen > 1.0e-5f ? rest * ((restLen + excess) / restLen) : rest - leftAxis * (legSideSign[side] * excess));
+								}
+							}
+						}
+					}
+					return scaled - radial;
+				};
+
 				// 1. Morph vertices of every submodel
 				for (size_t s = 0; s < subModels.size(); s++)
 				{
@@ -1035,9 +1157,36 @@ namespace Rococo::Dolls
 								changed = true;
 							}
 
+							// Leg size: radial scale of each leg about its own axis, blended into the pelvis and tapered to the ankle
+							if (doLegSize)
+							{
+								float armShare = clamp(armFrac[0] + armFrac[1], 0.0f, 1.0f);
+								float lat = Dot(origP - torsoAxis, leftAxis);
+								for (int side = 0; side < 2; side++)
+								{
+									if (!hasLeg[side]) continue;
+									float sideLat = lat * legSideSign[side];
+									float own = legW[side] * invW;
+									float other = legW[1 - side] * invW;
+									// Share of this side: its own leg weights, and for skin weighted to neither leg (pelvis, buttock, groin) the side of the midline it lies on
+									float rest = clamp(1.0f - own - other - armShare - headFrac - neckFrac, 0.0f, 1.0f);
+									float sideOfMid = sideLat >= 0.0f ? 1.0f : SmoothStep01((sideLat + 0.02f) / 0.02f);
+									float share = clamp(own + rest * sideOfMid, 0.0f, 1.0f);
+									p = p + legSizeDelta(origP, p, side, share);
+								}
+								changed = true;
+							}
+
+							// Head size: uniform scale of the head and neck about the base of the neck
+							if (doHeadSize)
+							{
+								p = headSizePoint(origP, p);
+								changed = true;
+							}
+
 							lod.vertices[vi].position = p;
 						}
-						if (changed && (doBulk || doTorso || doArmSize || isBody))
+						if (changed && (doBulk || doTorso || doArmSize || doLegSize || doHeadSize || isBody))
 						{
 							RecomputeSmoothNormals(lod, origVerts);
 						}
@@ -1046,7 +1195,7 @@ namespace Rococo::Dolls
 
 				// 2. Update bind-pose bone translations for leg lengthening (and pelvis floor lift), arm size, bulk and torso length, so the skeleton follows the skin;
 				// the waist nip alone leaves all bones untouched
-				if (doLegs || doBulk || doTorso || doArmSize)
+				if (doLegs || doBulk || doTorso || doArmSize || doLegSize || doHeadSize)
 				{
 					for (size_t s = 0; s < subModels.size(); s++)
 					{
@@ -1191,6 +1340,23 @@ namespace Rococo::Dolls
 									else if (!hasHead && origOrig[i].z > shoulderZ) moved.z += torsoRise(shoulderZ + 0.12f) * SmoothStep01((origOrig[i].z - shoulderZ) / 0.12f) + torsoRise(origOrig[i].z) * (1.0f - SmoothStep01((origOrig[i].z - shoulderZ) / 0.12f));
 									else moved.z += torsoRise(origOrig[i].z);
 								}
+							}
+
+							if (doLegSize)
+							{
+								for (int side = 0; side < 2; side++)
+								{
+									if (!hasLeg[side]) continue;
+									bool own = smHipMask[side][i];
+									bool otherLeg = smHipMask[1 - side][i];
+									float share = own ? 1.0f : ((otherLeg || armSide >= 0 || smHeadMask[i] || smNeckMask[i]) ? 0.0f : (Dot(origOrig[i] - torsoAxis, leftAxis) * legSideSign[side] >= 0.0f ? 1.0f : 0.0f));
+									moved = moved + legSizeDelta(origOrig[i], moved, side, share);
+								}
+							}
+
+							if (doHeadSize)
+							{
+								moved = headSizePoint(origOrig[i], moved);
 							}
 
 							Vec3 newOrigin = moved;
