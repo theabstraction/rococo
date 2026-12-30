@@ -564,6 +564,20 @@ namespace Rococo::Animatrix
 	constexpr int32 COMBAT_LOG_MAX_EQUIP_EVENTS = 256;
 	constexpr size_t COMBAT_LOG_MAX_SEXML_BYTES = 256u * 1024u * 1024u; // 256 MB practical SEXML save/load cap
 
+	// Which pose path last posed a fighter in a recorded frame. Written to the combat log as PosePath
+	enum class ECombatPosePath : int32
+	{
+		None = 0,
+		Dead,
+		HitRagdoll,
+		RagdollWalk,
+		RagdollRise,
+		Strafe,           // Strafe or evade step, still strafing at the end of the step
+		StrafeThenGuard,  // The strafe ended during the step and the guard pose ran after it
+		Guard,            // AdvanceFighter and PoseAt: guard, footwork, swing
+		StrikeRepose      // Strike resolution re-posed her after weapon adjustment
+	};
+
 	struct CombatBonePose
 	{
 		Vec3 localPos{ 0.0f, 0.0f, 0.0f };
@@ -651,6 +665,53 @@ namespace Rococo::Animatrix
 		char attackResult[32] = { 0 };
 		char lastEvent[32] = { 0 };
 		char intention[48] = { 0 };
+
+		// Pose diagnostics, recorded so a single-frame pose jump can be traced to the pose path, the IK layer and the handoff blend.
+		// Logs saved before these fields existed load with the defaults below.
+		int32 posePath = 0;                 // ECombatPosePath: which pose path last posed her this frame
+		int32 poseSolveCount = 0;           // Times the rig solved her skeleton this frame, preview solves included
+		int32 ikClearCount = 0;             // Times her body pose's IK corrections were cleared this frame
+		int32 blendApplyCount = 0;          // Times the recovery/handoff blend wrote IK corrections this frame
+		int32 blendSkipCount = 0;           // Times the recovery/handoff blend was called but wrote nothing this frame
+		uint8 strikeRepose = 0;             // ReposeAfterWeaponAdjust ran on her during strike resolution this frame
+		uint8 hasRootCorrection = 0;        // Her root bone carried an IK correction when the frame was recorded
+		uint8 hasPelvisCorrection = 0;      // Her pelvis bone carried an IK correction when the frame was recorded
+		uint8 strafeActive = 0;
+		uint8 strafeEvade = 0;
+		uint8 strafeEvadeBack = 0;
+		uint8 strafeFacingCorrection = 0;
+		uint8 strafeFirstStep = 0;          // The next strafe step captures the drawn pose
+		uint8 strafeFinishedThisFrame = 0;  // She was strafing at the start of the frame and the strafe ended during it
+		uint8 guardHandoff = 0;             // isRagdollGuardHandoff: the guard is blending from a captured pose
+		uint8 guardHandoffFresh = 0;
+		uint8 recoverHasStart = 0;          // The blend has fixed the body matrix it maps the captured pose through
+		uint8 guardTransition = 0;
+		uint8 walkerFeetValid = 0;          // She has a walker, so the walker foot fields are filled
+		uint8 walkerPlanted[2] = { 0, 0 };  // Walker foot planted flags, left then right
+		uint8 padPose[1] = { 0 };
+		int32 strafeDirSign = 0;
+		int32 reactiveDefencePhase = 0;
+		int32 reactiveDefenceOption = 0;
+		int32 stanceLeadHand = 0;
+		float strafeElapsed = 0.0f;         // Seconds
+		float strafeDuration = 0.0f;        // Seconds
+		float recoverWeight = 0.0f;         // Handoff blend weight, 1 at capture falling to 0
+		float recoverDuration = 0.0f;       // Seconds
+		float guardTransitionSeconds = 0.0f;
+		float guardTransitionDuration = 0.0f;
+		float stanceCrouch = 0.0f;          // Metres
+		Matrix4x4 bodyAfterStep = Matrix4x4::Identity();   // Body matrix when her step ended, before strike resolution
+		Matrix4x4 placementToWorld = Matrix4x4::Identity(); // Her placement, the base her model matrix is drawn from
+		Matrix4x4 lastModelToPlacement = Matrix4x4::Identity();
+		Matrix4x4 rootCorrection = Matrix4x4::Identity();
+		Matrix4x4 pelvisCorrection = Matrix4x4::Identity();
+		Matrix4x4 rootLocalUncorrected = Matrix4x4::Identity();   // Animated root local transform before its IK correction
+		Matrix4x4 pelvisLocalUncorrected = Matrix4x4::Identity();
+		Matrix4x4 recoverStartBody = Matrix4x4::Identity();       // Body matrix the blend maps the captured pose through
+		Vec3 stanceLeadFoot{ 0.0f, 0.0f, 0.0f };   // Stance ankles, facing space
+		Vec3 stanceRearFoot{ 0.0f, 0.0f, 0.0f };
+		Vec3 poseBodyAnkles[2] = { Vec3{ 0.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 0.0f } }; // Where PoseBody last put her ankles, model space
+		Vec3 walkerAnkles[2] = { Vec3{ 0.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 0.0f } };   // Walker ankle targets, world
 	};
 
 	struct CombatFrameHeader

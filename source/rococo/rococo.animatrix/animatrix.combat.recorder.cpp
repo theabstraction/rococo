@@ -78,6 +78,30 @@ namespace Rococo::Animatrix
 			b.AddAtomicAttribute(name, buf);
 		}
 
+		cstr CombatPosePathName(int32 path)
+		{
+			switch ((ECombatPosePath)path)
+			{
+			case ECombatPosePath::None: return "None";
+			case ECombatPosePath::Dead: return "Dead";
+			case ECombatPosePath::HitRagdoll: return "HitRagdoll";
+			case ECombatPosePath::RagdollWalk: return "RagdollWalk";
+			case ECombatPosePath::RagdollRise: return "RagdollRise";
+			case ECombatPosePath::Strafe: return "Strafe";
+			case ECombatPosePath::StrafeThenGuard: return "StrafeThenGuard";
+			case ECombatPosePath::Guard: return "Guard";
+			case ECombatPosePath::StrikeRepose: return "StrikeRepose";
+			default: return "Unknown";
+			}
+		}
+
+		void FormatVec3Attr(ISEXMLBuilder& b, cstr name, cr_vec3 v)
+		{
+			char buf[96] = {};
+			SafeFormat(buf, sizeof(buf), "%.5f %.5f %.5f", (double)SanitizeFloat(v.x), (double)SanitizeFloat(v.y), (double)SanitizeFloat(v.z));
+			b.AddStringLiteral(name, buf);
+		}
+
 		void FormatMatrix(const Matrix4x4& m, OUT char* buf, size_t cap)
 		{
 			SafeFormat(buf, cap,
@@ -158,6 +182,25 @@ namespace Rococo::Animatrix
 				return;
 			}
 			CopyFixedStr(dst, cap, AsString(a->Value()).c_str());
+		}
+
+		Vec3 ParseVec3Attr(const ISEXMLDirective& d, cstr name)
+		{
+			Vec3 v{ 0.0f, 0.0f, 0.0f };
+			char buf[96] = {};
+			ParseStrAttr(d, name, buf, sizeof(buf));
+			cstr p = buf;
+			float* out[3] = { &v.x, &v.y, &v.z };
+			for (int32 i = 0; i < 3; ++i)
+			{
+				while (*p == ' ' || *p == '\t') ++p;
+				char* endPtr = nullptr;
+				float fv = strtof(p, &endPtr);
+				if (endPtr == p) break;
+				*out[i] = SanitizeFloat(fv);
+				p = endPtr;
+			}
+			return v;
 		}
 
 		cstr RulesModeName(ECombatRulesMode m)
@@ -919,12 +962,70 @@ namespace Rococo::Animatrix
 					b.AddAtomicAttribute("DecMove", (int32)ff.decision.move);
 					b.AddAtomicAttribute("DecChoice", ff.decision.choice);
 
+					// Pose diagnostics. Readers of older builds ignore attributes they do not know
+					b.AddStringLiteral("PosePath", CombatPosePathName(ff.posePath));
+					b.AddAtomicAttribute("PosePathId", ff.posePath);
+					b.AddAtomicAttribute("PoseSolves", ff.poseSolveCount);
+					b.AddAtomicAttribute("IKClears", ff.ikClearCount);
+					b.AddAtomicAttribute("BlendApplied", ff.blendApplyCount);
+					b.AddAtomicAttribute("BlendSkipped", ff.blendSkipCount);
+					b.AddAtomicAttribute("StrikeRepose", ff.strikeRepose != 0);
+					b.AddAtomicAttribute("HasRootCorr", ff.hasRootCorrection != 0);
+					b.AddAtomicAttribute("HasPelvisCorr", ff.hasPelvisCorrection != 0);
+					b.AddAtomicAttribute("StrafeActive", ff.strafeActive != 0);
+					b.AddAtomicAttribute("StrafeEvade", ff.strafeEvade != 0);
+					b.AddAtomicAttribute("StrafeEvadeBack", ff.strafeEvadeBack != 0);
+					b.AddAtomicAttribute("StrafeFacingCorr", ff.strafeFacingCorrection != 0);
+					b.AddAtomicAttribute("StrafeFirstStep", ff.strafeFirstStep != 0);
+					b.AddAtomicAttribute("StrafeFinished", ff.strafeFinishedThisFrame != 0);
+					b.AddAtomicAttribute("StrafeDir", ff.strafeDirSign);
+					AppendFloatAttr(b, "StrafeElapsed", ff.strafeElapsed);
+					AppendFloatAttr(b, "StrafeDuration", ff.strafeDuration);
+					b.AddAtomicAttribute("GuardHandoff", ff.guardHandoff != 0);
+					b.AddAtomicAttribute("GuardHandoffFresh", ff.guardHandoffFresh != 0);
+					b.AddAtomicAttribute("RecoverStarted", ff.recoverHasStart != 0);
+					AppendFloatAttr(b, "RecoverWeight", ff.recoverWeight);
+					AppendFloatAttr(b, "RecoverDuration", ff.recoverDuration);
+					b.AddAtomicAttribute("GuardTransition", ff.guardTransition != 0);
+					AppendFloatAttr(b, "GuardTransSec", ff.guardTransitionSeconds);
+					AppendFloatAttr(b, "GuardTransDur", ff.guardTransitionDuration);
+					b.AddAtomicAttribute("StanceLeadHand", ff.stanceLeadHand);
+					AppendFloatAttr(b, "StanceCrouch", ff.stanceCrouch);
+					b.AddAtomicAttribute("ReactPhase", ff.reactiveDefencePhase);
+					b.AddAtomicAttribute("ReactOption", ff.reactiveDefenceOption);
+					b.AddAtomicAttribute("WalkerFeetValid", ff.walkerFeetValid != 0);
+					b.AddAtomicAttribute("WalkerPlantL", ff.walkerPlanted[0] != 0);
+					b.AddAtomicAttribute("WalkerPlantR", ff.walkerPlanted[1] != 0);
+
 					FormatMatrix(ff.bodyToWorld, OUT matBuf, sizeof(matBuf));
 					b.AddStringLiteral("BodyMat", matBuf);
 					FormatMatrix(ff.weaponWorld, OUT matBuf, sizeof(matBuf));
 					b.AddStringLiteral("WeaponMat", matBuf);
 					FormatMatrix(ff.shieldWorld, OUT matBuf, sizeof(matBuf));
 					b.AddStringLiteral("ShieldMat", matBuf);
+
+					FormatMatrix(ff.bodyAfterStep, OUT matBuf, sizeof(matBuf));
+					b.AddStringLiteral("BodyAfterStep", matBuf);
+					FormatMatrix(ff.placementToWorld, OUT matBuf, sizeof(matBuf));
+					b.AddStringLiteral("PlacementMat", matBuf);
+					FormatMatrix(ff.lastModelToPlacement, OUT matBuf, sizeof(matBuf));
+					b.AddStringLiteral("LastModelMat", matBuf);
+					FormatMatrix(ff.rootCorrection, OUT matBuf, sizeof(matBuf));
+					b.AddStringLiteral("RootCorr", matBuf);
+					FormatMatrix(ff.pelvisCorrection, OUT matBuf, sizeof(matBuf));
+					b.AddStringLiteral("PelvisCorr", matBuf);
+					FormatMatrix(ff.rootLocalUncorrected, OUT matBuf, sizeof(matBuf));
+					b.AddStringLiteral("RootLocal", matBuf);
+					FormatMatrix(ff.pelvisLocalUncorrected, OUT matBuf, sizeof(matBuf));
+					b.AddStringLiteral("PelvisLocal", matBuf);
+					FormatMatrix(ff.recoverStartBody, OUT matBuf, sizeof(matBuf));
+					b.AddStringLiteral("RecoverStartBody", matBuf);
+					FormatVec3Attr(b, "StanceLead", ff.stanceLeadFoot);
+					FormatVec3Attr(b, "StanceRear", ff.stanceRearFoot);
+					FormatVec3Attr(b, "PoseBodyAnkleL", ff.poseBodyAnkles[0]);
+					FormatVec3Attr(b, "PoseBodyAnkleR", ff.poseBodyAnkles[1]);
+					FormatVec3Attr(b, "WalkerFootL", ff.walkerAnkles[0]);
+					FormatVec3Attr(b, "WalkerFootR", ff.walkerAnkles[1]);
 
 					if (bonePoses && nBones > 0)
 					{
@@ -1196,6 +1297,72 @@ namespace Rococo::Animatrix
 									ff.weaponWorld = ParseMatrixStr(matStr);
 									ParseStrAttr(pdir, "ShieldMat", matStr, sizeof(matStr));
 									ff.shieldWorld = ParseMatrixStr(matStr);
+
+									// Pose diagnostics, absent from logs saved before they were added
+									ff.posePath = ParseIntAttr(pdir, "PosePathId", 0);
+									ff.poseSolveCount = ParseIntAttr(pdir, "PoseSolves", 0);
+									ff.ikClearCount = ParseIntAttr(pdir, "IKClears", 0);
+									ff.blendApplyCount = ParseIntAttr(pdir, "BlendApplied", 0);
+									ff.blendSkipCount = ParseIntAttr(pdir, "BlendSkipped", 0);
+									ff.strikeRepose = ParseBoolAttr(pdir, "StrikeRepose", false) ? 1 : 0;
+									ff.hasRootCorrection = ParseBoolAttr(pdir, "HasRootCorr", false) ? 1 : 0;
+									ff.hasPelvisCorrection = ParseBoolAttr(pdir, "HasPelvisCorr", false) ? 1 : 0;
+									ff.strafeActive = ParseBoolAttr(pdir, "StrafeActive", false) ? 1 : 0;
+									ff.strafeEvade = ParseBoolAttr(pdir, "StrafeEvade", false) ? 1 : 0;
+									ff.strafeEvadeBack = ParseBoolAttr(pdir, "StrafeEvadeBack", false) ? 1 : 0;
+									ff.strafeFacingCorrection = ParseBoolAttr(pdir, "StrafeFacingCorr", false) ? 1 : 0;
+									ff.strafeFirstStep = ParseBoolAttr(pdir, "StrafeFirstStep", false) ? 1 : 0;
+									ff.strafeFinishedThisFrame = ParseBoolAttr(pdir, "StrafeFinished", false) ? 1 : 0;
+									ff.strafeDirSign = ParseIntAttr(pdir, "StrafeDir", 0);
+									ff.strafeElapsed = ParseFloatAttr(pdir, "StrafeElapsed", 0.0f);
+									ff.strafeDuration = ParseFloatAttr(pdir, "StrafeDuration", 0.0f);
+									ff.guardHandoff = ParseBoolAttr(pdir, "GuardHandoff", false) ? 1 : 0;
+									ff.guardHandoffFresh = ParseBoolAttr(pdir, "GuardHandoffFresh", false) ? 1 : 0;
+									ff.recoverHasStart = ParseBoolAttr(pdir, "RecoverStarted", false) ? 1 : 0;
+									ff.recoverWeight = ParseFloatAttr(pdir, "RecoverWeight", 0.0f);
+									ff.recoverDuration = ParseFloatAttr(pdir, "RecoverDuration", 0.0f);
+									ff.guardTransition = ParseBoolAttr(pdir, "GuardTransition", false) ? 1 : 0;
+									ff.guardTransitionSeconds = ParseFloatAttr(pdir, "GuardTransSec", 0.0f);
+									ff.guardTransitionDuration = ParseFloatAttr(pdir, "GuardTransDur", 0.0f);
+									ff.stanceLeadHand = ParseIntAttr(pdir, "StanceLeadHand", 0);
+									ff.stanceCrouch = ParseFloatAttr(pdir, "StanceCrouch", 0.0f);
+									ff.reactiveDefencePhase = ParseIntAttr(pdir, "ReactPhase", 0);
+									ff.reactiveDefenceOption = ParseIntAttr(pdir, "ReactOption", 0);
+									ff.walkerFeetValid = ParseBoolAttr(pdir, "WalkerFeetValid", false) ? 1 : 0;
+									ff.walkerPlanted[0] = ParseBoolAttr(pdir, "WalkerPlantL", false) ? 1 : 0;
+									ff.walkerPlanted[1] = ParseBoolAttr(pdir, "WalkerPlantR", false) ? 1 : 0;
+
+									matStr[0] = 0;
+									ParseStrAttr(pdir, "BodyAfterStep", matStr, sizeof(matStr));
+									if (matStr[0]) ff.bodyAfterStep = ParseMatrixStr(matStr);
+									matStr[0] = 0;
+									ParseStrAttr(pdir, "PlacementMat", matStr, sizeof(matStr));
+									if (matStr[0]) ff.placementToWorld = ParseMatrixStr(matStr);
+									matStr[0] = 0;
+									ParseStrAttr(pdir, "LastModelMat", matStr, sizeof(matStr));
+									if (matStr[0]) ff.lastModelToPlacement = ParseMatrixStr(matStr);
+									matStr[0] = 0;
+									ParseStrAttr(pdir, "RootCorr", matStr, sizeof(matStr));
+									if (matStr[0]) ff.rootCorrection = ParseMatrixStr(matStr);
+									matStr[0] = 0;
+									ParseStrAttr(pdir, "PelvisCorr", matStr, sizeof(matStr));
+									if (matStr[0]) ff.pelvisCorrection = ParseMatrixStr(matStr);
+									matStr[0] = 0;
+									ParseStrAttr(pdir, "RootLocal", matStr, sizeof(matStr));
+									if (matStr[0]) ff.rootLocalUncorrected = ParseMatrixStr(matStr);
+									matStr[0] = 0;
+									ParseStrAttr(pdir, "PelvisLocal", matStr, sizeof(matStr));
+									if (matStr[0]) ff.pelvisLocalUncorrected = ParseMatrixStr(matStr);
+									matStr[0] = 0;
+									ParseStrAttr(pdir, "RecoverStartBody", matStr, sizeof(matStr));
+									if (matStr[0]) ff.recoverStartBody = ParseMatrixStr(matStr);
+
+									ff.stanceLeadFoot = ParseVec3Attr(pdir, "StanceLead");
+									ff.stanceRearFoot = ParseVec3Attr(pdir, "StanceRear");
+									ff.poseBodyAnkles[0] = ParseVec3Attr(pdir, "PoseBodyAnkleL");
+									ff.poseBodyAnkles[1] = ParseVec3Attr(pdir, "PoseBodyAnkleR");
+									ff.walkerAnkles[0] = ParseVec3Attr(pdir, "WalkerFootL");
+									ff.walkerAnkles[1] = ParseVec3Attr(pdir, "WalkerFootR");
 
 									if (nBones > 0)
 									{

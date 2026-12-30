@@ -686,6 +686,16 @@ namespace
 		};
 		StrafeState strafeState;
 
+		// Pose diagnostics for the combat log. Written only by the counters below and read when the frame is recorded; they never change the pose
+		int32 poseLogPath = (int32)ECombatPosePath::None;
+		int32 poseLogSolveCount = 0;
+		int32 poseLogIKClearCount = 0;
+		int32 poseLogBlendApplyCount = 0;
+		int32 poseLogBlendSkipCount = 0;
+		bool poseLogStrikeRepose = false;
+		bool poseLogStrafeFinished = false;
+		Matrix4x4 poseLogBodyAfterStep = Matrix4x4::Identity();
+
 		enum class ETauntType : int32
 		{
 			None = 0,
@@ -2480,55 +2490,85 @@ namespace
 			reactiveDefence = ReactiveDefenceState();
 		}
 
+		void NoteBodyAfterStep()
+		{
+			poseLogBodyAfterStep = Matrix4x4::Identity();
+			if (auto body = API::ForIBodyComponent::Get(bodyId))
+			{
+				poseLogBodyAfterStep = body->Model();
+			}
+		}
+
 		void StepFighter(float dt)
 		{
+			poseLogPath = (int32)ECombatPosePath::None;
+			poseLogSolveCount = 0;
+			poseLogIKClearCount = 0;
+			poseLogBlendApplyCount = 0;
+			poseLogBlendSkipCount = 0;
+			poseLogStrikeRepose = false;
+			poseLogStrafeFinished = false;
+			poseLogBodyAfterStep = Matrix4x4::Identity();
+
 			UpdateTargetView();
 			if (isDead)
 			{
+				poseLogPath = (int32)ECombatPosePath::Dead;
 				StepDead(dt);
 				UpdateDresser(dt);
 				RecordIntention();
+				NoteBodyAfterStep();
 				return;
 			}
 			if (isHitRagdoll)
 			{
+				poseLogPath = (int32)ECombatPosePath::HitRagdoll;
 				StepHitRagdoll(dt);
 				if (isHitRagdoll || isRagdollWalking || isRagdollRising)
 				{
 					UpdateDresser(dt);
 					RecordIntention();
+					NoteBodyAfterStep();
 					return;
 				}
 			}
 			if (isRagdollWalking)
 			{
+				poseLogPath = (int32)ECombatPosePath::RagdollWalk;
 				StepRagdollWalk(dt);
 				if (isRagdollWalking)
 				{
 					UpdateDresser(dt);
 					RecordIntention();
+					NoteBodyAfterStep();
 					return;
 				}
 			}
 			if (isRagdollRising)
 			{
+				poseLogPath = (int32)ECombatPosePath::RagdollRise;
 				StepRagdollRise(dt);
 				if (isRagdollRising || isRagdollWalking)
 				{
 					UpdateDresser(dt);
 					RecordIntention();
+					NoteBodyAfterStep();
 					return;
 				}
 			}
+			bool beganStepStrafing = strafeState.isActive;
 			if (strafeState.isActive)
 			{
+				poseLogPath = (int32)ECombatPosePath::Strafe;
 				StepStrafe(dt);
 				if (strafeState.isActive)
 				{
 					UpdateDresser(dt);
 					RecordIntention();
+					NoteBodyAfterStep();
 					return;
 				}
+				poseLogStrafeFinished = beganStepStrafing;
 			}
 			if (isInCounterAttackWindow)
 			{
@@ -2549,6 +2589,7 @@ namespace
 			if (!host) AdvanceDummySpotFlash(dt);
 			if (hasDoll)
 			{
+				poseLogPath = (int32)(poseLogStrafeFinished ? ECombatPosePath::StrafeThenGuard : ECombatPosePath::Guard);
 				AdvanceFighter(dt);
 				PoseAt(dt);
 				if (isRagdollGuardHandoff)
@@ -2559,6 +2600,7 @@ namespace
 				UpdateDresser(dt);
 				RecordIntention();
 			}
+			NoteBodyAfterStep();
 		}
 
 		// Her head turns slightly after her eyes by the rig's look-at, on the head chain of the doll file. The eyes of the Body, if the doll file puts them there, are found here; those of a appendage in CreateDoll
@@ -3044,6 +3086,7 @@ namespace
 			{
 				bodyPose->ResetPose();
 				bodyPose->ClearIKCorrections();
+				poseLogIKClearCount++;
 				if (outNonLimb) outNonLimb->clear();
 				if (outKickLeg)
 				{
@@ -3146,6 +3189,7 @@ namespace
 
 			bodyPose->ResetPose();
 			bodyPose->ClearIKCorrections();
+			poseLogIKClearCount++;
 			hasPose = variants[0].isValid && variants[1].isValid;
 		}
 
@@ -3262,6 +3306,7 @@ namespace
 			{
 				bodyPose->ResetPose();
 				bodyPose->ClearIKCorrections();
+				poseLogIKClearCount++;
 				if (outRotations) outRotations->clear();
 
 				PoseLocalAxes localAxes = DetectPoseLocalAxes(*bodyPose, config.doll.modelForward);
@@ -3314,6 +3359,7 @@ namespace
 
 			bodyPose->ResetPose();
 			bodyPose->ClearIKCorrections();
+			poseLogIKClearCount++;
 			hasJabPose = !jabVariants[0].empty() && !jabVariants[1].empty();
 		}
 
@@ -7302,6 +7348,7 @@ namespace
 
 			IK::DollSurroundings surroundings;
 			rig->Solve(*pose, model, preview ? 0.0f : dt, surroundings);
+			poseLogSolveCount++;
 
 		}
 
@@ -7866,6 +7913,7 @@ namespace
 			}
 			weaponFrame = Matrix4x4::Translate(carry + aim) * WeaponPoseMatrix(weaponPose);
 			pose->ClearIKCorrections();
+			poseLogIKClearCount++;
 			PoseBody(0.0f, model, true);
 			UpdateCapsules(*pose, model);
 			solve = WeaponSolveResult();
@@ -7937,6 +7985,7 @@ namespace
 
 
 			pose->ClearIKCorrections();
+			poseLogIKClearCount++;
 			PoseBody(dt, model, false);
 			areFeetKnown = true;
 			SolveGrasps(*pose, model, weapon);
@@ -8448,7 +8497,11 @@ namespace
 		// Blends smoothly from the captured pose into the pose solved this frame (used for the short handoff from get-up or upright stagger into walk/guard)
 		void BlendRagdollRecovery(Skinning::ISkeletonPose& pose, cr_m4x4 bodyToWorld, float dt)
 		{
-			if (ragdollRecoverWeight <= 1.0e-4f || ragdollRecoverFrom.empty()) return;
+			if (ragdollRecoverWeight <= 1.0e-4f || ragdollRecoverFrom.empty())
+			{
+				poseLogBlendSkipCount++;
+				return;
+			}
 			if (!hasRagdollRecoverStart)
 			{
 				ragdollRecoverStartBodyToWorld = bodyToWorld;
@@ -8461,10 +8514,12 @@ namespace
 			float w = Maths::SmoothStep01(ragdollRecoverWeight);
 			if (w <= 1.0e-4f)
 			{
+				poseLogBlendSkipCount++;
 				ragdollRecoverFrom.clear();
 				ragdollRecoverWeight = 0.0f;
 				return;
 			}
+			poseLogBlendApplyCount++;
 
 			int32 nBones = min(pose.BoneCount(), (int32)ragdollRecoverFrom.size());
 			if (nBones <= 0) return;
@@ -8628,6 +8683,7 @@ namespace
 
 			pose.ResetPose();
 			pose.ClearIKCorrections();
+			poseLogIKClearCount++;
 			Matrix4x4 startModel = Maths::GetHeadingMatrix(config.doll.modelForward, Degrees{ 0.0f }, Vec3{ startPosFacing.x, startPosFacing.y, 0.0f });
 			try
 			{
@@ -8763,11 +8819,13 @@ namespace
 
 			pose->ResetPose();
 			pose->ClearIKCorrections();
+			poseLogIKClearCount++;
 			walker->Advance(dt, *pose, nullptr);
 			Matrix4x4 model = walker->Model();
 			lastModel = model;
 			IK::DollSurroundings surroundings;
 			rig->Solve(*pose, model, dt, surroundings);
+			poseLogSolveCount++;
 			Matrix4x4 bodyToWorld = placement * model;
 			BlendRagdollRecovery(*pose, bodyToWorld, dt);
 
@@ -9185,6 +9243,7 @@ namespace
 			AdvanceWeaponPose(dt);
 			pose->ResetPose();
 			pose->ClearIKCorrections();
+			poseLogIKClearCount++;
 			walker->Advance(dt, *pose, nullptr);
 			Matrix4x4 model = walker->Model();
 			lastModel = model;
@@ -9236,6 +9295,7 @@ namespace
 			AimHead(*pose, model, 1.0f);
 			IK::DollSurroundings surroundings;
 			rig->Solve(*pose, model, dt, surroundings);
+			poseLogSolveCount++;
 			Matrix4x4 bodyToWorld = placement * model;
 			BlendRagdollRecovery(*pose, bodyToWorld, dt);
 
@@ -9745,6 +9805,7 @@ namespace
 			// 7. Write the world-space bone transforms into pose IK corrections in bodyToWorld's model space
 			pose.ResetPose();
 			pose.ClearIKCorrections();
+			poseLogIKClearCount++;
 			Matrix4x4 worldToModel = InvertMatrix(g.bodyToWorld);
 			std::vector<Matrix4x4> modelWorld((size_t)nBones, Matrix4x4::Identity());
 			for (int32 b = 0; b < nBones; b++)
@@ -9776,6 +9837,7 @@ namespace
 			auto* pose = BodyPose();
 			if (!pose || ragdollRecoverFrom.empty() || ragdollRecoverWeight <= 1.0e-4f)
 			{
+				poseLogBlendSkipCount++;
 				isRagdollGuardHandoff = false;
 				ragdollGuardHandoffFresh = false;
 				ragdollRecoverFrom.clear();
@@ -9831,6 +9893,7 @@ namespace
 			else
 			{
 				pose->ClearIKCorrections();
+				poseLogIKClearCount++;
 				PoseBody(0.0f, model, false);
 				BlendRagdollRecovery(*pose, bodyToWorld, dt);
 			}
@@ -10117,8 +10180,11 @@ namespace
 			auto* pose = BodyPose();
 			auto* weapon = HeldWeapon();
 			if (!pose || !rig) return;
+			poseLogStrikeRepose = true;
+			poseLogPath = (int32)ECombatPosePath::StrikeRepose;
 
 			pose->ClearIKCorrections();
+			poseLogIKClearCount++;
 			PoseBody(0.0f, lastModel, false);
 			SolveGrasps(*pose, lastModel, weapon);
 			if (!weapon && IsUnarmed())
@@ -12946,6 +13012,77 @@ namespace
 			CopyFixedText(ff.attackResult, sizeof(ff.attackResult), senseLog.attackResult);
 			CopyFixedText(ff.lastEvent, sizeof(ff.lastEvent), lastEvent);
 			CopyFixedText(ff.intention, sizeof(ff.intention), bubbleIntention);
+
+			ff.posePath = poseLogPath;
+			ff.poseSolveCount = poseLogSolveCount;
+			ff.ikClearCount = poseLogIKClearCount;
+			ff.blendApplyCount = poseLogBlendApplyCount;
+			ff.blendSkipCount = poseLogBlendSkipCount;
+			ff.strikeRepose = poseLogStrikeRepose ? 1 : 0;
+			ff.strafeActive = strafeState.isActive ? 1 : 0;
+			ff.strafeEvade = strafeState.isEvade ? 1 : 0;
+			ff.strafeEvadeBack = strafeState.isEvadeBack ? 1 : 0;
+			ff.strafeFacingCorrection = strafeState.isFacingCorrection ? 1 : 0;
+			ff.strafeFirstStep = strafeState.isFirstStep ? 1 : 0;
+			ff.strafeFinishedThisFrame = poseLogStrafeFinished ? 1 : 0;
+			ff.strafeDirSign = strafeState.dirSign;
+			ff.strafeElapsed = strafeState.elapsed;
+			ff.strafeDuration = strafeState.duration;
+			ff.guardHandoff = isRagdollGuardHandoff ? 1 : 0;
+			ff.guardHandoffFresh = ragdollGuardHandoffFresh ? 1 : 0;
+			ff.recoverHasStart = hasRagdollRecoverStart ? 1 : 0;
+			ff.recoverWeight = ragdollRecoverWeight;
+			ff.recoverDuration = ragdollRecoverDuration;
+			ff.guardTransition = isGuardTransition ? 1 : 0;
+			ff.guardTransitionSeconds = guardTransitionSeconds;
+			ff.guardTransitionDuration = guardTransitionDuration;
+			ff.stanceLeadHand = (int32)stance.lead;
+			ff.stanceCrouch = stance.crouch;
+			ff.stanceLeadFoot = stance.leadFoot;
+			ff.stanceRearFoot = stance.rearFoot;
+			ff.reactiveDefencePhase = (int32)reactiveDefence.phase;
+			ff.reactiveDefenceOption = (int32)reactiveDefence.option;
+			ff.bodyAfterStep = poseLogBodyAfterStep;
+			ff.placementToWorld = placement;
+			ff.lastModelToPlacement = lastModel;
+			ff.recoverStartBody = ragdollRecoverStartBodyToWorld;
+			ff.poseBodyAnkles[0] = feetAnkles[0];
+			ff.poseBodyAnkles[1] = feetAnkles[1];
+
+			if (pose)
+			{
+				if (pose->BoneCount() > 0)
+				{
+					ff.rootLocalUncorrected = pose->GetBoneLocal(0);
+					Matrix4x4 corr = Matrix4x4::Identity();
+					if (pose->TryGetIKCorrection(0, OUT corr))
+					{
+						ff.hasRootCorrection = 1;
+						ff.rootCorrection = corr;
+					}
+				}
+				if (pelvisBone >= 0 && pelvisBone < pose->BoneCount())
+				{
+					ff.pelvisLocalUncorrected = pose->GetBoneLocal(pelvisBone);
+					Matrix4x4 corr = Matrix4x4::Identity();
+					if (pose->TryGetIKCorrection(pelvisBone, OUT corr))
+					{
+						ff.hasPelvisCorrection = 1;
+						ff.pelvisCorrection = corr;
+					}
+				}
+			}
+
+			if (walker)
+			{
+				const auto& report = walker->Report();
+				ff.walkerFeetValid = 1;
+				for (int32 i = 0; i < 2; ++i)
+				{
+					ff.walkerAnkles[i] = report.feet[i].ankle;
+					ff.walkerPlanted[i] = report.feet[i].isPlanted ? 1 : 0;
+				}
+			}
 		}
 
 		void BuildCombatSessionHeader(OUT CombatSessionHeader& hdr) const
