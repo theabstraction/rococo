@@ -870,11 +870,28 @@ namespace Rococo::Animatrix
 		{
 			HairModelBunTail tail{};
 			memcpy(&tail, loader->GetData() + tailAt, sizeof(tail));
-			const size_t rangeBytes = (size_t)tail.rangeCount * sizeof(HairBunVertexRange);
-			if (tail.magic == HAIRMODEL_BUN_TAIL_MAGIC && tail.rangeCount <= 4096u && loader->Length() >= tailAt + sizeof(tail) + rangeBytes)
+			const size_t available = loader->Length() - (tailAt + sizeof(tail));
+			const size_t newRangeBytes = (size_t)tail.rangeCount * sizeof(HairBunVertexRange);
+			const size_t oldRangeBytes = (size_t)tail.rangeCount * (sizeof(uint32) * 2 + sizeof(float));
+			const bool oldRanges = tail.rangeCount > 0 && available >= oldRangeBytes && available < newRangeBytes;
+			const size_t rangeBytes = oldRanges ? oldRangeBytes : newRangeBytes;
+			if (tail.magic == HAIRMODEL_BUN_TAIL_MAGIC && tail.rangeCount <= 4096u && available >= rangeBytes)
 			{
 				outBunRanges.resize(tail.rangeCount);
-				if (rangeBytes > 0) memcpy(outBunRanges.data(), loader->GetData() + tailAt + sizeof(tail), rangeBytes);
+				if (oldRanges)
+				{
+					const uint8* src = loader->GetData() + tailAt + sizeof(tail);
+					for (uint32 i = 0; i < tail.rangeCount; i++)
+					{
+						HairBunVertexRange range{};
+						memcpy(&range.firstVertex, src + i * 12, sizeof(uint32));
+						memcpy(&range.vertexCount, src + i * 12 + 4, sizeof(uint32));
+						memcpy(&range.depthStrength, src + i * 12 + 8, sizeof(float));
+						range.shape = 0;
+						outBunRanges[i] = range;
+					}
+				}
+				else if (rangeBytes > 0) memcpy(outBunRanges.data(), loader->GetData() + tailAt + sizeof(tail), rangeBytes);
 				for (auto& range : outBunRanges)
 				{
 					if (range.firstVertex > outHeadLocalVerts.size() || range.vertexCount > outHeadLocalVerts.size() - range.firstVertex) { outBunRanges.clear(); break; }
@@ -967,9 +984,9 @@ namespace Rococo::Animatrix
 			RAL::RALMeshSection section{};
 			section.firstVertex = range.firstVertex;
 			section.vertexCount = range.vertexCount;
-			braids.GetMaps(range.depthStrength, OUT section.colour, OUT section.normal, OUT section.srmf, OUT section.hairTangent);
+			braids.GetMaps(range.depthStrength, range.shape == 1, OUT section.colour, OUT section.normal, OUT section.srmf, OUT section.hairTangent);
 			section.hairPalette = textures.PaletteTexture();
-			section.psAmbientShader = shader;
+			section.psAmbientShader = platform.graphics.renderer.Shaders().CreatePixelShader("!shaders/compiled/doll.g.cns.clip.hair.braid.ps");
 			section.isTwoSided = true;
 			section.isAlphaClipped = true;
 			outSections.push_back(section);
@@ -1033,6 +1050,7 @@ namespace Rococo::Animatrix
 				EmitHairBunVertices(bunPos, bunAxis, bun.settings, &texCache.Braids(), OUT verts);
 				range.vertexCount = (uint32)verts.size() - range.firstVertex;
 				range.depthStrength = bun.settings.depthStrength;
+				range.shape = bun.settings.shape;
 				if (range.vertexCount > 0) bunRanges.push_back(range);
 			}
 		}

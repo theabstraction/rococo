@@ -38,7 +38,6 @@ namespace Rococo::Animatrix
 		constexpr float BRAID_TILE_WIDTH = 1.62f;         // Width of one plait across U, in model units; neighbouring plaits overlap
 		constexpr float BRAID_PERIOD_LENGTH = 3.0f;       // Length of one braid period along the bundle, in model units
 		constexpr float BRAID_REPEAT_LENGTH = BRAID_PERIOD_LENGTH * (float)HAIR_BRAID_PERIODS_PER_REPEAT;
-		constexpr float BRAID_SHEAR = (float)BRAID_TWIST_TURNS * BRAID_TILE_WIDTH / BRAID_REPEAT_LENGTH; // Change in x per unit z from the twist
 		constexpr int32 BRAID_PERIOD_TEXELS = 256;        // Rows in one braid period; one period later the twist has also moved the plait 256 columns
 		constexpr int32 BRAID_HAIRS_PER_STRAND = 72;      // Fine hairs round one strand cross section
 		constexpr int32 BRAID_HAIRS_CORE = 128;           // Fine hairs across one plait width on the core
@@ -190,7 +189,7 @@ namespace Rococo::Animatrix
 			return f;
 		}
 
-		SurfacePoint StrandSurface(const CurveFrame& f, float cs, float sn, float around)
+		SurfacePoint StrandSurface(const CurveFrame& f, float cs, float sn, float around, float shear)
 		{
 			const Vec3 offset = f.side * (BRAID_STRAND_HALF_WIDTH * cs) + f.up * (BRAID_STRAND_HALF_DEPTH * sn);
 			const Vec3 n = NormalizeOr(f.side * (cs / BRAID_STRAND_HALF_WIDTH) + f.up * (sn / BRAID_STRAND_HALF_DEPTH), f.up);
@@ -198,17 +197,17 @@ namespace Rococo::Animatrix
 			const float z = f.centre.z + offset.z;
 
 			SurfacePoint s;
-			s.x = f.centre.x + offset.x + BRAID_SHEAR * z;
+			s.x = f.centre.x + offset.x + shear * z;
 			s.y = f.centre.y + offset.y;
 			s.z = z;
 			// The shear x' = x + shear*z tilts the normal by the inverse transpose
 			s.nx = n.x;
 			s.ny = n.y;
-			s.nz = n.z - BRAID_SHEAR * n.x;
+			s.nz = n.z - shear * n.x;
 			s.ax = a.x;
 			s.ay = a.y;
-			s.az = a.z - BRAID_SHEAR * a.x;
-			s.dirX = f.d.x + BRAID_SHEAR * f.d.z;
+			s.az = a.z - shear * a.x;
+			s.dirX = f.d.x + shear * f.d.z;
 			s.dirZ = f.d.z;
 			s.around = around;
 			s.t = f.t;
@@ -228,11 +227,12 @@ namespace Rococo::Animatrix
 			std::vector<int32> strand;
 
 			std::vector<float> relief;   // 0 in the deepest crease to 1 on the highest lobe
+			float heightRange = 1.0f;    // Model units from the lowest to the highest point of the generated surface
 			std::vector<float> ao;       // Crevice occlusion at full depth
 			std::vector<float> shade;    // Per strand and per hair shade
 		};
 
-		void RasterTriangle(BraidField& buf, const SurfacePoint& a, const SurfacePoint& b, const SurfacePoint& c, int32 strand)
+		void RasterTriangle(BraidField& buf, const SurfacePoint& a, const SurfacePoint& b, const SurfacePoint& c, int32 strand, int32 twistTurns)
 		{
 			// The inner side of a tube never forms the outer surface
 			if (a.ny < -0.1f && b.ny < -0.1f && c.ny < -0.1f) return;
@@ -273,8 +273,8 @@ namespace Rococo::Animatrix
 					// Fold into the first braid period. One period along the bundle shifts the twisted plait by half the texture width
 					int32 foldX = xx;
 					int32 foldZ = zz;
-					while (foldZ < 0) { foldZ += BRAID_PERIOD_TEXELS; foldX += BRAID_PERIOD_TEXELS; }
-					while (foldZ >= BRAID_PERIOD_TEXELS) { foldZ -= BRAID_PERIOD_TEXELS; foldX -= BRAID_PERIOD_TEXELS; }
+					while (foldZ < 0) { foldZ += BRAID_PERIOD_TEXELS; foldX += twistTurns * BRAID_PERIOD_TEXELS; }
+					while (foldZ >= BRAID_PERIOD_TEXELS) { foldZ -= BRAID_PERIOD_TEXELS; foldX -= twistTurns * BRAID_PERIOD_TEXELS; }
 					const size_t idx = (size_t)foldZ * BRAID_SIZE + (size_t)WrapTexel(foldX);
 					if (y > buf.height[idx])
 					{
@@ -298,19 +298,21 @@ namespace Rococo::Animatrix
 		}
 
 		// Copies the first braid period into the second, shifted across by the twist
-		template<class T> void CopySecondPeriod(std::vector<T>& values)
+		template<class T> void CopySecondPeriod(std::vector<T>& values, int32 twistTurns)
 		{
+			const int32 shift = twistTurns * BRAID_PERIOD_TEXELS;
 			for (int32 y = 0; y < BRAID_PERIOD_TEXELS; y++)
 			{
 				for (int32 x = 0; x < (int32)BRAID_SIZE; x++)
 				{
-					values[(size_t)(y + BRAID_PERIOD_TEXELS) * BRAID_SIZE + (size_t)WrapTexel(x + BRAID_PERIOD_TEXELS)] = values[(size_t)y * BRAID_SIZE + (size_t)x];
+					values[(size_t)(y + BRAID_PERIOD_TEXELS) * BRAID_SIZE + (size_t)WrapTexel(x + shift)] = values[(size_t)y * BRAID_SIZE + (size_t)x];
 				}
 			}
 		}
 
-		void GenerateBraidField(OUT BraidField& field)
+		void GenerateBraidField(OUT BraidField& field, int32 twistTurns)
 		{
+			const float shear = (float)twistTurns * BRAID_TILE_WIDTH / BRAID_REPEAT_LENGTH;
 			const size_t total = (size_t)BRAID_SIZE * BRAID_SIZE;
 			field.height.assign(total, -10.0f);
 			field.normal.assign(total, Vec3{ 0.0f, 0.0f, 1.0f });
@@ -343,15 +345,15 @@ namespace Rococo::Animatrix
 					const CurveFrame frame = StrandFrame(i, TWO_PI_F * (float)s / (float)BRAID_LENGTH_STEPS);
 					for (int32 q = 0; q <= BRAID_SECTION_STEPS; q++)
 					{
-						current[(size_t)q] = StrandSurface(frame, cosines[q], sines[q], (float)q / (float)BRAID_SECTION_STEPS);
+						current[(size_t)q] = StrandSurface(frame, cosines[q], sines[q], (float)q / (float)BRAID_SECTION_STEPS, shear);
 					}
 					if (s > 0)
 					{
 						for (int32 q = 0; q < BRAID_SECTION_STEPS; q++)
 						{
 							const size_t k = (size_t)q;
-							RasterTriangle(field, previous[k], current[k], current[k + 1], i);
-							RasterTriangle(field, previous[k], current[k + 1], previous[k + 1], i);
+							RasterTriangle(field, previous[k], current[k], current[k + 1], i, twistTurns);
+							RasterTriangle(field, previous[k], current[k + 1], previous[k + 1], i, twistTurns);
 						}
 					}
 					previous.swap(current);
@@ -370,13 +372,13 @@ namespace Rococo::Animatrix
 						// Core of hair in any gap the strands leave, with filaments along the bundle, twisted with the plait
 						const float u = ((float)x + 0.5f) / (float)BRAID_SIZE;
 						const float v = ((float)y + 0.5f) / (float)BRAID_SIZE;
-						const float uu = u - (float)BRAID_TWIST_TURNS * v + 0.002f * sinf(TWO_PI_F * v * (float)HAIR_BRAID_PERIODS_PER_REPEAT);
+						const float uu = u - (float)twistTurns * v + 0.002f * sinf(TWO_PI_F * v * (float)HAIR_BRAID_PERIODS_PER_REPEAT);
 						hair = hairs.Sample(BRAID_STRANDS, uu);
 						field.height[idx] = BRAID_CORE_HEIGHT;
 						field.strand[idx] = -2;
 						field.normal[idx] = Vec3{ 0.0f, 0.0f, 1.0f };
-						field.across[idx] = Vec3{ 1.0f, -BRAID_SHEAR, 0.0f };
-						field.dirX[idx] = BRAID_SHEAR;
+						field.across[idx] = Vec3{ 1.0f, -shear, 0.0f };
+						field.dirX[idx] = shear;
 						field.dirZ[idx] = 1.0f;
 					}
 					else
@@ -395,11 +397,11 @@ namespace Rococo::Animatrix
 					field.shade[idx] = clamp(strandShade + hair.shade, 0.5f, 1.25f);
 				}
 			}
-			CopySecondPeriod(field.height);
-			CopySecondPeriod(field.normal);
-			CopySecondPeriod(field.shade);
-			CopySecondPeriod(field.dirX);
-			CopySecondPeriod(field.dirZ);
+			CopySecondPeriod(field.height, twistTurns);
+			CopySecondPeriod(field.normal, twistTurns);
+			CopySecondPeriod(field.shade, twistTurns);
+			CopySecondPeriod(field.dirX, twistTurns);
+			CopySecondPeriod(field.dirZ, twistTurns);
 
 			float hMin = 1.0e9f;
 			float hMax = -1.0e9f;
@@ -409,6 +411,7 @@ namespace Rococo::Animatrix
 				hMax = max(hMax, field.height[i]);
 			}
 			const float hRange = max(hMax - hMin, 1.0e-4f);
+			field.heightRange = hRange;
 			for (size_t i = 0; i < total; i++) field.relief[i] = (field.height[i] - hMin) / hRange;
 
 			struct AOSample
@@ -447,7 +450,7 @@ namespace Rococo::Animatrix
 					field.ao[idx] = clamp(1.0f - 2.2f * occ / weightSum, BRAID_AO_FLOOR, 1.0f);
 				}
 			}
-			CopySecondPeriod(field.ao);
+			CopySecondPeriod(field.ao, twistTurns);
 
 			// Free the data only needed while building the field
 			field.height = std::vector<float>();
@@ -507,22 +510,41 @@ namespace Rococo::Animatrix
 				const float ao = 1.0f - (1.0f - field.ao[idx]) * aoAmount;
 				normal[0][idx] = RGBAb(ToByte(n.x * 0.5f + 0.5f), ToByte(n.y * 0.5f + 0.5f), ToByte(n.z * 0.5f + 0.5f), ToByte(field.shade[idx] / 1.25f));
 				// SRMF: R specular 1, G roughness, B metallic 0, A occlusion
-				srmf[0][idx] = RGBAb(255, 150, 0, ToByte(ao));
+				// Roughness 0 marks a braid for the final pass: gloss becomes 0.5, above the hair card gloss range
+				srmf[0][idx] = RGBAb(255, 0, 0, ToByte(ao));
 			}
 			BuildWrappedMips(normal, true);
 			BuildWrappedMips(srmf, false);
 		}
 
 		// Strand direction and colour scales, shared by every depth strength
-		void DeriveBraidSharedMaps(const BraidField& field, OUT std::vector<RGBAb>* tangent, OUT std::vector<uint8>* scales)
+		void DeriveBraidSharedMaps(const BraidField& field, float depthStrength, OUT std::vector<RGBAb>* tangent, OUT std::vector<uint8>* scales)
 		{
 			const size_t total = (size_t)BRAID_SIZE * BRAID_SIZE;
 			tangent[0].resize(total);
 			for (size_t idx = 0; idx < total; idx++)
 			{
 				const Vec3 dir = NormalizeOr(Vec3{ field.dirX[idx], field.dirZ[idx], 0.0f }, Vec3{ 0.0f, 1.0f, 0.0f });
-				// RG strand direction; B stores the braid relief, which the shader ignores on the projected tangent
-				tangent[0][idx] = RGBAb(ToByte(dir.x * 0.5f + 0.5f), ToByte(dir.y * 0.5f + 0.5f), ToByte(field.relief[idx]), 255);
+				// Slope of the relief along the strand, at depth strength 1, so the braid shader can keep the out-of-surface part of the strand direction
+				const int32 x = (int32)(idx % BRAID_SIZE);
+				const int32 y = (int32)(idx / BRAID_SIZE);
+				const float reliefL = field.relief[(size_t)y * BRAID_SIZE + (size_t)WrapTexel(x - 1)];
+				const float reliefR = field.relief[(size_t)y * BRAID_SIZE + (size_t)WrapTexel(x + 1)];
+				const float reliefD = field.relief[(size_t)WrapTexel(y - 1) * BRAID_SIZE + (size_t)x];
+				const float reliefU = field.relief[(size_t)WrapTexel(y + 1) * BRAID_SIZE + (size_t)x];
+				const float du = BRAID_TILE_WIDTH / (float)BRAID_SIZE;
+				const float dv = BRAID_REPEAT_LENGTH / (float)BRAID_SIZE;
+				// Relief is a fraction of the tube radius, BRAID_RELIEF_OF_TUBE at depth strength 1, so the slope is in those units
+				const float depth = clamp(depthStrength, 0.0f, BRAID_DEPTH_RANGE);
+				const float slopeU = (reliefR - reliefL) * 0.5f * BRAID_RELIEF_OF_TUBE * depth / du;
+				const float slopeV = (reliefU - reliefD) * 0.5f * BRAID_RELIEF_OF_TUBE * depth / dv;
+				const float slope = slopeU * dir.x + slopeV * dir.y;
+				const float along = sqrtf(1.0f + slope * slope);
+				const float tz = slope / along;
+				const float tx = dir.x / along;
+				const float ty = dir.y / along;
+				// RG strand direction in the surface, B the component out of the surface. The braid shader keeps B
+				tangent[0][idx] = RGBAb(ToByte(tx * 0.5f + 0.5f), ToByte(ty * 0.5f + 0.5f), ToByte(tz * 0.5f + 0.5f), 255);
 			}
 			BuildWrappedMips(tangent, false);
 			uint32 sw = BRAID_SIZE;
@@ -546,10 +568,14 @@ namespace Rococo::Animatrix
 				int32 depthKey = 0;
 				ID_TEXTURE normal;
 				ID_TEXTURE srmf;
+				ID_TEXTURE tangent;
 			};
 			mutable BraidField field;
 			mutable bool hasField = false;
+			mutable BraidField straightField;
+			mutable bool hasStraightField = false;
 			std::vector<Entry> entries;
+			std::vector<Entry> straightEntries;
 			struct CombinedMesh
 			{
 				HString name;
@@ -558,6 +584,8 @@ namespace Rococo::Animatrix
 			std::vector<CombinedMesh> combinedMeshes;
 			ID_TEXTURE scales;
 			ID_TEXTURE tangent;
+			ID_TEXTURE straightScales;
+			ID_TEXTURE straightTangent;
 			uint32 serial = 0;
 
 			static int32 DepthKey(float depthStrength)
@@ -569,8 +597,18 @@ namespace Rococo::Animatrix
 			{
 				if (!hasField)
 				{
-					GenerateBraidField(OUT field);
+					GenerateBraidField(OUT field, BRAID_TWIST_TURNS);
 					hasField = true;
+				}
+			}
+
+			void EnsureStraightField() const
+			{
+				if (!hasStraightField)
+				{
+					// Untwisted plait for the ponytail: the braid runs straight along V and tiles along the tail
+					GenerateBraidField(OUT straightField, 0);
+					hasStraightField = true;
 				}
 			}
 
@@ -579,8 +617,10 @@ namespace Rococo::Animatrix
 				auto& tm = platform.graphics.renderer.Textures();
 				if (e.normal) tm.ReleaseTexture(e.normal);
 				if (e.srmf) tm.ReleaseTexture(e.srmf);
+				if (e.tangent) tm.ReleaseTexture(e.tangent);
 				e.normal = ID_TEXTURE();
 				e.srmf = ID_TEXTURE();
+				e.tangent = ID_TEXTURE();
 			}
 
 		public:
@@ -621,16 +661,19 @@ namespace Rococo::Animatrix
 				for (auto& e : entries) ReleaseEntry(e);
 				if (scales) tm.ReleaseTexture(scales);
 				if (tangent) tm.ReleaseTexture(tangent);
+				for (auto& e : straightEntries) ReleaseEntry(e);
+				if (straightScales) tm.ReleaseTexture(straightScales);
+				if (straightTangent) tm.ReleaseTexture(straightTangent);
 			}
 
 			void Free() override { delete this; }
 
-			float SampleRelief(float depthStrength, float u, float v) const override
+			float SampleRelief(float depthStrength, float u, float v, bool straight) const override
 			{
 				const float depth = clamp(depthStrength, 0.0f, BRAID_DEPTH_RANGE);
 				if (depth <= 0.0f) return 0.0f;
-				EnsureField();
-				const std::vector<float>& relief = field.relief;
+				if (straight) EnsureStraightField(); else EnsureField();
+				const std::vector<float>& relief = straight ? straightField.relief : field.relief;
 				const float fu = (u - floorf(u)) * (float)BRAID_SIZE - 0.5f;
 				const float fv = (v - floorf(v)) * (float)BRAID_SIZE - 0.5f;
 				const int32 x0 = (int32)floorf(fu);
@@ -650,59 +693,79 @@ namespace Rococo::Animatrix
 
 			void GetMaps(float depthStrength, OUT ID_TEXTURE& outScales, OUT ID_TEXTURE& outNormal, OUT ID_TEXTURE& outSrmf, OUT ID_TEXTURE& outTangent) override
 			{
-				EnsureField();
+				GetMaps(depthStrength, false, OUT outScales, OUT outNormal, OUT outSrmf, OUT outTangent);
+			}
+
+			float SampleRelief(float depthStrength, float u, float v) const override
+			{
+				return SampleRelief(depthStrength, u, v, false);
+			}
+
+			void GetMaps(float depthStrength, bool straight, OUT ID_TEXTURE& outScales, OUT ID_TEXTURE& outNormal, OUT ID_TEXTURE& outSrmf, OUT ID_TEXTURE& outTangent) override
+			{
+				if (straight) EnsureStraightField(); else EnsureField();
+				const BraidField& src = straight ? straightField : field;
+				ID_TEXTURE& scalesRef = straight ? straightScales : scales;
+				ID_TEXTURE& tangentRef = straight ? straightTangent : tangent;
+				std::vector<Entry>& entryList = straight ? straightEntries : entries;
 				auto& tm = platform.graphics.renderer.Textures();
 				char name[96] = {};
 				const RGBAb* ptrs[BRAID_MIP_COUNT] = {};
-				if (!tangent)
+				if (!scalesRef)
 				{
 					std::vector<RGBAb> tangentMaps[BRAID_MIP_COUNT];
 					std::vector<uint8> scaleMaps[BRAID_MIP_COUNT];
-					DeriveBraidSharedMaps(field, OUT tangentMaps, OUT scaleMaps);
-					SafeFormat(name, "animatrix.hair.braid.%u.tangent", serial);
+					DeriveBraidSharedMaps(src, 1.0f, OUT tangentMaps, OUT scaleMaps);
+					SafeFormat(name, straight ? "animatrix.hair.braid.%u.straight.tangent" : "animatrix.hair.braid.%u.tangent", serial);
 					for (uint32 m = 0; m < BRAID_MIP_COUNT; m++) ptrs[m] = tangentMaps[m].data();
-					tangent = tm.CreateRGBATexture(name, BRAID_SIZE, BRAID_SIZE, BRAID_MIP_COUNT, false, ptrs);
+					tangentRef = tm.CreateRGBATexture(name, BRAID_SIZE, BRAID_SIZE, BRAID_MIP_COUNT, false, ptrs);
 					const uint8* scalePtrs[BRAID_MIP_COUNT] = {};
-					SafeFormat(name, "animatrix.hair.braid.%u.scales", serial);
+					SafeFormat(name, straight ? "animatrix.hair.braid.%u.straight.scales" : "animatrix.hair.braid.%u.scales", serial);
 					for (uint32 m = 0; m < BRAID_MIP_COUNT; m++) scalePtrs[m] = scaleMaps[m].data();
-					scales = tm.CreateRG8Texture(name, BRAID_SIZE, BRAID_SIZE, BRAID_MIP_COUNT, scalePtrs);
+					scalesRef = tm.CreateRG8Texture(name, BRAID_SIZE, BRAID_SIZE, BRAID_MIP_COUNT, scalePtrs);
 				}
 
 				const int32 key = DepthKey(depthStrength);
-				size_t found = entries.size();
-				for (size_t i = 0; i < entries.size(); i++)
+				size_t found = entryList.size();
+				for (size_t i = 0; i < entryList.size(); i++)
 				{
-					if (entries[i].depthKey == key) { found = i; break; }
+					if (entryList[i].depthKey == key) { found = i; break; }
 				}
-				if (found == entries.size())
+				if (found == entryList.size())
 				{
 					std::vector<RGBAb> normalMaps[BRAID_MIP_COUNT];
 					std::vector<RGBAb> srmfMaps[BRAID_MIP_COUNT];
-					DeriveBraidDepthMaps(field, (float)key / 100.0f, OUT normalMaps, OUT srmfMaps);
+					DeriveBraidDepthMaps(src, (float)key / 100.0f, OUT normalMaps, OUT srmfMaps);
 					Entry e;
 					e.depthKey = key;
-					SafeFormat(name, "animatrix.hair.braid.%u.normal.%d", serial, key);
+					SafeFormat(name, straight ? "animatrix.hair.braid.%u.straight.normal.%d" : "animatrix.hair.braid.%u.normal.%d", serial, key);
 					for (uint32 m = 0; m < BRAID_MIP_COUNT; m++) ptrs[m] = normalMaps[m].data();
 					e.normal = tm.CreateRGBATexture(name, BRAID_SIZE, BRAID_SIZE, BRAID_MIP_COUNT, false, ptrs);
-					SafeFormat(name, "animatrix.hair.braid.%u.srmf.%d", serial, key);
+					SafeFormat(name, straight ? "animatrix.hair.braid.%u.straight.srmf.%d" : "animatrix.hair.braid.%u.srmf.%d", serial, key);
 					for (uint32 m = 0; m < BRAID_MIP_COUNT; m++) ptrs[m] = srmfMaps[m].data();
 					e.srmf = tm.CreateRGBATexture(name, BRAID_SIZE, BRAID_SIZE, BRAID_MIP_COUNT, false, ptrs);
-					entries.push_back(e);
+					std::vector<RGBAb> depthTangent[BRAID_MIP_COUNT];
+					std::vector<uint8> unusedScales[BRAID_MIP_COUNT];
+					DeriveBraidSharedMaps(src, (float)key / 100.0f, OUT depthTangent, OUT unusedScales);
+					SafeFormat(name, straight ? "animatrix.hair.braid.%u.straight.tangent.%d" : "animatrix.hair.braid.%u.tangent.%d", serial, key);
+					for (uint32 m = 0; m < BRAID_MIP_COUNT; m++) ptrs[m] = depthTangent[m].data();
+					e.tangent = tm.CreateRGBATexture(name, BRAID_SIZE, BRAID_SIZE, BRAID_MIP_COUNT, false, ptrs);
+					entryList.push_back(e);
 				}
-				outScales = scales;
-				outNormal = entries[found].normal;
-				outSrmf = entries[found].srmf;
-				outTangent = tangent;
+				outScales = scalesRef;
+				outNormal = entryList[found].normal;
+				outSrmf = entryList[found].srmf;
+				outTangent = entryList[found].tangent;
 			}
 
-			void ReleaseUnused(const std::vector<float>& liveDepths) override
+			void ReleaseUnusedList(std::vector<Entry>& list, const std::vector<float>& liveDepths)
 			{
-				for (size_t i = 0; i < entries.size(); )
+				for (size_t i = 0; i < list.size(); )
 				{
 					bool used = false;
 					for (float depth : liveDepths)
 					{
-						if (DepthKey(depth) == entries[i].depthKey) { used = true; break; }
+						if (DepthKey(depth) == list[i].depthKey) { used = true; break; }
 					}
 					if (used)
 					{
@@ -710,10 +773,16 @@ namespace Rococo::Animatrix
 					}
 					else
 					{
-						ReleaseEntry(entries[i]);
-						entries.erase(entries.begin() + (std::ptrdiff_t)i);
+						ReleaseEntry(list[i]);
+						list.erase(list.begin() + (std::ptrdiff_t)i);
 					}
 				}
+			}
+
+			void ReleaseUnused(const std::vector<float>& liveDepths) override
+			{
+				ReleaseUnusedList(entries, liveDepths);
+				ReleaseUnusedList(straightEntries, liveDepths);
 			}
 		};
 	}

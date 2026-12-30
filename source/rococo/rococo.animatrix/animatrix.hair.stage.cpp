@@ -3978,8 +3978,42 @@ namespace Rococo::Animatrix
 				if (buns) buns->GetOverlay(OUT overlay);
 			}
 
+			int32 braidPreview = 0;
+
+			void SetBraidPreview(int32 view) override
+			{
+				braidPreview = clamp(view, 0, 8);
+				if (!braidTextures) return;
+				if (braidPreview == 0)
+				{
+					braidTextures->SetCombinedMeshDepths("animatrix.hair.braid.preview", std::vector<float>());
+					return;
+				}
+				const float depth = buns ? buns->SelectedSettings().depthStrength : 1.0f;
+				std::vector<float> hold;
+				hold.push_back(depth);
+				braidTextures->SetCombinedMeshDepths("animatrix.hair.braid.preview", hold);
+			}
+
+			int32 BraidPreview() const override { return braidPreview; }
+
 			ID_TEXTURE PreviewStripTexture() override
 			{
+				if (braidPreview > 0 && braidTextures)
+				{
+					const bool straight = braidPreview >= 5;
+					const int32 map = straight ? braidPreview - 4 : braidPreview;
+					const float depth = buns ? buns->SelectedSettings().depthStrength : 1.0f;
+					ID_TEXTURE scales, normal, srmf, tangent;
+					braidTextures->GetMaps(depth, straight, OUT scales, OUT normal, OUT srmf, OUT tangent);
+					std::vector<float> hold;
+					hold.push_back(depth);
+					braidTextures->SetCombinedMeshDepths("animatrix.hair.braid.preview", hold);
+					if (map == 2) return normal;
+					if (map == 3) return srmf;
+					if (map == 4) return tangent;
+					return scales;
+				}
 				if (!cardTextures) return ID_TEXTURE::Invalid();
 				cardTextures->EnsureGenerated(cardSettings);
 				return cardTextures->PreviewTexture(cardSettings.previewMap);
@@ -4009,6 +4043,7 @@ namespace Rococo::Animatrix
 				}
 				if (partings) partings->FillTelemetry(OUT t);
 				if (buns) buns->FillTelemetry(OUT t);
+				t.braidPreview = braidPreview;
 				t.isViewingBakedModel = isViewingBakedModel;
 				t.loadedStyleName = loadedStyleName;
 				if (!cardTextures && t.selectedPartingIndex >= 0 && t.partingCardsState >= 2)

@@ -48,6 +48,11 @@ namespace Rococo::Animatrix
 			s.braidPitch = clamp(s.braidPitch, 0.008f, 0.080f);
 			s.depthStrength = clamp(s.depthStrength, 0.0f, 2.0f);
 			s.seed = clamp(s.seed, 1, 999);
+			s.shape = clamp(s.shape, 0, 1);
+			s.tailLength = clamp(s.tailLength, 0.05f, 0.80f);
+			s.rootRadius = clamp(s.rootRadius, 0.005f, 0.050f);
+			s.tipRadius = clamp(s.tipRadius, 0.002f, 0.040f);
+			s.curve = clamp(s.curve, 0.0f, 1.0f);
 			return s;
 		}
 
@@ -136,7 +141,7 @@ namespace Rococo::Animatrix
 			bool hasCursor = false;
 			Vec3 cursorPos{ 0.0f, 0.0f, 0.0f };
 			Vec3 cursorNormal{ 0.0f, 0.0f, 1.0f };
-			HairBunSettings defaultSettings;
+			HairBunSettings defaultSettings{ };
 
 			// Keeps the braid textures that live bun meshes are bound to. The renderer releases textures immediately,
 			// so this runs only after the mesh sections have been replaced or the mesh removed
@@ -227,9 +232,9 @@ namespace Rococo::Animatrix
 					section.firstVertex = 0;
 					section.vertexCount = (uint32)verts.size();
 					// The braid maps, and the hair card palette so the bun takes the same root, tip and variation colours as the rest of the hair
-					braidTextures->GetMaps(bun.settings.depthStrength, OUT section.colour, OUT section.normal, OUT section.srmf, OUT section.hairTangent);
+					braidTextures->GetMaps(bun.settings.depthStrength, bun.settings.shape == 1, OUT section.colour, OUT section.normal, OUT section.srmf, OUT section.hairTangent);
 					section.hairPalette = textures.PaletteTexture();
-					section.psAmbientShader = platform.graphics.renderer.Shaders().CreatePixelShader("!shaders/compiled/doll.g.cns.clip.hair.scales.ps");
+					section.psAmbientShader = platform.graphics.renderer.Shaders().CreatePixelShader("!shaders/compiled/doll.g.cns.clip.hair.braid.ps");
 					section.isTwoSided = true;
 					section.isAlphaClipped = true;
 					platform.graphics.renderer.Meshes().SetMeshSections(meshId, &section, 1);
@@ -258,7 +263,7 @@ namespace Rococo::Animatrix
 			}
 
 		public:
-			explicit HairBunSystem(Platform& _platform) : platform(_platform), braidTextures(CreateHairBraidTextures(_platform)) {}
+			explicit HairBunSystem(Platform& _platform) : platform(_platform), braidTextures(CreateHairBraidTextures(_platform)) { defaultSettings.shape = 1; }
 
 			~HairBunSystem()
 			{
@@ -434,9 +439,9 @@ namespace Rococo::Animatrix
 					section.firstVertex = 0;
 					section.vertexCount = (uint32)(bun.triCount * 3);
 					// The braid maps, and the hair card palette so the bun takes the same root, tip and variation colours as the rest of the hair
-					braidTextures->GetMaps(bun.settings.depthStrength, OUT section.colour, OUT section.normal, OUT section.srmf, OUT section.hairTangent);
+					braidTextures->GetMaps(bun.settings.depthStrength, bun.settings.shape == 1, OUT section.colour, OUT section.normal, OUT section.srmf, OUT section.hairTangent);
 					section.hairPalette = textures.PaletteTexture();
-					section.psAmbientShader = platform.graphics.renderer.Shaders().CreatePixelShader("!shaders/compiled/doll.g.cns.clip.hair.scales.ps");
+					section.psAmbientShader = platform.graphics.renderer.Shaders().CreatePixelShader("!shaders/compiled/doll.g.cns.clip.hair.braid.ps");
 					section.isTwoSided = true;
 					section.isAlphaClipped = true;
 					platform.graphics.renderer.Meshes().SetMeshSections(meshId, &section, 1);
@@ -468,6 +473,7 @@ namespace Rococo::Animatrix
 					EmitHairBunVertices(localPos, localNorm, bun.settings, &*braidTextures, OUT outVerts);
 					range.vertexCount = (uint32)outVerts.size() - range.firstVertex;
 					range.depthStrength = bun.settings.depthStrength;
+					range.shape = bun.settings.shape;
 					if (range.vertexCount > 0) outRanges.push_back(range);
 				}
 			}
@@ -825,6 +831,222 @@ namespace Rococo::Animatrix
 		}
 	}
 
+		constexpr float TAIL_OVAL_DEPTH = 0.72f;          // Depth of the plait cross section as a fraction of its width
+		constexpr float TAIL_UNWRAP_ASPECT = 6.0f / 1.62f; // Length of one braid texture repeat divided by the width of one plait, from the unwrap
+		constexpr float TAIL_PITCH_REFERENCE = 0.025f;    // Metres, default braid pitch, at which the lobe aspect matches the unwrap
+		constexpr int32 TAIL_LENGTH_SEGMENTS = 96;        // Segments along the ponytail, enough for the braid lobes
+		constexpr int32 TAIL_TUBE_SEGMENTS = 36;          // Segments round the ponytail tube
+				constexpr float TAIL_ROOT_SINK = 0.012f;          // Metres the root is pushed into the scalp so the open root is hidden
+		constexpr float TAIL_TIP_CAP = 0.35f;             // Tip cap length as a fraction of the tip radius
+
+		Vec3 BezierPoint(cr_vec3 p0, cr_vec3 p1, cr_vec3 p2, cr_vec3 p3, float t)
+		{
+			const float u = 1.0f - t;
+			return p0 * (u * u * u) + p1 * (3.0f * u * u * t) + p2 * (3.0f * u * t * t) + p3 * (t * t * t);
+		}
+
+		Vec3 BezierTangent(cr_vec3 p0, cr_vec3 p1, cr_vec3 p2, cr_vec3 p3, float t)
+		{
+			const float u = 1.0f - t;
+			return (p1 - p0) * (3.0f * u * u) + (p2 - p1) * (6.0f * u * t) + (p3 - p2) * (3.0f * t * t);
+		}
+
+		// Curved tapered ponytail: one untwisted three strand plait wrapped once round the tube.
+		// The centre line leaves along the scalp normal and bends to hang down. The plait face is kept facing outward.
+		void EmitPonytail(cr_vec3 attachPos, cr_vec3 attachNormal, const HairBunSettings& s, const IHairBraidTextures* braids, OUT std::vector<Graphics::ObjectVertex>& out)
+		{
+			const Vec3 N = NormalizeOrBun(attachNormal, Vec3{ 0.0f, 0.0f, 1.0f });
+			const Vec3 down{ 0.0f, 0.0f, -1.0f };
+			Vec3 hang = down - N * Dot(down, N);
+			if (LengthSq(hang) < 1.0e-6f) hang = Vec3{ 0.0f, -1.0f, 0.0f } - N * Dot(Vec3{ 0.0f, -1.0f, 0.0f }, N);
+			hang = NormalizeOrBun(hang, Vec3{ 0.0f, 0.0f, -1.0f });
+
+			// Twist turns the hanging direction round the scalp normal, tilt leans the leaving direction
+			const float twistRad = s.twistDeg * BUN_DEG_TO_RAD;
+			Vec3 side = NormalizeOrBun(Cross(N, hang), Vec3{ 1.0f, 0.0f, 0.0f });
+			hang = NormalizeOrBun(hang * cosf(twistRad) + side * sinf(twistRad), hang);
+			const float tiltRad = s.tiltDeg * BUN_DEG_TO_RAD;
+			Vec3 leave = NormalizeOrBun(N * cosf(tiltRad) + hang * sinf(tiltRad), N);
+
+			const float length = s.tailLength;
+			const float curve = s.curve;
+			const Vec3 root = attachPos - N * TAIL_ROOT_SINK;
+			const float outReach = length * (0.42f - 0.22f * curve);
+			const float drop = length * (0.55f + 0.25f * curve);
+			const Vec3 p0 = root;
+			const Vec3 p1 = root + leave * (length * (0.38f - 0.16f * curve));
+			const Vec3 p3 = root + leave * outReach + hang * drop;
+			const Vec3 p2 = p3 - hang * (length * (0.18f + 0.28f * curve));
+
+			const int32 segments = TAIL_LENGTH_SEGMENTS;
+			const int32 tubeSegments = TAIL_TUBE_SEGMENTS;
+			std::vector<Vec3> centre((size_t)segments + 1);
+			std::vector<Vec3> tangent((size_t)segments + 1);
+			std::vector<Vec3> face((size_t)segments + 1);
+			std::vector<Vec3> across((size_t)segments + 1);
+			std::vector<float> arc((size_t)segments + 1, 0.0f);
+			std::vector<float> radius((size_t)segments + 1, 0.0f);
+			std::vector<float> texV((size_t)segments + 1, 0.0f);
+
+			for (int32 i = 0; i <= segments; i++)
+			{
+				const float t = (float)i / (float)segments;
+				centre[(size_t)i] = BezierPoint(p0, p1, p2, p3, t);
+				tangent[(size_t)i] = NormalizeOrBun(BezierTangent(p0, p1, p2, p3, t), leave);
+				radius[(size_t)i] = s.rootRadius + (s.tipRadius - s.rootRadius) * t;
+				if (i > 0) arc[(size_t)i] = arc[(size_t)i - 1] + Length(centre[(size_t)i] - centre[(size_t)i - 1]);
+			}
+
+			// At the root the tube leaves along the scalp normal, so that normal is not in the cross section.
+			// The outside of the downward bend is opposite the hang direction, and that side becomes the outward face once the tail hangs.
+			Vec3 face0 = -hang - tangent[0] * Dot(-hang, tangent[0]);
+			if (LengthSq(face0) < 1.0e-5f)
+			{
+				face0 = N - tangent[0] * Dot(N, tangent[0]);
+			}
+			face[0] = NormalizeOrBun(face0, -hang);
+			for (int32 i = 1; i <= segments; i++)
+			{
+				Vec3 transported = face[(size_t)i - 1] - tangent[(size_t)i] * Dot(face[(size_t)i - 1], tangent[(size_t)i]);
+				face[(size_t)i] = NormalizeOrBun(transported, face[(size_t)i - 1]);
+			}
+			for (int32 i = 0; i <= segments; i++)
+			{
+				across[(size_t)i] = NormalizeOrBun(Cross(tangent[(size_t)i], face[(size_t)i]), side);
+				face[(size_t)i] = NormalizeOrBun(Cross(across[(size_t)i], tangent[(size_t)i]), face[(size_t)i]);
+			}
+
+			// V advances by arc length divided by the local width, so lobes shrink toward the tip instead of stretching
+			// One wrap of the unwrap around the tube. The repeat length follows the local circumference so the lobes keep the unwrap aspect,
+			// and braid pitch scales that length. At the default pitch the repeat is the circumference times the unwrap length over its width.
+			const float rootCircumference = PI() * s.rootRadius * (1.0f + TAIL_OVAL_DEPTH);
+			const float repeatAtRoot = rootCircumference * TAIL_UNWRAP_ASPECT * (s.braidPitch / TAIL_PITCH_REFERENCE);
+			for (int32 i = 1; i <= segments; i++)
+			{
+				const float r0 = max(radius[(size_t)i - 1], 0.001f);
+				const float r1 = max(radius[(size_t)i], 0.001f);
+				const float localRepeat = repeatAtRoot * (0.5f * (r0 + r1) / max(s.rootRadius, 0.001f));
+				texV[(size_t)i] = texV[(size_t)i - 1] + (arc[(size_t)i] - arc[(size_t)i - 1]) / max(localRepeat, 0.001f);
+			}
+
+			std::vector<float> relief((size_t)(segments + 1) * (size_t)tubeSegments, 0.0f);
+			if (braids && s.depthStrength > 0.0f)
+			{
+				for (int32 i = 0; i <= segments; i++)
+				{
+					for (int32 j = 0; j < tubeSegments; j++)
+					{
+						const float u = (float)j / (float)tubeSegments;
+						relief[(size_t)i * (size_t)tubeSegments + (size_t)j] = braids->SampleRelief(s.depthStrength, u + 0.5f, texV[(size_t)i], true);
+					}
+				}
+			}
+
+			for (int32 i = 0; i < segments; i++)
+			{
+				for (int32 j = 0; j < tubeSegments; j++)
+				{
+					ObjectVertex q[4] = {};
+					Vec3 outward{ 0.0f, 0.0f, 1.0f };
+					for (int32 c = 0; c < 4; c++)
+					{
+						const int32 ii = i + (c >> 1);
+						const int32 jj = j + (c & 1);
+						const int32 jm = jj % tubeSegments;
+						const float psi = 2.0f * PI() * (float)jj / (float)tubeSegments;
+						// psi = 0 on the outward face of the plait
+						const Vec3 radial = face[(size_t)ii] * cosf(psi) + across[(size_t)ii] * sinf(psi);
+						const float widthR = radius[(size_t)ii];
+						const float depthR = widthR * TAIL_OVAL_DEPTH;
+						const float reliefHere = relief[(size_t)ii * (size_t)tubeSegments + (size_t)jm];
+						const Vec3 offset = face[(size_t)ii] * (depthR * (1.0f + reliefHere) * cosf(psi)) + across[(size_t)ii] * (widthR * (1.0f + reliefHere) * sinf(psi));
+						// Smooth oval normal, so the normal map is not counted twice
+						Vec3 n = face[(size_t)ii] * (cosf(psi) / max(depthR, 0.001f)) + across[(size_t)ii] * (sinf(psi) / max(widthR, 0.001f));
+						n = NormalizeOrBun(n, radial);
+						// Shift U by half a turn, so the overlapping lobes at the middle of the map face outward and the texture wrap is on the scalp side
+						const float u = (float)jj / (float)tubeSegments + 0.5f;
+						q[c] = MakeVertex(centre[(size_t)ii] + offset, n, u, texV[(size_t)ii]);
+						if (c == 0) outward = n;
+					}
+					AddTri(OUT out, q[0], q[2], q[3], outward);
+					AddTri(OUT out, q[0], q[3], q[1], outward);
+				}
+			}
+
+			// Root cap, facing back into the scalp
+			{
+				const Vec3 capN = -tangent[0];
+				ObjectVertex c = MakeVertex(centre[0], capN, 0.5f, texV[0]);
+				for (int32 j = 0; j < tubeSegments; j++)
+				{
+					const float psi0 = 2.0f * PI() * (float)j / (float)tubeSegments;
+					const float psi1 = 2.0f * PI() * (float)(j + 1) / (float)tubeSegments;
+					const float widthR = radius[0];
+					const float depthR = widthR * TAIL_OVAL_DEPTH;
+					Vec3 o0 = face[0] * (depthR * cosf(psi0)) + across[0] * (widthR * sinf(psi0));
+					Vec3 o1 = face[0] * (depthR * cosf(psi1)) + across[0] * (widthR * sinf(psi1));
+					ObjectVertex a = MakeVertex(centre[0] + o0, capN, 0.5f, texV[0]);
+					ObjectVertex b = MakeVertex(centre[0] + o1, capN, 0.5f, texV[0]);
+					AddTri(OUT out, c, a, b, capN);
+				}
+			}
+
+			// Tip cap, rounded off over a few rings of a half ellipsoid so the end closes smoothly
+			{
+				const Vec3 capN = tangent[(size_t)segments];
+				const float widthR = radius[(size_t)segments];
+				const float depthR = widthR * TAIL_OVAL_DEPTH;
+				const float tipLen = widthR * TAIL_TIP_CAP;
+				const int32 tipRings = 4;
+				Vec3 prevCentre = centre[(size_t)segments];
+				float prevScale = 1.0f;
+				for (int32 ring = 1; ring <= tipRings; ring++)
+				{
+					const float ang = (0.5f * PI() * (float)ring) / (float)tipRings;
+					const float scale = cosf(ang);
+					const Vec3 ringCentre = centre[(size_t)segments] + capN * (tipLen * sinf(ang));
+					if (ring == tipRings)
+					{
+						ObjectVertex c = MakeVertex(ringCentre, capN, 0.5f, texV[(size_t)segments]);
+						for (int32 j = 0; j < tubeSegments; j++)
+						{
+							const float psi0 = 2.0f * PI() * (float)j / (float)tubeSegments;
+							const float psi1 = 2.0f * PI() * (float)(j + 1) / (float)tubeSegments;
+							Vec3 o0 = face[(size_t)segments] * (depthR * prevScale * cosf(psi0)) + across[(size_t)segments] * (widthR * prevScale * sinf(psi0));
+							Vec3 o1 = face[(size_t)segments] * (depthR * prevScale * cosf(psi1)) + across[(size_t)segments] * (widthR * prevScale * sinf(psi1));
+							ObjectVertex a = MakeVertex(prevCentre + o0, NormalizeOrBun(o0 + capN, capN), 0.5f, texV[(size_t)segments]);
+							ObjectVertex b = MakeVertex(prevCentre + o1, NormalizeOrBun(o1 + capN, capN), 0.5f, texV[(size_t)segments]);
+							AddTri(OUT out, c, a, b, capN);
+						}
+					}
+					else
+					{
+						for (int32 j = 0; j < tubeSegments; j++)
+						{
+							ObjectVertex q[4] = {};
+							Vec3 outward{ 0.0f, 0.0f, 1.0f };
+							for (int32 c = 0; c < 4; c++)
+							{
+								const bool nextRing = (c >> 1) != 0;
+								const int32 jj = j + (c & 1);
+								const float psi = 2.0f * PI() * (float)jj / (float)tubeSegments;
+								const float sc = nextRing ? scale : prevScale;
+								const Vec3 rc = nextRing ? ringCentre : prevCentre;
+								Vec3 o = face[(size_t)segments] * (depthR * sc * cosf(psi)) + across[(size_t)segments] * (widthR * sc * sinf(psi));
+								Vec3 n = NormalizeOrBun(o + capN, capN);
+								q[c] = MakeVertex(rc + o, n, 0.5f, texV[(size_t)segments]);
+								if (c == 0) outward = n;
+							}
+							AddTri(OUT out, q[0], q[2], q[3], outward);
+							AddTri(OUT out, q[0], q[3], q[1], outward);
+						}
+					}
+					prevCentre = ringCentre;
+					prevScale = scale;
+				}
+			}
+		}
+
 	void EmitHairBunVertices(
 		cr_vec3 attachPos,
 		cr_vec3 attachNormal,
@@ -833,6 +1055,11 @@ namespace Rococo::Animatrix
 		OUT std::vector<Graphics::ObjectVertex>& outVerts)
 	{
 		const HairBunSettings s = ClampBunSettings(rawSettings);
+		if (s.shape == 1)
+		{
+			EmitPonytail(attachPos, attachNormal, s, braids, OUT outVerts);
+			return;
+		}
 		const Vec3 N0 = NormalizeOrBun(attachNormal, Vec3{ 0.0f, 0.0f, 1.0f });
 		Vec3 ref = (fabsf(N0.z) < 0.9f) ? Vec3{ 0.0f, 0.0f, 1.0f } : Vec3{ 1.0f, 0.0f, 0.0f };
 		Vec3 baseU = NormalizeOrBun(Cross(ref, N0), Vec3{ 1.0f, 0.0f, 0.0f });
@@ -886,6 +1113,11 @@ namespace Rococo::Animatrix
 		AppendFloatAttr(b, "BraidPitch", s.braidPitch);
 		AppendFloatAttr(b, "DepthStrength", s.depthStrength);
 		b.AddAtomicAttribute("Seed", s.seed);
+		b.AddAtomicAttribute("Shape", s.shape == 1 ? "Ponytail" : "RingBun");
+		AppendFloatAttr(b, "TailLength", s.tailLength);
+		AppendFloatAttr(b, "RootRadius", s.rootRadius);
+		AppendFloatAttr(b, "TipRadius", s.tipRadius);
+		AppendFloatAttr(b, "Curve", s.curve);
 	}
 
 	// Reads ring bun settings. Older Strands and Braids attributes are ignored: every bun is a three strand plait. A bun saved by the older coiled bun editor has Coils and no Rings: its size is mapped to rings,
@@ -893,6 +1125,16 @@ namespace Rococo::Animatrix
 	void ReadBunSettingsAttributes(const ISEXMLDirective& d, OUT HairBunSettings& s)
 	{
 		s.seed = ParseIntAttr(d, "Seed", s.seed);
+		// Old specs have no Shape, and stay ring buns
+		s.shape = 0;
+		if (auto* shapeAttr = d.FindAttributeByName("Shape"))
+		{
+			s.shape = EqI(AsString(shapeAttr->Value()).c_str(), "Ponytail") ? 1 : 0;
+		}
+		s.tailLength = ParseFloatAttr(d, "TailLength", s.tailLength);
+		s.rootRadius = ParseFloatAttr(d, "RootRadius", s.rootRadius);
+		s.tipRadius = ParseFloatAttr(d, "TipRadius", s.tipRadius);
+		s.curve = ParseFloatAttr(d, "Curve", s.curve);
 		s.height = ParseFloatAttr(d, "Height", s.height);
 		s.twistDeg = ParseFloatAttr(d, "TwistDeg", s.twistDeg);
 		if (d.FindAttributeByName("Rings"))

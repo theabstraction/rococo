@@ -1640,11 +1640,12 @@ namespace
 			ID_TEXTURE tex = hairStage->PreviewStripTexture();
 			if (!tex) return;
 
-			// Fit the 256 x 2048 (1:8) strip inside the preview box while preserving aspect ratio
+			// Fit the 256 x 2048 (1:8) strip, or the square braid map, inside the preview box while preserving aspect ratio
 			int32 innerW = max(8, (pad.right - pad.left) - 8);
 			int32 innerH = max(8, (pad.bottom - pad.top) - 8);
+			const bool braidSquare = hairStage->BraidPreview() > 0;
 			int32 stripH = innerH;
-			int32 stripW = max(8, (stripH * (int32)HAIR_CARD_WIDTH) / (int32)HAIR_CARD_HEIGHT);
+			int32 stripW = braidSquare ? innerH : max(8, (stripH * (int32)HAIR_CARD_WIDTH) / (int32)HAIR_CARD_HEIGHT);
 			if (stripW > innerW)
 			{
 				stripW = innerW;
@@ -2799,6 +2800,14 @@ namespace
 			case EAnimatrixAction::HairBunMove: hairStage->BeginMoveBun(); break;
 			case EAnimatrixAction::HairBunDelete: hairStage->DeleteSelectedBun(); break;
 			case EAnimatrixAction::HairBunGenerate: hairStage->GenerateSelectedBun(); break;
+			case EAnimatrixAction::HairBunShapeRing:
+			case EAnimatrixAction::HairBunShapePonytail:
+			{
+				HairBunSettings bs = hairStage->BunSettings();
+				bs.shape = action == EAnimatrixAction::HairBunShapePonytail ? 1 : 0;
+				hairStage->SetBunSettings(bs);
+				break;
+			}
 			case EAnimatrixAction::HairBunSpecSave:
 			{
 				char nameBuf[96] = {};
@@ -2852,6 +2861,28 @@ namespace
 			case EAnimatrixAction::HairViewFrontRight: SyncHairViewRect(); hairStage->SetViewAngle(EHairViewAngle::FrontRight); break;
 			case EAnimatrixAction::HairViewBackThreeQuarter: SyncHairViewRect(); hairStage->SetViewAngle(EHairViewAngle::BackThreeQuarter); break;
 			case EAnimatrixAction::HairViewTop: SyncHairViewRect(); hairStage->SetViewAngle(EHairViewAngle::Top); break;
+			case EAnimatrixAction::HairBraidViewOff:
+			case EAnimatrixAction::HairBraidViewBunColour:
+			case EAnimatrixAction::HairBraidViewBunNormal:
+			case EAnimatrixAction::HairBraidViewBunSRMF:
+			case EAnimatrixAction::HairBraidViewBunTangent:
+			case EAnimatrixAction::HairBraidViewTailColour:
+			case EAnimatrixAction::HairBraidViewTailNormal:
+			case EAnimatrixAction::HairBraidViewTailSRMF:
+			case EAnimatrixAction::HairBraidViewTailTangent:
+			{
+				int32 view = 0;
+				if (action == EAnimatrixAction::HairBraidViewBunColour) view = 1;
+				else if (action == EAnimatrixAction::HairBraidViewBunNormal) view = 2;
+				else if (action == EAnimatrixAction::HairBraidViewBunSRMF) view = 3;
+				else if (action == EAnimatrixAction::HairBraidViewBunTangent) view = 4;
+				else if (action == EAnimatrixAction::HairBraidViewTailColour) view = 5;
+				else if (action == EAnimatrixAction::HairBraidViewTailNormal) view = 6;
+				else if (action == EAnimatrixAction::HairBraidViewTailSRMF) view = 7;
+				else if (action == EAnimatrixAction::HairBraidViewTailTangent) view = 8;
+				hairStage->SetBraidPreview(view);
+				break;
+			}
 			case EAnimatrixAction::HairPreviewColour:
 			case EAnimatrixAction::HairPreviewNormal:
 			case EAnimatrixAction::HairPreviewGloss:
@@ -4000,6 +4031,34 @@ namespace
 			{
 				HairBunSettings bs = hairStage->BunSettings();
 				bs.depthStrength = value;
+				hairStage->SetBunSettings(bs);
+				break;
+			}
+			case EAnimatrixSetting::HairTailLength:
+			{
+				HairBunSettings bs = hairStage->BunSettings();
+				bs.tailLength = value;
+				hairStage->SetBunSettings(bs);
+				break;
+			}
+			case EAnimatrixSetting::HairTailRootRadius:
+			{
+				HairBunSettings bs = hairStage->BunSettings();
+				bs.rootRadius = value;
+				hairStage->SetBunSettings(bs);
+				break;
+			}
+			case EAnimatrixSetting::HairTailTipRadius:
+			{
+				HairBunSettings bs = hairStage->BunSettings();
+				bs.tipRadius = value;
+				hairStage->SetBunSettings(bs);
+				break;
+			}
+			case EAnimatrixSetting::HairTailCurve:
+			{
+				HairBunSettings bs = hairStage->BunSettings();
+				bs.curve = value;
 				hairStage->SetBunSettings(bs);
 				break;
 			}

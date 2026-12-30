@@ -2080,6 +2080,10 @@ namespace Rococo::Animatrix
 	{ "Leg size", "Scales the bulk of the thighs and calves about each leg bone by -20% to +50%, without changing leg length. It blends into the pelvis and tapers to the ankle, so the feet keep their size." },
 	{ "Tilt", "Lean of the selected bun axis away from the scalp normal, towards the twist direction (-60 to 60 degrees)." },
 	{ "Depth", "Relief of the braid on the selected bun: normals, crevice darkening and the outline of the rings (0 is a smooth tube, up to 2, default 1)." },
+	{ "Length", "Length of the braided ponytail along its centre line (5 to 80 cm, default 35 cm). Used when Shape is Braided ponytail." },
+	{ "Root radius", "Radius of the braided ponytail at the scalp (0.5 to 5 cm, default 2.0 cm). Used when Shape is Braided ponytail." },
+	{ "Tip radius", "Radius of the braided ponytail at the tip (0.2 to 4 cm, default 0.8 cm). Used when Shape is Braided ponytail." },
+	{ "Curve", "How sharply the ponytail turns from the scalp normal to hanging down (0 to 1, default 0.6). Used when Shape is Braided ponytail." },
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");

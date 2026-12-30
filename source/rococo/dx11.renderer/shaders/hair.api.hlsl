@@ -72,9 +72,10 @@ float GetStrandHighlight(float3 T, float3 H, float exponent)
 //   Ldir      unit direction from the light to the pixel
 //   albedo    the hair colour, which tints the second lobe
 //   sheen     x = strength, y = shift, z = exponent, see LightingSettings::hairSheen* in rococo.renderer.types.h
+//   primaryTint  scales the first lobe, 1 for hair cards
 // The first lobe, the light reflected off the surface of the strand, is white and sharp, with its tangent tilted by +shift along the normal, which moves the highlight towards the root.
 // The second, the light that enters the strand and leaves after one internal reflection, is tinted by the albedo, half as strong, four times as broad, and shifted the other way by 1.5 x shift
-float3 GetHairSheen(float3 T, float3 N, float3 incident, float3 Ldir, float3 albedo, float3 sheen)
+float3 GetHairSheen(float3 T, float3 N, float3 incident, float3 Ldir, float3 albedo, float3 sheen, float3 primaryTint)
 {
     float3 H = normalize(-Ldir - incident);
     float3 T1 = normalize(T + sheen.y * N);
@@ -85,7 +86,7 @@ float3 GetHairSheen(float3 T, float3 N, float3 incident, float3 Ldir, float3 alb
 
     // A wrapped N.L, so the sheen fades across the card rather than stopping at its silhouette, and is dark on the side away from the light
     float wrap = saturate((0.5f - dot(N, Ldir)) / 1.5f);
-    return sheen.x * wrap * (primary.xxx + 0.5f * secondary * albedo);
+    return sheen.x * wrap * (primary * primaryTint + 0.5f * secondary * albedo);
 }
 
 #endif

@@ -988,6 +988,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		int32 shownBunCount = -1;
 		uint32 shownBunIds[HairCardTelemetry::MAX_BUN_NAMES] = {};
 		IGRWidgetText* hairBunStateText = nullptr;
+		IGRWidgetText* hairBraidViewText = nullptr;
 		IGRWidgetComboBox* hairBunSpecCombo = nullptr;
 		IGRWidgetEditBox* hairBunSpecNameEdit = nullptr;
 		IGRWidgetComboBox* hairStyleCombo = nullptr;
@@ -2932,6 +2933,18 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				ButtonSpec{ "AO", EAnimatrixAction::HairPreviewAO },
 				ButtonSpec{ "Tangent", EAnimatrixAction::HairPreviewTangent }
 			});
+			AddComboRow("Braid", {
+				ButtonSpec{ "Card strip", EAnimatrixAction::HairBraidViewOff },
+				ButtonSpec{ "Bun colour", EAnimatrixAction::HairBraidViewBunColour },
+				ButtonSpec{ "Bun normal", EAnimatrixAction::HairBraidViewBunNormal },
+				ButtonSpec{ "Bun SRMF", EAnimatrixAction::HairBraidViewBunSRMF },
+				ButtonSpec{ "Bun tangent", EAnimatrixAction::HairBraidViewBunTangent },
+				ButtonSpec{ "Tail colour", EAnimatrixAction::HairBraidViewTailColour },
+				ButtonSpec{ "Tail normal", EAnimatrixAction::HairBraidViewTailNormal },
+				ButtonSpec{ "Tail SRMF", EAnimatrixAction::HairBraidViewTailSRMF },
+				ButtonSpec{ "Tail tangent", EAnimatrixAction::HairBraidViewTailTangent }
+			});
+			hairBraidViewText = &AddReadOnly("Braid view");
 
 			hairStripPreviewBox = &CreateDivision(hairCardPanel->Widget());
 			hairStripPreviewBox->Panel().SetExpandToParentHorizontally().SetExpandToParentVertically();
@@ -3227,6 +3240,10 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				ButtonSpec{ "Delete", EAnimatrixAction::HairBunDelete },
 				ButtonSpec{ "Generate", EAnimatrixAction::HairBunGenerate }
 			}); recordTabRow(1);
+			AddComboRow("Shape", {
+				ButtonSpec{ "Ring bun", EAnimatrixAction::HairBunShapeRing },
+				ButtonSpec{ "Braided ponytail", EAnimatrixAction::HairBunShapePonytail }
+			}); recordTabRow(1);
 			hairBunStateText = &AddReadOnly("Bun state"); recordTabRow(1);
 			AddSlider("Rings", EAnimatrixSetting::HairBunRings, 1.0, 8.0, 1.0, 1.0, "%.0f"); recordTabRow(1);
 			AddSlider("Tube radius", EAnimatrixSetting::HairBunTubeRadius, 0.4, 5.0, 0.1, 0.01, "%.1f cm"); recordTabRow(1);
@@ -3236,6 +3253,10 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddSlider("Tilt", EAnimatrixSetting::HairBunTilt, -60.0, 60.0, 1.0, 1.0, "%.0f deg"); recordTabRow(1);
 			AddSlider("Braid pitch", EAnimatrixSetting::HairBunBraidPitch, 0.8, 8.0, 0.1, 0.01, "%.1f cm"); recordTabRow(1);
 			AddSlider("Depth", EAnimatrixSetting::HairBunDepth, 0.0, 2.0, 0.05, 1.0, "%.2f"); recordTabRow(1);
+			AddSlider("Length", EAnimatrixSetting::HairTailLength, 5.0, 80.0, 1.0, 0.01, "%.0f cm"); recordTabRow(1);
+			AddSlider("Root radius", EAnimatrixSetting::HairTailRootRadius, 0.5, 5.0, 0.1, 0.01, "%.1f cm"); recordTabRow(1);
+			AddSlider("Tip radius", EAnimatrixSetting::HairTailTipRadius, 0.2, 4.0, 0.1, 0.01, "%.1f cm"); recordTabRow(1);
+			AddSlider("Curve", EAnimatrixSetting::HairTailCurve, 0.0, 1.0, 0.05, 1.0, "%.2f"); recordTabRow(1);
 
 			AddHeader("Bun Spec (SEXML)"); recordTabRow(1);
 			{
@@ -3340,6 +3361,23 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 					}
 				}
 				hairBunCombo->SetSelection(info.selectedBunIndex >= 0 ? info.selectedBunIndex + 1 : 0);
+			}
+			if (hairBraidViewText)
+			{
+				cstr label = "Card strip";
+				switch (hairShown.braidPreview)
+				{
+				case 1: label = "Bun colour: R shade, G variation"; break;
+				case 2: label = "Bun normal: XY, A strand shade"; break;
+				case 3: label = "Bun SRMF: R spec, G rough, A AO"; break;
+				case 4: label = "Bun tangent: RG direction, B relief"; break;
+				case 5: label = "Tail colour: R shade, G variation"; break;
+				case 6: label = "Tail normal: XY, A strand shade"; break;
+				case 7: label = "Tail SRMF: R spec, G rough, A AO"; break;
+				case 8: label = "Tail tangent: RG direction, B relief"; break;
+				default: break;
+				}
+				hairBraidViewText->SetText(label);
 			}
 			if (hairBunStateText)
 			{
@@ -4232,6 +4270,10 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixSetting::HairBunTwist: return hairShown.bunSettings.twistDeg;
 			case EAnimatrixSetting::HairBunTilt: return hairShown.bunSettings.tiltDeg;
 			case EAnimatrixSetting::HairBunDepth: return hairShown.bunSettings.depthStrength;
+			case EAnimatrixSetting::HairTailLength: return hairShown.bunSettings.tailLength;
+			case EAnimatrixSetting::HairTailRootRadius: return hairShown.bunSettings.rootRadius;
+			case EAnimatrixSetting::HairTailTipRadius: return hairShown.bunSettings.tipRadius;
+			case EAnimatrixSetting::HairTailCurve: return hairShown.bunSettings.curve;
 			case EAnimatrixSetting::CombatRecordBufferMB: return (float)weaponShown.recordBufferMB;
 			case EAnimatrixSetting::AnalysisScrubFrame: return (float)analysisShown.currentPos;
 			case EAnimatrixSetting::AnalysisSpeed: return analysisShown.playbackSpeed;
@@ -4849,6 +4891,17 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixAction::HairPreviewGloss: return hairShown.settings.previewMap == EHairMapPreview::Gloss;
 			case EAnimatrixAction::HairPreviewAO: return hairShown.settings.previewMap == EHairMapPreview::AO;
 			case EAnimatrixAction::HairPreviewTangent: return hairShown.settings.previewMap == EHairMapPreview::Tangent;
+			case EAnimatrixAction::HairBunShapeRing: return hairShown.bunSettings.shape == 0;
+			case EAnimatrixAction::HairBunShapePonytail: return hairShown.bunSettings.shape == 1;
+			case EAnimatrixAction::HairBraidViewOff: return hairShown.braidPreview == 0;
+			case EAnimatrixAction::HairBraidViewBunColour: return hairShown.braidPreview == 1;
+			case EAnimatrixAction::HairBraidViewBunNormal: return hairShown.braidPreview == 2;
+			case EAnimatrixAction::HairBraidViewBunSRMF: return hairShown.braidPreview == 3;
+			case EAnimatrixAction::HairBraidViewBunTangent: return hairShown.braidPreview == 4;
+			case EAnimatrixAction::HairBraidViewTailColour: return hairShown.braidPreview == 5;
+			case EAnimatrixAction::HairBraidViewTailNormal: return hairShown.braidPreview == 6;
+			case EAnimatrixAction::HairBraidViewTailSRMF: return hairShown.braidPreview == 7;
+			case EAnimatrixAction::HairBraidViewTailTangent: return hairShown.braidPreview == 8;
 			case EAnimatrixAction::HairCardAdd: return hairShown.isPlanting;
 			case EAnimatrixAction::HairPartingNew: return hairShown.isCreatingParting;
 			default: return IsPressed(action, t);

@@ -1711,6 +1711,11 @@ namespace Rococo::Animatrix
 		float braidPitch = 0.025f;      // Metres, 0.008 .. 0.080 length along the bundle of one braid period
 		float depthStrength = 1.0f;     // 0 .. 2 relief of the braid normals, crevice darkening and ring displacement, 0 is a smooth tube
 		int32 seed = 1;                 // 1 .. 999 kept from older bun specs
+		int32 shape = 0;                // 0 = ring bun, 1 = braided ponytail. Missing in old files, which stay ring buns
+		float tailLength = 0.35f;       // Metres, 0.05 .. 0.80 length of a braided ponytail along its centre line
+		float rootRadius = 0.020f;      // Metres, 0.005 .. 0.050 radius of the ponytail at the scalp
+		float tipRadius = 0.008f;       // Metres, 0.002 .. 0.040 radius of the ponytail at the tip
+		float curve = 0.60f;            // 0 .. 1 how sharply the ponytail turns from the scalp normal to hanging down
 	};
 
 	struct HairPartingOverlay
@@ -1831,6 +1836,7 @@ namespace Rococo::Animatrix
 		bool selectedPartingHidden = false;
 		bool partingHidden[MAX_PARTING_NAMES] = {};
 		HairBunSettings bunSettings;
+		int32 braidPreview = 0; // 0 card strip, 1-4 bun braid maps, 5-8 untwisted ponytail maps
 		int32 bunState = 0;                  // 0 = none selected, 1 = no mesh, 2 = stale, 3 = generated
 		int32 activeBunTriangles = 0;
 		bool isViewingBakedModel = false;
@@ -1916,6 +1922,9 @@ namespace Rococo::Animatrix
 		virtual void GetPartingOverlay(OUT HairPartingOverlay& overlay) const = 0;
 		virtual HairPartingDebug& PartingDebug() = 0;
 		[[nodiscard]] virtual ID_TEXTURE PreviewStripTexture() = 0;
+		// 0 shows the hair card strip. 1 to 4 are the bun braid colour, normal, SRMF and tangent. 5 to 8 are the untwisted ponytail maps
+		virtual void SetBraidPreview(int32 view) = 0;
+		[[nodiscard]] virtual int32 BraidPreview() const = 0;
 		[[nodiscard]] virtual HairCardTelemetry Telemetry() const = 0;
 		[[nodiscard]] virtual cstr Status() const = 0;
 		virtual void Free() = 0;
@@ -2382,7 +2391,18 @@ namespace Rococo::Animatrix
 		AnalysisStepForward,
 		AnalysisToggleLoop,
 		AnalysisSaveLoop,
-		AnalysisResetView
+		AnalysisResetView,
+		HairBunShapeRing,                     // Selected bun or ponytail is a ring bun
+		HairBunShapePonytail,                // Selected bun or ponytail is a braided ponytail
+		HairBraidViewOff,                    // Hair texture preview shows the hair card strip
+		HairBraidViewBunColour,
+		HairBraidViewBunNormal,
+		HairBraidViewBunSRMF,
+		HairBraidViewBunTangent,
+		HairBraidViewTailColour,
+		HairBraidViewTailNormal,
+		HairBraidViewTailSRMF,
+		HairBraidViewTailTangent
 	};
 
 	// The values the panel's sliders set
@@ -2543,7 +2563,11 @@ namespace Rococo::Animatrix
 		ModelMorphLegSize = 152,             // -20 to 50, percent change of the leg bulk (legSize 0.8 to 1.5)
 		HairBunTilt = 153,                   // -60 to 60 deg lean of the selected bun axis
 		HairBunDepth = 154,                  // 0 to 2 relief of the braid texture on the selected bun
-		Count = 155
+		HairTailLength = 155,                // 0.05 to 0.80 m length of a braided ponytail
+		HairTailRootRadius = 156,            // 0.005 to 0.050 m radius of the ponytail at the scalp
+		HairTailTipRadius = 157,             // 0.002 to 0.040 m radius of the ponytail at the tip
+		HairTailCurve = 158,                 // 0 to 1 how sharply the ponytail turns down
+		Count = 159
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range

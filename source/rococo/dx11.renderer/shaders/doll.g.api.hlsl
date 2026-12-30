@@ -12,6 +12,10 @@
 #include "mplat.api.hlsl"
 #include "hair.api.hlsl"
 
+#ifndef DOLL_HAIR_BRAID_RELIEF
+#define DOLL_HAIR_BRAID_RELIEF 0
+#endif
+
 #ifndef DOLL_HAIR_TANGENT
 #define DOLL_HAIR_TANGENT 0
 #endif
@@ -76,8 +80,13 @@ float3 GetDollStrandTangent(ObjectPixelVertex p, float3 N, float2 uv)
     float3 alongV = TBN[1];
 
     float3 t = mul(tn, TBN);
+#if DOLL_HAIR_BRAID_RELIEF
+    // Braids store the strand slope over the relief in blue, so the direction keeps its component along the surface normal
+    t = dot(t, alongV) < 0.0f ? -t : t;
+#else
     t -= N * dot(t, N);
     t = dot(t, alongV) < 0.0f ? -t : t;
+#endif
 
     float3 fallback = alongV - N * dot(alongV, N);
     t = dot(t, t) > 1.0e-8f ? t : fallback;

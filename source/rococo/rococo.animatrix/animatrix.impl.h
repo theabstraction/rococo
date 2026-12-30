@@ -305,8 +305,11 @@ namespace Rococo::Animatrix
 	{
 		// Generates, if needed, the three strand braid maps for this depth strength, and gives the colour scales, normal, SRMF and strand tangent maps
 		virtual void GetMaps(float depthStrength, OUT ID_TEXTURE& scales, OUT ID_TEXTURE& normal, OUT ID_TEXTURE& srmf, OUT ID_TEXTURE& tangent) = 0;
+		// The same maps for the untwisted plait used by a braided ponytail. straight selects that variant; false is the twisted bun map
+		virtual void GetMaps(float depthStrength, bool straight, OUT ID_TEXTURE& scales, OUT ID_TEXTURE& normal, OUT ID_TEXTURE& srmf, OUT ID_TEXTURE& tangent) = 0;
 		// Signed braid relief at texture coordinates (u, v), as a fraction of the bun tube radius, scaled by depth strength; 0 at depth 0
 		virtual float SampleRelief(float depthStrength, float u, float v) const = 0;
+		virtual float SampleRelief(float depthStrength, float u, float v, bool straight) const = 0;
 		// Releases the depth-dependent textures of every depth not in liveDepths. The caller must list the depth of every mesh still bound to this cache,
 		// because the renderer frees a released texture at once and does not track mesh sections
 		virtual void ReleaseUnused(const std::vector<float>& liveDepths) = 0;
@@ -324,6 +327,7 @@ namespace Rococo::Animatrix
 		uint32 firstVertex = 0;
 		uint32 vertexCount = 0;
 		float depthStrength = 1.0f;
+		int32 shape = 0; // 0 ring bun, 1 braided ponytail. Older baked tails omit this and are ring buns
 	};
 
 	// ---- animatrix.hair.partings.cpp: scalp parting curves and layered fan hair card generation ----

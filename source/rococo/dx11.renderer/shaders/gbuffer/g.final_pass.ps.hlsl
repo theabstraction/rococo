@@ -92,7 +92,10 @@ float4 main(GPixelSpec spec) : SV_TARGET
         // Hair has the sheen of its strands instead of the round highlight, with the same cone, fog and terminator fade as the specular
         if (isHair)
         {
-            specular = GetSceneLightHairSheenG(sceneLights[i], strand, normal, Ng, worldPosition, incident, albedo, hairSheen, clarity);
+            // Braided buns and ponytails write roughness 0, so their gloss is 0.5, while hair cards stay at or below 0.47. The white lobe would turn the broad lobes of a braid grey,
+            // so a braid keeps a quarter of it, tinted towards the hair colour
+            float3 primaryTint = gloss > 0.485f ? 0.25f * lerp(albedo, float3(1.0f, 1.0f, 1.0f), 0.35f) : float3(1.0f, 1.0f, 1.0f);
+            specular = GetSceneLightHairSheenG(sceneLights[i], strand, normal, Ng, worldPosition, incident, albedo, hairSheen, primaryTint, clarity);
         }
         float3 contribution = (diffuseColour * diffuse + specular) * sceneLights[i].colour.xyz;
         float visibility = i == 0 ? 1.0f - shadowDensity : 1.0f;
