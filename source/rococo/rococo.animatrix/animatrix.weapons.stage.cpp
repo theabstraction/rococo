@@ -9217,12 +9217,24 @@ namespace
 				(curWorldPos.y >= halfFloor && travelWorld.y > 0.0f) ||
 				(curWorldPos.y <= -halfFloor && travelWorld.y < 0.0f);
 
-			float activeEnd = strafeState.duration * 0.78f;
+			// She strafes until activeEnd, easing from her speed to STRAFE_END_SPEED_FRACTION of it, then slows to a stop by the end of the strafe.
+			// Dropping the speed to 0 at activeEnd moved the swinging foot's landing back in one frame, and the foot flicked backwards
+			constexpr float STRAFE_ACTIVE_FRACTION = 0.78f;      // Share of the strafe spent moving, the rest slowing to a stop
+			constexpr float STRAFE_END_SPEED_FRACTION = 0.72f;   // Share of the strafe speed still asked for at activeEnd
+			float activeEnd = strafeState.duration * STRAFE_ACTIVE_FRACTION;
 			float desiredSpeed = 0.0f;
-			if (!atEdge && strafeState.elapsed < activeEnd && activeEnd > 1.0e-4f)
+			if (!atEdge && activeEnd > 1.0e-4f)
 			{
-				float u = clamp(strafeState.elapsed / activeEnd, 0.0f, 1.0f);
-				desiredSpeed = strafeState.speed * Lerp(1.0f, 0.72f, u);
+				if (strafeState.elapsed < activeEnd)
+				{
+					float u = clamp(strafeState.elapsed / activeEnd, 0.0f, 1.0f);
+					desiredSpeed = strafeState.speed * Lerp(1.0f, STRAFE_END_SPEED_FRACTION, u);
+				}
+				else if (strafeState.elapsed < strafeState.duration && strafeState.duration > activeEnd)
+				{
+					float u = clamp((strafeState.elapsed - activeEnd) / (strafeState.duration - activeEnd), 0.0f, 1.0f);
+					desiredSpeed = strafeState.speed * STRAFE_END_SPEED_FRACTION * (1.0f - u);
+				}
 			}
 
 			Vec3 dirFacing = NormalizeOr(TransformDirection(worldToFacing, travelWorld), Vec3{ 0, 1, 0 });
@@ -10173,9 +10185,12 @@ namespace
 			return false;
 		}
 
-		// Re-poses the fighter's skeleton, appendages, weapon body, and dresser after weaponFrame was adjusted in Sport mode,
-		// so the rendered frame never shows weapon penetration
-		void ReposeAfterWeaponAdjust()
+		// Moves the gripping arms with the weapon after weaponFrame was adjusted in Sport mode, so the rendered frame never shows weapon penetration.
+		// previousWeaponFrame is the frame this frame's pose was made with, in placement space like weaponFrame.
+		// The legs, hips, root and spine stay as this frame's pose path left them, including a strafe walk and a handoff blend: re-posing the guard here
+		// discarded those, and the hips and feet jumped for the frames the weapon was held out.
+		// An unarmed fighter's caller has just returned her to guard, so she is posed into the guard.
+		void ReposeAfterWeaponAdjust(cr_m4x4 previousWeaponFrame)
 		{
 			auto* pose = BodyPose();
 			auto* weapon = HeldWeapon();
@@ -10183,15 +10198,77 @@ namespace
 			poseLogStrikeRepose = true;
 			poseLogPath = (int32)ECombatPosePath::StrikeRepose;
 
-			pose->ClearIKCorrections();
-			poseLogIKClearCount++;
-			PoseBody(0.0f, lastModel, false);
-			SolveGrasps(*pose, lastModel, weapon);
-			if (!weapon && IsUnarmed())
+			if (!weapon)
 			{
-				AlignUnarmedWrists(*pose, lastModel);
-				SolveUnarmedFists(*pose, lastModel);
-				LimitUnarmedFingerBend(*pose);
+				pose->ClearIKCorrections();
+				poseLogIKClearCount++;
+				PoseBody(0.0f, lastModel, false);
+				SolveGrasps(*pose, lastModel, weapon);
+				if (IsUnarmed())
+				{
+					AlignUnarmedWrists(*pose, lastModel);
+					SolveUnarmedFists(*pose, lastModel);
+					LimitUnarmedFingerBend(*pose);
+				}
+			}
+			else
+			{
+				// The drawn body, in placement space: recovery and ragdoll paths need not draw her at lastModel
+				Matrix4x4 drawnBody = placement * lastModel;
+				if (auto drawn = API::ForIBodyComponent::Get(bodyId)) drawnBody = drawn->Model();
+				Matrix4x4 model = InvertMatrix(placement) * drawnBody;
+				Matrix4x4 delta = weaponFrame * InvertMatrix(previousWeaponFrame);
+
+				constexpr float SAME_WEAPON_MATRIX_TOLERANCE = 1.0e-6f; // Matrix element difference below which the weapon counts as unmoved
+				const Vec4 rows[4] = { delta.row0, delta.row1, delta.row2, delta.row3 };
+				bool moved = false;
+				for (int32 r = 0; r < 4; r++)
+				{
+					const float v[4] = { rows[r].x, rows[r].y, rows[r].z, rows[r].w };
+					for (int32 c = 0; c < 4; c++)
+					{
+						if (fabsf(v[c] - (r == c ? 1.0f : 0.0f)) > SAME_WEAPON_MATRIX_TOLERANCE) moved = true;
+					}
+				}
+
+				if (moved)
+				{
+					int32 nBones = pose->BoneCount();
+					Matrix4x4 toPose = InvertMatrix(model);
+					for (int32 i = 0; i < 2; i++)
+					{
+						bool gripping = false;
+						for (int32 j = 0; j < weapon->gripCount; j++)
+						{
+							if (weapon->grips[j].hand == (EWeaponHand)i) gripping = true;
+						}
+						const int32 chain[3] = { shoulderBones[i], elbowBones[i], handBones[i] };
+						if (!gripping || !isOnGrip[i]) continue; // A free hand or a shield hand stays as it was posed
+						if (chain[0] < 0 || chain[1] < 0 || chain[2] < 0 || chain[0] >= nBones || chain[1] >= nBones || chain[2] >= nBones) continue;
+
+						std::vector<Matrix4x4> world((size_t)nBones, Matrix4x4::Identity());
+						for (int32 b = 0; b < nBones; b++) world[(size_t)b] = pose->GetBoneWorld(b);
+
+						// Carry the whole hand with the weapon, so the wrist keeps its offset from the shaft and its turn about it
+						Matrix4x4 handNow = model * world[(size_t)chain[2]];
+						Matrix4x4 wantedHand = delta * handNow;
+						Matrix4x4 wanted = toPose * wantedHand;
+						SolveTwoBoneInWorld(*pose, world, chain[0], chain[1], chain[2], wanted.GetPosition(), world[(size_t)chain[1]].GetPosition(), 1.0f);
+						wanted.SetPosition(world[(size_t)chain[2]].GetPosition()); // Out of reach, the hand stays where the solver clamped it
+						world[(size_t)chain[2]] = wanted;
+
+						// Parents first. Fingers and other descendants inherit these three corrections unchanged
+						for (int32 k = 0; k < 3; k++)
+						{
+							int32 b = chain[k];
+							int32 parent = pose->Parent(b);
+							Matrix4x4 local = world[(size_t)b];
+							if (parent >= 0 && parent < nBones) local = InvertMatrix(world[(size_t)parent]) * world[(size_t)b];
+							Matrix4x4 underlying = pose->GetBoneLocal(b);
+							if (fabsf(Determinant(underlying)) > 1.0e-12f) pose->SetIKCorrection(b, InvertMatrix(underlying) * local);
+						}
+					}
+				}
 			}
 			if (eyeAppendage == -1) AimEyes(*pose, lastModel, 0.0f);
 
@@ -10199,8 +10276,11 @@ namespace
 			if (skeleton) skeleton->MarkPaletteStale();
 
 			Matrix4x4 bodyToWorld = placement * lastModel;
-			auto body = API::ForIBodyComponent::Get(bodyId);
-			if (body) body->SetModelMatrix(bodyToWorld);
+			if (auto body = API::ForIBodyComponent::Get(bodyId))
+			{
+				if (weapon) bodyToWorld = body->Model(); // Keep the body where this frame's pose path drew it
+				else body->SetModelMatrix(bodyToWorld);
+			}
 
 			for (int32 i = 0; i < appendageEntityCount; i++)
 			{
@@ -10240,6 +10320,7 @@ namespace
 		{
 			auto* weapon = attacker.HeldWeapon();
 			if (!weapon || defender.capsuleCount <= 0) return;
+			const Matrix4x4 previousWeaponFrame = attacker.weaponFrame; // The frame the current pose holds, before this push-out
 
 			Matrix4x4 defenderToAttacker = InvertMatrix(attacker.placement) * defender.placement;
 			BodyCapsule oppCaps[MAX_BODY_CAPSULES];
@@ -10328,7 +10409,7 @@ namespace
 				attacker.lastIntention = attacker.weaponFrame;
 				attacker.armBody.linearVelocity = Vec3{ 0, 0, 0 };
 				attacker.armBody.angularVelocity = Vec3{ 0, 0, 0 };
-				attacker.ReposeAfterWeaponAdjust();
+				attacker.ReposeAfterWeaponAdjust(previousWeaponFrame);
 			}
 		}
 
@@ -10623,7 +10704,7 @@ namespace
 							if (!attacker.HeldWeapon())
 							{
 								attacker.unarmedState = UnarmedStrikeState();
-								attacker.ReposeAfterWeaponAdjust();
+								attacker.ReposeAfterWeaponAdjust(attacker.weaponFrame);
 							}
 						}
 						// If defender already had an attack in progress before being hit, allow 200 ms for it to land; being hit never triggers a new counterattack
