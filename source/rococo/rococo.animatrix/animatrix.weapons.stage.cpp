@@ -582,6 +582,20 @@ namespace
 		float targetDistance = 0;
 		Vec3 aimShift{ 0, 0, 0 };
 
+		// Unarmed attack choice and punch tracking
+		int32 unarmedRoomProfile = -1;          // The attack she is stepping back to make room for, or -1
+		Combat::TargetSpotIndex unarmedRoomSpot; // Its spot
+		int32 unarmedRoomDir = 0;               // -1 stepping back, +1 stepping in
+		float unarmedRoomSeconds = 0.0f;
+		Vec3 punchSpotSample{ 0, 0, 0 };        // The attack or gaze spot last frame, facing space
+		Combat::TargetSpotIndex punchSpotSampleIndex;
+		bool hasPunchSpotSample = false;
+		Vec3 punchSpotVelocity{ 0, 0, 0 };      // Its velocity in her facing space, smoothed
+		bool punchAimActive = false;
+		bool punchAimCommitted = false;         // Set just before contact: the aim no longer corrects
+		bool punchAimUsable = false;            // This frame's punch has an aim
+		Vec3 punchAimPoint{ 0, 0, 0 };          // Facing space
+
 		// What she fights (ESparringMode), and the Opponent mode's second fighter: a stage of this class in the opponent's role, that has no scene of its own. Its doll and weapon are drawn in the scene of
 		// the stage that made it, its host. Each fighter thinks in her own facing space, standing at its origin and facing +x; placement maps that to the world, and her target is seen in it through targetView
 		WeaponStage* host = nullptr;          // The stage whose opponent this is, or null for the stage the app made
@@ -5260,25 +5274,27 @@ namespace
 				return false;
 			}
 
-			// Unarmed: a spot above the legs is punched. Kicks stay for the legs and groin.
-			if (IsUnarmed() && k >= 0)
+			// Unarmed: each move is judged on whether it can land on its own spot from here, the target's motion to contact included,
+			// and one of those that can is picked by weight. If none can, she steps in when too far, or back to make room for a kick, then attacks
+			if (IsUnarmed() && IsAIOn() && k >= 0)
 			{
-				auto move = Weapons().swings[swingIndices[attackProfiles[k].id]].unarmedMove;
-				bool kick = move == EUnarmedMove::LowKick || move == EUnarmedMove::RoundhouseKick || move == EUnarmedMove::HighKick;
-				bool legSpot = spot.spot == Combat::EVulnerableSpot::LeftLeg || spot.spot == Combat::EVulnerableSpot::RightLeg || spot.spot == Combat::EVulnerableSpot::Groin;
-				if (kick && !legSpot)
+				int32 room = 0;
+				Combat::TargetSpotIndex si = attackSpot;
+				int32 chosen = ChooseUnarmedAttack(filteredCandidate, attackSpot, OUT si, OUT room);
+				if (chosen >= 0)
 				{
-					int32 punch = -1;
-					for (int32 pi = 0; pi < profileCount; pi++)
+					k = chosen;
+					attackSpot = si;
+					if (room < 0)
 					{
-						auto pm = Weapons().swings[swingIndices[attackProfiles[pi].id]].unarmedMove;
-						if (pm == EUnarmedMove::StraightJab || pm == EUnarmedMove::Uppercut)
-						{
-							if (punch < 0 || pm == EUnarmedMove::StraightJab) punch = pi;
-							if (pm == EUnarmedMove::StraightJab && spot.spot != Combat::EVulnerableSpot::Abdomen) break;
-						}
+						unarmedRoomProfile = k;
+						unarmedRoomSpot = si;
+						unarmedRoomDir = room;
+						unarmedRoomSeconds = 0.0f;
+						if (footwork && footwork->TryStart(EFighterMove::Retreat)) lastMove = EFighterMove::Retreat;
+						SafeFormat(attackResult, "Step back: make room");
+						return false;
 					}
-					if (punch >= 0) k = punch;
 				}
 			}
 
@@ -5531,6 +5547,14 @@ namespace
 			// Intention switch clock runs in simulation time so slow motion slows AI reactions by the same factor
 			intentionClock += max(0.0f, dt);
 			canSwitchIntention = intentionClock >= intentionInterval;
+			if (unarmedRoomProfile >= 0 && !isAttacking)
+			{
+				if (AdvanceUnarmedRoom(dt))
+				{
+					footwork->Update(dt, footPose);
+					return;
+				}
+			}
 			if (strafeState.cooldown > 0.0f) strafeState.cooldown = max(0.0f, strafeState.cooldown - max(0.0f, dt));
 			if (tauntState.cooldown > 0.0f) tauntState.cooldown = max(0.0f, tauntState.cooldown - max(0.0f, dt));
 
@@ -6069,8 +6093,8 @@ namespace
 			float foot = 0.0f;
 			if (poseSeconds <= endAt)
 			{
-				float t = clamp(poseSeconds / max(0.01f, strikeAt), 0.0f, 1.0f);
-				arm = t * t;
+				float t = max(0.0f, poseSeconds / max(0.01f, strikeAt));
+				arm = min(1.0f, t * t);
 				body = Maths::SmoothStep01(t / HIPS_ARRIVE);
 				foot = Maths::SmoothStep01(poseSeconds / max(0.01f, endAt));
 				coil *= 1.0f - body;
@@ -6883,7 +6907,12 @@ namespace
 							// AI jab: the strike point is the chin, so the fist goes to the chin. If the chin is beyond the locked arm's reach,
 							// or more than 40 degrees off straight ahead, the IK is beyond sane bounds: the fist goes straight ahead only as far
 							// as the arm reaches, and the punch misses instead of stretching or snapping to an impossible pose
-							if (isJab && unarmedState.hasChinAim)
+							if (punchAimUsable)
+							{
+								// The live spot, led by its motion: the fist goes there, as far as the arm reaches and within the aiming angle
+								punch = LimitPunchAim(shoulder, punchAimPoint, armLengths[i]);
+							}
+							else if (isJab && unarmedState.hasChinAim)
 							{
 								Vec3 toChin = unarmedState.chinAim - shoulder;
 								float chinDistance = Length(toChin);
@@ -7399,15 +7428,37 @@ namespace
 			float ku = clamp(unarmedState.jabWeight, 0.0f, 1.0f);
 			if (ku <= 1.0e-4f) return;
 			int32 nBones = pose.BoneCount();
+			float guardLine = PunchLineRadians(pose, arm);
 			for (const auto& br : jabVariants[arm])
 			{
 				if (br.bone < 0 || br.bone >= nBones) continue;
 				if (br.bone == pelvisBone) continue;
+				// Her hips turn under the jab, and legs held at saved angles to them would swing her feet round, so the legs stay as solved to her footing
+				if (!isCrosspieceJab && IsLegBone(pose, br.bone)) continue;
 				Quat from = DisplayedLocalRotation(pose, br.bone);
 				Quat q = InterpolateRotations(from, br.localRotation, ku);
 				SetDisplayedLocalRotation(pose, br.bone, q);
 			}
-			if (!isCrosspieceJab) TurnShouldersIntoJab(pose, arm, ku);
+			if (!isCrosspieceJab) TurnShouldersIntoJab(pose, arm, ku, guardLine);
+		}
+
+		// True if the bone is a hip joint or hangs from one
+		bool IsLegBone(const Skinning::ISkeletonPose& pose, int32 bone) const
+		{
+			for (int32 b = bone; b >= 0 && b < pose.BoneCount(); b = pose.Parent(b))
+			{
+				if (b == hipBones[0] || b == hipBones[1]) return true;
+			}
+			return false;
+		}
+
+		// The way the arm points, from the shoulder to the hand, seen from above in her facing space: 0 is straight ahead, to her left positive
+		float PunchLineRadians(const Skinning::ISkeletonPose& pose, int32 arm) const
+		{
+			int32 nBones = pose.BoneCount();
+			if (shoulderBones[arm] < 0 || shoulderBones[arm] >= nBones || handBones[arm] < 0 || handBones[arm] >= nBones) return 0.0f;
+			Vec3 line = (lastModel * pose.GetBoneWorld(handBones[arm])).GetPosition() - (lastModel * pose.GetBoneWorld(shoulderBones[arm])).GetPosition();
+			return (line.x * line.x + line.y * line.y) > 1.0e-6f ? atan2f(line.y, line.x) : 0.0f;
 		}
 
 		// Turns a bone, and all that hangs from it, about the vertical through its joint, to her left positive
@@ -7423,8 +7474,9 @@ namespace
 		}
 
 		// Jab-Final sets the spine square to the hips, so the turn of the chest and of the punching shoulder is put back on top of it, by the jab weight.
-		// The punching arm and the head are turned back by as much, so the shoulder drives the fist further along the line Jab-Final punches on, and she keeps looking at her target
-		void TurnShouldersIntoJab(Skinning::ISkeletonPose& pose, int32 arm, float weight) const
+		// The punching arm is then steered from the line it had in the guard to straight ahead, so the fist does not swerve as the chest turns, and the head is turned back to keep looking at her target.
+		// guardLine is the PunchLineRadians of the guard
+		void TurnShouldersIntoJab(Skinning::ISkeletonPose& pose, int32 arm, float weight, float guardLine) const
 		{
 			constexpr int32 MAX_CHAIN = 16;
 			constexpr float REAR_GUARD_SHARE = 0.5f; // The share of the chest's turn taken back out of the other arm, so its hand stays by the chin
@@ -7467,14 +7519,9 @@ namespace
 				for (int32 i = spineCount - 1; i >= 0; i--) TurnBoneAboutUp(pose, spine[i], twist / (float)spineCount);
 				chestTurn += twist;
 			}
-			float armTurn = chestTurn;
-			if (hasClavicle)
-			{
-				float push = unarmedState.jabShoulderTurnDeg * weight;
-				TurnBoneAboutUp(pose, clavicle, push);
-				armTurn += push;
-			}
-			TurnBoneAboutUp(pose, shoulderBones[arm], -armTurn);
+			if (hasClavicle) TurnBoneAboutUp(pose, clavicle, unarmedState.jabShoulderTurnDeg * weight);
+			float steer = guardLine * (1.0f - weight) - PunchLineRadians(pose, arm);
+			TurnBoneAboutUp(pose, shoulderBones[arm], Degrees(Radians{ atan2f(sinf(steer), cosf(steer)) }).degrees);
 			TurnBoneAboutUp(pose, shoulderBones[1 - arm], -chestTurn * REAR_GUARD_SHARE);
 			for (int32 i = neckCount - 1; i >= 0; i--) TurnBoneAboutUp(pose, neck[i], -chestTurn / (float)neckCount);
 		}
@@ -7491,7 +7538,9 @@ namespace
 			Vec3 carry = IsAIOn() ? footPose.bodyShift : Vec3{ 0, 0, 0 };
 			carry.z += WornHeelBodyRise();
 			Vec3 aim = isAttacking && isAttackLaunched ? aimShift * swingExtension : Vec3{ 0, 0, 0 };
+			TrackPunchSpot(dt);
 			unarmedState = ComputeUnarmedStrikeState(carry, aim);
+			UpdatePunchAim(dt);
 			Degrees counter = Radians{ counterTurn };
 			Degrees hipYaw{ stance.hipYaw.degrees + counter.degrees + unarmedState.hipYawDeg };
 			Vec3 modelPos{ BodyLunge() + carry.x + balanceShift.x + unarmedState.pelvisShiftX, carry.y + balanceShift.y + unarmedState.pelvisShiftY, -stance.crouch - unarmedState.crouchDelta - lungeCrouch + carry.z };
@@ -7625,6 +7674,7 @@ namespace
 				jabHandSnap = CaptureGrippingHands(*pose, model, weapon, true, unarmedState.punchArm);
 			}
 			ApplyJabFinalPose(*pose);
+			AimAuthoredJabByIK(*pose);
 			if (weapon && isCrosspieceJab && jabHandSnap.count > 0)
 			{
 				AdjustWeaponFrameForVariation(*pose, model, *weapon, jabHandSnap);
@@ -10778,6 +10828,476 @@ namespace
 			if (isKeyframeMode) return;
 			isSwinging = false;
 			swingChoice = Cycle(swingChoice, swingCount, delta);
+		}
+
+
+		// ---- Unarmed attack choice, punch tracking and footwork for a better attack (RD-118) ----
+
+		static constexpr float PUNCH_LEAD_MAX_SECONDS = 0.35f;    // The most of the target's motion ahead that a punch leads
+		static constexpr float PUNCH_LEAD_MAX_METRES = 0.30f;     // And the most it leads it by
+		static constexpr float PUNCH_AIM_SPEED = 3.0f;            // Metres a second the punch's aim may move, so the fist never swerves
+		static constexpr float PUNCH_COMMIT_SECONDS = 0.04f;      // The aim stops correcting this long before contact, so a late dodge can still make the punch miss
+		static constexpr float PUNCH_MAX_OFF_LINE_DEG = 40.0f;    // The furthest off straight ahead a punch is aimed
+		static constexpr float PUNCH_KNUCKLE_AHEAD = 0.07f;       // From the wrist to the knuckles of the closed fist, along the forearm
+		static constexpr float PUNCH_MAX_EXTENSION = 0.985f;      // Of the arm's length: the elbow never locks straight
+		static constexpr float PUNCH_SHOULDER_AIM_DEG = 12.0f;    // The most the chest turns to bring the shoulder behind a punch aimed off the line
+		static constexpr float UNARM_MAKE_ROOM_FOR_KICK = 0.35f;   // The chance, when a punch can land but a kick is only too close, that she steps back to make room for the kick
+		static constexpr float UNARM_ROOM_MAX_SECONDS = 1.6f;     // The longest she steps back or in to make room for a chosen attack before she attacks with what she can
+		static constexpr float UNARM_ROOM_MARGIN = 0.04f;         // Room past the least distance of an attack before she stops stepping back for it
+		static constexpr float UNARM_ANGLE_MARGIN_DEG = 6.0f;     // And degrees inside its widest angle
+		static constexpr float UNARM_MAX_OFF_ANGLE_DEG = 45.0f;   // A target further off her facing than this is not attacked
+
+		struct UnarmedMoveRange
+		{
+			float weight = 1.0f;       // How often the move is picked among those that can land
+			float minDistance = 0.0f;  // Nearer than this to its spot, the move has no room
+			float reachBonus = 0.0f;   // Past the swing's Reach, by the step or lunge into it
+			float maxAngleDeg = 35.0f; // The furthest off her facing the spot may be
+		};
+
+		static UnarmedMoveRange UnarmedRangeOf(EUnarmedMove move)
+		{
+			switch (move)
+			{
+			case EUnarmedMove::StraightJab:     return UnarmedMoveRange{ 2.4f, 0.25f, 0.14f, 35.0f };
+			case EUnarmedMove::Uppercut:        return UnarmedMoveRange{ 1.5f, 0.20f, 0.12f, 30.0f };
+			case EUnarmedMove::LowKick:         return UnarmedMoveRange{ 1.6f, 0.40f, 0.08f, 35.0f };
+			case EUnarmedMove::RoundhouseKick:  return UnarmedMoveRange{ 1.8f, 0.62f, 0.10f, 40.0f };
+			case EUnarmedMove::HighKick:        return UnarmedMoveRange{ 0.7f, 0.68f, 0.08f, 35.0f };
+			default:                            return UnarmedMoveRange{ 0.0f, 0.0f, 0.0f, 0.0f };
+			}
+		}
+
+		static bool IsUnarmedKickMove(EUnarmedMove move)
+		{
+			return move == EUnarmedMove::LowKick || move == EUnarmedMove::RoundhouseKick || move == EUnarmedMove::HighKick;
+		}
+
+		enum class EUnarmedFit : int32 { Fits, TooFar, TooClose, OffAngle, NoSpot };
+
+		// The spot a move goes for: the one she looks at if the move is meant for it, else the nearest of the spots it is meant for
+		bool TryGetUnarmedMoveSpot(int32 profile, Combat::TargetSpotIndex gazeIdx, OUT Combat::TargetSpotIndex& spotIndex, OUT Combat::VulnerableSpot& spot) const
+		{
+			auto* target = Target();
+			if (!target || profile < 0 || profile >= profileCount) return false;
+			const auto& targets = attackProfiles[profile].targets;
+			Combat::VulnerableSpot g;
+			if (target->TryGetSpot(gazeIdx, OUT g) && (targets.bits == 0 || Combat::HasSpot(targets, g.spot)))
+			{
+				spotIndex = gazeIdx;
+				spot = g;
+				return true;
+			}
+			float best = 1.0e9f;
+			bool found = false;
+			float travel = footwork ? footwork->Travel() : 0.0f;
+			for (int32 si = 0; si < target->SpotCount(); si++)
+			{
+				Combat::TargetSpotIndex cand{ si };
+				Combat::VulnerableSpot cs;
+				if (!target->TryGetSpot(cand, OUT cs)) continue;
+				if (targets.bits != 0 && !Combat::HasSpot(targets, cs.spot)) continue;
+				float dx = cs.worldPosition.x - travel;
+				float d = dx * dx + cs.worldPosition.y * cs.worldPosition.y;
+				if (d < best)
+				{
+					best = d;
+					spotIndex = cand;
+					spot = cs;
+					found = true;
+				}
+			}
+			return found;
+		}
+
+		// Whether the move can land on its spot from where she stands, judging where the spot will be when the strike arrives
+		EUnarmedFit UnarmedMoveFit(int32 profile, cr_vec3 spot, bool relaxed) const
+		{
+			const auto& sw = Weapons().swings[swingIndices[attackProfiles[profile].id]];
+			UnarmedMoveRange range = UnarmedRangeOf(sw.unarmedMove);
+			float travel = footwork ? footwork->Travel() : 0.0f;
+			Vec3 predicted = spot;
+			if (hasPunchSpotSample)
+			{
+				float lead = clamp(attackProfiles[profile].commitSeconds, 0.0f, PUNCH_LEAD_MAX_SECONDS);
+				Vec3 ahead = punchSpotVelocity * lead;
+				float len = Length(ahead);
+				if (len > PUNCH_LEAD_MAX_METRES) ahead = ahead * (PUNCH_LEAD_MAX_METRES / len);
+				predicted = predicted + ahead;
+			}
+			float dx = predicted.x - travel;
+			float dy = predicted.y;
+			float distance = sqrtf(dx * dx + dy * dy);
+			float angle = fabsf(Degrees(Radians{ atan2f(dy, dx) }).degrees);
+			float slack = relaxed ? UNARM_ROOM_MARGIN : 0.0f;
+			float angleSlack = relaxed ? UNARM_ANGLE_MARGIN_DEG : 0.0f;
+			if (dx <= 0.0f || angle > min(UNARM_MAX_OFF_ANGLE_DEG, range.maxAngleDeg) + angleSlack) return EUnarmedFit::OffAngle;
+			float reach = attackProfiles[profile].strikeReach + range.reachBonus + Weapons().attack.balance.rangeTolerance;
+			if (distance > reach + slack) return EUnarmedFit::TooFar;
+			if (distance < range.minDistance - slack) return EUnarmedFit::TooClose;
+			return EUnarmedFit::Fits;
+		}
+
+		// Picks an unarmed attack by weight among those that can land from here. If none can, picks one to make room for:
+		// roomToMake is +1 to step in (too far), -1 to step back (too close or too far round), 0 if nothing can be made to land.
+		// Returns the profile, or -1
+		int32 ChooseUnarmedAttack(int32 candidate, Combat::TargetSpotIndex gazeIdx, OUT Combat::TargetSpotIndex& spotIndex, OUT int32& roomToMake)
+		{
+			roomToMake = 0;
+			int32 fits[MAX_SWINGS];
+			float fitWeight[MAX_SWINGS];
+			int32 fitCount = 0;
+			float fitTotal = 0.0f;
+			int32 roomProfile = -1;
+			Combat::TargetSpotIndex roomSpot = Combat::TargetSpotIndex::Invalid();
+			float roomWeight = -1.0f;
+			int32 roomDir = 0;
+			int32 crampedKick = -1;          // A kick that only lacks room, the likeliest of them
+			Combat::TargetSpotIndex crampedSpot = Combat::TargetSpotIndex::Invalid();
+			float crampedWeight = 0.0f;
+			float travel = footwork ? footwork->Travel() : 0.0f;
+			bool canStepBack = travel > -Weapons().footwork.maxTravel + 0.05f;
+
+			for (int32 pi = 0; pi < profileCount; pi++)
+			{
+				const auto& sw = Weapons().swings[swingIndices[attackProfiles[pi].id]];
+				UnarmedMoveRange range = UnarmedRangeOf(sw.unarmedMove);
+				if (range.weight <= 0.0f) continue;
+				Combat::TargetSpotIndex si = Combat::TargetSpotIndex::Invalid();
+				Combat::VulnerableSpot spot;
+				if (!TryGetUnarmedMoveSpot(pi, gazeIdx, OUT si, OUT spot)) continue;
+				float w = range.weight * clamp(sw.frequency, 0.0f, 1.0f);
+				if (pi == candidate) w *= 1.5f; // The fighter's own pick is favoured a little
+				EUnarmedFit fit = UnarmedMoveFit(pi, spot.worldPosition, false);
+				if (fit == EUnarmedFit::Fits)
+				{
+					fits[fitCount] = pi;
+					fitWeight[fitCount] = w;
+					fitCount++;
+					fitTotal += w;
+					continue;
+				}
+				if (fit == EUnarmedFit::NoSpot) continue;
+				int32 dir = fit == EUnarmedFit::TooFar ? 1 : -1;
+				if (dir < 0 && !canStepBack) continue;
+				if (fit == EUnarmedFit::TooClose && IsUnarmedKickMove(sw.unarmedMove))
+				{
+					if (w > crampedWeight) { crampedWeight = w; crampedKick = pi; crampedSpot = si; }
+				}
+				float dx = spot.worldPosition.x - travel;
+				float distance = sqrtf(dx * dx + spot.worldPosition.y * spot.worldPosition.y);
+				float gap = fit == EUnarmedFit::TooFar ? distance - (attackProfiles[pi].strikeReach + range.reachBonus) : (fit == EUnarmedFit::TooClose ? range.minDistance - distance : 0.5f);
+				// The attack she can most nearly make room for, weighted by how often it is wanted
+				float roomScore = w / (0.25f + max(0.0f, gap));
+				if (roomScore > roomWeight)
+				{
+					roomWeight = roomScore;
+					roomProfile = pi;
+					roomSpot = si;
+					roomDir = dir;
+				}
+			}
+
+			// Even when a punch can land, she sometimes steps back to make room for a kick that is only too close, so kicks come up in a bout
+			if (fitCount > 0 && crampedKick >= 0 && canStepBack && Random::NextFloat(attackRng, 0.0f, 1.0f) < UNARM_MAKE_ROOM_FOR_KICK)
+			{
+				roomToMake = -1;
+				spotIndex = crampedSpot;
+				return crampedKick;
+			}
+
+			if (fitCount > 0)
+			{
+				float pick = Random::NextFloat(attackRng, 0.0f, 1.0f) * fitTotal;
+				int32 chosen = fits[fitCount - 1];
+				for (int32 i = 0; i < fitCount; i++)
+				{
+					if (pick <= fitWeight[i]) { chosen = fits[i]; break; }
+					pick -= fitWeight[i];
+				}
+				Combat::VulnerableSpot spot;
+				if (TryGetUnarmedMoveSpot(chosen, gazeIdx, OUT spotIndex, OUT spot)) return chosen;
+			}
+			if (roomProfile >= 0)
+			{
+				roomToMake = roomDir;
+				spotIndex = roomSpot;
+				return roomProfile;
+			}
+			return -1;
+		}
+
+		// Steps back to make room for the chosen attack, until there is room, the time is up, or she can go back no further. True while she is still making room
+		bool AdvanceUnarmedRoom(float dt)
+		{
+			if (unarmedRoomProfile < 0) return false;
+			unarmedRoomSeconds += max(0.0f, dt);
+			auto* target = Target();
+			Combat::VulnerableSpot spot;
+			bool haveSpot = target && unarmedRoomProfile < profileCount && target->TryGetSpot(unarmedRoomSpot, OUT spot);
+			bool done = !haveSpot || !IsUnarmed() || unarmedRoomSeconds >= UNARM_ROOM_MAX_SECONDS || isSwinging;
+			if (!done)
+			{
+				EUnarmedFit fit = UnarmedMoveFit(unarmedRoomProfile, spot.worldPosition, true);
+				if (fit == EUnarmedFit::Fits) done = true;
+				else if (unarmedRoomDir > 0) done = true; // Too far: the attack's own approach closes the distance
+				else if (footwork->Travel() <= -Weapons().footwork.maxTravel + 0.05f) done = true;
+			}
+			if (!done)
+			{
+				if (!footwork->IsBusy() && canSwitchIntention)
+				{
+					if (footwork->TryStart(EFighterMove::Retreat))
+					{
+						lastMove = EFighterMove::Retreat;
+						intentionClock = 0.0f;
+						canSwitchIntention = false;
+					}
+				}
+				return true;
+			}
+
+			int32 profile = unarmedRoomProfile;
+			Combat::TargetSpotIndex si = unarmedRoomSpot;
+			unarmedRoomProfile = -1;
+			unarmedRoomSeconds = 0.0f;
+			if (!haveSpot || isSwinging || isAttacking) return false;
+			if (UnarmedMoveFit(profile, spot.worldPosition, true) != EUnarmedFit::Fits)
+			{
+				// Still no room for it: take whatever lands from here
+				int32 room = 0;
+				profile = ChooseUnarmedAttack(-1, gazeSpot, OUT si, OUT room);
+				if (profile < 0 || room != 0) return false;
+			}
+			char result[32] = "";
+			StartUnarmedAttack(profile, si, IN OUT result);
+			return false;
+		}
+
+		// Starts the attack of a profile on a spot, as TryStartAttack does once it has chosen
+		void StartUnarmedAttack(int32 k, Combat::TargetSpotIndex si, IN OUT char(&attackResult)[32])
+		{
+			auto* target = Target();
+			Combat::VulnerableSpot spot;
+			if (!target || !approach || k < 0 || k >= profileCount || !target->TryGetSpot(si, OUT spot))
+			{
+				SafeFormat(attackResult, "Failed: no target spot");
+				return;
+			}
+			attackSpot = si;
+			attackProfile = k;
+			swingChoice = attackProfiles[k].id;
+			auto sense = ApproachSenseOf(spot.worldPosition);
+			float distance = Combat::GetDistanceAlongFacing(sense.base, spot.worldPosition, sense.facing);
+			Combat::CombatBalanceSettings attackBalance = AttackBalanceFor(k);
+			approach->SetSettings(attackBalance);
+			approach->Start(attackProfiles[k], sense);
+			isAttacking = true;
+			isAttackLaunched = false;
+			attackClock = 0;
+			targetDistance = distance;
+			approachPhase = approach->Phase();
+			attackEntry = Combat::ChooseAttackEntry(distance, attackProfiles[k], attackBalance);
+			if (gaze) gaze->Lock(attackSpot);
+			gazeSpot = attackSpot;
+			isRiposte = exchangeCommand.isRiposte;
+			if (isRiposte) score.ripostes++;
+			if (exchange) exchange->OnAttackStarted();
+			punchAimActive = false;
+			SafeFormat(attackResult, "Attack Started");
+		}
+
+		// Follows the live spot of the attack, for the lead of a punch and for judging where a moving target will be
+		void TrackPunchSpot(float dt)
+		{
+			auto* target = Target();
+			Combat::VulnerableSpot spot;
+			if (!IsAIOn() || !IsUnarmed() || !target || !target->TryGetSpot(isAttacking ? attackSpot : gazeSpot, OUT spot))
+			{
+				hasPunchSpotSample = false;
+				punchSpotVelocity = Vec3{ 0, 0, 0 };
+				return;
+			}
+			if (hasPunchSpotSample && dt > 1.0e-4f && punchSpotSampleIndex == (isAttacking ? attackSpot : gazeSpot))
+			{
+				Vec3 v = (spot.worldPosition - punchSpotSample) * (1.0f / dt);
+				float speed = Length(v);
+				if (speed > 6.0f) v = v * (6.0f / speed);
+				float blend = clamp(dt / 0.08f, 0.0f, 1.0f);
+				punchSpotVelocity = Lerp(punchSpotVelocity, v, blend);
+			}
+			else
+			{
+				punchSpotVelocity = Vec3{ 0, 0, 0 };
+			}
+			punchSpotSample = spot.worldPosition;
+			punchSpotSampleIndex = isAttacking ? attackSpot : gazeSpot;
+			hasPunchSpotSample = true;
+		}
+
+
+		// The point the punching fist is aimed at, in her facing space: the live spot of the attack, led by its motion over the time left to contact.
+		// The aim follows that point at a limited speed, and stops correcting just before contact, so a late dodge can still make the punch miss
+		void UpdatePunchAim(float dt)
+		{
+			punchAimUsable = false;
+			if (!IsAIOn() || !IsUnarmed() || isCrosspieceJab || !isSwinging || !unarmedState.isActive)
+			{
+				punchAimActive = false;
+				return;
+			}
+			auto* sw = Swing();
+			if (!sw || (sw->unarmedMove != EUnarmedMove::StraightJab && sw->unarmedMove != EUnarmedMove::Uppercut))
+			{
+				punchAimActive = false;
+				return;
+			}
+			auto* target = Target();
+			Combat::VulnerableSpot spot;
+			if (!target || !target->TryGetSpot(attackSpot, OUT spot))
+			{
+				punchAimActive = false;
+				return;
+			}
+
+			float poseSeconds = jabPrepSeconds > 0 ? max(0.0f, swingSeconds - jabPrepSeconds) : swingSeconds;
+			float dur = max(0.05f, sw->duration);
+			float approachSec = hasSwingFrom ? max(0.0f, sw->approach) : 0.0f;
+			float strikeAt = approachSec + 0.55f * dur;
+			for (int32 k = 0; k < sw->keyCount; k++)
+			{
+				if (sw->keys[k].phase == ESwingPhase::Strike)
+				{
+					strikeAt = approachSec + clamp(sw->keys[k].time, 0.0f, dur);
+					break;
+				}
+			}
+			float toContact = strikeAt - poseSeconds;
+			bool committed = toContact <= PUNCH_COMMIT_SECONDS;
+
+			if (!punchAimActive)
+			{
+				punchAimActive = true;
+				punchAimCommitted = false;
+				punchAimPoint = spot.worldPosition;
+			}
+			if (committed) punchAimCommitted = true;
+			if (!punchAimCommitted)
+			{
+				float lead = clamp(toContact, 0.0f, PUNCH_LEAD_MAX_SECONDS);
+				Vec3 ahead = punchSpotVelocity * lead;
+				float len = Length(ahead);
+				if (len > PUNCH_LEAD_MAX_METRES) ahead = ahead * (PUNCH_LEAD_MAX_METRES / len);
+				Vec3 wanted = spot.worldPosition + ahead;
+				Vec3 step = wanted - punchAimPoint;
+				float stepLen = Length(step);
+				float most = PUNCH_AIM_SPEED * max(0.0f, dt);
+				if (stepLen > most && stepLen > 1.0e-5f) step = step * (most / stepLen);
+				punchAimPoint = punchAimPoint + step;
+			}
+			punchAimUsable = true;
+		}
+
+		// Limits a punch's aim to what the arm can reach from the shoulder without locking the elbow, and to within PUNCH_MAX_OFF_LINE_DEG of straight ahead
+		Vec3 LimitPunchAim(cr_vec3 shoulder, cr_vec3 aim, float armLength) const
+		{
+			Vec3 to = aim - shoulder;
+			float dist = Length(to);
+			if (dist < 1.0e-4f) return shoulder + Vec3{ 0.2f, 0, 0 };
+			float flat = sqrtf(to.x * to.x + to.y * to.y);
+			float angle = atan2f(to.y, to.x);
+			float most = PUNCH_MAX_OFF_LINE_DEG * 3.14159265f / 180.0f;
+			if (to.x <= 0.0f || fabsf(angle) > most)
+			{
+				float limited = clamp(angle, -most, most);
+				if (to.x <= 0.0f) limited = angle >= 0.0f ? most : -most;
+				to.x = flat * cosf(limited);
+				to.y = flat * sinf(limited);
+			}
+			dist = Length(to);
+			float maxReach = armLength * PUNCH_MAX_EXTENSION + PUNCH_KNUCKLE_AHEAD;
+			float minReach = armLength * 0.45f;
+			float use = clamp(dist, minReach, maxReach);
+			return shoulder + to * (use / max(dist, 1.0e-4f));
+		}
+
+		// The authored jab: after Jab-Final and the shoulder turn have posed the arm, the punching arm is solved by IK so the knuckles go to the aim,
+		// blended in by the jab weight. The chest turns a little to bring the shoulder behind an aim off the line
+		void AimAuthoredJabByIK(Skinning::ISkeletonPose& pose)
+		{
+			if (!punchAimUsable || !unarmedState.useJabKeyframe || isCrosspieceJab) return;
+			int32 arm = unarmedState.punchArm;
+			if (arm < 0 || arm > 1) return;
+			float w = clamp(unarmedState.jabWeight, 0.0f, 1.0f);
+			if (w <= 1.0e-3f) return;
+			int32 nBones = pose.BoneCount();
+			int32 sb = shoulderBones[arm];
+			int32 eb = elbowBones[arm];
+			int32 hb = handBones[arm];
+			if (sb < 0 || eb < 0 || hb < 0 || sb >= nBones || eb >= nBones || hb >= nBones) return;
+
+			Vec3 shoulder = (lastModel * pose.GetBoneWorld(sb)).GetPosition();
+			Vec3 aim = LimitPunchAim(shoulder, punchAimPoint, armLengths[arm]);
+
+			// The chest turns towards an aim off straight ahead, a share of the angle, limited
+			Vec3 toAim = aim - shoulder;
+			float offDeg = Degrees(Radians{ atan2f(toAim.y, max(0.05f, toAim.x)) }).degrees;
+			float chestTurn = clamp(0.35f * offDeg, -PUNCH_SHOULDER_AIM_DEG, PUNCH_SHOULDER_AIM_DEG) * w;
+			if (fabsf(chestTurn) > 0.05f && pelvisBone >= 0)
+			{
+				int32 spine = pose.Parent(sb);
+				for (int32 b = sb; b >= 0 && b < nBones; b = pose.Parent(b))
+				{
+					// The first bone above the shoulder that the head also hangs from
+					bool headAbove = false;
+					for (int32 h = headBone; h >= 0 && h < nBones; h = pose.Parent(h))
+					{
+						if (h == b) { headAbove = true; break; }
+					}
+					if (headAbove && b != sb)
+					{
+						spine = b;
+						break;
+					}
+				}
+				if (spine >= 0 && spine < nBones && spine != pelvisBone)
+				{
+					TurnBoneAboutUp(pose, spine, chestTurn);
+					shoulder = (lastModel * pose.GetBoneWorld(sb)).GetPosition();
+					aim = LimitPunchAim(shoulder, punchAimPoint, armLengths[arm]);
+				}
+			}
+
+			std::vector<Matrix4x4> world((size_t)nBones, Matrix4x4::Identity());
+			for (int32 b = 0; b < nBones; b++) world[(size_t)b] = lastModel * pose.GetBoneWorld(b);
+
+			Vec3 hand = world[(size_t)hb].GetPosition();
+			// The knuckles are ahead of the wrist along the forearm, so the wrist stops short of the aim by that much
+			Vec3 dir = NormalizeOr(aim - shoulder, Vec3{ 1, 0, 0 });
+			Vec3 wristAim = aim - dir * PUNCH_KNUCKLE_AHEAD;
+			Vec3 wristTarget = Lerp(hand, wristAim, w);
+
+			float sideSign = arm == 0 ? 1.0f : -1.0f;
+			Vec3 pole = (shoulder + wristTarget) * 0.5f + Vec3{ 0.0f, sideSign * 0.18f, -0.16f };
+			SolveTwoBoneInWorld(pose, world, sb, eb, hb, wristTarget, pole, 1.0f);
+
+			// Write the shoulder and elbow back as IK corrections; the hand and fingers keep their local rotations and follow
+			int32 solveBones[2] = { sb, eb };
+			for (int32 si = 0; si < 2; si++)
+			{
+				int32 b = solveBones[si];
+				Matrix4x4 desiredModel = InvertMatrix(lastModel) * world[(size_t)b];
+				int32 parent = pose.Parent(b);
+				Matrix4x4 desiredLocal = desiredModel;
+				if (parent >= 0 && parent < nBones)
+				{
+					Matrix4x4 parentModel = InvertMatrix(lastModel) * world[(size_t)parent];
+					if (fabsf(Determinant(parentModel)) > 1.0e-12f) desiredLocal = InvertMatrix(parentModel) * desiredModel;
+				}
+				Matrix4x4 underlying = pose.GetBoneLocal(b);
+				if (!(fabsf(Determinant(underlying)) > 1.0e-12f)) continue;
+				pose.SetIKCorrection(b, InvertMatrix(underlying) * desiredLocal);
+			}
 		}
 
 		// The chin of her target, in her facing space: the Head spot, which is on the front of the head, lowered towards the chin
