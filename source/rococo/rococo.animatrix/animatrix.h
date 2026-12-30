@@ -287,7 +287,8 @@ namespace Rococo::Animatrix
 		TightsDesign = 12,  // The Tights Design mode: sheer tights with banded waist on the full model, inspector and mesh painter
 		BodywearDesign = 13, // The Bodywear Design mode: tight-fitting bodywear overlaying the body mesh (e.g. V cut briefs)
 		KeyFramePose = 14,  // The Key Frames pose editor: nude figure, bone group isolation, constrained bone posing and SEXML pose saving
-		HairEditor = 15     // The Hair Editor: the head alone, bald, framed by the camera
+		HairEditor = 15,    // The Hair Editor: the head alone, bald, framed by the camera
+		Analysis = 16       // Combat Analysis: replays saved combat SEXML logs frame by frame with slow motion and loop saving
 	};
 
 	// The apparel style settings and enums now live in rococo.apparel (rococo.apparel.h), which drafts, fits and skins the shoes, shirts and trousers.
@@ -327,7 +328,8 @@ namespace Rococo::Animatrix
 		TightsDesign = 8,   // Tights Design: full-model sheer tights debugger and mesh painter
 		BodywearDesign = 9, // Bodywear Design: tight-fitting bodywear debugger and mesh painter
 		KeyFramePose = 10,  // Key Frames: nude pose editor with bone group isolation and user-pose.sexml saving
-		HairEditor = 11     // Hair Editor: the character's head alone, bald, the hair model not shown
+		HairEditor = 11,    // Hair Editor: the character's head alone, bald, the hair model not shown
+		Analysis = 12       // Combat Analysis: replays saved combat SEXML logs frame by frame
 	};
 
 	// The parameters of the walk, the run and the sprint that are best judged by eye, each a field of IK::WalkSettings that the panel gives a slider on the tab of GetWalkTuning(...).tab.
@@ -658,6 +660,8 @@ namespace Rococo::Animatrix
 		HString weaponsFile;         // Ping path of the weapons file of the Weapons mode, (Animatrix (WeaponsFile "<ping path>")), or blank for none
 		ClothingGlossSettings clothing; // The gloss of the clothing materials, from an optional (Clothing ...) directive. Save writes the gloss on show
 		WeaponsSettings weapons;     // From the weapons file
+		HString mainHairstyle;       // Optional saved hairstyle filename (.hairstyle.sexml or .hairmodel) for Combat main fighter, blank = original hair
+		HString opponentHairstyle;   // Optional saved hairstyle filename (.hairstyle.sexml or .hairmodel) for Combat opponent, blank = original hair
 	};
 
 	// ---- animatrix.config.cpp ----
@@ -1005,6 +1009,8 @@ namespace Rococo::Animatrix
 	{
 		bool hasDoll;
 		cstr error;            // Why the mode cannot show, or blank
+		cstr mainHairstyle;    // Selected hairstyle filename for main fighter, or blank for original
+		cstr opponentHairstyle; // Selected hairstyle filename for opponent, or blank for original
 		cstr weapon;           // Blank if none
 		cstr guard;
 		cstr swing;
@@ -1083,6 +1089,13 @@ namespace Rococo::Animatrix
 		float hitRagdollDuration = 0.100f;        // 0 to 2 s, Combat mode ragdoll duration on hit
 		float defenceReactionSeconds = 0.033f;    // 0 to 0.25 s, human reflex reaction time from guard before reactive parry/evade
 		bool isHitRagdoll = false;                // Fighter 1 is currently in Combat-mode hit ragdoll
+		bool isRecording = false;
+		int32 recordBufferMB = 16;
+		int32 recordedFrames = 0;
+		uint64 totalRecordedFrames = 0;
+		float recordedSeconds = 0.0f;
+		uint64 recordBytesUsed = 0;
+		uint64 recordBytesCapacity = 0;
 	};
 
 	// The scene of the Weapons mode, its own and apart from the track's IStage: its own doll entities, posed by its own rig, its floor, its weapon, camera and lights. Nothing of the walk runs in it,
@@ -1113,6 +1126,9 @@ namespace Rococo::Animatrix
 		virtual void CycleKeyframe(int32 delta) = 0;
 		// The live skeleton pose of the main combat fighter body, or nullptr if none
 		[[nodiscard]] virtual const Dolls::Skinning::ISkeletonPose* GetBodyPose() const = 0;
+		// Applies a saved hairstyle (.hairstyle.sexml or .hairmodel) to fighter 0 (main) or 1 (opponent); blank restores original hair
+		virtual void SetFighterHairstyle(int32 fighterIndex, cstr fileName) = 0;
+		[[nodiscard]] virtual cstr FighterHairstyle(int32 fighterIndex) const = 0;
 		virtual void SetSwingSpeed(float speed) = 0;
 		virtual void SetPoseVariation(bool isOn) = 0;
 		virtual void SetPoseVariationRange(float degrees) = 0;
@@ -1176,11 +1192,88 @@ namespace Rococo::Animatrix
 		// The Opponent mode: gives the morph settings to one fighter, hers (toOpponent false) or the opponent's (true), which then keeps them while the Opponent mode lasts.
 		// Both fighters start unmorphed when the Opponent mode is entered. Does nothing outside the Opponent mode
 		virtual void AssignMorph(bool toOpponent, const DollMorphSettings& morph) = 0;
+		virtual void SetRecordBufferMB(int32 megabytes) = 0;
+		virtual bool ToggleRecording(OUT char* outStatus, size_t outStatusCapacity) = 0;
+		virtual bool SnapshotRecording(OUT char* outSavedFileName, size_t outFileNameCapacity, OUT char* outStatus, size_t outStatusCapacity) = 0;
 		virtual void GetTelemetry(WeaponTelemetry& telemetry) const = 0;
 		virtual void Free() = 0;
 	};
 
 	[[nodiscard]] IWeaponStage* CreateWeaponStage(Platform& platform);
+
+	// ---- animatrix.analysis.stage.cpp ----
+
+	struct AnalysisFighterTelemetry
+	{
+		bool isPresent = false;
+		char weaponName[64] = { 0 };
+		char guardName[64] = { 0 };
+		char swingName[64] = { 0 };
+		char attackSpot[32] = { 0 };
+		char gazeSpot[32] = { 0 };
+		char attackResult[48] = { 0 };
+		char lastEvent[48] = { 0 };
+		char intention[64] = { 0 };
+		char moveName[32] = { 0 };
+		char aiSummary[160] = { 0 };
+		char stateSummary[160] = { 0 };
+		char equipSummary[160] = { 0 };
+		int32 scoreHits = 0;
+		int32 scoreParries = 0;
+		int32 scoreHitsTaken = 0;
+	};
+
+	struct AnalysisTelemetry
+	{
+		bool isLoaded = false;
+		bool isPlaying = false;
+		bool isLooping = false;
+		int32 frameCount = 0;
+		int32 currentPos = 0;         // 0 .. frameCount-1
+		uint64 currentFrameIndex = 0; // Original recorded frame index
+		uint64 firstFrameIndex = 0;
+		uint64 lastFrameIndex = 0;
+		float currentTime = 0.0f;
+		float totalDuration = 0.0f;
+		float playbackSpeed = 1.0f;   // 0.05 .. 2.0
+		int32 loopStartPos = 0;       // 0 .. frameCount-1
+		int32 loopEndPos = 0;         // 0 .. frameCount-1
+		uint64 loopStartFrameIndex = 0;
+		uint64 loopEndFrameIndex = 0;
+		char loadedFileName[160] = { 0 };
+		char status[256] = { 0 };
+		AnalysisFighterTelemetry fighters[2];
+	};
+
+	ROCOCO_INTERFACE IAnalysisStage
+	{
+		virtual void Build(const AnimatrixConfig& config) = 0;
+		virtual void Activate() = 0;
+		virtual void Deactivate() = 0;
+		[[nodiscard]] virtual bool IsActive() const = 0;
+		virtual void Update(Seconds dt) = 0;
+
+		virtual bool LoadLog(cstr fileName, OUT char* outStatus, size_t outStatusCapacity) = 0;
+		virtual bool SaveLoopClip(OUT char* outSavedFileName, size_t outFileNameCapacity, OUT char* outStatus, size_t outStatusCapacity) = 0;
+		virtual void TogglePlayPause() = 0;
+		virtual void StepFrame(int32 delta) = 0;
+		virtual void SetScrubPos(int32 pos) = 0;
+		virtual void SetPlaybackSpeed(float speed) = 0;
+		virtual void SetLooping(bool isLooping) = 0;
+		virtual void SetLoopStartPos(int32 pos) = 0;
+		virtual void SetLoopEndPos(int32 pos) = 0;
+
+		virtual void DragView(int32 dx, int32 dy) = 0;
+		virtual void ZoomBy(int32 clicks) = 0;
+		virtual void RotateViewBy(Degrees turn) = 0;
+		virtual void ResetView() = 0;
+		virtual void MoveFreeCamera(float forward, float right, float up, float metresPerSecond, float realSeconds) = 0;
+
+		virtual void GetTelemetry(OUT AnalysisTelemetry& telemetry) const = 0;
+		virtual void Free() = 0;
+	};
+
+	[[nodiscard]] IAnalysisStage* CreateAnalysisStage(Platform& platform);
 
 	// ---- animatrix.cloth.stage.cpp ----
 
@@ -1595,6 +1688,19 @@ namespace Rococo::Animatrix
 		int32 lateralLevel = 2;         // 1 .. 9
 		int32 curlLevel = 2;            // 1 .. 9
 		int32 seed = 1;                 // 1 .. 999 base seed (each card derives its own seed)
+		float gather = 0.0f;            // 0 .. 1: with a flow spline, 0 = parallel to guide, 1 = converge on guide end
+	};
+
+	struct HairBunSettings
+	{
+		int32 coilCount = 3;            // 1 .. 12 coiled hair ribbons
+		float coilWidth = 0.025f;       // Metres, 0.008 .. 0.200
+		float turns = 2.0f;             // 0.5 .. 6.0 spiral turns per coil
+		float radius = 0.045f;          // Metres, 0.015 .. 0.150 base radius
+		float height = 0.045f;          // Metres, 0.010 .. 0.150 dome height
+		float twistDeg = 0.0f;          // Degrees, -180 .. 180 rotation about the surface-normal axis
+		int32 seed = 1;                 // 1 .. 999
+		int32 braidCount = 0;           // 0 .. coilCount outermost coils built as three-strand braids
 	};
 
 	struct HairPartingOverlay
@@ -1620,6 +1726,43 @@ namespace Rococo::Animatrix
 		Vec3 sideCombDir[SIDE_COMB_PTS] = {};
 		Vec3 sideCombDirRight[SIDE_COMB_PTS] = {};
 		int32 highlightSide = -1;        // 0 = Left, 1 = Right, while the cursor is over that side's Generate button, otherwise -1
+
+		struct FlowCurve
+		{
+			const Vec3* curvePts = nullptr;
+			int32 curveCount = 0;
+			const Vec3* vertices = nullptr;
+			int32 vertexCount = 0;
+		};
+		FlowCurve flow[2] = {};          // 0 = Left, 1 = Right committed guide flow splines
+		bool isDrawingFlow = false;      // True while placing points for a side's guide flow spline
+		int32 drawingFlowSide = -1;      // 0 = Left, 1 = Right
+		FlowCurve draftFlow = {};
+		bool hasFlowPreviewPt = false;
+		Vec3 flowPreviewPt{ 0.0f, 0.0f, 0.0f };
+		bool flowPreviewOnHead = false;
+		int32 selectedFlowSide = -1;
+		int32 selectedFlowVertex = -1;
+		int32 hoveredFlowSide = -1;
+		int32 hoveredFlowVertex = -1;
+		int32 bunPickMode = 0;           // 0 = idle, 1 = placing new bun, 2 = moving selected bun
+		bool hasBunCursor = false;
+		Vec3 bunCursorPos{ 0.0f, 0.0f, 0.0f };
+		bool hasSelectedBun = false;
+		Vec3 selectedBunPos{ 0.0f, 0.0f, 0.0f };
+		bool hasBunAxis = false;         // Base ring and axis of the selected bun, showing its orientation
+		Vec3 bunAxisBase{ 0.0f, 0.0f, 0.0f };
+		Vec3 bunAxisTip{ 0.0f, 0.0f, 0.0f };
+		static constexpr int32 BUN_RING_PTS = 32;
+		int32 bunRingCount = 0;
+		Vec3 bunRing[BUN_RING_PTS] = {};
+		bool isMirrored = false;         // The selected parting is mirrored across the head's symmetry plane
+		int32 mirrorCurveCount = 0;
+		Vec3 mirrorCurvePts[MAX_CURVE_PTS] = {};
+		int32 mirrorVertexCount = 0;
+		Vec3 mirrorVertices[MAX_VERTICES] = {};
+		FlowCurve mirrorFlow[2] = {};    // Reflected guide flow splines, 0 = Left, 1 = Right
+		FlowCurve mirrorDraftFlow = {};  // Reflected draft while drawing a flow spline
 	};
 
 	struct HairPartingDebug
@@ -1664,6 +1807,24 @@ namespace Rococo::Animatrix
 		int32 activePartingTriangles = 0;
 		HairPartingDebug partingDebug;
 		int32 partingCardsState = 0;   // 0 = none selected, 1 = curve only, 2 = stale cards, 3 = generated cards
+		bool isDrawingFlow = false;
+		int32 drawingFlowSide = -1;
+		int32 drawingFlowPointCount = 0;
+		int32 sideFlowPointCount[2] = { 0, 0 };
+		static constexpr int32 MAX_BUN_NAMES = 32;
+		int32 bunPickMode = 0;               // 0 = idle, 1 = placing new bun, 2 = moving selected bun
+		int32 bunCount = 0;
+		int32 selectedBunIndex = -1;
+		uint32 bunIds[MAX_BUN_NAMES] = {};
+		bool selectedPartingMirrored = false;
+		bool partingMirrored[MAX_PARTING_NAMES] = {};
+		bool selectedPartingHidden = false;
+		bool partingHidden[MAX_PARTING_NAMES] = {};
+		HairBunSettings bunSettings;
+		int32 bunState = 0;                  // 0 = none selected, 1 = no mesh, 2 = stale, 3 = generated
+		int32 activeBunTriangles = 0;
+		bool isViewingBakedModel = false;
+		HString loadedStyleName;
 		HString status;
 	};
 
@@ -1710,6 +1871,8 @@ namespace Rococo::Animatrix
 		[[nodiscard]] virtual bool IsCreatingParting() const = 0;
 		virtual void SelectParting(int32 index) = 0;
 		virtual void DeleteSelectedParting() = 0;
+		virtual void ToggleSelectedPartingMirror() = 0;
+		virtual void ToggleSelectedPartingShown() = 0;
 		virtual void GenerateSelectedPartingSide(int32 side) = 0;
 		virtual void ClearSelectedPartingSide(int32 side) = 0;
 		virtual void MoveSelectedPartingUp() = 0;
@@ -1720,6 +1883,26 @@ namespace Rococo::Animatrix
 		virtual void DragPartingVertex(Vec2i cursor) = 0;
 		virtual void EndPartingVertexDrag() = 0;
 		[[nodiscard]] virtual bool IsDraggingPartingVertex() const = 0;
+		virtual void BeginFlowSpline(int32 side) = 0;
+		virtual void ClearFlowSpline(int32 side) = 0;
+		virtual void FinishFlowSpline() = 0;
+		virtual void UndoFlowSplinePoint() = 0;
+		virtual void CancelFlowSpline() = 0;
+		[[nodiscard]] virtual bool IsDrawingFlowSpline() const = 0;
+		virtual void BeginNewBun() = 0;
+		virtual void BeginMoveBun() = 0;
+		virtual void CancelBunPick() = 0;
+		virtual void SelectBun(int32 index) = 0;
+		virtual void DeleteSelectedBun() = 0;
+		virtual void GenerateSelectedBun() = 0;
+		virtual void SetBunSettings(const HairBunSettings& settings) = 0;
+		[[nodiscard]] virtual HairBunSettings BunSettings() const = 0;
+		virtual bool SaveBunSpec(cstr name) = 0;
+		virtual bool LoadBunSpec(cstr fileName) = 0;
+		virtual bool SaveEditableHairStyle(cstr name) = 0;
+		virtual bool SaveBakedHairStyle(cstr name) = 0;
+		virtual bool LoadHairStyle(cstr fileName) = 0;
+		virtual void ClearBakedView() = 0;
 		virtual void GetPartingOverlay(OUT HairPartingOverlay& overlay) const = 0;
 		virtual HairPartingDebug& PartingDebug() = 0;
 		[[nodiscard]] virtual ID_TEXTURE PreviewStripTexture() = 0;
@@ -2154,10 +2337,41 @@ namespace Rococo::Animatrix
 		HairPartingDelete,
 		HairPartingMoveUp,
 		HairPartingMoveDown,
+		HairPartingMirror,
+		HairPartingShow,
 		HairPartingGenerateLeft,
 		HairPartingGenerateRight,
 		HairPartingClearLeft,
-		HairPartingClearRight
+		HairPartingClearRight,
+		HairPartingFlowLeft,
+		HairPartingFlowRight,
+		HairPartingClearFlowLeft,
+		HairPartingClearFlowRight,
+		HairTabPartings,
+		HairTabBuns,
+		HairTabStyles,
+		HairBunNew,
+		HairBunMove,
+		HairBunDelete,
+		HairBunGenerate,
+		HairBunSpecSave,
+		HairBunSpecLoad,
+		HairStyleSaveSEXML,
+		HairStyleSaveModel,
+		HairStyleLoad,
+		HairStyleRefresh,
+		HairStyleClearBaked,
+		ModeAnalysis,
+		CombatRecordToggle,
+		CombatSnapshot,
+		CombatRecordExpandToggle,
+		AnalysisRefreshLogs,
+		AnalysisPlayPause,
+		AnalysisStepBack,
+		AnalysisStepForward,
+		AnalysisToggleLoop,
+		AnalysisSaveLoop,
+		AnalysisResetView
 	};
 
 	// The values the panel's sliders set
@@ -2300,7 +2514,21 @@ namespace Rococo::Animatrix
 		HairPartingRightTipWidth = 134,      // 0.01 to 0.18 m card tip width on the right
 		HairPartingRightLateral = 135,       // 1 to 9 lateral wave level on the right
 		HairPartingRightCurl = 136,          // 1 to 9 end curl level on the right
-		Count = 137
+		HairPartingGather = 137,             // 0 to 1 flow gather on the left side (0 parallel, 1 converge to guide end)
+		HairPartingRightGather = 138,        // 0 to 1 flow gather on the right side (0 parallel, 1 converge to guide end)
+		HairBunCoils = 139,                  // 1 to 12 coils in the selected hair bun
+		HairBunCoilWidth = 140,              // 0.008 to 0.200 m coil width
+		HairBunTurns = 141,                  // 0.5 to 6.0 spiral turns per coil
+		HairBunRadius = 142,                 // 0.015 to 0.150 m base radius
+		HairBunHeight = 143,                 // 0.010 to 0.150 m dome height
+		HairBunTwist = 144,                  // -180 to 180 deg rotation about surface normal
+		HairBunBraids = 145,                 // 0 to coil count outermost coils braided
+		CombatRecordBufferMB = 146,          // 16 to 1024 MB rolling combat log buffer size
+		AnalysisScrubFrame = 147,            // 0 to frameCount-1 frame index in Analysis playback
+		AnalysisSpeed = 148,                 // 0.05 to 2.0 slow-motion playback speed in Analysis mode
+		AnalysisLoopStart = 149,             // 0 to frameCount-1 loop start frame in Analysis mode
+		AnalysisLoopEnd = 150,               // 0 to frameCount-1 loop end frame in Analysis mode
+		Count = 151
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range
@@ -2332,6 +2560,11 @@ namespace Rococo::Animatrix
 
 		// Selects a hair parting by index in the Hair Editor's partings combo box
 		virtual void SelectHairParting(int32 index) = 0;
+		virtual void SelectHairBun(int32 index) = 0;
+		virtual void SelectHairBunSpec(int32 index) = 0;
+		virtual void SelectHairStyleItem(int32 index) = 0;
+		virtual void SelectCombatHairstyle(int32 fighterIndex, int32 index) = 0;
+		virtual void SelectAnalysisLog(int32 index) = 0;
 	};
 
 	ROCOCO_INTERFACE IHairPreviewRenderer
@@ -2351,6 +2584,10 @@ namespace Rococo::Animatrix
 		virtual bool IsEditingColour() const = 0;
 		virtual bool IsEditingText() const = 0;
 		virtual void GetPoseNameText(OUT char* buffer, int32 capacity) const = 0;
+		virtual void GetHairStyleNameText(OUT char* buffer, int32 capacity) const = 0;
+		virtual void GetHairBunSpecNameText(OUT char* buffer, int32 capacity) const = 0;
+		virtual void SetSavedHairStyleNames(const cstr* names, int32 count, cstr mainSelected, cstr oppSelected) = 0;
+		virtual void SetSavedBunSpecNames(const cstr* names, int32 count) = 0;
 
 		// Refreshes the property rows, the sliders and toggles from the telemetry and the walk settings the doll has, and the status line. A slider the user moved since the last update sets its value through the actions
 		virtual void Update(const StageTelemetry& telemetry, const Dolls::IK::WalkSettings& walk, cstr presetName, cstr status) = 0;
@@ -2420,6 +2657,8 @@ namespace Rococo::Animatrix
 		virtual void UpdateGarmentDesignPage(Apparel::EGarmentStudioKind kind, const GarmentDesignTelemetry& info) = 0;
 		virtual void UpdatePosePage(const PoseStageTelemetry& info) = 0;
 		virtual void UpdateHairPage(const HairCardTelemetry& info) = 0;
+		virtual void SetSavedCombatLogNames(const cstr* names, int32 count, int32 selectedIndex) = 0;
+		virtual void UpdateAnalysisPage(const AnalysisTelemetry& info) = 0;
 		[[nodiscard]] virtual GuiRect HairStripPreviewRect() const = 0;
 		[[nodiscard]] virtual GuiRect HairViewRect(Vec2i span) const = 0;
 

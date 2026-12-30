@@ -19,6 +19,10 @@
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.hair.stage.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.hair.cards.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.hair.partings.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.hair.buns.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.hair.styles.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.combat.recorder.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.analysis.stage.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.skinned.shirt.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.skinned.trousers.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.soles.cpp" />

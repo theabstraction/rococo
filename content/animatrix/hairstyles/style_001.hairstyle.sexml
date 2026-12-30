@@ -1,0 +1,318 @@
+(HairStyle
+	(Version 1) :
+	(CardTexture
+		(StrandCount 128)
+		(HairLength 0.85000)
+		(TangleChance 0.35000)
+		(TangleAmount 0.30000)
+		(Seed 1) :
+		(RootColour
+			(R 48)
+			(G 30)
+			(B 18)
+			(A 255)
+		) // RootColour
+
+		(TipColour
+			(R 112)
+			(G 74)
+			(B 42)
+			(A 255)
+		) // TipColour
+
+		(VariationColour
+			(R 156)
+			(G 114)
+			(B 68)
+			(A 255)
+		) // VariationColour
+
+	) // CardTexture
+
+	(Parting :
+		(Control
+			(X 0.06528)
+			(Y 0.14783)
+			(Z 0.00972)
+		) // Control
+
+		(Control
+			(X 0.06326)
+			(Y 0.15000)
+			(Z 0.00378)
+		) // Control
+
+		(Control
+			(X 0.06355)
+			(Y 0.14999)
+			(Z 0.00027)
+		) // Control
+
+		(Control
+			(X 0.06428)
+			(Y 0.14918)
+			(Z -0.00595)
+		) // Control
+
+		(Control
+			(X 0.06387)
+			(Y 0.14838)
+			(Z -0.01191)
+		) // Control
+
+		(Side
+			(Index 0)
+			(Generated false)
+			(CardsPerLayer 8)
+			(LayerCount 2)
+			(LayerSpacing 0.00800)
+			(FanAngleDeg 65.00000)
+			(Length 0.18000)
+			(TipWidth 0.04500)
+			(LateralLevel 2)
+			(CurlLevel 2)
+			(Seed 18)
+			(Gather 0.00000)
+			(FlowRootU 0.50000)
+		) // Side
+
+		(Side
+			(Index 1)
+			(Generated true)
+			(CardsPerLayer 13)
+			(LayerCount 1)
+			(LayerSpacing 0.00800)
+			(FanAngleDeg 60.00000)
+			(Length 0.10250)
+			(TipWidth 0.04500)
+			(LateralLevel 2)
+			(CurlLevel 2)
+			(Seed 39)
+			(Gather 0.00000)
+			(FlowRootU 0.50000)
+		) // Side
+
+	) // Parting
+
+	(Parting
+		(Mirrored true) :
+		(Control
+			(X 0.06570)
+			(Y 0.14562)
+			(Z 0.01689)
+		) // Control
+
+		(Control
+			(X 0.06727)
+			(Y 0.13695)
+			(Z 0.03224)
+		) // Control
+
+		(Control
+			(X 0.07435)
+			(Y 0.12080)
+			(Z 0.04265)
+		) // Control
+
+		(Control
+			(X 0.08018)
+			(Y 0.10265)
+			(Z 0.04792)
+		) // Control
+
+		(Control
+			(X 0.08569)
+			(Y 0.08415)
+			(Z 0.04971)
+		) // Control
+
+		(Side
+			(Index 0)
+			(Generated true)
+			(CardsPerLayer 17)
+			(LayerCount 4)
+			(LayerSpacing 0.00800)
+			(FanAngleDeg 25.00000)
+			(Length 0.18000)
+			(TipWidth 0.04500)
+			(LateralLevel 2)
+			(CurlLevel 2)
+			(Seed 35)
+			(Gather 0.00000)
+			(FlowRootU 1.00000) :
+			(FlowPt
+				(X 0.08569)
+				(Y 0.08415)
+				(Z 0.04971)
+			) // FlowPt
+
+			(FlowPt
+				(X 0.06408)
+				(Y 0.07941)
+				(Z 0.06225)
+			) // FlowPt
+
+			(FlowPt
+				(X 0.04825)
+				(Y 0.06853)
+				(Z 0.06837)
+			) // FlowPt
+
+			(FlowPt
+				(X 0.02511)
+				(Y 0.06469)
+				(Z 0.07225)
+			) // FlowPt
+
+			(FlowPt
+				(X 0.00438)
+				(Y 0.06915)
+				(Z 0.07490)
+			) // FlowPt
+
+			(FlowPt
+				(X -0.01240)
+				(Y 0.06658)
+				(Z 0.07372)
+			) // FlowPt
+
+			(FlowPt
+				(X -0.02491)
+				(Y 0.05014)
+				(Z 0.06852)
+			) // FlowPt
+
+			(FlowPt
+				(X -0.03347)
+				(Y 0.01931)
+				(Z 0.05117)
+			) // FlowPt
+
+			(FlowPt
+				(X -0.05260)
+				(Y 0.01385)
+				(Z 0.02981)
+			) // FlowPt
+
+		) // Side
+
+		(Side
+			(Index 1)
+			(Generated false)
+			(CardsPerLayer 8)
+			(LayerCount 2)
+			(LayerSpacing 0.00800)
+			(FanAngleDeg 25.00000)
+			(Length 0.18000)
+			(TipWidth 0.04500)
+			(LateralLevel 2)
+			(CurlLevel 2)
+			(Seed 70)
+			(Gather 0.00000)
+			(FlowRootU 0.50000)
+		) // Side
+
+	) // Parting
+
+	(Parting :
+		(Control
+			(X 0.07646)
+			(Y 0.12754)
+			(Z 0.03411)
+		) // Control
+
+		(Control
+			(X 0.06784)
+			(Y 0.14228)
+			(Z 0.02182)
+		) // Control
+
+		(Control
+			(X 0.06454)
+			(Y 0.14876)
+			(Z -0.00783)
+		) // Control
+
+		(Control
+			(X 0.07015)
+			(Y 0.13361)
+			(Z -0.03323)
+		) // Control
+
+		(Control
+			(X 0.07473)
+			(Y 0.11955)
+			(Z -0.04280)
+		) // Control
+
+		(Side
+			(Index 0)
+			(Generated true)
+			(CardsPerLayer 8)
+			(LayerCount 2)
+			(LayerSpacing 0.00800)
+			(FanAngleDeg 25.00000)
+			(Length 0.18000)
+			(TipWidth 0.04500)
+			(LateralLevel 2)
+			(CurlLevel 2)
+			(Seed 52)
+			(Gather 0.00000)
+			(FlowRootU 0.38298) :
+			(FlowPt
+				(X 0.06551)
+				(Y 0.14820)
+				(Z 0.00683)
+			) // FlowPt
+
+			(FlowPt
+				(X -0.01484)
+				(Y 0.16312)
+				(Z -0.00488)
+			) // FlowPt
+
+			(FlowPt
+				(X -0.06087)
+				(Y 0.13563)
+				(Z -0.00782)
+			) // FlowPt
+
+			(FlowPt
+				(X -0.07978)
+				(Y 0.07882)
+				(Z -0.00984)
+			) // FlowPt
+
+			(FlowPt
+				(X -0.05574)
+				(Y 0.00498)
+				(Z -0.00740)
+			) // FlowPt
+
+			(FlowPt
+				(X -0.05360)
+				(Y -0.03334)
+				(Z -0.00747)
+			) // FlowPt
+
+		) // Side
+
+		(Side
+			(Index 1)
+			(Generated false)
+			(CardsPerLayer 8)
+			(LayerCount 2)
+			(LayerSpacing 0.00800)
+			(FanAngleDeg 25.00000)
+			(Length 0.18000)
+			(TipWidth 0.04500)
+			(LateralLevel 2)
+			(CurlLevel 2)
+			(Seed 101)
+			(Gather 0.00000)
+			(FlowRootU 0.50000)
+		) // Side
+
+	) // Parting
+
+) // HairStyle

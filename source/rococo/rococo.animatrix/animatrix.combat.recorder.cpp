@@ -1,0 +1,1418 @@
+// Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
+// Rolling zero-allocation combat recorder, SEXML snapshot & loop clip serialization, and SEXML log parser.
+
+#include "animatrix.h"
+#include "animatrix.impl.h"
+#include <rococo.maths.h>
+#include <rococo.mplat.h>
+#include <rococo.strings.h>
+#include <rococo.io.h>
+#include <rococo.os.h>
+#include <rococo.sexml.h>
+#include <algorithm>
+#include <chrono>
+#include <ctime>
+#include <math.h>
+#include <new>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <vector>
+
+using namespace Rococo;
+using namespace Rococo::Strings;
+using namespace Rococo::Sex::SEXML;
+
+namespace Rococo::Animatrix
+{
+	namespace
+	{
+		constexpr cstr COMBAT_LOG_DIR_PING = "!animatrix/combat-logs";
+		constexpr cstr COMBAT_LOG_EXT = ".combat.sexml";
+		constexpr int32 BONE_CHUNK_SIZE = 32;
+
+		float SanitizeFloat(float v)
+		{
+			if (!isfinite(v)) return 0.0f;
+			return v == 0.0f ? 0.0f : v;
+		}
+
+		void CopyFixedStr(OUT char* dst, size_t cap, cstr src)
+		{
+			if (!dst || cap == 0) return;
+			if (!src)
+			{
+				dst[0] = 0;
+				return;
+			}
+			size_t i = 0;
+			while (src[i] && i + 1 < cap)
+			{
+				dst[i] = src[i];
+				++i;
+			}
+			dst[i] = 0;
+		}
+
+		void EnsureDir(Platform& platform, cstr pingDir)
+		{
+			WideFilePath sysDir;
+			platform.os.installation.ConvertPingPathToSysPath(pingDir, OUT sysDir);
+			if (!IO::IsDirectory(sysDir))
+			{
+				IO::CreateDirectoryFolder(sysDir);
+			}
+		}
+
+		void AppendFloatAttr(ISEXMLBuilder& b, cstr name, float v)
+		{
+			char buf[32] = {};
+			SafeFormat(buf, "%.5f", (double)SanitizeFloat(v));
+			b.AddAtomicAttribute(name, buf);
+		}
+
+		void AppendUInt64Attr(ISEXMLBuilder& b, cstr name, uint64 v)
+		{
+			char buf[32] = {};
+			SafeFormat(buf, "%llu", (unsigned long long)v);
+			b.AddAtomicAttribute(name, buf);
+		}
+
+		void FormatMatrix(const Matrix4x4& m, OUT char* buf, size_t cap)
+		{
+			SafeFormat(buf, cap,
+				"%.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f",
+				(double)SanitizeFloat(m.row0.x), (double)SanitizeFloat(m.row0.y), (double)SanitizeFloat(m.row0.z), (double)SanitizeFloat(m.row0.w),
+				(double)SanitizeFloat(m.row1.x), (double)SanitizeFloat(m.row1.y), (double)SanitizeFloat(m.row1.z), (double)SanitizeFloat(m.row1.w),
+				(double)SanitizeFloat(m.row2.x), (double)SanitizeFloat(m.row2.y), (double)SanitizeFloat(m.row2.z), (double)SanitizeFloat(m.row2.w),
+				(double)SanitizeFloat(m.row3.x), (double)SanitizeFloat(m.row3.y), (double)SanitizeFloat(m.row3.z), (double)SanitizeFloat(m.row3.w));
+		}
+
+		Matrix4x4 ParseMatrixStr(cstr s)
+		{
+			Matrix4x4 m = Matrix4x4::Identity();
+			if (!s || !*s) return m;
+			float v[16] = {};
+			const char* p = s;
+			int32 count = 0;
+			while (count < 16 && *p)
+			{
+				char* endPtr = nullptr;
+				float f = strtof(p, &endPtr);
+				if (endPtr == p) break;
+				v[count++] = SanitizeFloat(f);
+				p = endPtr;
+			}
+			if (count == 16)
+			{
+				m.row0 = Vec4{ v[0], v[1], v[2], v[3] };
+				m.row1 = Vec4{ v[4], v[5], v[6], v[7] };
+				m.row2 = Vec4{ v[8], v[9], v[10], v[11] };
+				m.row3 = Vec4{ v[12], v[13], v[14], v[15] };
+			}
+			return m;
+		}
+
+		float ParseFloatAttr(const ISEXMLDirective& d, cstr name, float fallback)
+		{
+			const auto* a = d.FindAttributeByName(name);
+			if (!a) return fallback;
+			cstr s = AsString(a->Value()).c_str();
+			if (!s || !*s) return fallback;
+			float val = (float)atof(s);
+			return SanitizeFloat(val);
+		}
+
+		int32 ParseIntAttr(const ISEXMLDirective& d, cstr name, int32 fallback)
+		{
+			const auto* a = d.FindAttributeByName(name);
+			if (!a) return fallback;
+			cstr s = AsString(a->Value()).c_str();
+			return (s && *s) ? atoi(s) : fallback;
+		}
+
+		uint64 ParseUInt64Attr(const ISEXMLDirective& d, cstr name, uint64 fallback)
+		{
+			const auto* a = d.FindAttributeByName(name);
+			if (!a) return fallback;
+			cstr s = AsString(a->Value()).c_str();
+			if (!s || !*s) return fallback;
+			return (uint64)strtoull(s, nullptr, 10);
+		}
+
+		bool ParseBoolAttr(const ISEXMLDirective& d, cstr name, bool fallback)
+		{
+			const auto* a = d.FindAttributeByName(name);
+			if (!a) return fallback;
+			cstr s = AsString(a->Value()).c_str();
+			if (!s || !*s) return fallback;
+			return EqI(s, "true") || EqI(s, "1");
+		}
+
+		void ParseStrAttr(const ISEXMLDirective& d, cstr name, OUT char* dst, size_t cap, cstr fallback = "")
+		{
+			const auto* a = d.FindAttributeByName(name);
+			if (!a)
+			{
+				CopyFixedStr(dst, cap, fallback);
+				return;
+			}
+			CopyFixedStr(dst, cap, AsString(a->Value()).c_str());
+		}
+
+		cstr RulesModeName(ECombatRulesMode m)
+		{
+			return m == ECombatRulesMode::Combat ? "Combat" : "Sport";
+		}
+
+		ECombatRulesMode ParseRulesMode(cstr s)
+		{
+			return (s && EqI(s, "Combat")) ? ECombatRulesMode::Combat : ECombatRulesMode::Sport;
+		}
+
+		cstr CombatDummyModeName(ESparringMode m)
+		{
+			switch (m)
+			{
+			case ESparringMode::Dummy: return "Dummy";
+			case ESparringMode::Opponent: return "Opponent";
+			default: return "None";
+			}
+		}
+
+		ESparringMode ParseDummyMode(cstr s)
+		{
+			if (!s) return ESparringMode::None;
+			if (EqI(s, "Opponent")) return ESparringMode::Opponent;
+			if (EqI(s, "Dummy")) return ESparringMode::Dummy;
+			return ESparringMode::None;
+		}
+
+		void WriteEquipmentDirective(ISEXMLBuilder& b, int32 fighterIdx, const CombatFighterEquipment& eq)
+		{
+			b.AddDirective("Fighter");
+			b.AddAtomicAttribute("Index", fighterIdx);
+			b.AddStringLiteral("Doll", eq.dollName);
+			b.AddStringLiteral("Weapon", eq.weaponName);
+			b.AddStringLiteral("Hairstyle", eq.hairstyle);
+			b.AddAtomicAttribute("ShowShirt", eq.showShirt);
+			b.AddAtomicAttribute("ShowTrousers", eq.showTrousers);
+			b.AddAtomicAttribute("ShowSoles", eq.showSoles);
+			b.AddAtomicAttribute("ShowTights", eq.showTights);
+			b.AddAtomicAttribute("ShowBodywear", eq.showBodywear);
+			b.AddAtomicAttribute("HasMorph", eq.hasMorph);
+
+			b.AddAtomicAttribute("ShieldType", (int32)eq.armourSettings.shieldType);
+			AppendFloatAttr(b, "ShieldScale", eq.armourSettings.shieldScale);
+			b.AddAtomicAttribute("HeadwearType", (int32)eq.armourSettings.headwear.type);
+			b.AddAtomicAttribute("ShowCuirass", eq.armourSettings.showCuirass);
+			b.AddAtomicAttribute("ShowCuisse", eq.armourSettings.showCuisse);
+			b.AddAtomicAttribute("ShowGreave", eq.armourSettings.showGreave);
+			b.AddAtomicAttribute("ShowGauntlets", eq.armourSettings.showGauntlets);
+			b.AddAtomicAttribute("ShowSabatons", eq.armourSettings.showSabatons);
+			b.AddAtomicAttribute("MailType", (int32)eq.armourSettings.mailType);
+
+			b.AddAtomicAttribute("ShirtColour", (int32)eq.shirtSettings.bodyColour);
+			AppendFloatAttr(b, "ShirtLength", eq.shirtSettings.lengthBelowWaist);
+			AppendFloatAttr(b, "ShirtSleeve", eq.shirtSettings.sleeveLength);
+
+			b.AddAtomicAttribute("TrousersColour", (int32)eq.trousersSettings.colour);
+			b.AddAtomicAttribute("TrousersLength", (int32)eq.trousersSettings.length);
+
+			b.AddAtomicAttribute("ShoeStyle", (int32)eq.solesSettings.upperStyle);
+			AppendFloatAttr(b, "BootHeight", eq.solesSettings.bootHeight);
+			AppendFloatAttr(b, "HeelElevation", eq.solesSettings.heelElevation);
+
+			if (eq.hasMorph)
+			{
+				b.AddDirective("Morph");
+				b.AddAtomicAttribute("WaistNipPct", eq.morphSettings.waistNipPercent);
+				AppendFloatAttr(b, "WaistNipAbove", eq.morphSettings.waistNipAbove);
+				AppendFloatAttr(b, "WaistNipBelow", eq.morphSettings.waistNipBelow);
+				AppendFloatAttr(b, "UpperLegLen", eq.morphSettings.upperLegLengthen);
+				AppendFloatAttr(b, "LowerLegLen", eq.morphSettings.lowerLegLengthen);
+				AppendFloatAttr(b, "Bulk", eq.morphSettings.bulk);
+				AppendFloatAttr(b, "TorsoLen", eq.morphSettings.torsoLength);
+				AppendFloatAttr(b, "ArmSize", eq.morphSettings.armSize);
+				b.CloseDirective();
+			}
+
+			b.CloseDirective();
+		}
+
+		void ParseEquipmentDirective(const ISEXMLDirective& d, OUT int32& outFighterIdx, OUT CombatFighterEquipment& eq)
+		{
+			eq = CombatFighterEquipment{};
+			outFighterIdx = clamp(ParseIntAttr(d, "Index", 0), 0, COMBAT_LOG_MAX_FIGHTERS - 1);
+			ParseStrAttr(d, "Doll", eq.dollName, sizeof(eq.dollName));
+			ParseStrAttr(d, "Weapon", eq.weaponName, sizeof(eq.weaponName));
+			ParseStrAttr(d, "Hairstyle", eq.hairstyle, sizeof(eq.hairstyle));
+			eq.showShirt = ParseBoolAttr(d, "ShowShirt", false);
+			eq.showTrousers = ParseBoolAttr(d, "ShowTrousers", false);
+			eq.showSoles = ParseBoolAttr(d, "ShowSoles", false);
+			eq.showTights = ParseBoolAttr(d, "ShowTights", false);
+			eq.showBodywear = ParseBoolAttr(d, "ShowBodywear", false);
+			eq.hasMorph = ParseBoolAttr(d, "HasMorph", false);
+
+			eq.armourSettings.shieldType = (ArmourSettings::EShieldType)ParseIntAttr(d, "ShieldType", 0);
+			eq.armourSettings.shieldScale = clamp(ParseFloatAttr(d, "ShieldScale", 1.0f), 0.5f, 2.0f);
+			eq.armourSettings.headwear.type = (EHeadwearType)ParseIntAttr(d, "HeadwearType", 0);
+			eq.armourSettings.showCuirass = ParseBoolAttr(d, "ShowCuirass", false);
+			eq.armourSettings.showCuisse = ParseBoolAttr(d, "ShowCuisse", false);
+			eq.armourSettings.showGreave = ParseBoolAttr(d, "ShowGreave", false);
+			eq.armourSettings.showGauntlets = ParseBoolAttr(d, "ShowGauntlets", false);
+			eq.armourSettings.showSabatons = ParseBoolAttr(d, "ShowSabatons", false);
+			eq.armourSettings.mailType = (ArmourSettings::EMailType)ParseIntAttr(d, "MailType", 0);
+
+			eq.shirtSettings.bodyColour = (EGarmentColour)ParseIntAttr(d, "ShirtColour", (int32)eq.shirtSettings.bodyColour);
+			eq.shirtSettings.lengthBelowWaist = ParseFloatAttr(d, "ShirtLength", eq.shirtSettings.lengthBelowWaist);
+			eq.shirtSettings.sleeveLength = ParseFloatAttr(d, "ShirtSleeve", eq.shirtSettings.sleeveLength);
+
+			eq.trousersSettings.colour = (EGarmentColour)ParseIntAttr(d, "TrousersColour", (int32)eq.trousersSettings.colour);
+			eq.trousersSettings.length = (ETrousersLength)ParseIntAttr(d, "TrousersLength", (int32)eq.trousersSettings.length);
+
+			eq.solesSettings.upperStyle = (EShoeUpperStyle)ParseIntAttr(d, "ShoeStyle", (int32)eq.solesSettings.upperStyle);
+			eq.solesSettings.bootHeight = ParseFloatAttr(d, "BootHeight", eq.solesSettings.bootHeight);
+			eq.solesSettings.heelElevation = ParseFloatAttr(d, "HeelElevation", eq.solesSettings.heelElevation);
+
+			for (size_t i = 0; i < d.NumberOfChildren(); ++i)
+			{
+				auto& ch = d.GetChild(i);
+				if (EqI(ch.FQName(), "Morph"))
+				{
+					eq.hasMorph = true;
+					eq.morphSettings.waistNipPercent = ParseIntAttr(ch, "WaistNipPct", 0);
+					eq.morphSettings.waistNipAbove = ParseFloatAttr(ch, "WaistNipAbove", 0.14f);
+					eq.morphSettings.waistNipBelow = ParseFloatAttr(ch, "WaistNipBelow", 0.12f);
+					eq.morphSettings.upperLegLengthen = ParseFloatAttr(ch, "UpperLegLen", 0.0f);
+					eq.morphSettings.lowerLegLengthen = ParseFloatAttr(ch, "LowerLegLen", 0.0f);
+					eq.morphSettings.bulk = ParseFloatAttr(ch, "Bulk", 1.0f);
+					eq.morphSettings.torsoLength = ParseFloatAttr(ch, "TorsoLen", 1.0f);
+					eq.morphSettings.armSize = ParseFloatAttr(ch, "ArmSize", 1.0f);
+				}
+			}
+		}
+
+		size_t EstimateSEXMLBytes(int32 frameCount, int32 fighterCount, int32 boneCount)
+		{
+			size_t perFighter = 1100u + (size_t)boneCount * 62u;
+			size_t perFrame = 180u + (size_t)fighterCount * perFighter;
+			return 16384u + (size_t)frameCount * perFrame;
+		}
+
+		void FormatTimestampFileName(Platform& platform, OUT char* outFileName, size_t cap)
+		{
+			auto now = std::chrono::system_clock::now();
+			time_t tt = std::chrono::system_clock::to_time_t(now);
+			struct tm tmNow = {};
+#ifdef _WIN32
+			localtime_s(&tmNow, &tt);
+#else
+			localtime_r(&tt, &tmNow);
+#endif
+			char stem[64] = {};
+			SafeFormat(stem, "combat_%04d%02d%02d_%02d%02d%02d",
+				tmNow.tm_year + 1900, tmNow.tm_mon + 1, tmNow.tm_mday,
+				tmNow.tm_hour, tmNow.tm_min, tmNow.tm_sec);
+
+			for (int32 suffix = 0; suffix < 100; ++suffix)
+			{
+				if (suffix == 0)
+					SafeFormat(outFileName, cap, "%s%s", stem, COMBAT_LOG_EXT);
+				else
+					SafeFormat(outFileName, cap, "%s_%02d%s", stem, suffix, COMBAT_LOG_EXT);
+
+				char pingPath[256] = {};
+				SafeFormat(pingPath, "%s/%s", COMBAT_LOG_DIR_PING, outFileName);
+				WideFilePath sysPath;
+				platform.os.installation.ConvertPingPathToSysPath(pingPath, OUT sysPath);
+				if (!IO::IsFileExistant(sysPath)) return;
+			}
+		}
+
+		void ExtractLogStem(cstr fileName, OUT char* outStem, size_t cap)
+		{
+			if (!outStem || cap == 0) return;
+			CopyFixedStr(outStem, cap, fileName ? fileName : "combat");
+			size_t len = strlen(outStem);
+			size_t extLen = strlen(COMBAT_LOG_EXT);
+			if (len > extLen && EqI(outStem + len - extLen, COMBAT_LOG_EXT))
+			{
+				outStem[len - extLen] = 0;
+			}
+			else
+			{
+				for (size_t i = len; i > 0; --i)
+				{
+					if (outStem[i - 1] == '.')
+					{
+						outStem[i - 1] = 0;
+						break;
+					}
+				}
+			}
+			if (!outStem[0]) CopyFixedStr(outStem, cap, "combat");
+		}
+
+		void FormatLoopClipFileName(Platform& platform, cstr sourceFileName, uint64 startFrameIdx, uint64 endFrameIdx, OUT char* outFileName, size_t cap)
+		{
+			char stem[128] = {};
+			ExtractLogStem(sourceFileName, OUT stem, sizeof(stem));
+
+			for (int32 suffix = 0; suffix < 100; ++suffix)
+			{
+				if (suffix == 0)
+					SafeFormat(outFileName, cap, "%s_f%llu-%llu%s", stem, (unsigned long long)startFrameIdx, (unsigned long long)endFrameIdx, COMBAT_LOG_EXT);
+				else
+					SafeFormat(outFileName, cap, "%s_f%llu-%llu_%02d%s", stem, (unsigned long long)startFrameIdx, (unsigned long long)endFrameIdx, suffix, COMBAT_LOG_EXT);
+
+				if (sourceFileName && EqI(outFileName, sourceFileName)) continue;
+
+				char pingPath[256] = {};
+				SafeFormat(pingPath, "%s/%s", COMBAT_LOG_DIR_PING, outFileName);
+				WideFilePath sysPath;
+				platform.os.installation.ConvertPingPathToSysPath(pingPath, OUT sysPath);
+				if (!IO::IsFileExistant(sysPath)) return;
+			}
+		}
+
+		bool WriteTextToCombatLogFile(Platform& platform, cstr fileName, const std::vector<char>& text, OUT char* outStatus, size_t outStatusCapacity)
+		{
+			try
+			{
+				EnsureDir(platform, COMBAT_LOG_DIR_PING);
+				char pingPath[256] = {};
+				SafeFormat(pingPath, "%s/%s", COMBAT_LOG_DIR_PING, fileName);
+				WideFilePath sysPath;
+				platform.os.installation.ConvertPingPathToSysPath(pingPath, OUT sysPath);
+				size_t len = text.empty() ? 0 : text.size();
+				if (len > 0 && text[len - 1] == 0) --len;
+				IO::SaveBinaryFile(sysPath, reinterpret_cast<const uint8*>(text.data()), len);
+				return true;
+			}
+			catch (IException& ex)
+			{
+				if (outStatus && outStatusCapacity > 0) SafeFormat(outStatus, outStatusCapacity, "Failed to save combat log: %s", ex.Message());
+				return false;
+			}
+		}
+
+		size_t AlignUp16(size_t n)
+		{
+			return (n + 15u) & ~size_t(15u);
+		}
+
+		class CombatRecorder final : public ICombatRecorder
+		{
+			bool isRecording = false;
+			int32 bufferMB = 16;
+			uint8* buffer = nullptr;
+			size_t capacityBytes = 0;
+
+			CombatSessionHeader sessionHeader;
+			CombatFighterEquipment lastEquip[COMBAT_LOG_MAX_FIGHTERS];
+
+			CombatEquipChangeEvent* equipEvents = nullptr;
+			int32 equipEventCount = 0;
+
+			uint8* frameRegion = nullptr;
+			size_t slotStride = 0;
+			int32 maxFrames = 0;
+			int32 frameCount = 0;
+			uint64 totalFramesCaptured = 0;
+			double simTime = 0.0;
+			double heldSeconds = 0.0;
+
+			uint8* SlotPtr(int32 slotIdx) const
+			{
+				return frameRegion + (size_t)slotIdx * slotStride;
+			}
+
+			CombatFrameHeader* SlotHeader(int32 slotIdx) const
+			{
+				return reinterpret_cast<CombatFrameHeader*>(SlotPtr(slotIdx));
+			}
+
+			CombatFighterFrame* SlotFighters(int32 slotIdx) const
+			{
+				return reinterpret_cast<CombatFighterFrame*>(SlotPtr(slotIdx) + AlignUp16(sizeof(CombatFrameHeader)));
+			}
+
+			CombatBonePose* SlotBones(int32 slotIdx) const
+			{
+				return reinterpret_cast<CombatBonePose*>(
+					SlotPtr(slotIdx) + AlignUp16(sizeof(CombatFrameHeader)) + AlignUp16(sizeof(CombatFighterFrame) * COMBAT_LOG_MAX_FIGHTERS));
+			}
+
+		public:
+			~CombatRecorder()
+			{
+				Stop();
+			}
+
+			bool Start(int32 capacityMB, const CombatSessionHeader& header, OUT char* outStatus, size_t outStatusCapacity) override
+			{
+				Stop();
+
+				int32 mb = clamp(capacityMB, 1, 1024);
+				size_t bytes = (size_t)mb * 1024u * 1024u;
+
+				int32 boneCount = clamp(header.boneCount, 0, COMBAT_LOG_MAX_BONES);
+				size_t equipBytes = AlignUp16(sizeof(CombatEquipChangeEvent) * COMBAT_LOG_MAX_EQUIP_EVENTS);
+				size_t hdrBytes = AlignUp16(sizeof(CombatFrameHeader));
+				size_t fighterBytes = AlignUp16(sizeof(CombatFighterFrame) * COMBAT_LOG_MAX_FIGHTERS);
+				size_t boneBytes = AlignUp16(sizeof(CombatBonePose) * (size_t)COMBAT_LOG_MAX_FIGHTERS * (size_t)max(1, boneCount));
+				size_t stride = AlignUp16(hdrBytes + fighterBytes + boneBytes);
+
+				if (bytes <= equipBytes + stride * 2u)
+				{
+					if (outStatus && outStatusCapacity > 0) SafeFormat(outStatus, outStatusCapacity, "Buffer size (%d MB) is too small for combat frames.", mb);
+					return false;
+				}
+
+				uint8* mem = new (std::nothrow) uint8[bytes];
+				if (!mem)
+				{
+					if (outStatus && outStatusCapacity > 0) SafeFormat(outStatus, outStatusCapacity, "Failed to allocate %d MB for combat recorder.", mb);
+					return false;
+				}
+
+				buffer = mem;
+				capacityBytes = bytes;
+				bufferMB = mb;
+				sessionHeader = header;
+				sessionHeader.boneCount = boneCount;
+				for (int32 f = 0; f < COMBAT_LOG_MAX_FIGHTERS; ++f)
+				{
+					lastEquip[f] = header.fighters[f];
+				}
+
+				equipEvents = reinterpret_cast<CombatEquipChangeEvent*>(buffer);
+				equipEventCount = 0;
+				frameRegion = buffer + equipBytes;
+				slotStride = stride;
+				maxFrames = (int32)((bytes - equipBytes) / stride);
+				frameCount = 0;
+				totalFramesCaptured = 0;
+				simTime = 0.0;
+				heldSeconds = 0.0;
+				isRecording = true;
+
+				if (outStatus && outStatusCapacity > 0)
+				{
+					SafeFormat(outStatus, outStatusCapacity, "Recording (%d MB, max %d frames, ~%.1f s at 60 fps)", mb, maxFrames, (double)maxFrames / 60.0);
+				}
+				return true;
+			}
+
+			void Stop() override
+			{
+				delete[] buffer;
+				buffer = nullptr;
+				equipEvents = nullptr;
+				frameRegion = nullptr;
+				capacityBytes = 0;
+				slotStride = 0;
+				maxFrames = 0;
+				frameCount = 0;
+				equipEventCount = 0;
+				totalFramesCaptured = 0;
+				simTime = 0.0;
+				heldSeconds = 0.0;
+				isRecording = false;
+			}
+
+			bool IsRecording() const override
+			{
+				return isRecording;
+			}
+
+			void RecordFrame(
+				float dt,
+				int32 fighterCount,
+				const CombatFighterFrame fighters[COMBAT_LOG_MAX_FIGHTERS],
+				const CombatBonePose* fighterBones[COMBAT_LOG_MAX_FIGHTERS],
+				const CombatFighterEquipment currentEquip[COMBAT_LOG_MAX_FIGHTERS]) override
+			{
+				if (!isRecording || !buffer || maxFrames <= 0) return;
+
+				float safeDt = SanitizeFloat(dt);
+				if (safeDt < 0.0f) safeDt = 0.0f;
+
+				uint64 frameIndex = totalFramesCaptured;
+				int32 slotIdx = (int32)(frameIndex % (uint64)maxFrames);
+
+				// Subtract overwritten slot's dt from heldSeconds when ring wraps
+				if (frameCount >= maxFrames)
+				{
+					heldSeconds -= (double)SlotHeader(slotIdx)->dt;
+					if (heldSeconds < 0.0) heldSeconds = 0.0;
+				}
+
+				// Record equipment changes into pre-allocated region (zero heap allocation)
+				int32 clampedFighters = clamp(fighterCount, 1, COMBAT_LOG_MAX_FIGHTERS);
+				for (int32 f = 0; f < clampedFighters; ++f)
+				{
+					if (memcmp(&lastEquip[f], &currentEquip[f], sizeof(CombatFighterEquipment)) != 0)
+					{
+						if (equipEventCount < COMBAT_LOG_MAX_EQUIP_EVENTS)
+						{
+							equipEvents[equipEventCount].frameIndex = frameIndex;
+							equipEvents[equipEventCount].fighterIndex = f;
+							equipEvents[equipEventCount].equip = currentEquip[f];
+							++equipEventCount;
+						}
+						lastEquip[f] = currentEquip[f];
+					}
+				}
+
+				CombatFrameHeader* hdr = SlotHeader(slotIdx);
+				hdr->frameIndex = frameIndex;
+				hdr->dt = safeDt;
+				hdr->simTime = (float)simTime;
+				hdr->fighterCount = clampedFighters;
+
+				CombatFighterFrame* dstFighters = SlotFighters(slotIdx);
+				for (int32 f = 0; f < COMBAT_LOG_MAX_FIGHTERS; ++f)
+				{
+					dstFighters[f] = fighters[f];
+				}
+
+				CombatBonePose* dstBones = SlotBones(slotIdx);
+				int32 nBones = sessionHeader.boneCount;
+				for (int32 f = 0; f < COMBAT_LOG_MAX_FIGHTERS; ++f)
+				{
+					CombatBonePose* fighterDst = dstBones + (size_t)f * (size_t)nBones;
+					if (fighterBones[f] && nBones > 0)
+					{
+						memcpy(fighterDst, fighterBones[f], sizeof(CombatBonePose) * (size_t)nBones);
+					}
+					else if (nBones > 0)
+					{
+						for (int32 b = 0; b < nBones; ++b)
+						{
+							fighterDst[b] = CombatBonePose{};
+						}
+					}
+				}
+
+				totalFramesCaptured++;
+				if (frameCount < maxFrames) frameCount++;
+				simTime += (double)safeDt;
+				heldSeconds += (double)safeDt;
+			}
+
+			bool SnapshotToSEXML(Platform& platform, OUT char* outSavedFileName, size_t outFileNameCapacity, OUT char* outStatus, size_t outStatusCapacity) override
+			{
+				if (!isRecording || !buffer)
+				{
+					if (outStatus && outStatusCapacity > 0) SafeFormat(outStatus, outStatusCapacity, "Not recording.");
+					return false;
+				}
+				if (frameCount <= 0)
+				{
+					if (outStatus && outStatusCapacity > 0) SafeFormat(outStatus, outStatusCapacity, "No combat frames recorded yet.");
+					return false;
+				}
+
+				size_t estBytes = EstimateSEXMLBytes(frameCount, COMBAT_LOG_MAX_FIGHTERS, sessionHeader.boneCount);
+				if (estBytes > COMBAT_LOG_MAX_SEXML_BYTES)
+				{
+					if (outStatus && outStatusCapacity > 0)
+					{
+						SafeFormat(outStatus, outStatusCapacity,
+							"Recording has %d frames (~%.0f MB SEXML), exceeding the 256 MB SEXML limit. Recording kept; lower buffer size for SEXML export.",
+							frameCount, (double)estBytes / (1024.0 * 1024.0));
+					}
+					return false;
+				}
+
+				int32 startSlot = (totalFramesCaptured > (uint64)maxFrames) ? (int32)(totalFramesCaptured % (uint64)maxFrames) : 0;
+				uint64 oldestFrameIdx = SlotHeader(startSlot)->frameIndex;
+
+				// Resolve equipment state at oldestFrameIdx (in case ring wrapped past early change events)
+				CombatSessionHeader exportHeader = sessionHeader;
+				std::vector<CombatEquipChangeEvent> exportChanges;
+				for (int32 i = 0; i < equipEventCount; ++i)
+				{
+					const auto& ev = equipEvents[i];
+					if (ev.frameIndex <= oldestFrameIdx)
+					{
+						if (ev.fighterIndex >= 0 && ev.fighterIndex < COMBAT_LOG_MAX_FIGHTERS)
+						{
+							exportHeader.fighters[ev.fighterIndex] = ev.equip;
+						}
+					}
+					else
+					{
+						exportChanges.push_back(ev);
+					}
+				}
+
+				std::vector<CombatFrameHeader> orderedFrames;
+				std::vector<CombatFighterFrame> orderedFighters;
+				std::vector<CombatBonePose> orderedBones;
+				try
+				{
+					orderedFrames.resize((size_t)frameCount);
+					orderedFighters.resize((size_t)frameCount * COMBAT_LOG_MAX_FIGHTERS);
+					orderedBones.resize((size_t)frameCount * COMBAT_LOG_MAX_FIGHTERS * (size_t)max(1, sessionHeader.boneCount));
+				}
+				catch (...)
+				{
+					if (outStatus && outStatusCapacity > 0) SafeFormat(outStatus, outStatusCapacity, "Out of memory while preparing SEXML snapshot. Recording kept.");
+					return false;
+				}
+
+				int32 nBones = sessionHeader.boneCount;
+				for (int32 i = 0; i < frameCount; ++i)
+				{
+					int32 slot = (startSlot + i) % maxFrames;
+					orderedFrames[(size_t)i] = *SlotHeader(slot);
+					const CombatFighterFrame* sf = SlotFighters(slot);
+					for (int32 f = 0; f < COMBAT_LOG_MAX_FIGHTERS; ++f)
+					{
+						orderedFighters[(size_t)i * COMBAT_LOG_MAX_FIGHTERS + (size_t)f] = sf[f];
+					}
+					if (nBones > 0)
+					{
+						const CombatBonePose* sb = SlotBones(slot);
+						CombatBonePose* db = orderedBones.data() + (size_t)i * COMBAT_LOG_MAX_FIGHTERS * (size_t)nBones;
+						memcpy(db, sb, sizeof(CombatBonePose) * COMBAT_LOG_MAX_FIGHTERS * (size_t)nBones);
+					}
+				}
+
+				std::vector<char> sexmlText;
+				if (!SerializeCombatLogToSEXML(
+					exportHeader,
+					exportChanges.empty() ? nullptr : exportChanges.data(),
+					(int32)exportChanges.size(),
+					orderedFrames.data(),
+					orderedFighters.data(),
+					nBones > 0 ? orderedBones.data() : nullptr,
+					frameCount,
+					OUT sexmlText,
+					outStatus,
+					outStatusCapacity))
+				{
+					return false;
+				}
+
+				char fileName[160] = {};
+				FormatTimestampFileName(platform, OUT fileName, sizeof(fileName));
+				if (!WriteTextToCombatLogFile(platform, fileName, sexmlText, outStatus, outStatusCapacity))
+				{
+					return false;
+				}
+
+				int32 savedFrames = frameCount;
+				double savedMB = (double)sexmlText.size() / (1024.0 * 1024.0);
+				if (outSavedFileName && outFileNameCapacity > 0) CopyFixedStr(outSavedFileName, outFileNameCapacity, fileName);
+				if (outStatus && outStatusCapacity > 0)
+				{
+					SafeFormat(outStatus, outStatusCapacity, "Saved %s (%d frames, %.2f MB)", fileName, savedFrames, savedMB);
+				}
+
+				// Free buffer only after a successful save
+				Stop();
+				return true;
+			}
+
+			int32 FrameCount() const override { return frameCount; }
+			uint64 TotalFramesCaptured() const override { return totalFramesCaptured; }
+			float SecondsHeld() const override { return (float)heldSeconds; }
+			uint64 BytesUsed() const override
+			{
+				if (!isRecording) return 0;
+				size_t equipBytes = AlignUp16(sizeof(CombatEquipChangeEvent) * COMBAT_LOG_MAX_EQUIP_EVENTS);
+				return (uint64)equipBytes + (uint64)frameCount * (uint64)slotStride;
+			}
+			uint64 BytesCapacity() const override { return (uint64)capacityBytes; }
+			int32 BufferMB() const override { return bufferMB; }
+			void Free() override { delete this; }
+		};
+	}
+
+	ICombatRecorder* CreateCombatRecorder()
+	{
+		return new CombatRecorder();
+	}
+
+	bool SerializeCombatLogToSEXML(
+		const CombatSessionHeader& header,
+		const CombatEquipChangeEvent* equipChanges,
+		int32 equipChangeCount,
+		const CombatFrameHeader* frames,
+		const CombatFighterFrame* fighterFrames,
+		const CombatBonePose* bonePoses,
+		int32 frameCount,
+		OUT std::vector<char>& outText,
+		OUT char* outStatus,
+		size_t outStatusCapacity)
+	{
+		outText.clear();
+		if (frameCount <= 0 || !frames || !fighterFrames)
+		{
+			if (outStatus && outStatusCapacity > 0) SafeFormat(outStatus, outStatusCapacity, "No frames to serialize.");
+			return false;
+		}
+
+		int32 nBones = clamp(header.boneCount, 0, COMBAT_LOG_MAX_BONES);
+		size_t estBytes = EstimateSEXMLBytes(frameCount, COMBAT_LOG_MAX_FIGHTERS, nBones);
+		if (estBytes > COMBAT_LOG_MAX_SEXML_BYTES)
+		{
+			if (outStatus && outStatusCapacity > 0)
+			{
+				SafeFormat(outStatus, outStatusCapacity, "Combat log (~%.0f MB SEXML) exceeds the 256 MB SEXML limit.", (double)estBytes / (1024.0 * 1024.0));
+			}
+			return false;
+		}
+
+		try
+		{
+			AutoFree<IDynamicStringBuilder> dsb = CreateDynamicStringBuilder(min(estBytes + 65536u, COMBAT_LOG_MAX_SEXML_BYTES));
+			AutoFree<ISEXMLBuilder> builder = CreateSEXMLBuilder(dsb->Builder(), false);
+			auto& b = *builder;
+
+			b.AddDirective("CombatLog");
+			b.AddAtomicAttribute("Version", 1);
+			b.AddStringLiteral("Units", "metres, seconds, radians, right-handed Z-up");
+			b.AddStringLiteral("MatrixConvention", "row-major 16 floats r0c0..r3c3; translation in col 3 (r0c3,r1c3,r2c3); v_world = M * v_local");
+			b.AddStringLiteral("QuatConvention", "x y z w scalar-last; rotates column vectors v' = R * v");
+			b.AddStringLiteral("PoseChunkFormat", "up to 32 bones per chunk separated by ';'; each bone: px py pz qx qy qz qw");
+			b.AddStringLiteral("Rules", RulesModeName(header.combatRules));
+			b.AddStringLiteral("DummyMode", CombatDummyModeName(header.dummyMode));
+			b.AddAtomicAttribute("BoneCount", nBones);
+			b.AddAtomicAttribute("FrameCount", frameCount);
+			AppendUInt64Attr(b, "FirstFrameIndex", frames[0].frameIndex);
+			AppendUInt64Attr(b, "LastFrameIndex", frames[frameCount - 1].frameIndex);
+
+			// Bone names listed once, chunked to stay well under MAX_STRING_SIZE
+			b.AddDirective("Bones");
+			char nameChunk[4096] = {};
+			for (int32 start = 0; start < nBones; start += BONE_CHUNK_SIZE)
+			{
+				int32 end = min(nBones, start + BONE_CHUNK_SIZE);
+				size_t w = 0;
+				nameChunk[0] = 0;
+				for (int32 i = start; i < end; ++i)
+				{
+					cstr bn = header.boneNames[i][0] ? header.boneNames[i] : "bone";
+					int32 written = snprintf(nameChunk + w, sizeof(nameChunk) - w, "%s%s", (i > start ? " " : ""), bn);
+					if (written > 0 && w + (size_t)written < sizeof(nameChunk)) w += (size_t)written;
+				}
+				b.AddDirective("Chunk");
+				b.AddAtomicAttribute("Start", start);
+				b.AddStringLiteral("Names", nameChunk);
+				b.CloseDirective();
+			}
+			b.CloseDirective(); // Bones
+
+			// Initial session equipment/clothing header
+			b.AddDirective("Session");
+			b.AddAtomicAttribute("FighterCount", clamp(header.initialFighterCount, 1, COMBAT_LOG_MAX_FIGHTERS));
+			for (int32 f = 0; f < COMBAT_LOG_MAX_FIGHTERS; ++f)
+			{
+				WriteEquipmentDirective(b, f, header.fighters[f]);
+			}
+			b.CloseDirective(); // Session
+
+			// Mid-recording equipment/clothing change events
+			if (equipChanges && equipChangeCount > 0)
+			{
+				b.AddDirective("EquipChanges");
+				for (int32 i = 0; i < equipChangeCount; ++i)
+				{
+					b.AddDirective("Change");
+					AppendUInt64Attr(b, "Frame", equipChanges[i].frameIndex);
+					WriteEquipmentDirective(b, equipChanges[i].fighterIndex, equipChanges[i].equip);
+					b.CloseDirective();
+				}
+				b.CloseDirective();
+			}
+
+			// Frames
+			b.AddDirective("Frames");
+			char matBuf[256] = {};
+			char poseBuf[8192] = {};
+			for (int32 i = 0; i < frameCount; ++i)
+			{
+				const auto& fh = frames[i];
+				b.AddDirective("F");
+				AppendUInt64Attr(b, "I", fh.frameIndex);
+				AppendFloatAttr(b, "Dt", fh.dt);
+				AppendFloatAttr(b, "T", fh.simTime);
+				b.AddAtomicAttribute("N", fh.fighterCount);
+
+				for (int32 f = 0; f < COMBAT_LOG_MAX_FIGHTERS; ++f)
+				{
+					const auto& ff = fighterFrames[(size_t)i * COMBAT_LOG_MAX_FIGHTERS + (size_t)f];
+					if (!ff.isPresent) continue;
+
+					b.AddDirective("P");
+					b.AddAtomicAttribute("Idx", f);
+					b.AddAtomicAttribute("HasWeapon", ff.hasWeapon != 0);
+					b.AddAtomicAttribute("HasShield", ff.hasShield != 0);
+					b.AddAtomicAttribute("Dead", ff.isDead != 0);
+					b.AddAtomicAttribute("HitRagdoll", ff.isHitRagdoll != 0);
+					b.AddAtomicAttribute("AI", ff.isAI != 0);
+					b.AddAtomicAttribute("Physics", ff.isPhysics != 0);
+					b.AddAtomicAttribute("Attacking", ff.isAttacking != 0);
+					b.AddAtomicAttribute("AttackLaunched", ff.isAttackLaunched != 0);
+					b.AddAtomicAttribute("Swinging", ff.isSwinging != 0);
+					b.AddAtomicAttribute("GuardActive", ff.isGuardActive != 0);
+					b.AddAtomicAttribute("Withdrawing", ff.isWithdrawing != 0);
+					b.AddAtomicAttribute("Charging", ff.isCharging != 0);
+					b.AddAtomicAttribute("Braking", ff.isBraking != 0);
+					b.AddAtomicAttribute("FootworkBusy", ff.isFootworkBusy != 0);
+					b.AddAtomicAttribute("MayStartAttack", ff.mayStartAttack != 0);
+					b.AddAtomicAttribute("ExchangeAttack", ff.isExchangeAttackUnderWay != 0);
+					b.AddAtomicAttribute("HasExchange", ff.hasExchange != 0);
+
+					b.AddStringLiteral("Weapon", ff.weaponName);
+					b.AddStringLiteral("Guard", ff.guardName);
+					b.AddStringLiteral("Swing", ff.swingName);
+					b.AddAtomicAttribute("WeaponIdx", ff.weaponIndex);
+					b.AddAtomicAttribute("GuardIdx", ff.guardChoice);
+					b.AddAtomicAttribute("SwingIdx", ff.swingChoice);
+					b.AddAtomicAttribute("SwingPhase", ff.swingPhase);
+					AppendFloatAttr(b, "SwingSec", ff.swingSeconds);
+					AppendFloatAttr(b, "SwingSpeed", ff.swingSpeed);
+					AppendFloatAttr(b, "Slide", ff.slide);
+					AppendFloatAttr(b, "GripSlide", ff.gripSlide);
+					AppendFloatAttr(b, "Lunge", ff.lunge);
+
+					b.AddAtomicAttribute("Entry", ff.attackEntry);
+					b.AddAtomicAttribute("Approach", ff.approachPhase);
+					b.AddAtomicAttribute("Exchange", ff.exchangePhase);
+					b.AddAtomicAttribute("Defence", ff.defencePhase);
+					b.AddAtomicAttribute("Footwork", ff.footworkMode);
+					b.AddAtomicAttribute("Move", ff.lastMove);
+					b.AddAtomicAttribute("Seq", ff.attacksInSequence);
+					b.AddAtomicAttribute("SeqLen", ff.sequenceLength);
+					b.AddAtomicAttribute("ScoreHits", ff.scoreHits);
+					b.AddAtomicAttribute("ScoreParries", ff.scoreParries);
+					b.AddAtomicAttribute("ScoreTaken", ff.scoreHitsTaken);
+
+					AppendFloatAttr(b, "Travel", ff.travel);
+					AppendFloatAttr(b, "TargetDist", ff.targetDistance);
+					AppendFloatAttr(b, "ChargeSpeed", ff.chargeSpeed);
+					AppendFloatAttr(b, "WaitRem", ff.waitRemaining);
+					AppendFloatAttr(b, "Aggression", ff.aggression);
+					AppendFloatAttr(b, "WeaponLag", ff.weaponLag);
+					AppendFloatAttr(b, "BalShift", ff.balanceShift);
+
+					b.AddStringLiteral("AttackSpot", ff.attackSpot);
+					b.AddStringLiteral("GazeSpot", ff.gazeSpot);
+					b.AddStringLiteral("AttackResult", ff.attackResult);
+					b.AddStringLiteral("LastEvent", ff.lastEvent);
+					b.AddStringLiteral("Intention", ff.intention);
+
+					AppendFloatAttr(b, "SenseTravel", ff.sense.travel);
+					AppendFloatAttr(b, "SenseMaxTravel", ff.sense.maxTravel);
+					b.AddAtomicAttribute("SenseFootBusy", ff.sense.isFootworkBusy);
+					b.AddAtomicAttribute("SenseSwinging", ff.sense.isSwinging);
+					b.AddAtomicAttribute("DecMove", (int32)ff.decision.move);
+					b.AddAtomicAttribute("DecChoice", ff.decision.choice);
+
+					FormatMatrix(ff.bodyToWorld, OUT matBuf, sizeof(matBuf));
+					b.AddStringLiteral("BodyMat", matBuf);
+					FormatMatrix(ff.weaponWorld, OUT matBuf, sizeof(matBuf));
+					b.AddStringLiteral("WeaponMat", matBuf);
+					FormatMatrix(ff.shieldWorld, OUT matBuf, sizeof(matBuf));
+					b.AddStringLiteral("ShieldMat", matBuf);
+
+					if (bonePoses && nBones > 0)
+					{
+						const CombatBonePose* fb = bonePoses + ((size_t)i * COMBAT_LOG_MAX_FIGHTERS + (size_t)f) * (size_t)nBones;
+						for (int32 start = 0; start < nBones; start += BONE_CHUNK_SIZE)
+						{
+							int32 end = min(nBones, start + BONE_CHUNK_SIZE);
+							size_t w = 0;
+							poseBuf[0] = 0;
+							for (int32 bi = start; bi < end; ++bi)
+							{
+								const auto& bp = fb[bi];
+								int32 written = snprintf(poseBuf + w, sizeof(poseBuf) - w,
+									"%s%.5f %.5f %.5f %.5f %.5f %.5f %.5f",
+									(bi > start ? ";" : ""),
+									(double)SanitizeFloat(bp.localPos.x),
+									(double)SanitizeFloat(bp.localPos.y),
+									(double)SanitizeFloat(bp.localPos.z),
+									(double)SanitizeFloat(bp.localRot.v.x),
+									(double)SanitizeFloat(bp.localRot.v.y),
+									(double)SanitizeFloat(bp.localRot.v.z),
+									(double)SanitizeFloat(bp.localRot.s));
+								if (written > 0 && w + (size_t)written < sizeof(poseBuf)) w += (size_t)written;
+							}
+							b.AddDirective("B");
+							b.AddAtomicAttribute("Start", start);
+							b.AddStringLiteral("Data", poseBuf);
+							b.CloseDirective();
+						}
+					}
+
+					b.CloseDirective(); // P
+				}
+
+				b.CloseDirective(); // F
+			}
+			b.CloseDirective(); // Frames
+			b.CloseDirective(); // CombatLog
+
+			fstring built = *dsb->Builder();
+			if ((size_t)built.length > COMBAT_LOG_MAX_SEXML_BYTES)
+			{
+				if (outStatus && outStatusCapacity > 0) SafeFormat(outStatus, outStatusCapacity, "Serialized SEXML exceeded 256 MB limit.");
+				return false;
+			}
+			outText.resize((size_t)built.length + 1u);
+			if (built.length > 0) memcpy(outText.data(), built.buffer, (size_t)built.length);
+			outText[(size_t)built.length] = 0;
+			return true;
+		}
+		catch (IException& ex)
+		{
+			if (outStatus && outStatusCapacity > 0) SafeFormat(outStatus, outStatusCapacity, "SEXML write error: %s", ex.Message());
+			return false;
+		}
+		catch (...)
+		{
+			if (outStatus && outStatusCapacity > 0) SafeFormat(outStatus, outStatusCapacity, "Out of memory during SEXML serialization.");
+			return false;
+		}
+	}
+
+	bool ParseCombatLogFromSEXML(cstr text, size_t textLength, cstr sourceLabel, OUT CombatLogData& outLog, OUT char* outStatus, size_t outStatusCapacity)
+	{
+		outLog = CombatLogData{};
+		if (!text || textLength == 0)
+		{
+			if (outStatus && outStatusCapacity > 0) SafeFormat(outStatus, outStatusCapacity, "Combat log is empty.");
+			return false;
+		}
+		if (textLength > COMBAT_LOG_MAX_SEXML_BYTES)
+		{
+			if (outStatus && outStatusCapacity > 0)
+			{
+				SafeFormat(outStatus, outStatusCapacity, "Combat log is %.1f MB, exceeding the 256 MB SEXML load limit.", (double)textLength / (1024.0 * 1024.0));
+			}
+			return false;
+		}
+
+		try
+		{
+			bool foundRoot = false;
+			OS::ParseSXMLFromString(sourceLabel ? sourceLabel : "combat.sexml", text, [&outLog, &foundRoot](const ISEXMLDirectiveList& top)
+			{
+				for (size_t ri = 0; ri < top.NumberOfDirectives(); ++ri)
+				{
+					auto& root = top[ri];
+					if (!EqI(root.FQName(), "CombatLog")) continue;
+					foundRoot = true;
+
+					char tmpStr[64] = {};
+					ParseStrAttr(root, "Rules", tmpStr, sizeof(tmpStr), "Sport");
+					outLog.header.combatRules = ParseRulesMode(tmpStr);
+					ParseStrAttr(root, "DummyMode", tmpStr, sizeof(tmpStr), "None");
+					outLog.header.dummyMode = ParseDummyMode(tmpStr);
+					outLog.header.boneCount = clamp(ParseIntAttr(root, "BoneCount", 0), 0, COMBAT_LOG_MAX_BONES);
+					int32 hintFrames = max(0, ParseIntAttr(root, "FrameCount", 0));
+					if (hintFrames > 0)
+					{
+						outLog.frames.reserve((size_t)hintFrames);
+						outLog.fighterFrames.reserve((size_t)hintFrames * COMBAT_LOG_MAX_FIGHTERS);
+						if (outLog.header.boneCount > 0)
+						{
+							outLog.bonePoses.reserve((size_t)hintFrames * COMBAT_LOG_MAX_FIGHTERS * (size_t)outLog.header.boneCount);
+						}
+					}
+
+					for (size_t ci = 0; ci < root.NumberOfChildren(); ++ci)
+					{
+						auto& sec = root.GetChild(ci);
+						cstr fq = sec.FQName();
+						if (EqI(fq, "Bones"))
+						{
+							for (size_t k = 0; k < sec.NumberOfChildren(); ++k)
+							{
+								auto& ch = sec.GetChild(k);
+								if (!EqI(ch.FQName(), "Chunk")) continue;
+								int32 start = clamp(ParseIntAttr(ch, "Start", 0), 0, COMBAT_LOG_MAX_BONES - 1);
+								const auto* na = ch.FindAttributeByName("Names");
+								if (!na) continue;
+								cstr namesStr = AsString(na->Value()).c_str();
+								int32 idx = start;
+								const char* p = namesStr;
+								while (p && *p && idx < outLog.header.boneCount)
+								{
+									while (*p == ' ' || *p == '	') ++p;
+									if (!*p) break;
+									size_t w = 0;
+									while (*p && *p != ' ' && *p != '	')
+									{
+										if (w + 1 < sizeof(outLog.header.boneNames[idx])) outLog.header.boneNames[idx][w++] = *p;
+										++p;
+									}
+									outLog.header.boneNames[idx][w] = 0;
+									++idx;
+								}
+							}
+						}
+						else if (EqI(fq, "Session"))
+						{
+							outLog.header.initialFighterCount = clamp(ParseIntAttr(sec, "FighterCount", 1), 1, COMBAT_LOG_MAX_FIGHTERS);
+							for (size_t k = 0; k < sec.NumberOfChildren(); ++k)
+							{
+								auto& ch = sec.GetChild(k);
+								if (!EqI(ch.FQName(), "Fighter")) continue;
+								int32 fIdx = 0;
+								CombatFighterEquipment eq;
+								ParseEquipmentDirective(ch, OUT fIdx, OUT eq);
+								outLog.header.fighters[fIdx] = eq;
+							}
+						}
+						else if (EqI(fq, "EquipChanges"))
+						{
+							for (size_t k = 0; k < sec.NumberOfChildren(); ++k)
+							{
+								auto& ch = sec.GetChild(k);
+								if (!EqI(ch.FQName(), "Change")) continue;
+								CombatEquipChangeEvent ev;
+								ev.frameIndex = ParseUInt64Attr(ch, "Frame", 0);
+								for (size_t m = 0; m < ch.NumberOfChildren(); ++m)
+								{
+									auto& fdir = ch.GetChild(m);
+									if (EqI(fdir.FQName(), "Fighter"))
+									{
+										ParseEquipmentDirective(fdir, OUT ev.fighterIndex, OUT ev.equip);
+										outLog.equipChanges.push_back(ev);
+									}
+								}
+							}
+						}
+						else if (EqI(fq, "Frames"))
+						{
+							int32 nBones = outLog.header.boneCount;
+							for (size_t fi = 0; fi < sec.NumberOfChildren(); ++fi)
+							{
+								auto& fdir = sec.GetChild(fi);
+								if (!EqI(fdir.FQName(), "F")) continue;
+
+								CombatFrameHeader fh;
+								fh.frameIndex = ParseUInt64Attr(fdir, "I", (uint64)outLog.frames.size());
+								fh.dt = ParseFloatAttr(fdir, "Dt", 1.0f / 60.0f);
+								fh.simTime = ParseFloatAttr(fdir, "T", 0.0f);
+								fh.fighterCount = clamp(ParseIntAttr(fdir, "N", 1), 1, COMBAT_LOG_MAX_FIGHTERS);
+
+								size_t framePos = outLog.frames.size();
+								outLog.frames.push_back(fh);
+								outLog.fighterFrames.resize((framePos + 1u) * COMBAT_LOG_MAX_FIGHTERS);
+								if (nBones > 0)
+								{
+									outLog.bonePoses.resize((framePos + 1u) * COMBAT_LOG_MAX_FIGHTERS * (size_t)nBones);
+								}
+
+								for (size_t pi = 0; pi < fdir.NumberOfChildren(); ++pi)
+								{
+									auto& pdir = fdir.GetChild(pi);
+									if (!EqI(pdir.FQName(), "P")) continue;
+									int32 fIdx = clamp(ParseIntAttr(pdir, "Idx", 0), 0, COMBAT_LOG_MAX_FIGHTERS - 1);
+									auto& ff = outLog.fighterFrames[framePos * COMBAT_LOG_MAX_FIGHTERS + (size_t)fIdx];
+									ff = CombatFighterFrame{};
+									ff.isPresent = 1;
+									ff.hasWeapon = ParseBoolAttr(pdir, "HasWeapon", false) ? 1 : 0;
+									ff.hasShield = ParseBoolAttr(pdir, "HasShield", false) ? 1 : 0;
+									ff.isDead = ParseBoolAttr(pdir, "Dead", false) ? 1 : 0;
+									ff.isHitRagdoll = ParseBoolAttr(pdir, "HitRagdoll", false) ? 1 : 0;
+									ff.isAI = ParseBoolAttr(pdir, "AI", false) ? 1 : 0;
+									ff.isPhysics = ParseBoolAttr(pdir, "Physics", false) ? 1 : 0;
+									ff.isAttacking = ParseBoolAttr(pdir, "Attacking", false) ? 1 : 0;
+									ff.isAttackLaunched = ParseBoolAttr(pdir, "AttackLaunched", false) ? 1 : 0;
+									ff.isSwinging = ParseBoolAttr(pdir, "Swinging", false) ? 1 : 0;
+									ff.isGuardActive = ParseBoolAttr(pdir, "GuardActive", false) ? 1 : 0;
+									ff.isWithdrawing = ParseBoolAttr(pdir, "Withdrawing", false) ? 1 : 0;
+									ff.isCharging = ParseBoolAttr(pdir, "Charging", false) ? 1 : 0;
+									ff.isBraking = ParseBoolAttr(pdir, "Braking", false) ? 1 : 0;
+									ff.isFootworkBusy = ParseBoolAttr(pdir, "FootworkBusy", false) ? 1 : 0;
+									ff.mayStartAttack = ParseBoolAttr(pdir, "MayStartAttack", false) ? 1 : 0;
+									ff.isExchangeAttackUnderWay = ParseBoolAttr(pdir, "ExchangeAttack", false) ? 1 : 0;
+									ff.hasExchange = ParseBoolAttr(pdir, "HasExchange", false) ? 1 : 0;
+
+									ParseStrAttr(pdir, "Weapon", ff.weaponName, sizeof(ff.weaponName));
+									ParseStrAttr(pdir, "Guard", ff.guardName, sizeof(ff.guardName));
+									ParseStrAttr(pdir, "Swing", ff.swingName, sizeof(ff.swingName));
+									ff.weaponIndex = ParseIntAttr(pdir, "WeaponIdx", -1);
+									ff.guardChoice = ParseIntAttr(pdir, "GuardIdx", -1);
+									ff.swingChoice = ParseIntAttr(pdir, "SwingIdx", -1);
+									ff.swingPhase = ParseIntAttr(pdir, "SwingPhase", 0);
+									ff.swingSeconds = ParseFloatAttr(pdir, "SwingSec", 0.0f);
+									ff.swingSpeed = ParseFloatAttr(pdir, "SwingSpeed", 1.0f);
+									ff.slide = ParseFloatAttr(pdir, "Slide", 0.0f);
+									ff.gripSlide = ParseFloatAttr(pdir, "GripSlide", 0.0f);
+									ff.lunge = ParseFloatAttr(pdir, "Lunge", 0.0f);
+
+									ff.attackEntry = ParseIntAttr(pdir, "Entry", 0);
+									ff.approachPhase = ParseIntAttr(pdir, "Approach", 0);
+									ff.exchangePhase = ParseIntAttr(pdir, "Exchange", 0);
+									ff.defencePhase = ParseIntAttr(pdir, "Defence", 0);
+									ff.footworkMode = ParseIntAttr(pdir, "Footwork", 0);
+									ff.lastMove = ParseIntAttr(pdir, "Move", 0);
+									ff.attacksInSequence = ParseIntAttr(pdir, "Seq", 0);
+									ff.sequenceLength = ParseIntAttr(pdir, "SeqLen", 0);
+									ff.scoreHits = ParseIntAttr(pdir, "ScoreHits", 0);
+									ff.scoreParries = ParseIntAttr(pdir, "ScoreParries", 0);
+									ff.scoreHitsTaken = ParseIntAttr(pdir, "ScoreTaken", 0);
+
+									ff.travel = ParseFloatAttr(pdir, "Travel", 0.0f);
+									ff.targetDistance = ParseFloatAttr(pdir, "TargetDist", 0.0f);
+									ff.chargeSpeed = ParseFloatAttr(pdir, "ChargeSpeed", 0.0f);
+									ff.waitRemaining = ParseFloatAttr(pdir, "WaitRem", 0.0f);
+									ff.aggression = ParseFloatAttr(pdir, "Aggression", 0.5f);
+									ff.weaponLag = ParseFloatAttr(pdir, "WeaponLag", 0.0f);
+									ff.balanceShift = ParseFloatAttr(pdir, "BalShift", 0.0f);
+
+									ParseStrAttr(pdir, "AttackSpot", ff.attackSpot, sizeof(ff.attackSpot));
+									ParseStrAttr(pdir, "GazeSpot", ff.gazeSpot, sizeof(ff.gazeSpot));
+									ParseStrAttr(pdir, "AttackResult", ff.attackResult, sizeof(ff.attackResult));
+									ParseStrAttr(pdir, "LastEvent", ff.lastEvent, sizeof(ff.lastEvent));
+									ParseStrAttr(pdir, "Intention", ff.intention, sizeof(ff.intention));
+
+									ff.sense.travel = ParseFloatAttr(pdir, "SenseTravel", 0.0f);
+									ff.sense.maxTravel = ParseFloatAttr(pdir, "SenseMaxTravel", 1.0f);
+									ff.sense.isFootworkBusy = ParseBoolAttr(pdir, "SenseFootBusy", false);
+									ff.sense.isSwinging = ParseBoolAttr(pdir, "SenseSwinging", false);
+									ff.decision.move = (EFighterMove)ParseIntAttr(pdir, "DecMove", 0);
+									ff.decision.choice = ParseIntAttr(pdir, "DecChoice", -1);
+
+									char matStr[256] = {};
+									ParseStrAttr(pdir, "BodyMat", matStr, sizeof(matStr));
+									ff.bodyToWorld = ParseMatrixStr(matStr);
+									ParseStrAttr(pdir, "WeaponMat", matStr, sizeof(matStr));
+									ff.weaponWorld = ParseMatrixStr(matStr);
+									ParseStrAttr(pdir, "ShieldMat", matStr, sizeof(matStr));
+									ff.shieldWorld = ParseMatrixStr(matStr);
+
+									if (nBones > 0)
+									{
+										CombatBonePose* fb = outLog.bonePoses.data() + (framePos * COMBAT_LOG_MAX_FIGHTERS + (size_t)fIdx) * (size_t)nBones;
+										for (size_t bi = 0; bi < pdir.NumberOfChildren(); ++bi)
+										{
+											auto& bdir = pdir.GetChild(bi);
+											if (!EqI(bdir.FQName(), "B")) continue;
+											int32 start = clamp(ParseIntAttr(bdir, "Start", 0), 0, nBones - 1);
+											const auto* da = bdir.FindAttributeByName("Data");
+											if (!da) continue;
+											const char* p = AsString(da->Value()).c_str();
+											int32 idx = start;
+											while (p && *p && idx < nBones)
+											{
+												float vals[7] = { 0, 0, 0, 0, 0, 0, 1 };
+												int32 vc = 0;
+												while (vc < 7 && *p && *p != ';')
+												{
+													char* endPtr = nullptr;
+													float fv = strtof(p, &endPtr);
+													if (endPtr == p) break;
+													vals[vc++] = SanitizeFloat(fv);
+													p = endPtr;
+													while (*p == ' ' || *p == '	') ++p;
+												}
+												if (vc == 7)
+												{
+													fb[idx].localPos = Vec3{ vals[0], vals[1], vals[2] };
+													fb[idx].localRot = Quat{ { vals[3], vals[4], vals[5] }, vals[6] };
+												}
+												while (*p && *p != ';') ++p;
+												if (*p == ';') ++p;
+												++idx;
+											}
+										}
+									}
+								}
+							}
+						}
+					}
+				}
+			});
+
+			if (!foundRoot || outLog.frames.empty())
+			{
+				if (outStatus && outStatusCapacity > 0) SafeFormat(outStatus, outStatusCapacity, "Invalid or empty combat log SEXML.");
+				return false;
+			}
+			if (outStatus && outStatusCapacity > 0)
+			{
+				SafeFormat(outStatus, outStatusCapacity, "Loaded %d frames (indices %llu..%llu)",
+					(int32)outLog.frames.size(),
+					(unsigned long long)outLog.frames.front().frameIndex,
+					(unsigned long long)outLog.frames.back().frameIndex);
+			}
+			return true;
+		}
+		catch (IException& ex)
+		{
+			if (outStatus && outStatusCapacity > 0) SafeFormat(outStatus, outStatusCapacity, "SEXML parse error: %s", ex.Message());
+			return false;
+		}
+		catch (...)
+		{
+			if (outStatus && outStatusCapacity > 0) SafeFormat(outStatus, outStatusCapacity, "Out of memory parsing combat log SEXML.");
+			return false;
+		}
+	}
+
+	void ListSavedCombatLogs(Platform& platform, OUT std::vector<HString>& outFileNames)
+	{
+		outFileNames.clear();
+		try
+		{
+			EnsureDir(platform, COMBAT_LOG_DIR_PING);
+			HairResourceListing listing(platform, COMBAT_LOG_DIR_PING);
+			platform.plumbing.utilities.EnumerateFiles(listing, COMBAT_LOG_DIR_PING);
+			size_t extLen = strlen(COMBAT_LOG_EXT);
+			for (const auto& name : listing.names)
+			{
+				size_t len = (size_t)name.length();
+				if (len > extLen && EqI(name.c_str() + len - extLen, COMBAT_LOG_EXT))
+				{
+					outFileNames.push_back(name);
+				}
+			}
+			std::sort(outFileNames.begin(), outFileNames.end(), [](const HString& a, const HString& b)
+			{
+				return strcmp(a.c_str(), b.c_str()) > 0; // Newest timestamp first
+			});
+		}
+		catch (IException&)
+		{
+		}
+	}
+
+	bool LoadCombatLogSEXML(Platform& platform, cstr fileName, OUT CombatLogData& outLog, OUT char* outStatus, size_t outStatusCapacity)
+	{
+		outLog = CombatLogData{};
+		if (!fileName || !*fileName)
+		{
+			if (outStatus && outStatusCapacity > 0) SafeFormat(outStatus, outStatusCapacity, "No combat log selected.");
+			return false;
+		}
+
+		char pingPath[256] = {};
+		SafeFormat(pingPath, "%s/%s", COMBAT_LOG_DIR_PING, fileName);
+
+		try
+		{
+			WideFilePath sysPath;
+			platform.os.installation.ConvertPingPathToSysPath(pingPath, OUT sysPath);
+			if (!IO::IsFileExistant(sysPath))
+			{
+				if (outStatus && outStatusCapacity > 0) SafeFormat(outStatus, outStatusCapacity, "Combat log not found: %s", fileName);
+				return false;
+			}
+
+			HairSEXMLResource resource;
+			if (!resource.TryLoad(platform, pingPath))
+			{
+				if (outStatus && outStatusCapacity > 0) SafeFormat(outStatus, outStatusCapacity, "Failed to load combat log: %s", fileName);
+				return false;
+			}
+			if (resource.buffer->Length() > COMBAT_LOG_MAX_SEXML_BYTES)
+			{
+				if (outStatus && outStatusCapacity > 0)
+				{
+					SafeFormat(outStatus, outStatusCapacity, "Combat log %s is %.1f MB, exceeding the 256 MB SEXML load limit.",
+						fileName, (double)resource.buffer->Length() / (1024.0 * 1024.0));
+				}
+				return false;
+			}
+			std::vector<char> text = resource.Text();
+			return ParseCombatLogFromSEXML(text.data(), resource.buffer->Length(), pingPath, OUT outLog, outStatus, outStatusCapacity);
+		}
+		catch (IException& ex)
+		{
+			if (outStatus && outStatusCapacity > 0) SafeFormat(outStatus, outStatusCapacity, "Load error: %s", ex.Message());
+			return false;
+		}
+	}
+
+	bool SaveCombatLogClipSEXML(
+		Platform& platform,
+		const CombatLogData& log,
+		int32 startPos,
+		int32 endPos,
+		cstr sourceFileName,
+		OUT char* outSavedFileName,
+		size_t outFileNameCapacity,
+		OUT char* outStatus,
+		size_t outStatusCapacity)
+	{
+		if (log.frames.empty())
+		{
+			if (outStatus && outStatusCapacity > 0) SafeFormat(outStatus, outStatusCapacity, "No combat log loaded.");
+			return false;
+		}
+
+		int32 nTotal = (int32)log.frames.size();
+		int32 s = clamp(startPos, 0, nTotal - 1);
+		int32 e = clamp(endPos, s, nTotal - 1);
+		int32 clipCount = e - s + 1;
+
+		uint64 startFrameIdx = log.frames[(size_t)s].frameIndex;
+		uint64 endFrameIdx = log.frames[(size_t)e].frameIndex;
+
+		// Resolve equipment state in force at startFrameIdx, and keep only changes strictly inside (startFrameIdx, endFrameIdx]
+		CombatSessionHeader clipHeader = log.header;
+		std::vector<CombatEquipChangeEvent> clipChanges;
+		for (const auto& ev : log.equipChanges)
+		{
+			if (ev.frameIndex <= startFrameIdx)
+			{
+				if (ev.fighterIndex >= 0 && ev.fighterIndex < COMBAT_LOG_MAX_FIGHTERS)
+				{
+					clipHeader.fighters[ev.fighterIndex] = ev.equip;
+				}
+			}
+			else if (ev.frameIndex <= endFrameIdx)
+			{
+				clipChanges.push_back(ev);
+			}
+		}
+
+		int32 nBones = clamp(log.header.boneCount, 0, COMBAT_LOG_MAX_BONES);
+		const CombatBonePose* boneSlice = (nBones > 0 && !log.bonePoses.empty())
+			? log.bonePoses.data() + (size_t)s * COMBAT_LOG_MAX_FIGHTERS * (size_t)nBones
+			: nullptr;
+
+		std::vector<char> sexmlText;
+		if (!SerializeCombatLogToSEXML(
+			clipHeader,
+			clipChanges.empty() ? nullptr : clipChanges.data(),
+			(int32)clipChanges.size(),
+			log.frames.data() + s,
+			log.fighterFrames.data() + (size_t)s * COMBAT_LOG_MAX_FIGHTERS,
+			boneSlice,
+			clipCount,
+			OUT sexmlText,
+			outStatus,
+			outStatusCapacity))
+		{
+			return false;
+		}
+
+		char fileName[192] = {};
+		FormatLoopClipFileName(platform, sourceFileName, startFrameIdx, endFrameIdx, OUT fileName, sizeof(fileName));
+		if (!WriteTextToCombatLogFile(platform, fileName, sexmlText, outStatus, outStatusCapacity))
+		{
+			return false;
+		}
+
+		if (outSavedFileName && outFileNameCapacity > 0) CopyFixedStr(outSavedFileName, outFileNameCapacity, fileName);
+		if (outStatus && outStatusCapacity > 0)
+		{
+			SafeFormat(outStatus, outStatusCapacity, "Saved loop %s (%d frames, %llu..%llu)",
+				fileName, clipCount, (unsigned long long)startFrameIdx, (unsigned long long)endFrameIdx);
+		}
+		return true;
+	}
+}

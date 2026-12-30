@@ -238,7 +238,7 @@ public:
 
 		EndDirectoryWithSlash(shortDir.buf, IO::MAX_PATHLEN);
 
-		Format(directory, L"%ls%ls", installation.Content(), shortDir + 1);
+		installation.ConvertPingPathToSysPath(pingPathDirectory, directory);
 		IO::ForEachFileInDirectory(directory, addToList, true);
 
 		std::sort(addToList.allResults.begin(), addToList.allResults.end());

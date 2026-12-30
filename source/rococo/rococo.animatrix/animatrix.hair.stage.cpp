@@ -742,6 +742,11 @@ namespace Rococo::Animatrix
 			HairCardSettings cardSettings;
 			AutoFree<IHairCardTextures> cardTextures;
 			AutoFree<IHairPartingSystem> partings;
+			AutoFree<IHairBunSystem> buns;
+			bool isViewingBakedModel = false;
+			HString loadedStyleName;
+			HString bakedMeshName;
+			ROID bakedEntityId;
 
 			HeadSurfaceData headSurface;
 			std::vector<PlacedHairCard> placedCards;
@@ -1872,10 +1877,10 @@ namespace Rococo::Animatrix
 				}
 				if (eyes.count > 0 && earLevel.count > 0) frontH = max(frontH, earLevel.Value());
 
-				// The scalp at the back of the head extends down to the base of the skull.
+				// The scalp at the back of the head extends down to roughly the nape hairline, well below the ears.
 				float capDepth = max(0.0f, highH - frontH);
-				float backH = hasHeadBone ? Dot(headBonePos, partingUp) : frontH - 0.5f * capDepth;
-				backH = clamp(backH, max(lowH, frontH - 0.75f * capDepth), frontH);
+				float backH = hasHeadBone ? (Dot(headBonePos, partingUp) - 0.45f * capDepth) : (frontH - 1.05f * capDepth);
+				backH = clamp(backH, max(lowH, frontH - 1.25f * capDepth), frontH);
 				headSurface.partingFrontHeight = frontH;
 				headSurface.partingBackHeight = backH;
 				headSurface.partingCentre = hasHeadBone ? headBonePos : headSurface.craniumCentre;
@@ -2374,7 +2379,15 @@ namespace Rococo::Animatrix
 					{
 						sb.AddDynamicObject(previewCard.entityId);
 					}
-					if (partings) partings->AppendSceneEntities(sb);
+					if (isViewingBakedModel && bakedEntityId)
+					{
+						sb.AddDynamicObject(bakedEntityId);
+					}
+					else
+					{
+						if (partings) partings->AppendSceneEntities(sb);
+						if (buns) buns->AppendSceneEntities(sb);
+					}
 				}
 			}
 
@@ -2705,7 +2718,57 @@ namespace Rococo::Animatrix
 				: platform(_platform)
 				, cardTextures(CreateHairCardTextures(_platform))
 				, partings(CreateHairPartingSystem(_platform))
+				, buns(CreateHairBunSystem(_platform))
 			{
+			}
+
+			Matrix4x4 HeadBoneWorldMatrix() const
+			{
+				if (hasDoll && bodyId)
+				{
+					auto skel = API::ForISkeletonComponent::Get(bodyId);
+					auto* subModel = skel ? skel->DollSubModel() : nullptr;
+					auto* pose = skel ? skel->DollPose() : nullptr;
+					if (subModel && pose)
+					{
+						cstr headBoneName = config.doll.gaze.headChain.c_str();
+						for (cstr c = headBoneName; *c; ++c)
+						{
+							if (*c == ' ' || *c == ',') headBoneName = c + 1;
+						}
+						auto bones = subModel->GetBoneArray();
+						for (size_t i = 0; i < bones.nElements; i++)
+						{
+							if (*headBoneName && EqI(bones.data[i].boneName, headBoneName))
+							{
+								Matrix4x4 bodyMat = Matrix4x4::Identity();
+								if (auto b = API::ForIBodyComponent::Get(bodyId)) bodyMat = b->Model();
+								return bodyMat * pose->GetBoneWorld((int32)i);
+							}
+						}
+					}
+				}
+				return Matrix4x4::Translate(headSurface.craniumCentre);
+			}
+
+			void ReleaseBakedView()
+			{
+				if (bakedEntityId && platform.world.ECS.IsActive(bakedEntityId))
+				{
+					if (auto b = API::ForIBodyComponent::Get(bakedEntityId))
+					{
+						b->SetMesh(ID_SYS_MESH::Invalid());
+						b->SetTransparency(1.0f);
+					}
+					platform.world.ECS.Deprecate(bakedEntityId);
+				}
+				bakedEntityId = ROID();
+				if (bakedMeshName.length() > 0)
+				{
+					platform.graphics.meshes.Delete(to_fstring(bakedMeshName));
+					bakedMeshName = "";
+				}
+				isViewingBakedModel = false;
 			}
 
 			~HairStage()
@@ -2750,6 +2813,8 @@ namespace Rococo::Animatrix
 				if (!isActive) return;
 				DestroyPlacedCards();
 				if (partings) partings->Clear();
+				if (buns) buns->Clear();
+				ReleaseBakedView();
 				headSurface.Clear();
 				DestroyDoll();
 				Deprecate(floorId);
@@ -2860,6 +2925,10 @@ namespace Rococo::Animatrix
 				{
 					partings->CancelNewParting();
 				}
+				if (showHair && partings && partings->IsDrawingFlowSpline())
+				{
+					partings->CancelFlowSpline();
+				}
 				status = showHair ? (isApplied ? "Applied hair cards shown" : "Original hair shown") : "Hair hidden (bald head)";
 				RebuildSceneList();
 			}
@@ -2878,6 +2947,7 @@ namespace Rococo::Animatrix
 				{
 					cardTextures->EnsureGenerated(cardSettings);
 					if (partings) partings->RefreshTextures(*cardTextures);
+					if (buns) buns->RefreshTextures(*cardTextures);
 				}
 			}
 
@@ -2920,6 +2990,10 @@ namespace Rococo::Animatrix
 				if (partings && partings->IsCreatingParting())
 				{
 					partings->CancelNewParting();
+				}
+				if (partings && partings->IsDrawingFlowSpline())
+				{
+					partings->CancelFlowSpline();
 				}
 				if (isPlanting)
 				{
@@ -3049,6 +3123,11 @@ namespace Rococo::Animatrix
 					}
 					return;
 				}
+				if (buns && buns->PickMode() != 0)
+				{
+					buns->HoverAt(eye, dir, headSurface);
+					return;
+				}
 				if (partings)
 				{
 					try
@@ -3056,9 +3135,11 @@ namespace Rococo::Animatrix
 						Matrix4x4 worldToScreen, world, proj;
 						Vec4 camEye, viewDir;
 						platform.graphics.scene.GetCamera(OUT worldToScreen, OUT world, OUT proj, OUT camEye, OUT viewDir);
+						Vec3 camForward{ 0.0f, 1.0f, 0.0f };
+						platform.graphics.camera.GetPixelDirection(Vec2{ 0.0f, 0.0f }, OUT camForward);
 						GuiMetrics metrics{};
 						platform.graphics.renderer.GetGuiMetrics(metrics);
-						partings->HoverAt(cursor, eye, dir, worldToScreen, metrics.screenSpan, headSurface);
+						partings->HoverAt(cursor, eye, dir, camForward, worldToScreen, metrics.screenSpan, headSurface);
 					}
 					catch (IException& ex)
 					{
@@ -3091,15 +3172,31 @@ namespace Rococo::Animatrix
 					}
 					return;
 				}
-				if (partings && partings->IsCreatingParting())
+				if (buns && buns->PickMode() != 0 && cardTextures)
 				{
 					Vec3 eye, dir;
 					if (TryBuildScreenRay(cursor, OUT eye, OUT dir))
 					{
 						HString msg;
+						if (buns->ClickAt(eye, dir, headSurface, *cardTextures, cardSettings, OUT msg))
+						{
+							if (msg.length() > 0) status = msg;
+							RebuildSceneList();
+						}
+					}
+					return;
+				}
+				if (partings && (partings->IsCreatingParting() || partings->IsDrawingFlowSpline()))
+				{
+					Vec3 eye, dir;
+					if (TryBuildScreenRay(cursor, OUT eye, OUT dir))
+					{
+						Vec3 camForward{ 0.0f, 1.0f, 0.0f };
+						platform.graphics.camera.GetPixelDirection(Vec2{ 0.0f, 0.0f }, OUT camForward);
+						HString msg;
 						try
 						{
-							if (partings->ClickAt(eye, dir, headSurface, OUT msg))
+							if (partings->ClickAt(eye, dir, camForward, headSurface, OUT msg))
 							{
 								if (msg.length() > 0) status = msg;
 							}
@@ -3307,6 +3404,10 @@ namespace Rococo::Animatrix
 				{
 					EndPlanting(true);
 				}
+				if (partings->IsDrawingFlowSpline())
+				{
+					partings->CancelFlowSpline();
+				}
 				if (partings->IsCreatingParting())
 				{
 					CancelNewParting();
@@ -3347,6 +3448,11 @@ namespace Rococo::Animatrix
 					status = "Finish or cancel the new parting before generating cards";
 					return;
 				}
+				if (partings->IsDrawingFlowSpline())
+				{
+					status = "Finish (Enter) or cancel (Esc) the flow spline before generating cards";
+					return;
+				}
 				if (!cardTextures)
 				{
 					status = "Cannot generate: hair card textures unavailable";
@@ -3371,6 +3477,25 @@ namespace Rococo::Animatrix
 				partings->FillTelemetry(OUT t);
 				char msg[192];
 				SafeFormat(msg, "%s cards: %s", side == 1 ? "Right" : "Left", t.partingDebug.mesh);
+				status = msg;
+			}
+
+			void ToggleSelectedPartingMirror() override
+			{
+				if (!partings) return;
+				if (!isActive || !hasDoll || !headSurface.valid)
+				{
+					status = "Cannot mirror: Hair Editor has no active head";
+					return;
+				}
+				if (!cardTextures)
+				{
+					status = "Cannot mirror: hair card textures unavailable";
+					return;
+				}
+				HString msg;
+				partings->ToggleSelectedMirror(headSurface, *cardTextures, cardSettings, OUT msg);
+				RebuildSceneList();
 				status = msg;
 			}
 
@@ -3426,9 +3551,11 @@ namespace Rococo::Animatrix
 				Matrix4x4 worldToScreen, world, proj;
 				Vec4 camEye, viewDir;
 				platform.graphics.scene.GetCamera(OUT worldToScreen, OUT world, OUT proj, OUT camEye, OUT viewDir);
+				Vec3 camForward{ 0.0f, 1.0f, 0.0f };
+				platform.graphics.camera.GetPixelDirection(Vec2{ 0.0f, 0.0f }, OUT camForward);
 				GuiMetrics metrics{};
 				platform.graphics.renderer.GetGuiMetrics(metrics);
-				return partings->BeginVertexDrag(cursor, Vec3{ camEye.x, camEye.y, camEye.z }, worldToScreen, metrics.screenSpan, headSurface);
+				return partings->BeginVertexDrag(cursor, Vec3{ camEye.x, camEye.y, camEye.z }, camForward, worldToScreen, metrics.screenSpan, headSurface);
 			}
 
 			void DragPartingVertex(Vec2i cursor) override
@@ -3456,8 +3583,10 @@ namespace Rococo::Animatrix
 					SafeFormat(dbg.spot, "rejected - no ray");
 					return;
 				}
+				Vec3 camForward{ 0.0f, 1.0f, 0.0f };
+				platform.graphics.camera.GetPixelDirection(Vec2{ 0.0f, 0.0f }, OUT camForward);
 				HString msg;
-				partings->DragVertexAt(cursor, eye, dir, headSurface, OUT msg);
+				partings->DragVertexAt(cursor, eye, dir, camForward, headSurface, OUT msg);
 				if (msg.length() > 0) status = msg;
 			}
 
@@ -3473,11 +3602,381 @@ namespace Rococo::Animatrix
 				return partings && partings->IsDraggingVertex();
 			}
 
+			void BeginFlowSpline(int32 side) override
+			{
+				if (!isActive || !hasDoll || !partings) return;
+				if (showHair) showHair = false;
+				if (isPlanting) EndPlanting(true);
+				if (partings->IsCreatingParting()) partings->CancelNewParting();
+				partings->BeginFlowSpline(side);
+				if (partings->IsDrawingFlowSpline())
+				{
+					status = side == 1 ? "Right flow spline: click on the parting curve to start (Enter finishes, Backspace undoes, Esc cancels)"
+						: "Left flow spline: click on the parting curve to start (Enter finishes, Backspace undoes, Esc cancels)";
+				}
+				else
+				{
+					status = "Select or create a parting before drawing a flow spline";
+				}
+			}
+
+			void ClearFlowSpline(int32 side) override
+			{
+				if (!partings) return;
+				partings->ClearFlowSpline(side);
+				status = side == 1 ? "Right flow spline cleared (press Generate to rebuild cards)" : "Left flow spline cleared (press Generate to rebuild cards)";
+			}
+
+			void FinishFlowSpline() override
+			{
+				if (!partings || !partings->IsDrawingFlowSpline()) return;
+				HString msg;
+				partings->FinishFlowSpline(OUT msg);
+				if (msg.length() > 0) status = msg;
+			}
+
+			void UndoFlowSplinePoint() override
+			{
+				if (!partings || !partings->IsDrawingFlowSpline()) return;
+				HString msg;
+				partings->UndoFlowSplinePoint(OUT msg);
+				if (msg.length() > 0) status = msg;
+			}
+
+			void CancelFlowSpline() override
+			{
+				if (!partings || !partings->IsDrawingFlowSpline()) return;
+				partings->CancelFlowSpline();
+				status = "Flow spline cancelled";
+			}
+
+			bool IsDrawingFlowSpline() const override
+			{
+				return partings && partings->IsDrawingFlowSpline();
+			}
+
+			void BeginNewBun() override
+			{
+				if (!isActive || !hasDoll || !buns) return;
+				if (showHair) showHair = false;
+				if (isViewingBakedModel) ReleaseBakedView();
+				if (isPlanting) EndPlanting(true);
+				if (partings && partings->IsCreatingParting()) partings->CancelNewParting();
+				if (partings && partings->IsDrawingFlowSpline()) partings->CancelFlowSpline();
+				buns->BeginNewBun();
+				status = buns->PickMode() == 1 ? "New bun: click anywhere on the head to attach (Esc cancels)" : "New bun cancelled";
+				RebuildSceneList();
+			}
+
+			void BeginMoveBun() override
+			{
+				if (!isActive || !hasDoll || !buns) return;
+				if (showHair) showHair = false;
+				if (isViewingBakedModel) ReleaseBakedView();
+				if (isPlanting) EndPlanting(true);
+				if (partings && partings->IsCreatingParting()) partings->CancelNewParting();
+				if (partings && partings->IsDrawingFlowSpline()) partings->CancelFlowSpline();
+				buns->BeginMoveBun();
+				status = buns->PickMode() == 2 ? "Move bun: click new spot on the head (Esc cancels)" : "Move bun cancelled";
+				RebuildSceneList();
+			}
+
+			void CancelBunPick() override
+			{
+				if (buns && buns->PickMode() != 0)
+				{
+					buns->CancelPick();
+					status = "Bun placement cancelled";
+				}
+			}
+
+			void SelectBun(int32 index) override
+			{
+				if (buns) buns->SelectBun(index);
+			}
+
+			void DeleteSelectedBun() override
+			{
+				if (!buns) return;
+				buns->DeleteSelectedBun();
+				RebuildSceneList();
+				status = "Selected bun deleted";
+			}
+
+			void GenerateSelectedBun() override
+			{
+				if (!buns || !cardTextures) return;
+				if (isViewingBakedModel) ReleaseBakedView();
+				if (buns->GenerateSelected(headSurface, *cardTextures, cardSettings))
+				{
+					RebuildSceneList();
+					status = "Bun regenerated";
+				}
+			}
+
+			void SetBunSettings(const HairBunSettings& settings) override
+			{
+				if (buns) buns->SetSelectedSettings(settings);
+			}
+
+			void ToggleSelectedPartingShown() override
+			{
+				if (!partings) return;
+				HString msg;
+				if (!partings->ToggleSelectedHidden(OUT msg))
+				{
+					status = msg;
+					return;
+				}
+				RebuildSceneList();
+				status = msg;
+			}
+
+			HairBunSettings BunSettings() const override
+			{
+				return buns ? buns->SelectedSettings() : HairBunSettings{};
+			}
+
+			bool SaveBunSpec(cstr name) override
+			{
+				if (!buns) return false;
+				char err[256] = {};
+				if (!SaveBunSpecSEXML(platform, name, buns->SelectedSettings(), OUT err, sizeof(err)))
+				{
+					status = err;
+					return false;
+				}
+				char msg[160] = {};
+				SafeFormat(msg, "Saved bun spec '%s' to content/animatrix/buns/", name && *name ? name : "bun_001");
+				status = msg;
+				return true;
+			}
+
+			bool LoadBunSpec(cstr fileName) override
+			{
+				if (!buns) return false;
+				HairBunSettings loaded{};
+				char err[256] = {};
+				if (!LoadBunSpecSEXML(platform, fileName, OUT loaded, OUT err, sizeof(err)))
+				{
+					status = err;
+					return false;
+				}
+				buns->SetSelectedSettings(loaded);
+				if (cardTextures) buns->GenerateSelected(headSurface, *cardTextures, cardSettings);
+				RebuildSceneList();
+				char msg[160] = {};
+				SafeFormat(msg, "Loaded bun spec '%s'", fileName);
+				status = msg;
+				return true;
+			}
+
+			bool SaveEditableHairStyle(cstr name) override
+			{
+				if (!hasDoll) { status = "No active head to save hairstyle from"; return false; }
+				Matrix4x4 worldToHead = InvertMatrix(HeadBoneWorldMatrix());
+				HairStyleEditableData data{};
+				data.cardSettings = cardSettings;
+				if (partings) partings->ExportRecords(worldToHead, OUT data.partings);
+				if (buns) buns->ExportRecords(worldToHead, OUT data.buns);
+				for (const auto& card : placedCards)
+				{
+					HairStyleManualCardRecord rec{};
+					rec.rootPos = TransformPosition(worldToHead, card.rootPos);
+					Vec3 ln = TransformDirection(worldToHead, card.rootNormal);
+					float len = Length(ln);
+					rec.rootNormal = len > 1.0e-5f ? ln * (1.0f / len) : Vec3{ 0.0f, 0.0f, 1.0f };
+					rec.length = card.length;
+					rec.tipWidth = card.tipWidth;
+					rec.lateralLevel = card.lateralLevel;
+					rec.lateralSeed = card.lateralSeed;
+					rec.curlLevel = card.curlLevel;
+					rec.curlSeed = card.curlSeed;
+					data.manualCards.push_back(rec);
+				}
+				char err[256] = {};
+				if (!SaveEditableHairStyleSEXML(platform, name, data, OUT err, sizeof(err)))
+				{
+					status = err;
+					return false;
+				}
+				char msg[192] = {};
+				SafeFormat(msg, "Saved SEXML hairstyle '%s' (%d partings, %d buns, %d cards)", name && *name ? name : "hairstyle_001", (int)data.partings.size(), (int)data.buns.size(), (int)data.manualCards.size());
+				status = msg;
+				return true;
+			}
+
+			bool SaveBakedHairStyle(cstr name) override
+			{
+				if (!hasDoll) { status = "No active head to bake hairstyle from"; return false; }
+				Matrix4x4 worldToHead = InvertMatrix(HeadBoneWorldMatrix());
+				std::vector<ObjectVertex> verts;
+				if (partings) partings->AppendAllVertices(worldToHead, headSurface, OUT verts);
+				if (buns) buns->AppendAllVertices(worldToHead, headSurface, OUT verts);
+				for (const auto& card : placedCards)
+				{
+					if (!card.hasMesh) continue;
+					HairStyleManualCardRecord rec{};
+					rec.rootPos = card.rootPos;
+					rec.rootNormal = card.rootNormal;
+					rec.length = card.length;
+					rec.tipWidth = card.tipWidth;
+					rec.lateralLevel = card.lateralLevel;
+					rec.lateralSeed = card.lateralSeed;
+					rec.curlLevel = card.curlLevel;
+					rec.curlSeed = card.curlSeed;
+					std::vector<ObjectVertex> cVerts;
+					EmitManualHairCardVertices(headSurface, rec, OUT cVerts);
+					for (auto v : cVerts)
+					{
+						v.position = TransformPosition(worldToHead, v.position);
+						Vec3 ln = TransformDirection(worldToHead, v.normal);
+						float len = Length(ln);
+						v.normal = len > 1.0e-5f ? ln * (1.0f / len) : Vec3{ 0.0f, 0.0f, 1.0f };
+						verts.push_back(v);
+					}
+				}
+				char err[256] = {};
+				if (!SaveBakedHairStyleModel(platform, name, cardSettings, verts, OUT err, sizeof(err)))
+				{
+					status = err;
+					return false;
+				}
+				char msg[192] = {};
+				SafeFormat(msg, "Saved baked model '%s' (%d tris) to content/animatrix/hairstyles/", name && *name ? name : "hairstyle_001", (int)(verts.size() / 3));
+				status = msg;
+				return true;
+			}
+
+			bool LoadHairStyle(cstr fileName) override
+			{
+				if (!hasDoll || !cardTextures) { status = "Hair Editor has no active head"; return false; }
+				if (!fileName || !*fileName) { status = "Select a saved hairstyle first"; return false; }
+				if (showHair) showHair = false;
+				if (isPlanting) EndPlanting(true);
+				if (partings && partings->IsCreatingParting()) partings->CancelNewParting();
+				if (partings && partings->IsDrawingFlowSpline()) partings->CancelFlowSpline();
+				if (buns && buns->PickMode() != 0) buns->CancelPick();
+
+				Matrix4x4 headWorld = HeadBoneWorldMatrix();
+				char err[256] = {};
+				if (IsBakedHairStyleFileName(fileName))
+				{
+					HairCardSettings loadedSettings{};
+					std::vector<ObjectVertex> verts;
+					if (!LoadBakedHairStyleModel(platform, fileName, OUT loadedSettings, OUT verts, OUT err, sizeof(err)))
+					{
+						status = err;
+						return false;
+					}
+					ReleaseBakedView();
+					cardSettings = loadedSettings;
+					cardTextures->EnsureGenerated(cardSettings);
+					bakedMeshName = "animatrix.hair.baked.preview";
+					auto& mb = platform.graphics.meshes;
+					mb.Delete(to_fstring(bakedMeshName));
+					mb.Begin(to_fstring(bakedMeshName));
+					for (size_t i = 0; i + 2 < verts.size(); i += 3)
+					{
+						mb.AddTriangle(verts[i], verts[i + 1], verts[i + 2]);
+					}
+					mb.End(false, false);
+					ID_SYS_MESH meshId;
+					AABB bounds{};
+					if (mb.TryGetByName(bakedMeshName.c_str(), OUT meshId, OUT bounds))
+					{
+						mb.SetShadowCasting(to_fstring(bakedMeshName), true);
+						RAL::RALMeshSection section{};
+						section.firstVertex = 0;
+						section.vertexCount = (uint32)verts.size();
+						section.colour = cardTextures->ColourTexture();
+						section.hairPalette = cardTextures->PaletteTexture();
+						section.normal = cardTextures->NormalTexture();
+						section.srmf = cardTextures->SrmfTexture();
+						section.hairTangent = cardTextures->TangentTexture();
+						section.psAmbientShader = platform.graphics.renderer.Shaders().CreatePixelShader("!shaders/compiled/doll.g.cns.clip.hair.scales.ps");
+						section.isTwoSided = true;
+						section.isAlphaClipped = true;
+						platform.graphics.renderer.Meshes().SetMeshSections(meshId, &section, 1);
+
+						bakedEntityId = platform.world.ECS.NewROID();
+						auto body = API::ForIBodyComponent::Add(bakedEntityId);
+						body->SetMesh(meshId);
+						body->SetModelMatrix(headWorld);
+						body->SetScale(Vec3{ 1.0f, 1.0f, 1.0f });
+						body->SetTransparency(0.0f);
+						isViewingBakedModel = true;
+						loadedStyleName = fileName;
+						RebuildSceneList();
+						char msg[192] = {};
+						SafeFormat(msg, "Viewing baked model '%s' (%d tris, read-only)", fileName, (int)(verts.size() / 3));
+						status = msg;
+						return true;
+					}
+					status = "Failed to register baked hairstyle mesh";
+					return false;
+				}
+
+				HairStyleEditableData data{};
+				if (!LoadEditableHairStyleSEXML(platform, fileName, OUT data, OUT err, sizeof(err)))
+				{
+					status = err;
+					return false;
+				}
+				ReleaseBakedView();
+				cardSettings = data.cardSettings;
+				cardTextures->EnsureGenerated(cardSettings);
+				if (partings) partings->ImportRecords(data.partings, headWorld, headSurface, *cardTextures, cardSettings);
+				if (buns) buns->ImportRecords(data.buns, headWorld, headSurface, *cardTextures, cardSettings);
+
+				for (auto& c : placedCards) ReleaseCard(c);
+				placedCards.clear();
+				selectedCardIndex = -1;
+				for (const auto& mc : data.manualCards)
+				{
+					PlacedHairCard card;
+					card.rootPos = TransformPosition(headWorld, mc.rootPos);
+					Vec3 wn = TransformDirection(headWorld, mc.rootNormal);
+					float len = Length(wn);
+					card.rootNormal = len > 1.0e-5f ? wn * (1.0f / len) : Vec3{ 0.0f, 0.0f, 1.0f };
+					if (headSurface.IsValid()) headSurface.ProjectToScalp(card.rootPos, OUT card.rootNormal);
+					card.length = mc.length;
+					card.tipWidth = mc.tipWidth;
+					card.lateralLevel = mc.lateralLevel;
+					card.lateralSeed = mc.lateralSeed;
+					card.curlLevel = mc.curlLevel;
+					card.curlSeed = mc.curlSeed;
+					card.dirty = true;
+					placedCards.push_back(std::move(card));
+				}
+				RebuildDirtyCards();
+				loadedStyleName = fileName;
+				RebuildSceneList();
+				char msg[192] = {};
+				SafeFormat(msg, "Loaded SEXML hairstyle '%s' (%d partings, %d buns, %d cards)", fileName, (int)data.partings.size(), (int)data.buns.size(), (int)data.manualCards.size());
+				status = msg;
+				return true;
+			}
+
+			void ClearBakedView() override
+			{
+				if (!isViewingBakedModel) return;
+				ReleaseBakedView();
+				loadedStyleName = "";
+				RebuildSceneList();
+				status = "Returned to editable hairstyle";
+			}
+
 			void GetPartingOverlay(OUT HairPartingOverlay& overlay) const override
 			{
 				overlay = HairPartingOverlay{};
-				if (!isActive || showHair || !partings) return;
-				partings->GetOverlay(OUT overlay);
+				if (!isActive || showHair || isViewingBakedModel) return;
+				if (partings)
+				{
+					partings->RememberMirrorPlane(headSurface);
+					partings->GetOverlay(OUT overlay);
+				}
+				if (buns) buns->GetOverlay(OUT overlay);
 			}
 
 			ID_TEXTURE PreviewStripTexture() override
@@ -3510,6 +4009,9 @@ namespace Rococo::Animatrix
 					t.activeCardTriangles = card->triangleCount;
 				}
 				if (partings) partings->FillTelemetry(OUT t);
+				if (buns) buns->FillTelemetry(OUT t);
+				t.isViewingBakedModel = isViewingBakedModel;
+				t.loadedStyleName = loadedStyleName;
 				if (!cardTextures && t.selectedPartingIndex >= 0 && t.partingCardsState >= 2)
 				{
 					SafeFormat(t.partingDebug.mesh, "failed - hair card textures unavailable");
@@ -3523,6 +4025,78 @@ namespace Rococo::Animatrix
 				return status.c_str();
 			}
 		};
+	}
+
+	void EmitManualHairCardVertices(
+		const IHairHeadSurface& surface,
+		const HairStyleManualCardRecord& cardRec,
+		OUT std::vector<Graphics::ObjectVertex>& outVerts)
+	{
+		const float L = clamp(cardRec.length, 0.0127f, 0.45f);
+		const float tipW = clamp(cardRec.tipWidth, 0.01f, 0.18f);
+		const float rootW = min(0.025f, tipW);
+		const int32 segs = clamp((int32)roundf(8.0f + 10.0f * (L - 0.0127f) / (0.45f - 0.0127f)), 8, 18);
+		Vec3 rootN = LengthSq(cardRec.rootNormal) > 1.0e-8f ? cardRec.rootNormal * (1.0f / Length(cardRec.rootNormal)) : Vec3{ 0.0f, 0.0f, 1.0f };
+		Vec3 p = cardRec.rootPos;
+		Vec3 grav{ 0.0f, 0.0f, -1.0f };
+		Vec3 dir = grav - rootN * Dot(grav, rootN);
+		if (LengthSq(dir) < 1.0e-5f) dir = Vec3{ 0.0f, -1.0f, 0.0f };
+		else dir = dir * (1.0f / Length(dir));
+
+		const float ds = L / (float)segs;
+		std::vector<Vec3> pos((size_t)segs + 1);
+		std::vector<Vec3> norm((size_t)segs + 1);
+		pos[0] = p;
+		norm[0] = rootN;
+		for (int32 k = 1; k <= segs; k++)
+		{
+			dir = dir + grav * 0.25f;
+			float dl = Length(dir);
+			if (dl > 1.0e-5f) dir = dir * (1.0f / dl);
+			p = p + dir * ds;
+			Vec3 n = norm[(size_t)(k - 1)];
+			if (surface.IsValid()) surface.PushOutside(p, 0.002f, &n, 0.0f);
+			pos[(size_t)k] = p;
+			norm[(size_t)k] = LengthSq(n) > 1.0e-8f ? n * (1.0f / Length(n)) : rootN;
+		}
+		const auto mat = MaterialVertexData::Untextured(RGBAb(255, 255, 255, 255), 0.5f);
+		std::vector<ObjectVertex> prev(3), cur(3);
+		for (int32 k = 0; k <= segs; k++)
+		{
+			float v = (float)k / (float)segs;
+			Vec3 t = (k == 0) ? (pos[1] - pos[0]) : (pos[(size_t)k] - pos[(size_t)(k - 1)]);
+			float tl = Length(t);
+			Vec3 tang = tl > 1.0e-5f ? t * (1.0f / tl) : grav;
+			Vec3 sVec = Cross(norm[(size_t)k], tang);
+			float sl = Length(sVec);
+			if (sl < 1.0e-5f) sVec = Vec3{ 1.0f, 0.0f, 0.0f };
+			else sVec = sVec * (1.0f / sl);
+			float halfW = 0.5f * (rootW + (tipW - rootW) * v);
+			Vec3 ps[3] = { pos[(size_t)k] - sVec * halfW, pos[(size_t)k], pos[(size_t)k] + sVec * halfW };
+			float us[3] = { 0.0f, 0.5f, 1.0f };
+			for (int32 c = 0; c < 3; c++)
+			{
+				ObjectVertex ov{};
+				ov.position = ps[c];
+				ov.normal = norm[(size_t)k];
+				ov.uv = Vec2{ us[c], v };
+				ov.material = mat;
+				cur[(size_t)c] = ov;
+			}
+			if (k > 0)
+			{
+				for (int32 c = 0; c < 2; c++)
+				{
+					outVerts.push_back(prev[(size_t)c]);
+					outVerts.push_back(prev[(size_t)(c + 1)]);
+					outVerts.push_back(cur[(size_t)(c + 1)]);
+					outVerts.push_back(prev[(size_t)c]);
+					outVerts.push_back(cur[(size_t)(c + 1)]);
+					outVerts.push_back(cur[(size_t)c]);
+				}
+			}
+			prev = cur;
+		}
 	}
 
 	IHairStage* CreateHairStage(Platform& platform)

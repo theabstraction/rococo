@@ -11,6 +11,12 @@
 #include <chrono>
 #include <vector>
 
+#include <rococo.renderer.types.h>
+#include <rococo.io.h>
+#include <rococo.mplat.h>
+#include <rococo.sexml.h>
+#include <rococo.strings.h>
+
 namespace Rococo::Animatrix
 {
 	// ---- The debug draws of the garments that rococo.apparel.rendering makes for the locomotion stage ----
@@ -343,6 +349,57 @@ namespace Rococo::Animatrix
 		~PartingTimerScope() { Stop(); }
 	};
 
+	struct HairStylePartingRecord
+	{
+		std::vector<Vec3> controlPts;
+		HairPartingSideSettings sides[2];
+		bool sideGenerated[2] = { false, false };
+		std::vector<Vec3> flowControlPts[2];
+		float flowRootU[2] = { 0.5f, 0.5f };
+		bool mirrored = false;          // Cards of each generated side are also reflected across the head's symmetry plane
+	};
+
+	// The head's symmetry plane: lateral is its unit normal, pointing to one side of the head
+	struct HairMirrorPlane
+	{
+		bool valid = false;
+		Vec3 origin{ 0.0f, 0.0f, 0.0f };
+		Vec3 lateral{ 1.0f, 0.0f, 0.0f };
+	};
+
+	struct HairStyleManualCardRecord
+	{
+		Vec3 rootPos{ 0.0f, 0.0f, 0.0f };
+		Vec3 rootNormal{ 0.0f, 0.0f, 1.0f };
+		float length = 0.16f;
+		float tipWidth = 0.045f;
+		int32 lateralLevel = 1;
+		uint32 lateralSeed = 101u;
+		int32 curlLevel = 1;
+		uint32 curlSeed = 202u;
+	};
+
+	struct HairStyleBunRecord
+	{
+		Vec3 attachPos{ 0.0f, 0.0f, 0.0f };
+		Vec3 attachNormal{ 0.0f, 0.0f, 1.0f };
+		HairBunSettings settings;
+	};
+
+	struct HairStyleEditableData
+	{
+		HairCardSettings cardSettings;
+		std::vector<HairStylePartingRecord> partings;
+		std::vector<HairStyleManualCardRecord> manualCards;
+		std::vector<HairStyleBunRecord> buns;
+	};
+
+	struct SavedHairStyleEntry
+	{
+		HString fileName;
+		bool isBaked = false;
+	};
+
 	ROCOCO_INTERFACE IHairPartingSystem
 	{
 		virtual void Clear() = 0;
@@ -351,28 +408,306 @@ namespace Rococo::Animatrix
 		[[nodiscard]] virtual bool IsCreatingParting() const = 0;
 		virtual void SelectParting(int32 index) = 0;
 		virtual void DeleteSelectedParting() = 0;
+		virtual void ToggleSelectedMirror(const IHairHeadSurface& surface, IHairCardTextures& textures, const HairCardSettings& cardSettings, OUT HString& outStatus) = 0;
+		virtual bool ToggleSelectedHidden(OUT HString& outStatus) = 0;
 		virtual void MoveSelectedPartingUp() = 0;
 		virtual void MoveSelectedPartingDown() = 0;
 		virtual void SetSideSettings(int32 side, const HairPartingSideSettings& settings) = 0;
 		[[nodiscard]] virtual HairPartingSideSettings SideSettings(int32 side) const = 0;
 		virtual void MarkAllDirty() = 0;
-		virtual void HoverAt(Vec2i cursor, cr_vec3 rayOrig, cr_vec3 rayDir, const Matrix4x4& worldToScreen, Vec2i screenSpan, const IHairHeadSurface& surface) = 0;
-		virtual bool ClickAt(cr_vec3 rayOrig, cr_vec3 rayDir, const IHairHeadSurface& surface, OUT HString& outStatus) = 0;
-		virtual bool BeginVertexDrag(Vec2i cursor, cr_vec3 eyePos, const Matrix4x4& worldToScreen, Vec2i screenSpan, const IHairHeadSurface& surface) = 0;
-		virtual void DragVertexAt(Vec2i cursor, cr_vec3 rayOrig, cr_vec3 rayDir, const IHairHeadSurface& surface, OUT HString& outStatus) = 0;
-		virtual void DragVertex(cr_vec3 rayOrig, cr_vec3 rayDir, const IHairHeadSurface& surface, OUT HString& outStatus) = 0;
+		virtual void BeginFlowSpline(int32 side) = 0;
+		virtual void ClearFlowSpline(int32 side) = 0;
+		virtual bool FinishFlowSpline(OUT HString& outStatus) = 0;
+		virtual bool UndoFlowSplinePoint(OUT HString& outStatus) = 0;
+		virtual void CancelFlowSpline() = 0;
+		[[nodiscard]] virtual bool IsDrawingFlowSpline() const = 0;
+		virtual void HoverAt(Vec2i cursor, cr_vec3 rayOrig, cr_vec3 rayDir, cr_vec3 camForward, const Matrix4x4& worldToScreen, Vec2i screenSpan, const IHairHeadSurface& surface) = 0;
+		virtual bool ClickAt(cr_vec3 rayOrig, cr_vec3 rayDir, cr_vec3 camForward, const IHairHeadSurface& surface, OUT HString& outStatus) = 0;
+		virtual bool BeginVertexDrag(Vec2i cursor, cr_vec3 eyePos, cr_vec3 camForward, const Matrix4x4& worldToScreen, Vec2i screenSpan, const IHairHeadSurface& surface) = 0;
+		virtual void DragVertexAt(Vec2i cursor, cr_vec3 rayOrig, cr_vec3 rayDir, cr_vec3 camForward, const IHairHeadSurface& surface, OUT HString& outStatus) = 0;
+		virtual void DragVertex(cr_vec3 rayOrig, cr_vec3 rayDir, cr_vec3 camForward, const IHairHeadSurface& surface, OUT HString& outStatus) = 0;
 		virtual void EndVertexDrag() = 0;
 		[[nodiscard]] virtual bool IsDraggingVertex() const = 0;
 		virtual bool GenerateSelectedSide(int32 side, const IHairHeadSurface& surface, IHairCardTextures& textures, const HairCardSettings& cardSettings) = 0;
 		virtual bool ClearSelectedSide(int32 side) = 0;
 		virtual void RefreshTextures(IHairCardTextures& textures) = 0;
 		virtual void InvalidateHover() = 0;
+		virtual void RememberMirrorPlane(const IHairHeadSurface& surface) const = 0;
 		virtual void AppendSceneEntities(Graphics::ISceneBuilder& sb) const = 0;
 		virtual void GetOverlay(OUT HairPartingOverlay& overlay) const = 0;
 		virtual void FillTelemetry(OUT HairCardTelemetry& telemetry) const = 0;
+		virtual void AppendAllVertices(const Matrix4x4& worldToHeadLocal, const IHairHeadSurface& surface, OUT std::vector<Graphics::ObjectVertex>& outVerts) const = 0;
+		virtual void ExportRecords(const Matrix4x4& worldToHeadLocal, OUT std::vector<HairStylePartingRecord>& outRecords) const = 0;
+		virtual void ImportRecords(const std::vector<HairStylePartingRecord>& records, const Matrix4x4& headLocalToWorld, const IHairHeadSurface& surface, IHairCardTextures& textures, const HairCardSettings& cardSettings) = 0;
 		virtual HairPartingDebug& Debug() = 0;
 		virtual void Free() = 0;
 	};
 
 	[[nodiscard]] IHairPartingSystem* CreateHairPartingSystem(Platform& platform);
+	void EmitHairPartingSideVertices(const IHairHeadSurface& surface, const HairStylePartingRecord& partRec, int32 partingOrder, int32 sideIdx, const HairMirrorPlane* mirrorPlane, OUT std::vector<Graphics::ObjectVertex>& outVerts);
+	void EmitManualHairCardVertices(const IHairHeadSurface& surface, const HairStyleManualCardRecord& cardRec, OUT std::vector<Graphics::ObjectVertex>& outVerts);
+
+	ROCOCO_INTERFACE IHairBunSystem
+	{
+		virtual void Clear() = 0;
+		virtual void BeginNewBun() = 0;
+		virtual void BeginMoveBun() = 0;
+		virtual void CancelPick() = 0;
+		[[nodiscard]] virtual int32 PickMode() const = 0;
+		virtual void SelectBun(int32 index) = 0;
+		virtual void DeleteSelectedBun() = 0;
+		virtual void SetSelectedSettings(const HairBunSettings& settings) = 0;
+		[[nodiscard]] virtual HairBunSettings SelectedSettings() const = 0;
+		virtual void HoverAt(cr_vec3 rayOrig, cr_vec3 rayDir, const IHairHeadSurface& surface) = 0;
+		virtual bool ClickAt(cr_vec3 rayOrig, cr_vec3 rayDir, const IHairHeadSurface& surface, IHairCardTextures& textures, const HairCardSettings& cardSettings, OUT HString& outStatus) = 0;
+		virtual bool GenerateSelected(const IHairHeadSurface& surface, IHairCardTextures& textures, const HairCardSettings& cardSettings) = 0;
+		virtual void RefitToScalp(const IHairHeadSurface& surface, IHairCardTextures& textures, const HairCardSettings& cardSettings) = 0;
+		virtual void RefreshTextures(IHairCardTextures& textures) = 0;
+		virtual void AppendSceneEntities(Graphics::ISceneBuilder& sb) const = 0;
+		virtual void AppendAllVertices(const Matrix4x4& worldToHeadLocal, const IHairHeadSurface& surface, OUT std::vector<Graphics::ObjectVertex>& outVerts) const = 0;
+		virtual void ExportRecords(const Matrix4x4& worldToHeadLocal, OUT std::vector<HairStyleBunRecord>& outRecords) const = 0;
+		virtual void ImportRecords(const std::vector<HairStyleBunRecord>& records, const Matrix4x4& headLocalToWorld, const IHairHeadSurface& surface, IHairCardTextures& textures, const HairCardSettings& cardSettings) = 0;
+		virtual void GetOverlay(OUT HairPartingOverlay& overlay) const = 0;
+		virtual void FillTelemetry(OUT HairCardTelemetry& telemetry) const = 0;
+		virtual void Free() = 0;
+	};
+
+	[[nodiscard]] IHairBunSystem* CreateHairBunSystem(Platform& platform);
+	void EmitHairBunVertices(cr_vec3 attachPos, cr_vec3 attachNormal, const HairBunSettings& settings, OUT std::vector<Graphics::ObjectVertex>& outVerts);
+	// Bun axis from the overall skull: the direction out of the cranium centre, averaged over the bun footprint. Independent of single triangles and of the camera
+	Vec3 HairBunSkullAxis(const IHairHeadSurface& surface, cr_vec3 attachPos, float footprint, cr_vec3 fallback);
+	// Seats the bun so its base rim sinks into the curved scalp: moves attachPos inward along the axis as needed
+	Vec3 HairBunSeatedPos(const IHairHeadSurface& surface, cr_vec3 attachPos, cr_vec3 axis, const HairBunSettings& settings);
+	bool SaveBunSpecSEXML(Platform& platform, cstr name, const HairBunSettings& settings, OUT char* errBuf, size_t errCap);
+	bool LoadBunSpecSEXML(Platform& platform, cstr fileName, OUT HairBunSettings& outSettings, OUT char* errBuf, size_t errCap);
+	void ListSavedBunSpecs(Platform& platform, OUT std::vector<HString>& outFiles);
+
+	ROCOCO_INTERFACE IHairStyleTextureCache
+	{
+		virtual IHairCardTextures& GetOrCreate(const HairCardSettings& settings) = 0;
+		virtual void Free() = 0;
+	};
+
+	[[nodiscard]] IHairStyleTextureCache* CreateHairStyleTextureCache(Platform& platform);
+	bool SaveEditableHairStyleSEXML(Platform& platform, cstr name, const HairStyleEditableData& data, OUT char* errBuf, size_t errCap);
+	bool LoadEditableHairStyleSEXML(Platform& platform, cstr fileName, OUT HairStyleEditableData& outData, OUT char* errBuf, size_t errCap);
+	bool SaveBakedHairStyleModel(Platform& platform, cstr name, const HairCardSettings& cardSettings, const std::vector<Graphics::ObjectVertex>& headLocalVerts, OUT char* errBuf, size_t errCap);
+	bool LoadBakedHairStyleModel(Platform& platform, cstr fileName, OUT HairCardSettings& outCardSettings, OUT std::vector<Graphics::ObjectVertex>& outHeadLocalVerts, OUT char* errBuf, size_t errCap);
+	bool IsBakedHairStyleFileName(cstr fileName);
+	void ListSavedHairStyles(Platform& platform, OUT std::vector<SavedHairStyleEntry>& outEntries);
+	bool BuildHairStyleMeshForHead(Platform& platform, IHairStyleTextureCache& texCache, cstr fileName, cstr meshName, const std::vector<Vec3>& fighterHeadLocalPoints, const HairMirrorPlane& mirrorPlane, OUT Components::ROID& ioEntityId, OUT char* errBuf, size_t errCap);
+
+	// Shared ping-path access for hairstyle and bun resources.
+	struct HairSEXMLResource
+	{
+		AutoFree<IExpandingBuffer> buffer = CreateExpandingBuffer(64 * 1024);
+
+		bool TryLoad(Platform& platform, cstr pingPath)
+		{
+			return platform.os.installation.TryLoadResource(pingPath, *buffer, 0);
+		}
+
+		std::vector<char> Text() const
+		{
+			std::vector<char> text(buffer->Length() + 1, '\0');
+			if (buffer->Length() > 0) memcpy(text.data(), buffer->GetData(), buffer->Length());
+			return text;
+		}
+	};
+
+	struct HairResourceListing : IEventCallback<crwstr>
+	{
+		Platform& platform;
+		cstr pingDir;
+		std::vector<HString> names;
+
+		HairResourceListing(Platform& p, cstr dir) : platform(p), pingDir(dir) {}
+
+		void OnEvent(crwstr item) override
+		{
+			if (!item) return;
+			// IUtilities::EnumerateFiles prefixes each system path with the requested ping directory and a slash.
+			size_t prefixLength = 0;
+			while (pingDir[prefixLength]) ++prefixLength;
+			++prefixLength;
+			for (size_t i = 0; i < prefixLength; ++i)
+			{
+				if (!item[i]) return;
+			}
+
+			U8FilePath pingFile;
+			try
+			{
+				platform.os.installation.ConvertSysPathToPingPath(item + prefixLength, OUT pingFile);
+			}
+			catch (IException&)
+			{
+				return;
+			}
+			if (Rococo::Strings::StringLength(pingFile.buf) < (int32)prefixLength) return;
+			cstr name = pingFile.buf + prefixLength;
+			if (!*name) return;
+			for (cstr q = name; *q; ++q)
+			{
+				if (*q == '/' || *q == '\\') return;
+			}
+			if (IO::IsDirectory(item + prefixLength)) return;
+			names.push_back(HString(name));
+		}
+	};
+
+
+	// ---- animatrix.combat.recorder.cpp: rolling zero-alloc combat recorder & SEXML snapshot/clip I/O ----
+
+	constexpr int32 COMBAT_LOG_MAX_BONES = 1024; // The most bones a doll file may have, so no doll's skeleton is cut short. Each log stores only the bones its doll has
+	constexpr int32 COMBAT_LOG_MAX_FIGHTERS = 2;
+	constexpr int32 COMBAT_LOG_MAX_EQUIP_EVENTS = 256;
+	constexpr size_t COMBAT_LOG_MAX_SEXML_BYTES = 256u * 1024u * 1024u; // 256 MB practical SEXML save/load cap
+
+	struct CombatBonePose
+	{
+		Vec3 localPos{ 0.0f, 0.0f, 0.0f };
+		Quat localRot{ { 0.0f, 0.0f, 0.0f }, 1.0f };
+	};
+
+	struct CombatFighterEquipment
+	{
+		char dollName[128] = { 0 };
+		char weaponName[64] = { 0 };
+		char hairstyle[128] = { 0 };
+		bool showShirt = false;
+		bool showTrousers = false;
+		bool showSoles = false;
+		bool showTights = false;
+		bool showBodywear = false;
+		bool hasMorph = false;
+		ShirtSettings shirtSettings;
+		TrousersSettings trousersSettings;
+		ShoeSettings solesSettings;
+		TightsSettings tightsSettings;
+		BodywearSettings bodywearSettings;
+		ArmourSettings armourSettings;
+		DollMorphSettings morphSettings;
+	};
+
+	struct CombatFighterFrame
+	{
+		Matrix4x4 bodyToWorld = Matrix4x4::Identity();
+		Matrix4x4 weaponWorld = Matrix4x4::Identity();
+		Matrix4x4 shieldWorld = Matrix4x4::Identity();
+		uint8 isPresent = 0;
+		uint8 hasWeapon = 0;
+		uint8 hasShield = 0;
+		uint8 isDead = 0;
+		uint8 isHitRagdoll = 0;
+		uint8 isAI = 0;
+		uint8 isPhysics = 0;
+		uint8 isAttacking = 0;
+		uint8 isAttackLaunched = 0;
+		uint8 isSwinging = 0;
+		uint8 isGuardActive = 0;
+		uint8 isWithdrawing = 0;
+		uint8 isCharging = 0;
+		uint8 isBraking = 0;
+		uint8 isFootworkBusy = 0;
+		uint8 mayStartAttack = 0;
+		uint8 isExchangeAttackUnderWay = 0;
+		uint8 hasExchange = 0;
+		uint8 pad[2] = { 0, 0 };
+		int32 weaponIndex = -1;
+		int32 guardChoice = -1;
+		int32 swingChoice = -1;
+		int32 swingPhase = 0;
+		int32 attackEntry = 0;
+		int32 approachPhase = 0;
+		int32 exchangePhase = 0;
+		int32 defencePhase = 0;
+		int32 footworkMode = 0;
+		int32 lastMove = 0;
+		int32 attacksInSequence = 0;
+		int32 sequenceLength = 0;
+		int32 scoreHits = 0;
+		int32 scoreParries = 0;
+		int32 scoreHitsTaken = 0;
+		float swingSeconds = 0.0f;
+		float swingSpeed = 1.0f;
+		float slide = 0.0f;
+		float gripSlide = 0.0f;
+		float lunge = 0.0f;
+		float travel = 0.0f;
+		float targetDistance = 0.0f;
+		float chargeSpeed = 0.0f;
+		float waitRemaining = 0.0f;
+		float aggression = 0.5f;
+		float weaponLag = 0.0f;
+		float balanceShift = 0.0f;
+		Dolls::Weapons::FighterSense sense;
+		Dolls::Weapons::FighterDecision decision;
+		char weaponName[32] = { 0 };
+		char guardName[32] = { 0 };
+		char swingName[32] = { 0 };
+		char attackSpot[24] = { 0 };
+		char gazeSpot[24] = { 0 };
+		char attackResult[32] = { 0 };
+		char lastEvent[32] = { 0 };
+		char intention[48] = { 0 };
+	};
+
+	struct CombatFrameHeader
+	{
+		uint64 frameIndex = 0;
+		float dt = 0.0f;
+		float simTime = 0.0f;
+		int32 fighterCount = 0;
+	};
+
+	struct CombatEquipChangeEvent
+	{
+		uint64 frameIndex = 0;
+		int32 fighterIndex = 0;
+		CombatFighterEquipment equip;
+	};
+
+	struct CombatSessionHeader
+	{
+		ECombatRulesMode combatRules = ECombatRulesMode::Sport;
+		ESparringMode dummyMode = ESparringMode::None;
+		int32 boneCount = 0;
+		char boneNames[COMBAT_LOG_MAX_BONES][48] = {};
+		int32 initialFighterCount = 1;
+		CombatFighterEquipment fighters[COMBAT_LOG_MAX_FIGHTERS];
+	};
+
+	struct CombatLogData
+	{
+		CombatSessionHeader header;
+		std::vector<CombatEquipChangeEvent> equipChanges;
+		std::vector<CombatFrameHeader> frames;
+		std::vector<CombatFighterFrame> fighterFrames; // frames.size() * COMBAT_LOG_MAX_FIGHTERS
+		std::vector<CombatBonePose> bonePoses;         // frames.size() * COMBAT_LOG_MAX_FIGHTERS * header.boneCount
+	};
+
+	ROCOCO_INTERFACE ICombatRecorder
+	{
+		virtual bool Start(int32 capacityMB, const CombatSessionHeader& header, OUT char* outStatus, size_t outStatusCapacity) = 0;
+		virtual void Stop() = 0;
+		[[nodiscard]] virtual bool IsRecording() const = 0;
+		virtual void RecordFrame(float dt, int32 fighterCount, const CombatFighterFrame fighters[COMBAT_LOG_MAX_FIGHTERS], const CombatBonePose* fighterBones[COMBAT_LOG_MAX_FIGHTERS], const CombatFighterEquipment currentEquip[COMBAT_LOG_MAX_FIGHTERS]) = 0;
+		virtual bool SnapshotToSEXML(Platform& platform, OUT char* outSavedFileName, size_t outFileNameCapacity, OUT char* outStatus, size_t outStatusCapacity) = 0;
+		[[nodiscard]] virtual int32 FrameCount() const = 0;
+		[[nodiscard]] virtual uint64 TotalFramesCaptured() const = 0;
+		[[nodiscard]] virtual float SecondsHeld() const = 0;
+		[[nodiscard]] virtual uint64 BytesUsed() const = 0;
+		[[nodiscard]] virtual uint64 BytesCapacity() const = 0;
+		[[nodiscard]] virtual int32 BufferMB() const = 0;
+		virtual void Free() = 0;
+	};
+
+	[[nodiscard]] ICombatRecorder* CreateCombatRecorder();
+
+	void ListSavedCombatLogs(Platform& platform, OUT std::vector<HString>& outFileNames);
+	bool LoadCombatLogSEXML(Platform& platform, cstr fileName, OUT CombatLogData& outLog, OUT char* outStatus, size_t outStatusCapacity);
+	bool SaveCombatLogClipSEXML(Platform& platform, const CombatLogData& log, int32 startPos, int32 endPos, cstr sourceFileName, OUT char* outSavedFileName, size_t outFileNameCapacity, OUT char* outStatus, size_t outStatusCapacity);
+	bool SerializeCombatLogToSEXML(const CombatSessionHeader& header, const CombatEquipChangeEvent* equipChanges, int32 equipChangeCount, const CombatFrameHeader* frames, const CombatFighterFrame* fighterFrames, const CombatBonePose* bonePoses, int32 frameCount, OUT std::vector<char>& outText, OUT char* outStatus, size_t outStatusCapacity);
+	bool ParseCombatLogFromSEXML(cstr text, size_t textLength, cstr sourceLabel, OUT CombatLogData& outLog, OUT char* outStatus, size_t outStatusCapacity);
 }

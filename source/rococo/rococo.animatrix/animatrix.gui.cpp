@@ -74,7 +74,7 @@ namespace
 	constexpr int32 TELEMETRY_LINES = 10;
 	constexpr int32 MAX_BUTTONS = 480;
 	constexpr int32 MAX_SLIDERS = 220;
-	constexpr int32 TAB_COUNT = 16;         // EPanelTab: Stage..ShoeDesign + ShirtDesign, TrousersDesign, OutfitDesign, TightsDesign, BodywearDesign, KeyFramePose
+	constexpr int32 TAB_COUNT = 17;         // EPanelTab: Stage..ShoeDesign + ShirtDesign, TrousersDesign, OutfitDesign, TightsDesign, BodywearDesign, KeyFramePose
 	constexpr int32 TOOLBAR_HEIGHT = 40;    // The toolbar at the top left: File, then the tools of the modes, with 32 x 32 icons
 	constexpr int32 TOOL_WIDTH = 40;
 	constexpr int32 FILE_BUTTON_WIDTH = 56;
@@ -92,7 +92,9 @@ namespace
 	constexpr cstr OUTFIT_ICON = "!textures/toolbars/outfit.tif";
 	constexpr cstr KEYFRAME_ICON = "!textures/toolbars/keyframe.tif";
 	constexpr cstr BARBER_ICON = "!textures/toolbars/barber.tif"; // The Hair Editor: a barber pole
-	constexpr int32 MODE_TOOL_COUNT = 12;   // Locomotion, Face, Weapons, Cloth, ShoeDesign, ShirtDesign, TrousersDesign, OutfitDesign, TightsDesign, BodywearDesign and KeyFramePose
+	constexpr cstr CAMERA_ICON = "!textures/toolbars/camera.tif"; // Combat recorder snapshot
+	constexpr cstr ANALYSIS_ICON = "!textures/toolbars/analysis.tif"; // Combat Analysis mode
+	constexpr int32 MODE_TOOL_COUNT = 13;   // Locomotion, Face, Weapons, Cloth, ShoeDesign, ShirtDesign, TrousersDesign, OutfitDesign, TightsDesign, BodywearDesign and KeyFramePose
 	constexpr int32 TAB_STRIP_HEIGHT = 22;
 	constexpr int32 ALWAYS_ON_PAGE = -1;    // A row above the tabs, on show whatever the tab
 	constexpr cstr CLOTHING_SECTION_META = "ClothingSection";
@@ -635,6 +637,11 @@ namespace
 		case EAnimatrixAction::ToggleGarmentSeams:
 		case EAnimatrixAction::ModeKeyFramePose:
 		case EAnimatrixAction::ModeHairEditor:
+		case EAnimatrixAction::ModeAnalysis:
+		case EAnimatrixAction::CombatRecordToggle:
+		case EAnimatrixAction::CombatRecordExpandToggle:
+		case EAnimatrixAction::AnalysisPlayPause:
+		case EAnimatrixAction::AnalysisToggleLoop:
 		case EAnimatrixAction::PoseToggleRestrictToGroup:
 		case EAnimatrixAction::PoseToggleBones:
 		case EAnimatrixAction::PoseToggleSeeThrough:
@@ -805,15 +812,34 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		HString lastMakeover;
 
 		// The Weapons page, and what the weapon stage last showed
-		enum { WEAPON_LINES = 29 };
+		enum { WEAPON_LINES = 30 };
 		IGRWidgetText* weaponTexts[WEAPON_LINES] = { nullptr };
 		IGRWidgetDivision* opponentWeaponRow = nullptr; // Shown in the Opponent mode only
 		IGRWidgetDivision* handPoseRow = nullptr;       // Key Frames: shown while the Left Hand or Right Hand group is selected
 		IGRWidgetDivision* assignMorphRows[2] = { nullptr, nullptr }; // The Assign morph buttons of the main fighter and of the opponent, shown in the Opponent mode only
+		IGRWidgetDivision* combatHairRows[2] = { nullptr, nullptr };
+		IGRWidgetComboBox* combatHairCombo[2] = { nullptr, nullptr };
 		IGRWidgetButton* killButton = nullptr;          // Kill, or Revive while she is dead
 		bool isKillTitleRevive = false;
 		HString weaponLines[WEAPON_LINES];
 		WeaponTelemetry weaponShown = {};
+		IGRWidgetButton* recordButton = nullptr;
+		IGRWidgetButton* snapshotButton = nullptr;
+		IGRWidgetButton* recordExpandButton = nullptr;
+		IGRWidgetDivision* recordBufferRow = nullptr;
+		SliderRow* recordBufferSlider = nullptr;
+		bool isRecordBufferExpanded = false;
+
+		enum { ANALYSIS_LINES = 8 };
+		IGRWidgetText* analysisTexts[ANALYSIS_LINES] = { nullptr };
+		HString analysisLines[ANALYSIS_LINES];
+		IGRWidgetComboBox* analysisLogCombo = nullptr;
+		IGRWidgetButton* analysisPlayButton = nullptr;
+		SliderRow* analysisScrubSlider = nullptr;
+		SliderRow* analysisLoopStartSlider = nullptr;
+		SliderRow* analysisLoopEndSlider = nullptr;
+		int32 analysisSliderMaxFrame = 1;
+		AnalysisTelemetry analysisShown = {};
 
 		// The Cloth page, and what the cloth stage last showed
 		enum { CLOTH_LINES = 9 };
@@ -952,6 +978,21 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		IGRWidgetComboBox* hairPartingCombo = nullptr;
 		int32 shownPartingCount = -1;
 		uint32 shownPartingIds[HairCardTelemetry::MAX_PARTING_NAMES] = {};
+		bool shownPartingMirrored[HairCardTelemetry::MAX_PARTING_NAMES] = {};
+		bool shownPartingHidden[HairCardTelemetry::MAX_PARTING_NAMES] = {};
+		int32 activeHairSubTab = 0; // 0 = Partings, 1 = Buns, 2 = Styles
+		static constexpr int32 MAX_HAIR_TAB_ROWS = 48;
+		IGRWidgetDivision* hairSubTabRows[3][MAX_HAIR_TAB_ROWS] = {};
+		int32 hairSubTabRowCount[3] = { 0, 0, 0 };
+		IGRWidgetComboBox* hairBunCombo = nullptr;
+		int32 shownBunCount = -1;
+		uint32 shownBunIds[HairCardTelemetry::MAX_BUN_NAMES] = {};
+		IGRWidgetText* hairBunStateText = nullptr;
+		IGRWidgetComboBox* hairBunSpecCombo = nullptr;
+		IGRWidgetEditBox* hairBunSpecNameEdit = nullptr;
+		IGRWidgetComboBox* hairStyleCombo = nullptr;
+		IGRWidgetEditBox* hairStyleNameEdit = nullptr;
+		IGRWidgetText* hairStyleStateText = nullptr;
 		enum { MAX_TROUSER_ROWS = 10, MAX_CLOTH_ONLY_ROWS = 2, MAX_HEEL_SLOPE_ROWS = 4, MAX_WELLINGTON_ROWS = 8, MAX_SWIMSUIT_ROWS = 12, MAX_MESH_TOP_ROWS = 10, MAX_UNDERBUST_MESH_ROWS = 4, MAX_LEOTARD_ROWS = 10 };
 		IGRWidgetDivision* trouserRows[MAX_TROUSER_ROWS] = { nullptr }; // The trousers, on show in every mode
 		int32 trouserRowCount = 0;
@@ -1370,9 +1411,70 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 
 		bool IsEditingText() const override
 		{
-			if (!poseNameEdit) return false;
 			int64 focus = platform.graphics.GR.GetFocusId();
-			return focus >= 0 && poseNameEdit->Panel().Id() == focus;
+			if (focus < 0) return false;
+			if (poseNameEdit && poseNameEdit->Panel().Id() == focus) return true;
+			if (hairStyleNameEdit && hairStyleNameEdit->Panel().Id() == focus) return true;
+			if (hairBunSpecNameEdit && hairBunSpecNameEdit->Panel().Id() == focus) return true;
+			return false;
+		}
+
+		void GetHairStyleNameText(OUT char* buffer, int32 capacity) const override
+		{
+			if (!buffer || capacity <= 0) return;
+			buffer[0] = 0;
+			if (hairStyleNameEdit) hairStyleNameEdit->GetTextAndLength(buffer, capacity);
+		}
+
+		void GetHairBunSpecNameText(OUT char* buffer, int32 capacity) const override
+		{
+			if (!buffer || capacity <= 0) return;
+			buffer[0] = 0;
+			if (hairBunSpecNameEdit) hairBunSpecNameEdit->GetTextAndLength(buffer, capacity);
+		}
+
+		void SetSavedHairStyleNames(const cstr* names, int32 count, cstr mainSelected, cstr oppSelected) override
+		{
+			auto fillCombo = [&](IGRWidgetComboBox* combo, cstr firstLabel, cstr selectedName)
+			{
+				if (!combo) return;
+				combo->ClearItems();
+				combo->AddItem(firstLabel, -1);
+				int32 selIdx = 0;
+				for (int32 i = 0; i < count; i++)
+				{
+					combo->AddItem(names[i], i);
+					if (selectedName && *selectedName && EqI(names[i], selectedName)) selIdx = i + 1;
+				}
+				combo->SetSelection(selIdx);
+			};
+			fillCombo(hairStyleCombo, "(none)", hairShown.loadedStyleName.c_str());
+			fillCombo(combatHairCombo[0], "(original)", mainSelected);
+			fillCombo(combatHairCombo[1], "(original)", oppSelected);
+		}
+
+		void SetSavedBunSpecNames(const cstr* names, int32 count) override
+		{
+			if (!hairBunSpecCombo) return;
+			hairBunSpecCombo->ClearItems();
+			hairBunSpecCombo->AddItem("(none)", -1);
+			for (int32 i = 0; i < count; i++)
+			{
+				hairBunSpecCombo->AddItem(names[i], i);
+			}
+			hairBunSpecCombo->SetSelection(count > 0 ? 1 : 0);
+		}
+
+		void ApplyHairSubTabVisibility()
+		{
+			for (int32 t = 0; t < 3; t++)
+			{
+				bool hide = (t != activeHairSubTab);
+				for (int32 i = 0; i < hairSubTabRowCount[t]; i++)
+				{
+					if (hairSubTabRows[t][i]) hairSubTabRows[t][i]->Panel().SetCollapsed(hide);
+				}
+			}
 		}
 
 		void GetPoseNameText(OUT char* buffer, int32 capacity) const override
@@ -1561,6 +1663,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			sprites.AddSprite(to_fstring(OUTFIT_ICON));
 			sprites.AddSprite(to_fstring(KEYFRAME_ICON));
 			sprites.AddSprite(to_fstring(BARBER_ICON));
+			sprites.AddSprite(to_fstring(CAMERA_ICON));
+			sprites.AddSprite(to_fstring(ANALYSIS_ICON));
 			sprites.LoadAllSprites();
 			areToolIconsLoaded = true;
 		}
@@ -1658,6 +1762,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			BuildGarmentDesignPage(EPanelTab::BodywearDesign, Apparel::EGarmentStudioKind::Bodywear);
 			BuildKeyFramePosePage();
 			BuildHairEditorPage();
+			BuildAnalysisPage();
 
 			// Every page is as tall as the tallest, so the status below them stays put as the tabs change
 			int32 pageHeight = 0;
@@ -2094,6 +2199,29 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddButtonRow("Opp morph", ERowKind::Choice, { ButtonSpec{ "Assign morph", EAnimatrixAction::AssignMorphToOpponent } });
 			assignMorphRows[1] = lastRow;
 			assignMorphRows[1]->Panel().SetCollapsed(true);
+			{
+				auto& valueCell = AddRow("Main hair", ERowKind::Choice);
+				combatHairRows[0] = lastRow;
+				auto& combo = CreateComboBox(valueCell.Widget());
+				combo.Panel().SetExpandToParentHorizontally().SetExpandToParentVertically();
+				combo.SetFont(fontId);
+				combo.Subscribe(*this);
+				combo.AddItem("(original)", -1);
+				combo.SetSelection(0);
+				combatHairCombo[0] = &combo;
+			}
+			{
+				auto& valueCell = AddRow("Opp hair", ERowKind::Choice);
+				combatHairRows[1] = lastRow;
+				combatHairRows[1]->Panel().SetCollapsed(true);
+				auto& combo = CreateComboBox(valueCell.Widget());
+				combo.Panel().SetExpandToParentHorizontally().SetExpandToParentVertically();
+				combo.SetFont(fontId);
+				combo.Subscribe(*this);
+				combo.AddItem("(original)", -1);
+				combo.SetSelection(0);
+				combatHairCombo[1] = &combo;
+			}
 			AddSlider("Dummy distance", EAnimatrixSetting::DummyDistance, 0.8, 4.5, 0.05, 2.6, "%.2f m");
 			AddSlider("Aggression", EAnimatrixSetting::Aggression, 0.0, 1.0, 0.05, 0.5, "%.2f");
 			AddButtonRow("Rules", ERowKind::Choice, { ButtonSpec{ "Sport", EAnimatrixAction::CombatModeSport }, ButtonSpec{ "Combat", EAnimatrixAction::CombatModeCombat } });
@@ -2111,6 +2239,27 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			weaponTexts[16] = &AddReadOnly("Last");
 
 			AddHeader("Combat debugger");
+			{
+				auto& valueCell = AddRow("Record", ERowKind::Toggle);
+				auto& recBtn = AddButton(valueCell.Widget(), ButtonSpec{ "Rec", EAnimatrixAction::CombatRecordToggle }, 54);
+				SetButtonColour(recBtn.Panel(), EGRSchemeColourSurface::BUTTON, RGBAb(156, 32, 32, 255), RGBAb(192, 42, 42, 255), RGBAb(228, 36, 36, 255), RGBAb(248, 56, 56, 255));
+				SetButtonColour(recBtn.Panel(), EGRSchemeColourSurface::BUTTON_TEXT, RGBAb(255, 245, 245, 255), RGBAb(255, 255, 255, 255), RGBAb(255, 255, 255, 255), RGBAb(255, 255, 255, 255));
+				recordButton = &recBtn;
+
+				auto& snapBtn = AddButton(valueCell.Widget(), ButtonSpec{ "", EAnimatrixAction::CombatSnapshot }, 32);
+				snapBtn.SetImagePath(CAMERA_ICON);
+				snapshotButton = &snapBtn;
+
+				auto& expBtn = AddButton(valueCell.Widget(), ButtonSpec{ "Buf v", EAnimatrixAction::CombatRecordExpandToggle }, 54);
+				recordExpandButton = &expBtn;
+			}
+			{
+				AddSlider("Log buffer", EAnimatrixSetting::CombatRecordBufferMB, 16.0, 1024.0, 16.0, 1.0, "%.0f MB");
+				recordBufferRow = lastRow;
+				recordBufferSlider = sliderCount > 0 ? &sliders[sliderCount - 1] : nullptr;
+				if (recordBufferRow) recordBufferRow->Panel().SetCollapsed(true);
+			}
+			weaponTexts[29] = &AddReadOnly("Log");
 			AddSlider("Time scale", EAnimatrixSetting::CombatTimeScale, 0.0, 1.0, 0.01, 1.0, "%.2f");
 			AddSlider("Fighter 1 AI dt", EAnimatrixSetting::CombatIntentionInterval, 30.0, 300.0, 1.0, 0.001, "%.0f ms");
 			AddSlider("Fighter 2 AI dt", EAnimatrixSetting::OpponentIntentionInterval, 30.0, 300.0, 1.0, 0.001, "%.0f ms");
@@ -2287,6 +2436,37 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			formatFighterState(lines[20], lines[21], lines[22], true, info.fighterState);
 			formatFighterSense(lines[23], lines[24], lines[25], info.hasOpponent, info.opponentSense);
 			formatFighterState(lines[26], lines[27], lines[28], info.hasOpponent, info.opponentState);
+			if (info.isRecording)
+			{
+				double usedMB = (double)info.recordBytesUsed / (1024.0 * 1024.0);
+				double capMB = (double)info.recordBytesCapacity / (1024.0 * 1024.0);
+				bool wrapped = info.totalRecordedFrames > (uint64)info.recordedFrames;
+				SafeFormat(lines[29], "REC %df%s | %.1fs | %.1f/%.0f MB", info.recordedFrames, wrapped ? " (ring)" : "", info.recordedSeconds, usedMB, capMB);
+			}
+			else
+			{
+				SafeFormat(lines[29], "Idle (buffer %d MB)", info.recordBufferMB);
+			}
+			if (recordButton)
+			{
+				recordButton->SetTitle(info.isRecording ? "Stop" : "Rec");
+				recordButton->SetPressedNoCallback(info.isRecording);
+			}
+			if (snapshotButton)
+			{
+				if (info.isRecording)
+				{
+					SetButtonColour(snapshotButton->Panel(), EGRSchemeColourSurface::BUTTON, RGBAb(54, 88, 128, 255), RGBAb(72, 114, 162, 255), RGBAb(44, 72, 108, 255), RGBAb(60, 96, 140, 255));
+				}
+				else
+				{
+					SetButtonColour(snapshotButton->Panel(), EGRSchemeColourSurface::BUTTON, RGBAb(34, 36, 42, 255), RGBAb(38, 40, 46, 255), RGBAb(34, 36, 42, 255), RGBAb(38, 40, 46, 255));
+				}
+			}
+			if (recordBufferSlider && recordBufferSlider->slider && info.isRecording)
+			{
+				recordBufferSlider->slider->SetPosition((double)info.recordBufferMB);
+			}
 			for (int32 i = 0; i < WEAPON_LINES; i++)
 			{
 				if (i == 7) continue; // The keys, set once
@@ -2300,6 +2480,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			{
 				if (assignMorphRows[i] && assignMorphRows[i]->Panel().IsCollapsed() == isOpponentMode) assignMorphRows[i]->Panel().SetCollapsed(!isOpponentMode);
 			}
+			if (combatHairRows[1] && combatHairRows[1]->Panel().IsCollapsed() == isOpponentMode) combatHairRows[1]->Panel().SetCollapsed(!isOpponentMode);
 			if (killButton && isKillTitleRevive != info.isDead)
 			{
 				killButton->SetTitle(info.isDead ? "Revive" : "Kill");
@@ -2757,6 +2938,131 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			hairCardPanel->Panel().SetCollapsed(true);
 		}
 
+		void BuildAnalysisPage()
+		{
+			BeginPage(EPanelTab::Analysis);
+			AddHeader("Combat analysis");
+			{
+				auto& valueCell = AddRow("Log", ERowKind::Choice);
+				auto& combo = CreateComboBox(valueCell.Widget());
+				combo.Panel().SetExpandToParentHorizontally().SetExpandToParentVertically();
+				combo.SetFont(fontId);
+				combo.Subscribe(*this);
+				combo.AddItem("(none)", -1);
+				combo.SetSelection(0);
+				analysisLogCombo = &combo;
+			}
+			AddButtonRow("Logs", ERowKind::Choice, { ButtonSpec{ "Refresh", EAnimatrixAction::AnalysisRefreshLogs }, ButtonSpec{ "Reset view", EAnimatrixAction::AnalysisResetView } });
+			analysisTexts[0] = &AddReadOnly("Status");
+			analysisTexts[1] = &AddReadOnly("Range");
+
+			AddHeader("Playback");
+			{
+				auto& valueCell = AddRow("Control", ERowKind::Toggle);
+				auto& playBtn = AddButton(valueCell.Widget(), ButtonSpec{ "Play", EAnimatrixAction::AnalysisPlayPause }, 62);
+				analysisPlayButton = &playBtn;
+				AddButton(valueCell.Widget(), ButtonSpec{ "< Step", EAnimatrixAction::AnalysisStepBack }, 56);
+				AddButton(valueCell.Widget(), ButtonSpec{ "Step >", EAnimatrixAction::AnalysisStepForward }, 56);
+			}
+			AddSlider("Frame", EAnimatrixSetting::AnalysisScrubFrame, 0.0, 1.0, 1.0, 1.0, "%.0f");
+			analysisScrubSlider = sliderCount > 0 ? &sliders[sliderCount - 1] : nullptr;
+			AddSlider("Speed", EAnimatrixSetting::AnalysisSpeed, 0.05, 2.0, 0.05, 1.0, "x%.2f");
+
+			AddHeader("Loop");
+			AddButtonRow("Loop", ERowKind::Toggle, { ButtonSpec{ "Loop", EAnimatrixAction::AnalysisToggleLoop }, ButtonSpec{ "Save loop", EAnimatrixAction::AnalysisSaveLoop } });
+			AddSlider("Loop start", EAnimatrixSetting::AnalysisLoopStart, 0.0, 1.0, 1.0, 1.0, "%.0f");
+			analysisLoopStartSlider = sliderCount > 0 ? &sliders[sliderCount - 1] : nullptr;
+			AddSlider("Loop end", EAnimatrixSetting::AnalysisLoopEnd, 0.0, 1.0, 1.0, 1.0, "%.0f");
+			analysisLoopEndSlider = sliderCount > 0 ? &sliders[sliderCount - 1] : nullptr;
+
+			AddHeader("Fighter 1");
+			analysisTexts[2] = &AddReadOnly("F1 pose");
+			analysisTexts[3] = &AddReadOnly("F1 AI");
+			analysisTexts[4] = &AddReadOnly("F1 equip");
+
+			AddHeader("Fighter 2");
+			analysisTexts[5] = &AddReadOnly("F2 pose");
+			analysisTexts[6] = &AddReadOnly("F2 AI");
+			analysisTexts[7] = &AddReadOnly("F2 equip");
+			EndPage();
+		}
+
+		void SetSavedCombatLogNames(const cstr* names, int32 count, int32 selectedIndex) override
+		{
+			if (!analysisLogCombo) return;
+			analysisLogCombo->ClearItems();
+			if (!names || count <= 0)
+			{
+				analysisLogCombo->AddItem("(none)", -1);
+				analysisLogCombo->SetSelection(0);
+				return;
+			}
+			for (int32 i = 0; i < count; ++i)
+			{
+				analysisLogCombo->AddItem(names[i] ? names[i] : "", i);
+			}
+			int32 sel = clamp(selectedIndex, 0, count - 1);
+			analysisLogCombo->SetSelection(sel);
+		}
+
+		void UpdateAnalysisPage(const AnalysisTelemetry& info) override
+		{
+			analysisShown = info;
+			int32 maxIdx = max(1, info.frameCount - 1);
+			if (maxIdx != analysisSliderMaxFrame)
+			{
+				analysisSliderMaxFrame = maxIdx;
+				if (analysisScrubSlider && analysisScrubSlider->slider) analysisScrubSlider->slider->SetRange(0.0, (double)maxIdx);
+				if (analysisLoopStartSlider && analysisLoopStartSlider->slider) analysisLoopStartSlider->slider->SetRange(0.0, (double)maxIdx);
+				if (analysisLoopEndSlider && analysisLoopEndSlider->slider) analysisLoopEndSlider->slider->SetRange(0.0, (double)maxIdx);
+			}
+			if (analysisPlayButton)
+			{
+				analysisPlayButton->SetTitle(info.isPlaying ? "Pause" : "Play");
+				analysisPlayButton->SetPressedNoCallback(info.isPlaying);
+			}
+
+			char lines[ANALYSIS_LINES][160];
+			for (int32 i = 0; i < ANALYSIS_LINES; ++i) lines[i][0] = 0;
+			SafeFormat(lines[0], "%s", info.status[0] ? info.status : (info.isLoaded ? "Ready" : "Select a saved combat log"));
+			if (info.isLoaded)
+			{
+				SafeFormat(lines[1], "Frame %llu (%d/%d) | %.2f/%.2fs | Loop %llu..%llu",
+					(unsigned long long)info.currentFrameIndex, info.currentPos + 1, info.frameCount,
+					info.currentTime, info.totalDuration,
+					(unsigned long long)info.loopStartFrameIndex, (unsigned long long)info.loopEndFrameIndex);
+				if (info.fighters[0].isPresent)
+				{
+					SafeFormat(lines[2], "%s", info.fighters[0].stateSummary);
+					SafeFormat(lines[3], "%s", info.fighters[0].aiSummary);
+					SafeFormat(lines[4], "%s", info.fighters[0].equipSummary);
+				}
+				else
+				{
+					SafeFormat(lines[2], "(not present)");
+				}
+				if (info.fighters[1].isPresent)
+				{
+					SafeFormat(lines[5], "%s", info.fighters[1].stateSummary);
+					SafeFormat(lines[6], "%s", info.fighters[1].aiSummary);
+					SafeFormat(lines[7], "%s", info.fighters[1].equipSummary);
+				}
+				else
+				{
+					SafeFormat(lines[5], "(no opponent)");
+				}
+			}
+			else
+			{
+				SafeFormat(lines[1], "(no log loaded)");
+			}
+
+			for (int32 i = 0; i < ANALYSIS_LINES; ++i)
+			{
+				SetIfChanged(analysisTexts[i], analysisLines[i], lines[i]);
+			}
+		}
+
 		void BuildHairEditorPage()
 		{
 			BeginPage(EPanelTab::HairEditor);
@@ -2778,9 +3084,23 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			hairCardSummaryText = &AddReadOnly("State");
 			AddReadOnly("Keys").SetText("Arrows size, 1-9/Num curve, wheel rot");
 
-			AddHeader("Partings");
+			AddButtonRow("Hair tab", ERowKind::Choice, {
+				ButtonSpec{ "Partings", EAnimatrixAction::HairTabPartings },
+				ButtonSpec{ "Buns", EAnimatrixAction::HairTabBuns },
+				ButtonSpec{ "Styles", EAnimatrixAction::HairTabStyles }
+			});
+			auto recordTabRow = [&](int32 tab)
+			{
+				if (lastRow && hairSubTabRowCount[tab] < MAX_HAIR_TAB_ROWS)
+				{
+					hairSubTabRows[tab][hairSubTabRowCount[tab]++] = lastRow;
+				}
+			};
+
+			AddHeader("Partings"); recordTabRow(0);
 			{
 				auto& valueCell = AddRow("Parting", ERowKind::Choice);
+			recordTabRow(0);
 				auto& combo = CreateComboBox(valueCell.Widget());
 				combo.Panel().SetExpandToParentHorizontally().SetExpandToParentVertically();
 				combo.SetFont(fontId);
@@ -2795,9 +3115,15 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				ButtonSpec{ "Up", EAnimatrixAction::HairPartingMoveUp },
 				ButtonSpec{ "Down", EAnimatrixAction::HairPartingMoveDown }
 			});
+			recordTabRow(0);
+			AddButtonRow("Mirror", ERowKind::Choice, {
+				ButtonSpec{ "Mirror", EAnimatrixAction::HairPartingMirror },
+				ButtonSpec{ "Show", EAnimatrixAction::HairPartingShow }
+			});
+			recordTabRow(0);
 			auto addSideHeader = [&](cstr caption, RGBAb colour)
 			{
-				auto& row = AddRowDivision(HEADER_HEIGHT);
+				auto& row = AddRowDivision(HEADER_HEIGHT); if (hairSubTabRowCount[0] < MAX_HAIR_TAB_ROWS) hairSubTabRows[0][hairSubTabRowCount[0]++] = &row;
 				SetColour(row.Panel(), EGRSchemeColourSurface::CONTAINER_BACKGROUND, STRIP_COLOUR);
 				auto& text = AddText(row.Widget(), caption, boldFontId, TEXT_INDENT);
 				SetColour(text.Panel(), EGRSchemeColourSurface::NAME_TEXT, colour);
@@ -2813,42 +3139,159 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			addSideHeader("Left", RGBAb(255, 64, 220, 255));
 			AddButtonRow("Left cards", ERowKind::Choice, {
 				ButtonSpec{ "Generate", EAnimatrixAction::HairPartingGenerateLeft },
-				ButtonSpec{ "Clear", EAnimatrixAction::HairPartingClearLeft }
+				ButtonSpec{ "Clear", EAnimatrixAction::HairPartingClearLeft },
+				ButtonSpec{ "Flow", EAnimatrixAction::HairPartingFlowLeft },
+				ButtonSpec{ "No flow", EAnimatrixAction::HairPartingClearFlowLeft }
 			});
+			recordTabRow(0);
 			rememberGenerate(0, EAnimatrixAction::HairPartingGenerateLeft);
 			hairPartingSideStateText[0] = &AddReadOnly("Left state");
+			recordTabRow(0);
 			AddSlider("Cards / layer", EAnimatrixSetting::HairPartingCardsPerLayer, 1.0, 24.0, 1.0, 1.0, "%.0f");
+			recordTabRow(0);
 			AddSlider("Layers", EAnimatrixSetting::HairPartingLayers, 1.0, 6.0, 1.0, 1.0, "%.0f");
+			recordTabRow(0);
 			AddSlider("Layer space", EAnimatrixSetting::HairPartingLayerSpacing, 0.2, 3.0, 0.1, 0.01, "%.1f cm");
+			recordTabRow(0);
 			AddSlider("Fan angle", EAnimatrixSetting::HairPartingFanAngle, 0.0, 90.0, 1.0, 1.0, "%.0f deg");
+			recordTabRow(0);
+			AddSlider("Gather", EAnimatrixSetting::HairPartingGather, 0.0, 100.0, 1.0, 0.01, "%.0f%%");
+			recordTabRow(0);
 			AddSlider("Part length", EAnimatrixSetting::HairPartingLength, 1.27, 45.0, 0.25, 0.01, "%.1f cm");
+			recordTabRow(0);
 			AddSlider("Part width", EAnimatrixSetting::HairPartingTipWidth, 1.0, 18.0, 0.25, 0.01, "%.1f cm");
+			recordTabRow(0);
 			AddSlider("Part wave", EAnimatrixSetting::HairPartingLateral, 1.0, 9.0, 1.0, 1.0, "%.0f");
+			recordTabRow(0);
 			AddSlider("Part curl", EAnimatrixSetting::HairPartingCurl, 1.0, 9.0, 1.0, 1.0, "%.0f");
+			recordTabRow(0);
 
 			addSideHeader("Right", RGBAb(255, 168, 32, 255));
 			AddButtonRow("Right cards", ERowKind::Choice, {
 				ButtonSpec{ "Generate", EAnimatrixAction::HairPartingGenerateRight },
-				ButtonSpec{ "Clear", EAnimatrixAction::HairPartingClearRight }
+				ButtonSpec{ "Clear", EAnimatrixAction::HairPartingClearRight },
+				ButtonSpec{ "Flow", EAnimatrixAction::HairPartingFlowRight },
+				ButtonSpec{ "No flow", EAnimatrixAction::HairPartingClearFlowRight }
 			});
+			recordTabRow(0);
 			rememberGenerate(1, EAnimatrixAction::HairPartingGenerateRight);
 			hairPartingSideStateText[1] = &AddReadOnly("Right state");
+			recordTabRow(0);
 			AddSlider("Cards / layer", EAnimatrixSetting::HairPartingRightCardsPerLayer, 1.0, 24.0, 1.0, 1.0, "%.0f");
+			recordTabRow(0);
 			AddSlider("Layers", EAnimatrixSetting::HairPartingRightLayers, 1.0, 6.0, 1.0, 1.0, "%.0f");
+			recordTabRow(0);
 			AddSlider("Layer space", EAnimatrixSetting::HairPartingRightLayerSpacing, 0.2, 3.0, 0.1, 0.01, "%.1f cm");
+			recordTabRow(0);
 			AddSlider("Fan angle", EAnimatrixSetting::HairPartingRightFanAngle, 0.0, 90.0, 1.0, 1.0, "%.0f deg");
+			recordTabRow(0);
+			AddSlider("Gather", EAnimatrixSetting::HairPartingRightGather, 0.0, 100.0, 1.0, 0.01, "%.0f%%");
+			recordTabRow(0);
 			AddSlider("Part length", EAnimatrixSetting::HairPartingRightLength, 1.27, 45.0, 0.25, 0.01, "%.1f cm");
+			recordTabRow(0);
 			AddSlider("Part width", EAnimatrixSetting::HairPartingRightTipWidth, 1.0, 18.0, 0.25, 0.01, "%.1f cm");
+			recordTabRow(0);
 			AddSlider("Part wave", EAnimatrixSetting::HairPartingRightLateral, 1.0, 9.0, 1.0, 1.0, "%.0f");
+			recordTabRow(0);
 			AddSlider("Part curl", EAnimatrixSetting::HairPartingRightCurl, 1.0, 9.0, 1.0, 1.0, "%.0f");
+			recordTabRow(0);
 
 			AddHeader("Parting debug");
+			recordTabRow(0);
 			for (int32 i = 0; i < HairPartingDebug::LINE_COUNT; ++i)
 			{
 				auto& debugRow = AddRowDivision(ROW_HEIGHT - 3);
+				if (hairSubTabRowCount[0] < MAX_HAIR_TAB_ROWS) hairSubTabRows[0][hairSubTabRowCount[0]++] = &debugRow;
 				debugRow.Panel().SetClipChildren(true);
 				hairPartingDebugText[i] = &AddText(debugRow.Widget(), "", fontId, TEXT_INDENT);
 			}
+
+			// Tab 1: Buns
+			AddHeader("Hair Buns"); recordTabRow(1);
+			{
+				auto& valueCell = AddRow("Bun", ERowKind::Choice); recordTabRow(1);
+				auto& combo = CreateComboBox(valueCell.Widget());
+				combo.Panel().SetExpandToParentHorizontally().SetExpandToParentVertically();
+				combo.SetFont(fontId);
+				combo.Subscribe(*this);
+				combo.AddItem("(none)", -1);
+				combo.SetSelection(0);
+				hairBunCombo = &combo;
+			}
+			AddButtonRow("Manage", ERowKind::Choice, {
+				ButtonSpec{ "New", EAnimatrixAction::HairBunNew },
+				ButtonSpec{ "Move", EAnimatrixAction::HairBunMove },
+				ButtonSpec{ "Delete", EAnimatrixAction::HairBunDelete },
+				ButtonSpec{ "Generate", EAnimatrixAction::HairBunGenerate }
+			}); recordTabRow(1);
+			hairBunStateText = &AddReadOnly("Bun state"); recordTabRow(1);
+			AddSlider("Coils", EAnimatrixSetting::HairBunCoils, 1.0, 12.0, 1.0, 1.0, "%.0f"); recordTabRow(1);
+			AddSlider("Coil width", EAnimatrixSetting::HairBunCoilWidth, 0.8, 20.0, 0.1, 0.01, "%.1f cm"); recordTabRow(1);
+			AddSlider("Turns", EAnimatrixSetting::HairBunTurns, 0.5, 6.0, 0.1, 1.0, "%.1f"); recordTabRow(1);
+			AddSlider("Radius", EAnimatrixSetting::HairBunRadius, 1.5, 15.0, 0.25, 0.01, "%.1f cm"); recordTabRow(1);
+			AddSlider("Height", EAnimatrixSetting::HairBunHeight, 1.0, 15.0, 0.25, 0.01, "%.1f cm"); recordTabRow(1);
+			AddSlider("Twist", EAnimatrixSetting::HairBunTwist, -180.0, 180.0, 5.0, 1.0, "%.0f deg"); recordTabRow(1);
+			AddSlider("Braids", EAnimatrixSetting::HairBunBraids, 0.0, 12.0, 1.0, 1.0, "%.0f"); recordTabRow(1);
+
+			AddHeader("Bun Spec (SEXML)"); recordTabRow(1);
+			{
+				auto& valueCell = AddRow("Spec name", ERowKind::Scalar); recordTabRow(1);
+				auto& edit = CreateEditBox(valueCell.Widget(), nullptr, 64, fontId);
+				edit.Panel().SetExpandToParentHorizontally().SetExpandToParentVertically().SetDesc("BunSpecName");
+				GRAlignmentFlags align;
+				align.Add(EGRAlignment::Left).Add(EGRAlignment::VCentre);
+				edit.SetAlignment(align, { TEXT_INDENT, 0 });
+				edit.SetText("bun_001");
+				hairBunSpecNameEdit = &edit;
+			}
+			{
+				auto& valueCell = AddRow("Saved spec", ERowKind::Choice); recordTabRow(1);
+				auto& combo = CreateComboBox(valueCell.Widget());
+				combo.Panel().SetExpandToParentHorizontally().SetExpandToParentVertically();
+				combo.SetFont(fontId);
+				combo.Subscribe(*this);
+				combo.AddItem("(none)", -1);
+				combo.SetSelection(0);
+				hairBunSpecCombo = &combo;
+			}
+			AddButtonRow("Spec I/O", ERowKind::Choice, {
+				ButtonSpec{ "Save spec", EAnimatrixAction::HairBunSpecSave },
+				ButtonSpec{ "Load spec", EAnimatrixAction::HairBunSpecLoad }
+			}); recordTabRow(1);
+
+			// Tab 2: Save / Load Hairstyles
+			AddHeader("Hairstyles (SEXML / Model)"); recordTabRow(2);
+			{
+				auto& valueCell = AddRow("Style name", ERowKind::Scalar); recordTabRow(2);
+				auto& edit = CreateEditBox(valueCell.Widget(), nullptr, 64, fontId);
+				edit.Panel().SetExpandToParentHorizontally().SetExpandToParentVertically().SetDesc("HairStyleName");
+				GRAlignmentFlags align;
+				align.Add(EGRAlignment::Left).Add(EGRAlignment::VCentre);
+				edit.SetAlignment(align, { TEXT_INDENT, 0 });
+				edit.SetText("style_001");
+				hairStyleNameEdit = &edit;
+			}
+			AddButtonRow("Save", ERowKind::Choice, {
+				ButtonSpec{ "Save SEXML", EAnimatrixAction::HairStyleSaveSEXML },
+				ButtonSpec{ "Save model", EAnimatrixAction::HairStyleSaveModel }
+			}); recordTabRow(2);
+			{
+				auto& valueCell = AddRow("Saved", ERowKind::Choice); recordTabRow(2);
+				auto& combo = CreateComboBox(valueCell.Widget());
+				combo.Panel().SetExpandToParentHorizontally().SetExpandToParentVertically();
+				combo.SetFont(fontId);
+				combo.Subscribe(*this);
+				combo.AddItem("(none)", -1);
+				combo.SetSelection(0);
+				hairStyleCombo = &combo;
+			}
+			AddButtonRow("Load", ERowKind::Choice, {
+				ButtonSpec{ "Load", EAnimatrixAction::HairStyleLoad },
+				ButtonSpec{ "Refresh", EAnimatrixAction::HairStyleRefresh },
+				ButtonSpec{ "Clear view", EAnimatrixAction::HairStyleClearBaked }
+			}); recordTabRow(2);
+			hairStyleStateText = &AddReadOnly("Style"); recordTabRow(2);
+			ApplyHairSubTabVisibility();
 
 			AddHeader("View Angles");
 			AddButtonRow("Cardinal", ERowKind::Choice, {
@@ -2870,23 +3313,82 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			void UpdateHairPage(const HairCardTelemetry& info) override
 		{
 			hairShown = info;
+			if (hairBunCombo)
+			{
+				bool changed = (shownBunCount != info.bunCount);
+				if (!changed)
+				{
+					int32 listed = min(info.bunCount, HairCardTelemetry::MAX_BUN_NAMES);
+					for (int32 i = 0; i < listed; i++) if (shownBunIds[i] != info.bunIds[i]) { changed = true; break; }
+				}
+				if (changed)
+				{
+					shownBunCount = info.bunCount;
+					hairBunCombo->ClearItems();
+					hairBunCombo->AddItem("(none)", -1);
+					int32 listed = min(info.bunCount, HairCardTelemetry::MAX_BUN_NAMES);
+					for (int32 i = 0; i < listed; i++)
+					{
+						shownBunIds[i] = info.bunIds[i];
+						char lbl[32] = {};
+						SafeFormat(lbl, "Bun %u", info.bunIds[i]);
+						hairBunCombo->AddItem(lbl, i);
+					}
+				}
+				hairBunCombo->SetSelection(info.selectedBunIndex >= 0 ? info.selectedBunIndex + 1 : 0);
+			}
+			if (hairBunStateText)
+			{
+				char bBuf[96] = {};
+				if (info.bunPickMode == 1) SafeFormat(bBuf, "click head to place bun");
+				else if (info.bunPickMode == 2) SafeFormat(bBuf, "click head to move bun");
+				else if (info.selectedBunIndex < 0) SafeFormat(bBuf, "no bun selected (%d total)", (int)info.bunCount);
+				else if (info.bunState == 2) SafeFormat(bBuf, "stale - press Generate");
+				else SafeFormat(bBuf, "generated (%d tris)", (int)info.activeBunTriangles);
+				hairBunStateText->SetText(bBuf);
+			}
+			if (hairStyleStateText)
+			{
+				char sBuf[128] = {};
+				if (info.isViewingBakedModel) SafeFormat(sBuf, "baked view: %s", info.loadedStyleName.c_str());
+				else if (info.loadedStyleName.length() > 0) SafeFormat(sBuf, "loaded: %s", info.loadedStyleName.c_str());
+				else SafeFormat(sBuf, "editable (%d partings, %d buns)", (int)info.partingCount, (int)info.bunCount);
+				hairStyleStateText->SetText(sBuf);
+			}
 			for (int32 s = 0; s < 2; s++)
 			{
 				if (!hairPartingSideStateText[s]) continue;
-				cstr word = "no parting selected";
-				if (info.selectedPartingIndex >= 0)
+				char buf[96] = {};
+				if (info.selectedPartingIndex < 0)
 				{
-					if (info.sideCardsState[s] == 2) word = "stale - press Generate";
-					else if (info.sideCardsState[s] == 3) word = "generated";
-					else word = "no cards - press Generate";
+					SafeFormat(buf, "no parting selected");
 				}
-				hairPartingSideStateText[s]->SetText(word);
+				else if (info.isDrawingFlow && info.drawingFlowSide == s)
+				{
+					SafeFormat(buf, "drawing flow (%d pts)", (int)info.drawingFlowPointCount);
+				}
+				else
+				{
+					cstr cardWord = "no cards";
+					if (info.sideCardsState[s] == 2) cardWord = "stale";
+					else if (info.sideCardsState[s] == 3) cardWord = "generated";
+					if (info.sideFlowPointCount[s] >= 2)
+					{
+						SafeFormat(buf, "%s | flow %d pts", cardWord, (int)info.sideFlowPointCount[s]);
+					}
+					else
+					{
+						SafeFormat(buf, "%s", cardWord);
+					}
+				}
+				hairPartingSideStateText[s]->SetText(buf);
 			}
 			{
 				const HairPartingDebug& d = info.partingDebug;
 				char lines[HairPartingDebug::LINE_COUNT][200] = {};
 				cstr step = "idle";
-				if (info.isCreatingParting) step = info.partingPickStep <= 1 ? "1 - pick start" : "2 - pick end";
+				if (info.isDrawingFlow) step = info.drawingFlowSide == 1 ? "drawing right flow" : "drawing left flow";
+				else if (info.isCreatingParting) step = info.partingPickStep <= 1 ? "1 - pick start" : "2 - pick end";
 				else if (info.isPlanting) step = "planting a card";
 				else if (info.selectedPartingIndex >= 0) step = "editing parting";
 				SafeFormat(lines[0], "Step: %s | stored %d", step, (int)info.partingCount);
@@ -2919,7 +3421,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				bool listChanged = (listed != shownPartingCount);
 				for (int32 i = 0; !listChanged && i < listed; i++)
 				{
-					if (shownPartingIds[i] != info.partingIds[i]) listChanged = true;
+					if (shownPartingIds[i] != info.partingIds[i] || shownPartingMirrored[i] != info.partingMirrored[i] || shownPartingHidden[i] != info.partingHidden[i]) listChanged = true;
 				}
 				if (listChanged)
 				{
@@ -2934,7 +3436,13 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 						for (int32 i = 0; i < listed; i++)
 						{
 							char label[64];
-							SafeFormat(label, "%d: Parting %u", i + 1, info.partingIds[i]);
+							cstr mirroredText = info.partingMirrored[i] ? "mirrored" : "";
+							cstr hiddenText = info.partingHidden[i] ? "hidden" : "";
+							if (info.partingMirrored[i] && info.partingHidden[i]) SafeFormat(label, "%d: Parting %u (%s, %s)", i + 1, info.partingIds[i], mirroredText, hiddenText);
+							else if (info.partingMirrored[i] || info.partingHidden[i]) SafeFormat(label, "%d: Parting %u (%s%s)", i + 1, info.partingIds[i], mirroredText, hiddenText);
+							else SafeFormat(label, "%d: Parting %u", i + 1, info.partingIds[i]);
+							shownPartingMirrored[i] = info.partingMirrored[i];
+							shownPartingHidden[i] = info.partingHidden[i];
 							hairPartingCombo->AddItem(label, (int64)i);
 							shownPartingIds[i] = info.partingIds[i];
 						}
@@ -3187,6 +3695,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			keyFrames.SetImagePath(KEYFRAME_ICON);
 			auto& hairEditor = AddButton(toolbar->Widget(), ButtonSpec{ "Hair Editor", EAnimatrixAction::ModeHairEditor }, TOOL_WIDTH);
 			hairEditor.SetImagePath(BARBER_ICON);
+			auto& analysisBtn = AddButton(toolbar->Widget(), ButtonSpec{ "Analysis", EAnimatrixAction::ModeAnalysis }, TOOL_WIDTH);
+			analysisBtn.SetImagePath(ANALYSIS_ICON);
 
 			fileMenu = &CreateDivision(frame->ClientArea().Widget());
 			fileMenu->Panel().SetDesc("Animatrix-FileMenu");
@@ -3238,6 +3748,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixMode::ShoeDesign: return g == EClothingGroup::Shoes;
 			case EAnimatrixMode::KeyFramePose: return false;
 			case EAnimatrixMode::HairEditor: return false;
+			case EAnimatrixMode::Analysis: return false;
 			default: return true;
 			}
 		}
@@ -3296,9 +3807,10 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				mode == EAnimatrixMode::BodywearDesign ? EPanelTab::BodywearDesign :
 				mode == EAnimatrixMode::KeyFramePose ? EPanelTab::KeyFramePose :
 				mode == EAnimatrixMode::HairEditor ? EPanelTab::HairEditor :
+				mode == EAnimatrixMode::Analysis ? EPanelTab::Analysis :
 				EPanelTab::Stage);
 			if (panel && mode != EAnimatrixMode::Locomotion) panel->Panel().SetCollapsed(false);
-			if (clothingPanel) clothingPanel->Panel().SetCollapsed(mode == EAnimatrixMode::HairEditor);
+			if (clothingPanel) clothingPanel->Panel().SetCollapsed(mode == EAnimatrixMode::HairEditor || mode == EAnimatrixMode::Analysis);
 			if (hairCardPanel) hairCardPanel->Panel().SetCollapsed(mode != EAnimatrixMode::HairEditor);
 			SyncClothingRows();
 		}
@@ -3357,6 +3869,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixAction::ModeBodywearDesign: return OUTFIT_ICON;
 			case EAnimatrixAction::ModeKeyFramePose: return KEYFRAME_ICON;
 			case EAnimatrixAction::ModeHairEditor: return BARBER_ICON;
+			case EAnimatrixAction::ModeAnalysis: return ANALYSIS_ICON;
 			default: return nullptr;
 			}
 		}
@@ -3450,7 +3963,22 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				ToggleClothingSection((int32)meta.intData);
 				return;
 			}
-			actions.Execute((EAnimatrixAction)meta.intData);
+			EAnimatrixAction act = (EAnimatrixAction)meta.intData;
+			if (act == EAnimatrixAction::HairTabPartings) { activeHairSubTab = 0; ApplyHairSubTabVisibility(); return; }
+			if (act == EAnimatrixAction::HairTabBuns) { activeHairSubTab = 1; ApplyHairSubTabVisibility(); return; }
+			if (act == EAnimatrixAction::HairTabStyles) { activeHairSubTab = 2; ApplyHairSubTabVisibility(); return; }
+			if (act == EAnimatrixAction::CombatRecordExpandToggle)
+			{
+				isRecordBufferExpanded = !isRecordBufferExpanded;
+				if (recordBufferRow) recordBufferRow->Panel().SetCollapsed(!isRecordBufferExpanded);
+				if (recordExpandButton)
+				{
+					recordExpandButton->SetTitle(isRecordBufferExpanded ? "Buf ^" : "Buf v");
+					recordExpandButton->SetPressedNoCallback(isRecordBufferExpanded);
+				}
+				return;
+			}
+			actions.Execute(act);
 		}
 
 		// An item chosen in a combo box does what its radio button did
@@ -3459,6 +3987,36 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			if (ev.combo == hairPartingCombo)
 			{
 				if (ev.id >= 0) actions.SelectHairParting((int32)ev.id);
+				return;
+			}
+			if (ev.combo == hairBunCombo)
+			{
+				actions.SelectHairBun((int32)ev.id);
+				return;
+			}
+			if (ev.combo == hairBunSpecCombo)
+			{
+				actions.SelectHairBunSpec((int32)ev.id);
+				return;
+			}
+			if (ev.combo == hairStyleCombo)
+			{
+				actions.SelectHairStyleItem((int32)ev.id);
+				return;
+			}
+			if (ev.combo == combatHairCombo[0])
+			{
+				actions.SelectCombatHairstyle(0, (int32)ev.id);
+				return;
+			}
+			if (ev.combo == combatHairCombo[1])
+			{
+				actions.SelectCombatHairstyle(1, (int32)ev.id);
+				return;
+			}
+			if (ev.combo == analysisLogCombo)
+			{
+				actions.SelectAnalysisLog((int32)ev.id);
 				return;
 			}
 			actions.Execute((EAnimatrixAction)ev.id);
@@ -3660,6 +4218,20 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixSetting::HairPartingRightTipWidth: return hairShown.sides[1].tipWidth;
 			case EAnimatrixSetting::HairPartingRightLateral: return (float)hairShown.sides[1].lateralLevel;
 			case EAnimatrixSetting::HairPartingRightCurl: return (float)hairShown.sides[1].curlLevel;
+			case EAnimatrixSetting::HairPartingGather: return hairShown.sides[0].gather;
+			case EAnimatrixSetting::HairPartingRightGather: return hairShown.sides[1].gather;
+			case EAnimatrixSetting::HairBunCoils: return (float)hairShown.bunSettings.coilCount;
+			case EAnimatrixSetting::HairBunCoilWidth: return hairShown.bunSettings.coilWidth;
+			case EAnimatrixSetting::HairBunTurns: return hairShown.bunSettings.turns;
+			case EAnimatrixSetting::HairBunRadius: return hairShown.bunSettings.radius;
+			case EAnimatrixSetting::HairBunHeight: return hairShown.bunSettings.height;
+			case EAnimatrixSetting::HairBunTwist: return hairShown.bunSettings.twistDeg;
+			case EAnimatrixSetting::HairBunBraids: return (float)hairShown.bunSettings.braidCount;
+			case EAnimatrixSetting::CombatRecordBufferMB: return (float)weaponShown.recordBufferMB;
+			case EAnimatrixSetting::AnalysisScrubFrame: return (float)analysisShown.currentPos;
+			case EAnimatrixSetting::AnalysisSpeed: return analysisShown.playbackSpeed;
+			case EAnimatrixSetting::AnalysisLoopStart: return (float)analysisShown.loopStartPos;
+			case EAnimatrixSetting::AnalysisLoopEnd: return (float)analysisShown.loopEndPos;
 			case EAnimatrixSetting::WindSpeed: return clothShown.windSpeed;
 			case EAnimatrixSetting::WindYaw: return clothShown.windYaw.degrees;
 			case EAnimatrixSetting::Gustiness: return clothShown.gustiness;
@@ -3955,7 +4527,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				{
 					buttons[i]->SetPressedNoCallback(buttonTab == (int32)selectedTab);
 				}
-				else if (buttonActions[i] == EAnimatrixAction::ModeLocomotion || buttonActions[i] == EAnimatrixAction::ModeFace || buttonActions[i] == EAnimatrixAction::ModeWeapons || buttonActions[i] == EAnimatrixAction::ModeCloth || buttonActions[i] == EAnimatrixAction::ModeShoeDesign || buttonActions[i] == EAnimatrixAction::ModeShirtDesign || buttonActions[i] == EAnimatrixAction::ModeTrousersDesign || buttonActions[i] == EAnimatrixAction::ModeOutfitDesign || buttonActions[i] == EAnimatrixAction::ModeTightsDesign || buttonActions[i] == EAnimatrixAction::ModeBodywearDesign || buttonActions[i] == EAnimatrixAction::ModeKeyFramePose || buttonActions[i] == EAnimatrixAction::ModeHairEditor)
+				else if (buttonActions[i] == EAnimatrixAction::ModeLocomotion || buttonActions[i] == EAnimatrixAction::ModeFace || buttonActions[i] == EAnimatrixAction::ModeWeapons || buttonActions[i] == EAnimatrixAction::ModeCloth || buttonActions[i] == EAnimatrixAction::ModeShoeDesign || buttonActions[i] == EAnimatrixAction::ModeShirtDesign || buttonActions[i] == EAnimatrixAction::ModeTrousersDesign || buttonActions[i] == EAnimatrixAction::ModeOutfitDesign || buttonActions[i] == EAnimatrixAction::ModeTightsDesign || buttonActions[i] == EAnimatrixAction::ModeBodywearDesign || buttonActions[i] == EAnimatrixAction::ModeKeyFramePose || buttonActions[i] == EAnimatrixAction::ModeHairEditor || buttonActions[i] == EAnimatrixAction::ModeAnalysis)
 				{
 					EAnimatrixMode buttonMode =
 						buttonActions[i] == EAnimatrixAction::ModeFace ? EAnimatrixMode::Face :
@@ -3969,6 +4541,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 						buttonActions[i] == EAnimatrixAction::ModeBodywearDesign ? EAnimatrixMode::BodywearDesign :
 						buttonActions[i] == EAnimatrixAction::ModeKeyFramePose ? EAnimatrixMode::KeyFramePose :
 						buttonActions[i] == EAnimatrixAction::ModeHairEditor ? EAnimatrixMode::HairEditor :
+						buttonActions[i] == EAnimatrixAction::ModeAnalysis ? EAnimatrixMode::Analysis :
 						EAnimatrixMode::Locomotion;
 					buttons[i]->SetPressedNoCallback(buttonMode == mode);
 				}
@@ -4157,6 +4730,14 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				{
 					buttons[i]->SetPressedNoCallback(hairShown.showHair);
 				}
+				else if (buttonActions[i] == EAnimatrixAction::HairPartingMirror)
+				{
+					buttons[i]->SetPressedNoCallback(hairShown.selectedPartingMirrored);
+				}
+				else if (buttonActions[i] == EAnimatrixAction::HairPartingShow)
+				{
+					buttons[i]->SetPressedNoCallback(!hairShown.selectedPartingHidden);
+				}
 				else if (IsToggleOrChoice(buttonActions[i]))
 				{
 					buttons[i]->SetPressedNoCallback(IsPressed(buttonActions[i], t));
@@ -4247,6 +4828,10 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixAction::DummyModeOpponent: return weaponShown.dummyMode == ESparringMode::Opponent;
 			case EAnimatrixAction::CombatModeSport: return weaponShown.combatRules == ECombatRulesMode::Sport;
 			case EAnimatrixAction::CombatModeCombat: return weaponShown.combatRules == ECombatRulesMode::Combat;
+			case EAnimatrixAction::CombatRecordToggle: return weaponShown.isRecording;
+			case EAnimatrixAction::CombatRecordExpandToggle: return isRecordBufferExpanded;
+			case EAnimatrixAction::AnalysisPlayPause: return analysisShown.isPlaying;
+			case EAnimatrixAction::AnalysisToggleLoop: return analysisShown.isLooping;
 			case EAnimatrixAction::HairPreviewColour: return hairShown.settings.previewMap == EHairMapPreview::Colour;
 			case EAnimatrixAction::HairPreviewNormal: return hairShown.settings.previewMap == EHairMapPreview::Normal;
 			case EAnimatrixAction::HairPreviewGloss: return hairShown.settings.previewMap == EHairMapPreview::Gloss;

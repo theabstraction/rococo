@@ -1,7 +1,7 @@
 // Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
 // The animatrix app: an MPLAT IApp, as Hyperverse's is. It owns the stage and the GR overlay, routes the keys and the mouse, cycles the presets in content/animatrix/, hot reloads the active preset when it is saved
 // (the mechanism of HV: IOS::EnumerateModifiedFiles each frame, on the content directory that mplat monitors) and runs the self-tests of -selftest
-#include "animatrix.h"
+#include "animatrix.impl.h"
 #include <rococo.apparel.rendering.h>
 #include <rococo.mplat.h>
 #include <rococo.renderer.h>
@@ -54,6 +54,7 @@ namespace
 	// Raw Windows virtual key codes, as the VKCode_ names of rococo.vkeys.h do not cover the OEM keys
 	enum : uint16
 	{
+		KEY_BACK = 0x08,
 		KEY_TAB = 0x09,
 		KEY_ENTER = 0x0D,
 		KEY_ESCAPE = 0x1B,
@@ -97,6 +98,7 @@ namespace
 		KEY_ADD = 0x6B,       // Numpad +
 		KEY_SUBTRACT = 0x6D,  // Numpad -
 		KEY_OEM_PLUS = 0xBB,  // = and +
+		KEY_OEM_COMMA = 0xBC,
 		KEY_OEM_MINUS = 0xBD, // - and _
 		KEY_OEM_PERIOD = 0xBE,
 		KEY_OEM_4 = 0xDB,     // [
@@ -138,7 +140,62 @@ namespace
 		AutoFree<IShoeStage> shoeStage;     // The scene of the Shoe Design mode, close-up lower leg and shoe inspector
 		AutoFree<IGarmentStage> garmentStages[(int32)Apparel::EGarmentStudioKind::Count]; // Shirt, Trousers, Shirt & Trousers, and Tights debugging stages
 		AutoFree<IPoseStage> poseStage;      // The scene of the Key Frames pose editor mode
-		AutoFree<IHairStage> hairStage;      // The scene of the Hair Editor mode: the head alone, bald
+		AutoFree<IHairStage> hairStage;
+		AutoFree<IAnalysisStage> analysisStage;
+		std::vector<HString> savedCombatLogs;
+		int32 selectedCombatLogIdx = -1;
+
+		void RefreshSavedCombatLogs(cstr selectFileName = nullptr)
+		{
+			ListSavedCombatLogs(platform, OUT savedCombatLogs);
+			if (selectFileName && *selectFileName)
+			{
+				selectedCombatLogIdx = -1;
+				for (int32 i = 0; i < (int32)savedCombatLogs.size(); ++i)
+				{
+					if (EqI(savedCombatLogs[(size_t)i].c_str(), selectFileName))
+					{
+						selectedCombatLogIdx = i;
+						break;
+					}
+				}
+			}
+			if (selectedCombatLogIdx < 0 && !savedCombatLogs.empty()) selectedCombatLogIdx = 0;
+			if (selectedCombatLogIdx >= (int32)savedCombatLogs.size()) selectedCombatLogIdx = savedCombatLogs.empty() ? -1 : 0;
+			if (gui)
+			{
+				std::vector<cstr> names;
+				names.reserve(savedCombatLogs.size());
+				for (const auto& n : savedCombatLogs) names.push_back(n.c_str());
+				gui->SetSavedCombatLogNames(names.empty() ? nullptr : names.data(), (int32)names.size(), selectedCombatLogIdx);
+			}
+		}
+		std::vector<SavedHairStyleEntry> savedHairStyles;
+		int32 selectedHairStyleIdx = -1;
+		std::vector<HString> savedBunSpecs;
+		int32 selectedBunSpecIdx = -1;
+
+		void RefreshSavedHairLists()
+		{
+			ListSavedHairStyles(platform, OUT savedHairStyles);
+			ListSavedBunSpecs(platform, OUT savedBunSpecs);
+			if (gui)
+			{
+				std::vector<cstr> sNames;
+				sNames.reserve(savedHairStyles.size());
+				for (const auto& e : savedHairStyles) sNames.push_back(e.fileName.c_str());
+				cstr mainH = weaponStage ? weaponStage->FighterHairstyle(0) : config.mainHairstyle.c_str();
+				cstr oppH = weaponStage ? weaponStage->FighterHairstyle(1) : config.opponentHairstyle.c_str();
+				gui->SetSavedHairStyleNames(sNames.empty() ? nullptr : sNames.data(), (int32)sNames.size(), mainH, oppH);
+
+				std::vector<cstr> bNames;
+				bNames.reserve(savedBunSpecs.size());
+				for (const auto& b : savedBunSpecs) bNames.push_back(b.c_str());
+				gui->SetSavedBunSpecNames(bNames.empty() ? nullptr : bNames.data(), (int32)bNames.size());
+			}
+			if (selectedHairStyleIdx >= (int32)savedHairStyles.size()) selectedHairStyleIdx = savedHairStyles.empty() ? -1 : 0;
+			if (selectedBunSpecIdx >= (int32)savedBunSpecs.size()) selectedBunSpecIdx = savedBunSpecs.empty() ? -1 : 0;
+		}      // The scene of the Hair Editor mode: the head alone, bald
 
 		static bool IsGarmentMode(EAnimatrixMode m)
 		{
@@ -248,6 +305,7 @@ namespace
 			garmentStages[(int32)Apparel::EGarmentStudioKind::Bodywear] = CreateGarmentStage(platform, Apparel::EGarmentStudioKind::Bodywear);
 			poseStage = CreatePoseStage(platform);
 			hairStage = CreateHairStage(platform);
+			analysisStage = CreateAnalysisStage(platform);
 			gui = CreateAnimatrixGui(platform, *this);
 
 			// The cloth of the Cloth mode is a material of HV's, !textures/hv/materials/hi-rez/fabric.sexml, which is in the cooked assets, as mhost takes it
@@ -322,7 +380,9 @@ namespace
 			hairStage->GetPartingOverlay(OUT partOverlay);
 			if (gui) partOverlay.highlightSide = gui->HoveredPartingGenerateSide(lastCursor);
 			bool hasCardOverlay = overlay.hasOutline && overlay.rowCount >= 2;
-			bool hasPartOverlay = partOverlay.hasCurve || partOverlay.vertexCount > 0 || partOverlay.hasCursorMarker;
+			bool hasFlowOverlay = partOverlay.isDrawingFlow || partOverlay.flow[0].curveCount >= 2 || partOverlay.flow[1].curveCount >= 2;
+			bool hasBunOverlay = partOverlay.bunPickMode != 0 || partOverlay.hasBunCursor || partOverlay.hasSelectedBun;
+			bool hasPartOverlay = partOverlay.hasCurve || partOverlay.vertexCount > 0 || partOverlay.hasCursorMarker || hasFlowOverlay || hasBunOverlay;
 			if (!hasCardOverlay && !hasPartOverlay) return;
 
 			Matrix4x4 worldToScreen, world, proj;
@@ -452,6 +512,119 @@ namespace
 					RGBAb vCol = active ? RGBAb(255, 224, 64, 255) : (isEnd ? RGBAb(255, 255, 255, 245) : curveCol);
 					drawCircle(vp, active ? 7.5f : (isEnd ? 6.5f : 5.5f), vCol, active ? 3 : 2);
 				}
+				const RGBAb sideFlowCol[2] = { RGBAb(255, 64, 220, 250), RGBAb(255, 168, 32, 250) };
+				if (partOverlay.isMirrored && partOverlay.mirrorCurveCount >= 2)
+				{
+					const RGBAb mirrorCol = RGBAb(150, 200, 255, 220);
+					drawStrip(partOverlay.mirrorCurvePts, partOverlay.mirrorCurveCount, mirrorCol, 2);
+					for (int32 i = 0; i < partOverlay.mirrorVertexCount; i++)
+					{
+						Vec2i vp{};
+						if (!project(partOverlay.mirrorVertices[i], OUT vp)) continue;
+						drawCircle(vp, 4.5f, mirrorCol, 1);
+					}
+					for (int32 s = 0; s < 2; ++s)
+					{
+						const auto& mf = partOverlay.isDrawingFlow && partOverlay.drawingFlowSide == s ? partOverlay.mirrorDraftFlow : partOverlay.mirrorFlow[s];
+						if (mf.curvePts && mf.curveCount >= 2) drawStrip(mf.curvePts, mf.curveCount, sideFlowCol[s], 1);
+						if (mf.vertices && mf.vertexCount > 0)
+						{
+							for (int32 i = 0; i < mf.vertexCount; ++i)
+							{
+								Vec2i vp{};
+								if (project(mf.vertices[i], OUT vp)) drawCircle(vp, 3.5f, sideFlowCol[s], 1);
+							}
+						}
+					}
+				}
+				for (int32 s = 0; s < 2; ++s)
+				{
+					if (partOverlay.isDrawingFlow && partOverlay.drawingFlowSide == s) continue;
+					const auto& fc = partOverlay.flow[s];
+					if (fc.curvePts && fc.curveCount >= 2)
+					{
+						drawStrip(fc.curvePts, fc.curveCount, sideFlowCol[s], 2);
+					}
+					if (fc.vertices && fc.vertexCount > 0)
+					{
+						for (int32 i = 0; i < fc.vertexCount; ++i)
+						{
+							Vec2i vp{};
+							if (!project(fc.vertices[i], OUT vp)) continue;
+							bool active = (partOverlay.selectedFlowSide == s && partOverlay.selectedFlowVertex == i)
+								|| (partOverlay.hoveredFlowSide == s && partOverlay.hoveredFlowVertex == i);
+							bool isEnd = (i == 0 || i == fc.vertexCount - 1);
+							RGBAb vCol = active ? RGBAb(255, 224, 64, 255) : (isEnd ? RGBAb(255, 255, 255, 245) : sideFlowCol[s]);
+							drawCircle(vp, active ? 7.0f : (isEnd ? 6.0f : 5.0f), vCol, active ? 3 : 2);
+						}
+					}
+				}
+				if (partOverlay.isDrawingFlow && partOverlay.drawingFlowSide >= 0 && partOverlay.drawingFlowSide <= 1)
+				{
+					const RGBAb col = sideFlowCol[partOverlay.drawingFlowSide];
+					const auto& df = partOverlay.draftFlow;
+					if (df.curvePts && df.curveCount >= 2)
+					{
+						drawStrip(df.curvePts, df.curveCount, col, 3);
+					}
+					if (df.vertices && df.vertexCount > 0)
+					{
+						for (int32 i = 0; i < df.vertexCount; ++i)
+						{
+							Vec2i vp{};
+							if (!project(df.vertices[i], OUT vp)) continue;
+							drawCircle(vp, i == 0 ? 6.5f : 5.5f, i == 0 ? RGBAb(255, 255, 255, 250) : col, 2);
+						}
+					}
+					if (partOverlay.hasFlowPreviewPt)
+					{
+						Vec2i cp{};
+						if (project(partOverlay.flowPreviewPt, OUT cp))
+						{
+							RGBAb pCol = partOverlay.flowPreviewOnHead ? RGBAb(96, 255, 128, 250) : RGBAb(140, 210, 255, 250);
+							drawCircle(cp, 6.5f, pCol, 2);
+						}
+					}
+				}
+				if (partOverlay.hasSelectedBun)
+				{
+					Vec2i bp{};
+					if (project(partOverlay.selectedBunPos, OUT bp))
+					{
+						drawCircle(bp, 8.0f, RGBAb(255, 224, 64, 240), 2);
+					}
+					if (partOverlay.hasBunAxis)
+					{
+						const RGBAb axisCol = RGBAb(255, 120, 255, 235);
+						Vec2i ring[HairPartingOverlay::BUN_RING_PTS + 1] = {};
+						bool ok[HairPartingOverlay::BUN_RING_PTS + 1] = {};
+						int32 n = min(partOverlay.bunRingCount, HairPartingOverlay::BUN_RING_PTS);
+						for (int32 i = 0; i < n; i++) ok[i] = project(partOverlay.bunRing[i], OUT ring[i]);
+						if (n > 0)
+						{
+							ring[n] = ring[0];
+							ok[n] = ok[0];
+						}
+						for (int32 i = 0; i < n; i++)
+						{
+							if (ok[i] && ok[i + 1]) Graphics::DrawLine(g, 2, ring[i], ring[i + 1], axisCol);
+						}
+						Vec2i a0{}, a1{};
+						if (project(partOverlay.bunAxisBase, OUT a0) && project(partOverlay.bunAxisTip, OUT a1))
+						{
+							Graphics::DrawLine(g, 2, a0, a1, axisCol);
+							drawCircle(a1, 3.5f, axisCol, 2);
+						}
+					}
+				}
+				if (partOverlay.hasBunCursor)
+				{
+					Vec2i bp{};
+					if (project(partOverlay.bunCursorPos, OUT bp))
+					{
+						drawCircle(bp, 8.0f, RGBAb(96, 255, 128, 250), 2);
+					}
+				}
 				if (partOverlay.hasCursorMarker)
 				{
 					Vec2i cp{};
@@ -474,7 +647,7 @@ namespace
 			if (mode != EAnimatrixMode::HairEditor || !hairStage) return;
 			HairPartingOverlay overlay{};
 			hairStage->GetPartingOverlay(OUT overlay);
-			if (!overlay.isPreview && (overlay.vertexCount == 0 || hairStage->IsPlantingCard())) return;
+			if (!overlay.isPreview && !overlay.isDrawingFlow && overlay.bunPickMode == 0 && (overlay.vertexCount == 0 || hairStage->IsPlantingCard())) return;
 
 			GuiMetrics metrics{};
 			g.Renderer().GetGuiMetrics(metrics);
@@ -500,7 +673,27 @@ namespace
 			cstr title = "Edit parting";
 			struct Message { cstr text; RGBAb colour; };
 			std::vector<Message> messages;
-			if (overlay.isPreview)
+			if (overlay.bunPickMode != 0)
+			{
+				title = overlay.bunPickMode == 1 ? "New hair bun" : "Move hair bun";
+				messages.push_back({ "Left-click anywhere on the head to attach the bun. Its flat base aligns automatically to the head surface.", textColour });
+				messages.push_back({ "Esc: cancel. Right-drag: turn the view.", RGBAb(255, 190, 120, 255) });
+			}
+			else if (overlay.isDrawingFlow)
+			{
+				bool rightSide = overlay.drawingFlowSide == 1;
+				title = rightSide ? "Draw Right flow spline" : "Draw Left flow spline";
+				if (overlay.draftFlow.vertexCount == 0)
+				{
+					messages.push_back({ "Left-click to place the start point on the parting curve.", textColour });
+				}
+				else
+				{
+					messages.push_back({ "Left-click to add points along the hair path. Green cursor sits on the head; blue cursor sits in mid-air facing the camera.", textColour });
+					messages.push_back({ "Enter: finish spline (marks side stale, no cards built yet). Backspace: undo last point. Esc: cancel.", RGBAb(255, 190, 120, 255) });
+				}
+			}
+			else if (overlay.isPreview)
 			{
 				if (overlay.vertexCount == 0)
 				{
@@ -514,33 +707,46 @@ namespace
 				}
 				if (overlay.hasCursorMarker && !overlay.cursorValid)
 				{
-					messages.push_back({ "Red cursor: this point is below the allowed scalp area. Move above eye and ear level, or higher on the back of the head.", errorColour });
+					messages.push_back({ "Red cursor: below the allowed scalp area. Move above eye/ear level on the front and sides, or above the nape hairline at the back.", errorColour });
 				}
 				else if (!overlay.hasCursorMarker)
 				{
-					messages.push_back({ "Move the cursor onto the scalp. The back of the head is allowed down to the base of the skull.", textColour });
+					messages.push_back({ "Move the cursor onto the scalp. At the back of the head, partings are allowed down to the nape hairline.", textColour });
 				}
 				else if (overlay.vertexCount > 0 && overlay.cursorTooClose)
 				{
 					messages.push_back({ "End point is too close to the start point. Choose a point at least 1.5 cm away.", errorColour });
 				}
 			}
+			else if (overlay.selectedFlowSide >= 0 && overlay.selectedFlowVertex >= 0)
+			{
+				title = overlay.selectedFlowSide == 1 ? "Edit Right flow - dragging point" : "Edit Left flow - dragging point";
+				if (overlay.selectedFlowVertex == 0)
+					messages.push_back({ "Drag along the parting curve to slide the flow start point. Release the left button to place it.", textColour });
+				else
+					messages.push_back({ "Drag on the head surface or in mid-air (camera plane). Release the left button to place it. That side is marked stale until Generate.", textColour });
+			}
 			else if (overlay.selectedVertex >= 0)
 			{
 				title = "Edit parting - dragging vertex";
 				messages.push_back({ "Move the mouse over the scalp and release the left button to place the vertex. Existing cards on both sides will be marked stale until you press that side's Generate.", textColour });
 				if (overlay.dragRejection == 1)
-					messages.push_back({ "Cannot move here: this point is below the allowed scalp area. Move above eye and ear level, or higher on the back of the head.", errorColour });
+					messages.push_back({ "Cannot move here: below the allowed scalp area. Move above eye/ear level on the front and sides, or above the nape hairline at the back.", errorColour });
 				else if (overlay.dragRejection == 2)
 					messages.push_back({ "The cursor is not on the head. Move back onto the scalp to keep moving the vertex.", errorColour });
+				else if (overlay.dragRejection == 3)
+					messages.push_back({ "A mirrored parting must stay entirely on its own side of the head's centre line.", errorColour });
 			}
 			else
 			{
-				messages.push_back({ "Left-drag a vertex to reshape the selected parting curve on the scalp.", textColour });
-				messages.push_back({ "Press Generate under Left or Right to build that side's cards. Clear removes that side's cards and keeps its settings.", textColour });
-				messages.push_back({ "Hover a side's Generate button to show that side: Left is the pink comb, Right is the orange comb.", RGBAb(255, 190, 120, 255) });
+				messages.push_back({ "Left-drag a parting vertex or flow spline point to reshape it.", textColour });
+				messages.push_back({ "Use Flow / No flow under Left or Right to guide hair direction, Gather (0-100%) to converge onto the guide end, and Generate to build cards.", textColour });
+				messages.push_back({ "Hover a side's Generate button to show that side: Left is pink, Right is orange.", RGBAb(255, 190, 120, 255) });
 			}
-			messages.push_back({ overlay.isPreview ? "Right-drag: turn the view. Esc: cancel this parting." : "Right-drag: turn the view.", textColour });
+			cstr footer = "Right-drag: turn the view.";
+			if (overlay.isDrawingFlow) footer = "Right-drag: turn the view. Enter: finish. Backspace: undo. Esc: cancel.";
+			else if (overlay.isPreview) footer = "Right-drag: turn the view. Esc: cancel this parting.";
+			messages.push_back({ footer, textColour });
 
 			struct MeasureJob : Fonts::IDrawTextJob
 			{
@@ -649,6 +855,7 @@ namespace
 			RenderHairCardOverlay(g);
 			RenderPartingHint(g);
 			RenderCombatBubbles(g);
+			RenderAnalysisOverlay(g);
 
 			if (platform.graphics.GR.IsVisible())
 			{
@@ -926,6 +1133,7 @@ namespace
 			if (isRebuilt) OnDollBuilt();
 			weaponStage->Build(config);
 			if (wasWeapons) weaponStage->Activate();
+				RefreshSavedHairLists();
 			clothStage->Build(config);
 			if (mode == EAnimatrixMode::Cloth) clothStage->Activate(); // The track's stage may have taken the scene back as it rebuilt
 			if (mode == EAnimatrixMode::ShoeDesign) shoeStage->Activate();
@@ -937,6 +1145,10 @@ namespace
 			if (mode == EAnimatrixMode::KeyFramePose) poseStage->Activate();
 			hairStage->Build(config);
 			if (mode == EAnimatrixMode::HairEditor) hairStage->Activate();
+			analysisStage->Build(config);
+			if (mode == EAnimatrixMode::Analysis) analysisStage->Activate();
+			RefreshSavedHairLists();
+			RefreshSavedCombatLogs();
 			char verb[128];
 			SafeFormat(verb, "%s: %s", why, isRebuilt ? "stage rebuilt from" : "walk applied live from");
 			ReportDollError(verb);
@@ -1230,6 +1442,49 @@ namespace
 				hasShirtPerformance = false;
 			}
 			hasPerformance = true;
+		}
+
+		void RenderAnalysisOverlay(IGuiRenderContext& g)
+		{
+			if (mode != EAnimatrixMode::Analysis || !analysisStage || !analysisStage->IsActive()) return;
+			AnalysisTelemetry at;
+			analysisStage->GetTelemetry(OUT at);
+
+			char text[160] = {};
+			if (at.isLoaded)
+			{
+				char loopPart[48] = {};
+				if (at.isLooping)
+				{
+					SafeFormat(loopPart, "  [LOOP %llu..%llu]", (unsigned long long)at.loopStartFrameIndex, (unsigned long long)at.loopEndFrameIndex);
+				}
+				SafeFormat(text, "Frame %llu  (%d/%d)  t=%.2fs  %s%s",
+					(unsigned long long)at.currentFrameIndex,
+					at.currentPos + 1, at.frameCount,
+					at.currentTime,
+					at.isPlaying ? "[PLAY]" : "[PAUSED]",
+					loopPart);
+			}
+			else
+			{
+				SafeFormat(text, "Analysis: no combat log loaded");
+			}
+
+			constexpr int32 FONT = 18;
+			constexpr int32 PAD_X = 10;
+			constexpr int32 PAD_Y = 6;
+			int32 left = 12;
+			int32 top = 54; // Top left of the 3D window, clear of the toolbar strip
+			int32 textLen = Strings::StringLength(text);
+			int32 boxW = max(220, textLen * 10 + 2 * PAD_X);
+			int32 boxH = FONT + 2 * PAD_Y + 4;
+			GuiRect box{ left, top, left + boxW, top + boxH };
+			const RGBAb back(8, 12, 22, 220);
+			const RGBAb edge(120, 180, 240, 255);
+			const RGBAb col = at.isLoaded ? RGBAb(245, 248, 255, 255) : RGBAb(195, 200, 210, 255);
+			Graphics::DrawRectangle(g, box, back, back);
+			Graphics::DrawBorderAround(g, box, Vec2i{ 1, 1 }, edge, edge);
+			Graphics::RenderVerticalCentredText(g, text, col, FONT, Vec2i{ left + PAD_X, top + boxH / 2 }, &box);
 		}
 
 		void RenderCombatBubbles(IGuiRenderContext& g)
@@ -1529,6 +1784,10 @@ namespace
 				SyncHairViewRect();
 				hairStage->Update(dt);
 			}
+			else if (mode == EAnimatrixMode::Analysis)
+			{
+				analysisStage->Update(dt);
+			}
 			else
 			{
 				stage->Update(dt);
@@ -1612,6 +1871,17 @@ namespace
 					hairStage->MoveView(forward, right, up, speed, Seconds{ realSeconds });
 				}
 			}
+			else if (mode == EAnimatrixMode::Analysis)
+			{
+				float forward = (freeForwardKey ? 1.0f : 0.0f) - (freeBackKey ? 1.0f : 0.0f);
+				float right = (freeRightKey ? 1.0f : 0.0f) - (freeLeftKey ? 1.0f : 0.0f);
+				float up = (freeUpKey ? 1.0f : 0.0f) - (freeDownKey ? 1.0f : 0.0f);
+				if (forward != 0 || right != 0 || up != 0)
+				{
+					float speed = 2.0f * (isShiftHeld ? FREE_CAMERA_FAST_MULTIPLIER : 1.0f);
+					analysisStage->MoveFreeCamera(forward, right, up, speed, realSeconds);
+				}
+			}
 
 			float direction = (turnLeftKeys != 0 ? 1.0f : 0.0f) - (turnRightKeys != 0 ? 1.0f : 0.0f);
 			if (direction != 0)
@@ -1623,6 +1893,7 @@ namespace
 				else if (auto* gs = ActiveGarmentStage()) gs->RotateViewBy(turn);
 				else if (mode == EAnimatrixMode::KeyFramePose) poseStage->RotateViewBy(turn);
 				else if (mode == EAnimatrixMode::HairEditor) hairStage->RotateViewBy(turn);
+				else if (mode == EAnimatrixMode::Analysis) analysisStage->RotateViewBy(turn);
 				else stage->RotateViewBy(turn);
 			}
 		}
@@ -1669,6 +1940,11 @@ namespace
 			poseStage->GetTelemetry(pt);
 			gui->UpdatePosePage(pt);
 			gui->UpdateHairPage(hairStage->Telemetry());
+			{
+				AnalysisTelemetry at;
+				analysisStage->GetTelemetry(OUT at);
+				gui->UpdateAnalysisPage(at);
+			}
 			for (int32 i = 0; i < (int32)Apparel::EGarmentStudioKind::Count; i++)
 			{
 				GarmentDesignTelemetry gt;
@@ -2441,16 +2717,129 @@ namespace
 			case EAnimatrixAction::ModeBodywearDesign: SetMode(EAnimatrixMode::BodywearDesign); break;
 			case EAnimatrixAction::ModeKeyFramePose: SetMode(EAnimatrixMode::KeyFramePose); break;
 			case EAnimatrixAction::ModeHairEditor: SetMode(EAnimatrixMode::HairEditor); break;
+			case EAnimatrixAction::ModeAnalysis:
+			{
+				RefreshSavedCombatLogs();
+				SetMode(EAnimatrixMode::Analysis);
+				break;
+			}
+			case EAnimatrixAction::CombatRecordToggle:
+			{
+				char st[256] = {};
+				weaponStage->ToggleRecording(OUT st, sizeof(st));
+				if (st[0]) SetStatus(st);
+				break;
+			}
+			case EAnimatrixAction::CombatSnapshot:
+			{
+				char savedName[192] = {};
+				char st[256] = {};
+				if (weaponStage->SnapshotRecording(OUT savedName, sizeof(savedName), OUT st, sizeof(st)))
+				{
+					RefreshSavedCombatLogs(savedName);
+				}
+				if (st[0]) SetStatus(st);
+				break;
+			}
+			case EAnimatrixAction::AnalysisRefreshLogs:
+			{
+				RefreshSavedCombatLogs();
+				SetStatus("Combat log list refreshed.");
+				break;
+			}
+			case EAnimatrixAction::AnalysisPlayPause:
+				analysisStage->TogglePlayPause();
+				break;
+			case EAnimatrixAction::AnalysisStepBack:
+				analysisStage->StepFrame(-1);
+				break;
+			case EAnimatrixAction::AnalysisStepForward:
+				analysisStage->StepFrame(1);
+				break;
+			case EAnimatrixAction::AnalysisToggleLoop:
+			{
+				AnalysisTelemetry at;
+				analysisStage->GetTelemetry(OUT at);
+				analysisStage->SetLooping(!at.isLooping);
+				break;
+			}
+			case EAnimatrixAction::AnalysisSaveLoop:
+			{
+				char savedName[192] = {};
+				char st[256] = {};
+				if (analysisStage->SaveLoopClip(OUT savedName, sizeof(savedName), OUT st, sizeof(st)))
+				{
+					RefreshSavedCombatLogs(savedName);
+				}
+				if (st[0]) SetStatus(st);
+				break;
+			}
+			case EAnimatrixAction::AnalysisResetView:
+				analysisStage->ResetView();
+				break;
 			case EAnimatrixAction::HairToggleShow: hairStage->SetShowHair(!hairStage->ShowHair()); break;
 			case EAnimatrixAction::HairApplyCards: hairStage->ApplyToHairCards(); break;
 			case EAnimatrixAction::HairCardAdd: hairStage->BeginPlantingCard(); break;
 			case EAnimatrixAction::HairCardRemove: hairStage->RemoveSelectedCard(); break;
 			case EAnimatrixAction::HairPartingNew: hairStage->BeginNewParting(); break;
 			case EAnimatrixAction::HairPartingDelete: hairStage->DeleteSelectedParting(); break;
+			case EAnimatrixAction::HairPartingMirror: hairStage->ToggleSelectedPartingMirror(); break;
+			case EAnimatrixAction::HairPartingShow: hairStage->ToggleSelectedPartingShown(); break;
 			case EAnimatrixAction::HairPartingGenerateLeft: hairStage->GenerateSelectedPartingSide(0); break;
 			case EAnimatrixAction::HairPartingGenerateRight: hairStage->GenerateSelectedPartingSide(1); break;
 			case EAnimatrixAction::HairPartingClearLeft: hairStage->ClearSelectedPartingSide(0); break;
 			case EAnimatrixAction::HairPartingClearRight: hairStage->ClearSelectedPartingSide(1); break;
+			case EAnimatrixAction::HairPartingFlowLeft: hairStage->BeginFlowSpline(0); break;
+			case EAnimatrixAction::HairPartingFlowRight: hairStage->BeginFlowSpline(1); break;
+			case EAnimatrixAction::HairPartingClearFlowLeft: hairStage->ClearFlowSpline(0); break;
+			case EAnimatrixAction::HairPartingClearFlowRight: hairStage->ClearFlowSpline(1); break;
+			case EAnimatrixAction::HairBunNew: hairStage->BeginNewBun(); break;
+			case EAnimatrixAction::HairBunMove: hairStage->BeginMoveBun(); break;
+			case EAnimatrixAction::HairBunDelete: hairStage->DeleteSelectedBun(); break;
+			case EAnimatrixAction::HairBunGenerate: hairStage->GenerateSelectedBun(); break;
+			case EAnimatrixAction::HairBunSpecSave:
+			{
+				char nameBuf[96] = {};
+				if (gui) gui->GetHairBunSpecNameText(OUT nameBuf, (int32)sizeof(nameBuf));
+				if (hairStage->SaveBunSpec(nameBuf)) RefreshSavedHairLists();
+				break;
+			}
+			case EAnimatrixAction::HairBunSpecLoad:
+			{
+				if (selectedBunSpecIdx >= 0 && (size_t)selectedBunSpecIdx < savedBunSpecs.size())
+				{
+					hairStage->LoadBunSpec(savedBunSpecs[(size_t)selectedBunSpecIdx].c_str());
+				}
+				break;
+			}
+			case EAnimatrixAction::HairStyleSaveSEXML:
+			{
+				char nameBuf[96] = {};
+				if (gui) gui->GetHairStyleNameText(OUT nameBuf, (int32)sizeof(nameBuf));
+				if (hairStage->SaveEditableHairStyle(nameBuf)) RefreshSavedHairLists();
+				break;
+			}
+			case EAnimatrixAction::HairStyleSaveModel:
+			{
+				char nameBuf[96] = {};
+				if (gui) gui->GetHairStyleNameText(OUT nameBuf, (int32)sizeof(nameBuf));
+				if (hairStage->SaveBakedHairStyle(nameBuf)) RefreshSavedHairLists();
+				break;
+			}
+			case EAnimatrixAction::HairStyleLoad:
+			{
+				if (selectedHairStyleIdx >= 0 && (size_t)selectedHairStyleIdx < savedHairStyles.size())
+				{
+					hairStage->LoadHairStyle(savedHairStyles[(size_t)selectedHairStyleIdx].fileName.c_str());
+				}
+				break;
+			}
+			case EAnimatrixAction::HairStyleRefresh:
+				RefreshSavedHairLists();
+				break;
+			case EAnimatrixAction::HairStyleClearBaked:
+				hairStage->ClearBakedView();
+				break;
 			case EAnimatrixAction::HairPartingMoveUp: hairStage->MoveSelectedPartingUp(); break;
 			case EAnimatrixAction::HairPartingMoveDown: hairStage->MoveSelectedPartingDown(); break;
 			case EAnimatrixAction::HairViewFront: SyncHairViewRect(); hairStage->SetViewAngle(EHairViewAngle::Front); break;
@@ -3187,6 +3576,38 @@ namespace
 			hairStage->SelectParting(index);
 		}
 
+		void SelectHairBun(int32 index) override
+		{
+			if (hairStage) hairStage->SelectBun(index);
+		}
+
+		void SelectHairBunSpec(int32 index) override
+		{
+			selectedBunSpecIdx = index;
+		}
+
+		void SelectHairStyleItem(int32 index) override
+		{
+			selectedHairStyleIdx = index;
+		}
+
+		void SelectAnalysisLog(int32 index) override
+		{
+			if (index < 0 || index >= (int32)savedCombatLogs.size()) return;
+			selectedCombatLogIdx = index;
+			char st[256] = {};
+			analysisStage->LoadLog(savedCombatLogs[(size_t)index].c_str(), OUT st, sizeof(st));
+			if (st[0]) SetStatus(st);
+		}
+
+		void SelectCombatHairstyle(int32 fighterIndex, int32 index) override
+		{
+			cstr fileName = (index >= 0 && (size_t)index < savedHairStyles.size()) ? savedHairStyles[(size_t)index].fileName.c_str() : "";
+			if (fighterIndex == 1) config.opponentHairstyle = fileName;
+			else config.mainHairstyle = fileName;
+			if (weaponStage) weaponStage->SetFighterHairstyle(fighterIndex, fileName);
+		}
+
 		void SetClothingColour(int32 part, RGBAb colour) override
 		{
 			RGBAb rgb(colour.red, colour.green, colour.blue, 255);
@@ -3484,6 +3905,84 @@ namespace
 				hairStage->SetPartingSideSettings(1, ps);
 				break;
 			}
+			case EAnimatrixSetting::HairPartingGather:
+			{
+				HairPartingSideSettings ps = hairStage->PartingSideSettings(0);
+				ps.gather = value;
+				hairStage->SetPartingSideSettings(0, ps);
+				break;
+			}
+			case EAnimatrixSetting::HairPartingRightGather:
+			{
+				HairPartingSideSettings ps = hairStage->PartingSideSettings(1);
+				ps.gather = value;
+				hairStage->SetPartingSideSettings(1, ps);
+				break;
+			}
+			case EAnimatrixSetting::HairBunCoils:
+			{
+				HairBunSettings bs = hairStage->BunSettings();
+				bs.coilCount = (int32)roundf(value);
+				hairStage->SetBunSettings(bs);
+				break;
+			}
+			case EAnimatrixSetting::HairBunCoilWidth:
+			{
+				HairBunSettings bs = hairStage->BunSettings();
+				bs.coilWidth = value;
+				hairStage->SetBunSettings(bs);
+				break;
+			}
+			case EAnimatrixSetting::HairBunTurns:
+			{
+				HairBunSettings bs = hairStage->BunSettings();
+				bs.turns = value;
+				hairStage->SetBunSettings(bs);
+				break;
+			}
+			case EAnimatrixSetting::HairBunRadius:
+			{
+				HairBunSettings bs = hairStage->BunSettings();
+				bs.radius = value;
+				hairStage->SetBunSettings(bs);
+				break;
+			}
+			case EAnimatrixSetting::HairBunHeight:
+			{
+				HairBunSettings bs = hairStage->BunSettings();
+				bs.height = value;
+				hairStage->SetBunSettings(bs);
+				break;
+			}
+			case EAnimatrixSetting::HairBunBraids:
+			{
+				HairBunSettings bs = hairStage->BunSettings();
+				bs.braidCount = (int32)roundf(value);
+				hairStage->SetBunSettings(bs);
+				break;
+			}
+			case EAnimatrixSetting::CombatRecordBufferMB:
+				weaponStage->SetRecordBufferMB((int32)roundf(value));
+				break;
+			case EAnimatrixSetting::AnalysisScrubFrame:
+				analysisStage->SetScrubPos((int32)roundf(value));
+				break;
+			case EAnimatrixSetting::AnalysisSpeed:
+				analysisStage->SetPlaybackSpeed(value);
+				break;
+			case EAnimatrixSetting::AnalysisLoopStart:
+				analysisStage->SetLoopStartPos((int32)roundf(value));
+				break;
+			case EAnimatrixSetting::AnalysisLoopEnd:
+				analysisStage->SetLoopEndPos((int32)roundf(value));
+				break;
+			case EAnimatrixSetting::HairBunTwist:
+			{
+				HairBunSettings bs = hairStage->BunSettings();
+				bs.twistDeg = value;
+				hairStage->SetBunSettings(bs);
+				break;
+			}
 			case EAnimatrixSetting::PoseBonePitch: poseStage->SetSelectedBonePitch(value); break;
 			case EAnimatrixSetting::PoseBoneYaw: poseStage->SetSelectedBoneYaw(value); break;
 			case EAnimatrixSetting::PoseBoneRoll: poseStage->SetSelectedBoneRoll(value); break;
@@ -3769,6 +4268,8 @@ namespace
 			if (mode == EAnimatrixMode::KeyFramePose) poseStage->Activate();
 			hairStage->Build(config);
 			if (mode == EAnimatrixMode::HairEditor) hairStage->Activate();
+			analysisStage->Build(config);
+			if (mode == EAnimatrixMode::Analysis) analysisStage->Activate();
 		}
 
 		// The doll was built afresh: her face is bound to its new mesh, keeping the makeover she wore, and the face view is put back if it was on
@@ -3865,7 +4366,7 @@ namespace
 			if (IsGarmentMode(oldMode) && oldMode != mode)
 			{
 				garmentStages[GarmentKindIndex(oldMode)]->Deactivate();
-				if (!IsGarmentMode(mode) && mode != EAnimatrixMode::ShoeDesign && mode != EAnimatrixMode::Cloth && mode != EAnimatrixMode::Weapons && mode != EAnimatrixMode::KeyFramePose && mode != EAnimatrixMode::HairEditor)
+				if (!IsGarmentMode(mode) && mode != EAnimatrixMode::ShoeDesign && mode != EAnimatrixMode::Cloth && mode != EAnimatrixMode::Weapons && mode != EAnimatrixMode::KeyFramePose && mode != EAnimatrixMode::HairEditor && mode != EAnimatrixMode::Analysis)
 				{
 					stage->ActivateScene();
 				}
@@ -3874,7 +4375,7 @@ namespace
 			if (oldMode == EAnimatrixMode::KeyFramePose && mode != EAnimatrixMode::KeyFramePose)
 			{
 				poseStage->Deactivate();
-				if (!IsGarmentMode(mode) && mode != EAnimatrixMode::ShoeDesign && mode != EAnimatrixMode::Cloth && mode != EAnimatrixMode::Weapons && mode != EAnimatrixMode::HairEditor)
+				if (!IsGarmentMode(mode) && mode != EAnimatrixMode::ShoeDesign && mode != EAnimatrixMode::Cloth && mode != EAnimatrixMode::Weapons && mode != EAnimatrixMode::HairEditor && mode != EAnimatrixMode::Analysis)
 				{
 					stage->ActivateScene();
 				}
@@ -3922,10 +4423,10 @@ namespace
 			}
 
 			// So has the Hair Editor. Entering it shows the head afresh; leaving it gives the screen back to the track's stage, unless the new mode has a scene of its own
-			if (oldMode == EAnimatrixMode::HairEditor && mode != EAnimatrixMode::HairEditor)
+			if (oldMode == EAnimatrixMode::HairEditor && mode != EAnimatrixMode::HairEditor && mode != EAnimatrixMode::Analysis)
 			{
 				hairStage->Deactivate();
-				if (!IsGarmentMode(mode) && mode != EAnimatrixMode::ShoeDesign && mode != EAnimatrixMode::Cloth && mode != EAnimatrixMode::Weapons && mode != EAnimatrixMode::KeyFramePose)
+				if (!IsGarmentMode(mode) && mode != EAnimatrixMode::ShoeDesign && mode != EAnimatrixMode::Cloth && mode != EAnimatrixMode::Weapons && mode != EAnimatrixMode::KeyFramePose && mode != EAnimatrixMode::Analysis)
 				{
 					stage->ActivateScene();
 				}
@@ -3934,6 +4435,28 @@ namespace
 			if (mode == EAnimatrixMode::HairEditor && oldMode != EAnimatrixMode::HairEditor)
 			{
 				hairStage->Activate();
+			}
+
+			if (oldMode == EAnimatrixMode::Analysis && mode != EAnimatrixMode::Analysis)
+			{
+				analysisStage->Deactivate();
+				if (!IsGarmentMode(mode) && mode != EAnimatrixMode::ShoeDesign && mode != EAnimatrixMode::Cloth && mode != EAnimatrixMode::Weapons && mode != EAnimatrixMode::KeyFramePose && mode != EAnimatrixMode::HairEditor)
+				{
+					stage->ActivateScene();
+				}
+			}
+
+			if (mode == EAnimatrixMode::Analysis && oldMode != EAnimatrixMode::Analysis)
+			{
+				analysisStage->Activate();
+				AnalysisTelemetry at;
+				analysisStage->GetTelemetry(OUT at);
+				if (!at.isLoaded && selectedCombatLogIdx >= 0 && selectedCombatLogIdx < (int32)savedCombatLogs.size())
+				{
+					char st[256] = {};
+					analysisStage->LoadLog(savedCombatLogs[(size_t)selectedCombatLogIdx].c_str(), OUT st, sizeof(st));
+					if (st[0]) SetStatus(st);
+				}
 			}
 			UpdateHighlight();
 		}
@@ -4584,13 +5107,26 @@ namespace
 						if (!isRepeat) hairStage->SetActiveCardEndCurl(1 + (int32)(key.VKey - KEY_1));
 						return;
 					case KEY_ENTER:
+						if (!isRepeat)
+						{
+							if (hairStage->IsDrawingFlowSpline()) hairStage->FinishFlowSpline();
+							else if (hairStage->IsPlantingCard()) hairStage->ConfirmPlantCard();
+						}
+						return;
 					case KEY_SPACE:
 						if (!isRepeat && hairStage->IsPlantingCard()) hairStage->ConfirmPlantCard();
+						return;
+					case KEY_BACK:
+						if (!isRepeat && hairStage->IsDrawingFlowSpline()) hairStage->UndoFlowSplinePoint();
 						return;
 					case KEY_ESCAPE:
 						if (!isRepeat)
 						{
-							if (hairStage->IsCreatingParting()) hairStage->CancelNewParting();
+							HairPartingOverlay ov{};
+							hairStage->GetPartingOverlay(OUT ov);
+							if (hairStage->IsDrawingFlowSpline()) hairStage->CancelFlowSpline();
+							else if (hairStage->IsCreatingParting()) hairStage->CancelNewParting();
+							else if (ov.bunPickMode != 0) hairStage->CancelBunPick();
 							else if (hairStage->IsPlantingCard()) hairStage->CancelPlantingCard();
 							else hairStage->DeselectCard();
 						}
@@ -4616,6 +5152,31 @@ namespace
 					}
 				}
 				return;
+			}
+			else if (mode == EAnimatrixMode::Analysis)
+			{
+				// The Analysis mode has none of the walk's shortcuts. The steps repeat while held
+				switch (key.VKey)
+				{
+				case KEY_SPACE: action = EAnimatrixAction::AnalysisPlayPause; break;
+				case KEY_OEM_COMMA: action = EAnimatrixAction::AnalysisStepBack; break;
+				case KEY_OEM_PERIOD: action = EAnimatrixAction::AnalysisStepForward; break;
+				case KEY_R: action = EAnimatrixAction::AnalysisResetView; break;
+				case KEY_F5: action = EAnimatrixAction::ReloadConfig; break;
+				case KEY_TAB: action = EAnimatrixAction::TogglePanel; break;
+				default: break;
+				}
+
+				if (action != EAnimatrixAction::None)
+				{
+					bool isStep = action == EAnimatrixAction::AnalysisStepBack || action == EAnimatrixAction::AnalysisStepForward;
+					bool isRepeat = (key.Flags & 0x4000) != 0;
+					if (!key.IsUp() && (isStep || !isRepeat))
+					{
+						Execute(action);
+					}
+					return;
+				}
 			}
 			else if (mode == EAnimatrixMode::Cloth)
 			{
@@ -4837,6 +5398,7 @@ namespace
 				else if (auto* gs = ActiveGarmentStage()) gs->DragView(me.dx, me.dy);
 				else if (mode == EAnimatrixMode::KeyFramePose) poseStage->DragView(me.dx, me.dy);
 				else if (mode == EAnimatrixMode::HairEditor) hairStage->DragView(me.dx, me.dy);
+				else if (mode == EAnimatrixMode::Analysis) analysisStage->DragView(me.dx, me.dy);
 				else stage->DragView(me.dx, me.dy);
 			}
 
@@ -4854,6 +5416,7 @@ namespace
 					if (hairStage->HasSelectedCard()) hairStage->RotateSelectedCardBy(clicks);
 					else hairStage->ZoomBy(clicks);
 				}
+				else if (mode == EAnimatrixMode::Analysis) analysisStage->ZoomBy(clicks);
 				else stage->ZoomBy(clicks);
 			}
 		}

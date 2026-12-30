@@ -2051,7 +2051,21 @@ namespace Rococo::Animatrix
 	{ "Part length", "Length of hair cards generated on the right side of the parting (1.3 to 45 cm)." },
 	{ "Part width", "Tip width of hair cards generated on the right side of the parting (1 to 18 cm)." },
 	{ "Part wave", "Lateral waviness level (1 straight to 9 widest wave) for cards on the right side of the selected parting." },
-	{ "Part curl", "End curl level (1 straight to 9 strongest curl) for cards on the right side of the selected parting." }
+	{ "Part curl", "End curl level (1 straight to 9 strongest curl) for cards on the right side of the selected parting." },
+	{ "Gather", "With a flow spline on the left side, 0% keeps cards parallel to the guide and 100% gathers them onto the guide end point." },
+	{ "Gather", "With a flow spline on the right side, 0% keeps cards parallel to the guide and 100% gathers them onto the guide end point." },
+	{ "Coils", "Number of coiled hair card ribbons wound into the selected bun (1 to 12)." },
+	{ "Coil width", "Width of each coiled hair card ribbon in the selected bun (0.8 to 20.0 cm)." },
+	{ "Turns", "Number of spiral turns each coil makes around the bun (0.5 to 6.0)." },
+	{ "Radius", "Outer base radius of the selected bun (1.5 to 15.0 cm)." },
+	{ "Height", "Dome height of the selected bun off the scalp (1.0 to 15.0 cm)." },
+	{ "Twist", "Rotation of the selected bun around its head surface normal (-180 to 180 degrees)." },
+	{ "Braids", "How many of the outermost coils of the selected bun are three-strand braids (0 to the coil count)." },
+	{ "Log buffer", "Size of the rolling combat log ring buffer in megabytes (16 MB default, up to 1024 MB). Locked while recording." },
+	{ "Frame", "Scrub directly to a recorded combat frame in Analysis mode." },
+	{ "Speed", "Slow-motion playback speed in Analysis mode (0.05x to 2.00x). Interpolates between recorded frames while playing." },
+	{ "Loop start", "First frame of the Analysis playback loop and Save loop export range (inclusive)." },
+	{ "Loop end", "Last frame of the Analysis playback loop and Save loop export range (inclusive)." }
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");
@@ -2190,7 +2204,17 @@ namespace Rococo::Animatrix
 					else if (Eq(fqName, "Lighting")) ParseLighting(d, config.lighting);
 					else if (Eq(fqName, "Walk")) ParseWalk(d, config.walk);
 					else if (Eq(fqName, "Clothing")) ParseClothing(d, config.clothing);
-					else ThrowSex(d.S(), "Unknown directive (%s ...). Known: Animatrix, Doll, Section, SkinFold, FaceNode, WeaponHand, BodyCapsule, Gaze, TargetSpot, Stage, Step, Playback, Display, Lighting, Walk, Clothing", fqName);
+					else if (Eq(fqName, "CombatHairstyles"))
+					{
+						for (size_t k = 0; k < d.NumberOfAttributes(); k++)
+						{
+							auto& a = d.GetAttributeByIndex(k);
+							if (Eq(a.Name(), "Main")) config.mainHairstyle = GetString(a);
+							else if (Eq(a.Name(), "Opponent")) config.opponentHairstyle = GetString(a);
+							else ThrowUnknown(d, a);
+						}
+					}
+					else ThrowSex(d.S(), "Unknown directive (%s ...). Known: Animatrix, Doll, Section, SkinFold, FaceNode, WeaponHand, BodyCapsule, Gaze, TargetSpot, Stage, Step, Playback, Display, Lighting, Walk, Clothing, CombatHairstyles", fqName);
 				}
 
 				bool isDollFile = config.dollFile.length() > 0;
@@ -2671,6 +2695,13 @@ namespace Rococo::Animatrix
 		b.AddAtomicAttribute("TrouserBoningSeams", config.clothing.trouserBoningSeams ? "true" : "false");
 		b.AddAtomicAttribute("TrouserBoningPockets", config.clothing.trouserBoningPockets ? "true" : "false");
 		b.CloseDirective();
+		if (config.mainHairstyle.length() > 0 || config.opponentHairstyle.length() > 0)
+		{
+			b.AddDirective("CombatHairstyles");
+			if (config.mainHairstyle.length() > 0) b.AddStringLiteral("Main", config.mainHairstyle.c_str());
+			if (config.opponentHairstyle.length() > 0) b.AddStringLiteral("Opponent", config.opponentHairstyle.c_str());
+			b.CloseDirective();
+		}
 		b.ValidateClosed();
 	}
 

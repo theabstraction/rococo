@@ -84,6 +84,7 @@ namespace Rococo::Animatrix
 			s.lateralLevel = clamp(s.lateralLevel, 1, 9);
 			s.curlLevel = clamp(s.curlLevel, 1, 9);
 			s.seed = clamp(s.seed, 1, 999);
+			s.gather = clamp(s.gather, 0.0f, 1.0f);
 			return s;
 		}
 
@@ -159,6 +160,50 @@ namespace Rococo::Animatrix
 			return NormalizeOr(Cross(baseN, baseT), Vec3{ 0.0f, 1.0f, 0.0f }) * sideSign;
 		}
 
+		Vec3 RotateAroundAxis(cr_vec3 v, cr_vec3 unitAxis, float radians)
+		{
+			float c = cosf(radians);
+			float s = sinf(radians);
+			return v * c + Cross(unitAxis, v) * s + unitAxis * (Dot(unitAxis, v) * (1.0f - c));
+		}
+
+		void BuildFlowCurveFromControls(const std::vector<Vec3>& controls, OUT std::vector<Vec3>& outPts)
+		{
+			outPts.clear();
+			const int32 ctrlCount = (int32)controls.size();
+			if (ctrlCount < 2) return;
+			constexpr int32 SUBSTEPS = 12;
+			const int32 segs = ctrlCount - 1;
+			outPts.reserve((size_t)(segs * SUBSTEPS + 1));
+			for (int32 seg = 0; seg < segs; seg++)
+			{
+				const Vec3& p0 = controls[(size_t)max(0, seg - 1)];
+				const Vec3& p1 = controls[(size_t)seg];
+				const Vec3& p2 = controls[(size_t)min(ctrlCount - 1, seg + 1)];
+				const Vec3& p3 = controls[(size_t)min(ctrlCount - 1, seg + 2)];
+				int32 startK = (seg == 0) ? 0 : 1;
+				for (int32 k = startK; k <= SUBSTEPS; k++)
+				{
+					float t = (float)k / (float)SUBSTEPS;
+					Vec3 pt = EvalCatmullRom(p0, p1, p2, p3, t);
+					if (outPts.empty() || LengthSq(pt - outPts.back()) > 1.0e-10f)
+					{
+						outPts.push_back(pt);
+					}
+				}
+			}
+		}
+
+		bool IntersectCameraPlane(cr_vec3 rayOrig, cr_vec3 rayDir, cr_vec3 planePt, cr_vec3 planeNormal, OUT Vec3& outPt)
+		{
+			float denom = Dot(rayDir, planeNormal);
+			if (fabsf(denom) < 1.0e-4f) return false;
+			float t = Dot(planePt - rayOrig, planeNormal) / denom;
+			if (t <= 0.01f || t > 5.0f) return false;
+			outPt = rayOrig + rayDir * t;
+			return true;
+		}
+
 		struct HairParting
 		{
 			uint32 id = 0;
@@ -176,18 +221,99 @@ namespace Rococo::Animatrix
 			char sideError[2][96] = {};
 			bool sideDirty[2] = { true, true };
 			bool sideGenerated[2] = { false, false };
+			std::vector<Vec3> flowControlPts[2];
+			std::vector<Vec3> flowCurvePts[2];
+			float flowRootU[2] = { 0.5f, 0.5f };
+			bool mirrored = false;
+			bool hidden = false;             // Editor aid: hides this parting's cards without discarding them. Not saved
+			int32 mirrorSide = 0;            // Sign of the side of the symmetry plane the curve lies on, while mirrored
+			std::vector<ObjectVertex> sideVerts[2]; // World-space vertices last built for each side, reflected for the mirror meshes
+			HString mirrorMeshName[2];
+			ROID mirrorEntityId[2];
+			bool mirrorHasMesh[2] = { false, false };
+			int32 mirrorTriCount[2] = { 0, 0 };
 		};
 
-		void EmitDrapedCardTriangles(
+		constexpr float MIRROR_PLANE_EPS = 0.0015f; // Metres: points closer than this to the symmetry plane count as on it
+
+		HairMirrorPlane MakeMirrorPlane(const IHairHeadSurface& surface)
+		{
+			HairMirrorPlane plane;
+			if (!surface.IsValid()) return plane;
+			Vec3 up = NormalizeOr(surface.PartingUp(), Vec3{ 0.0f, 0.0f, 1.0f });
+			Vec3 front = surface.HeadFront();
+			front = front - up * Dot(front, up);
+			front = NormalizeOr(front, Vec3{ 1.0f, 0.0f, 0.0f });
+			plane.lateral = NormalizeOr(Cross(front, up), Vec3{ 0.0f, 1.0f, 0.0f });
+			plane.origin = surface.AxisOrigin();
+			plane.valid = true;
+			return plane;
+		}
+
+		float MirrorPlaneDistance(const HairMirrorPlane& plane, cr_vec3 p)
+		{
+			return Dot(p - plane.origin, plane.lateral);
+		}
+
+		Vec3 ReflectPointAcross(const HairMirrorPlane& plane, cr_vec3 p)
+		{
+			return p - plane.lateral * (2.0f * MirrorPlaneDistance(plane, p));
+		}
+
+		Vec3 ReflectDirectionAcross(const HairMirrorPlane& plane, cr_vec3 n)
+		{
+			return n - plane.lateral * (2.0f * Dot(n, plane.lateral));
+		}
+
+		// +1 or -1 when every point lies on the same side of the plane, 0 when the points touch or cross it
+		int32 SideOfMirrorPlane(const HairMirrorPlane& plane, const std::vector<Vec3>& a, const std::vector<Vec3>& b)
+		{
+			if (!plane.valid) return 0;
+			int32 side = 0;
+			for (int32 pass = 0; pass < 2; pass++)
+			{
+				for (const Vec3& p : (pass == 0 ? a : b))
+				{
+					float d = MirrorPlaneDistance(plane, p);
+					if (fabsf(d) <= MIRROR_PLANE_EPS) return 0;
+					int32 sgn = d > 0.0f ? 1 : -1;
+					if (side == 0) side = sgn;
+					else if (side != sgn) return 0;
+				}
+			}
+			return side;
+		}
+
+		// Appends the reflection of triangles [start, src.size()) across the plane, reversing winding so faces keep their orientation
+		void AppendReflectedTriangles(const HairMirrorPlane& plane, const std::vector<ObjectVertex>& src, size_t start, OUT std::vector<ObjectVertex>& dst)
+		{
+			const size_t end = src.size(); // src and dst may be the same vector
+			for (size_t i = start; i + 2 < end; i += 3)
+			{
+				const size_t order[3] = { i, i + 2, i + 1 };
+				for (size_t k = 0; k < 3; k++)
+				{
+					ObjectVertex v = src[order[k]];
+					v.position = ReflectPointAcross(plane, v.position);
+					v.normal = NormalizeOr(ReflectDirectionAcross(plane, v.normal), v.normal);
+					dst.push_back(v);
+				}
+			}
+		}
+
+		void EmitDrapedCardVertices(
 			const IHairHeadSurface& surface,
 			cr_vec3 anchorPos,
 			cr_vec3 anchorNormal,
 			cr_vec3 departDir,
+			cr_vec3 rootLeft,
+			cr_vec3 rootRight,
 			const HairPartingSideSettings& side,
+			float fanRad,
+			const std::vector<Vec3>* flowCurve,
 			float extraClearance,
 			uint32 cardSeed,
-			IMeshBuilder& mb,
-			OUT int32& outTriCount)
+			OUT std::vector<ObjectVertex>& outVerts)
 		{
 			const float L = clamp(side.length, PARTING_MIN_LENGTH, PARTING_MAX_LENGTH);
 			const float tipW = clamp(side.tipWidth, PARTING_MIN_TIP_WIDTH, PARTING_MAX_TIP_WIDTH);
@@ -217,7 +343,8 @@ namespace Rococo::Animatrix
 				return (PARTING_CLEARANCE + extraClearance) * rootBlend(s) + 0.35f * extraClearance * (1.0f - rootBlend(s));
 			};
 
-			Vec3 p = anchorPos + rootN * (0.35f * extraClearance);
+			// The root centre sits on the anchor, on the scalp. Layer lift is applied after the root, not at it.
+			Vec3 p = anchorPos;
 			finePos[0] = p;
 			fineNorm[0] = rootN;
 			bool detached = false;
@@ -226,8 +353,68 @@ namespace Rococo::Animatrix
 			const Vec3 axisOrigin = surface.AxisOrigin();
 			const float crownZ = surface.CrownZ();
 			const float widestZ = surface.WidestZ();
+			const bool hasFlow = (flowCurve != nullptr && flowCurve->size() >= 2);
 
-			for (int32 i = 1; i <= fineSteps; i++)
+			if (hasFlow)
+			{
+				const auto& gPts = *flowCurve;
+				std::vector<float> gArc(gPts.size(), 0.0f);
+				for (size_t gi = 1; gi < gPts.size(); gi++)
+				{
+					gArc[gi] = gArc[gi - 1] + Length(gPts[gi] - gPts[gi - 1]);
+				}
+				const float guideLen = max(1.0e-4f, gArc.back());
+				const Vec3 guideStart = gPts.front();
+				const Vec3 guideEnd = gPts.back();
+				Vec3 guideEndTan = NormalizeOr(gPts.back() - gPts[gPts.size() - 2], grav);
+				const float gather = clamp(side.gather, 0.0f, 1.0f);
+				const Vec3 rootOffset = anchorPos - guideStart;
+
+				auto sampleGuideAt = [&](float dist) -> Vec3
+				{
+					if (dist <= 0.0f) return guideStart;
+					if (dist >= guideLen) return guideEnd + guideEndTan * (dist - guideLen);
+					size_t lo = 0;
+					size_t hi = gArc.size() - 1;
+					while (lo + 1 < hi)
+					{
+						size_t mid = (lo + hi) / 2;
+						if (gArc[mid] <= dist) lo = mid;
+						else hi = mid;
+					}
+					float seg = max(1.0e-6f, gArc[hi] - gArc[lo]);
+					float a = clamp((dist - gArc[lo]) / seg, 0.0f, 1.0f);
+					return gPts[lo] + (gPts[hi] - gPts[lo]) * a;
+				};
+
+				for (int32 i = 1; i <= fineSteps; i++)
+				{
+					travelled = L * ((float)i / (float)fineSteps);
+					float clearance = clearanceAt(travelled);
+					Vec3 gPos = sampleGuideAt(travelled);
+					float uGuide = clamp(travelled / guideLen, 0.0f, 1.0f);
+					float gatherWeight = SmoothStep01(uGuide);
+					Vec3 dGuide = gPos - guideStart;
+					// Fan rotates the guide displacement around rootN, fading to zero as cards gather onto the end point.
+					float effectiveFan = fanRad * (1.0f - gather * gatherWeight);
+					if (fabsf(effectiveFan) > 1.0e-4f)
+					{
+						dGuide = RotateAroundAxis(dGuide, rootN, effectiveFan);
+					}
+					Vec3 target = guideStart + dGuide + rootOffset * (1.0f - gather * gatherWeight);
+					Vec3 pushN = fineNorm[(size_t)(i - 1)];
+					if (surface.IsValid())
+					{
+						// Below widestZ, the proxy cylinder was inflated for falling hair; cancel that inflation where the guide hugs the nape.
+						float guideExcess = (gPos.z < widestZ) ? max(0.0f, surface.HullExcess(gPos)) : 0.0f;
+						float shrink = max(shrinkAt(travelled), guideExcess);
+						surface.PushOutside(target, clearance, &pushN, shrink);
+					}
+					finePos[(size_t)i] = target;
+					fineNorm[(size_t)i] = NormalizeOr(pushN, fineNorm[(size_t)(i - 1)]);
+				}
+			}
+			else for (int32 i = 1; i <= fineSteps; i++)
 			{
 				travelled += ds;
 				float clearance = clearanceAt(travelled);
@@ -386,6 +573,11 @@ namespace Rococo::Animatrix
 				if (k == 0)
 				{
 					Vec3 s0 = Cross(rootN, tang[0]);
+					if (LengthSq(s0) < 1.0e-5f)
+					{
+						Vec3 edgeSpan = rootRight - rootLeft;
+						s0 = edgeSpan - tang[0] * Dot(edgeSpan, tang[0]);
+					}
 					if (LengthSq(s0) < 1.0e-5f) s0 = Cross(Vec3{ 1.0f, 0.0f, 0.0f }, tang[0]);
 					sideVec[0] = NormalizeOr(s0, Vec3{ 1.0f, 0.0f, 0.0f });
 					norm[0] = NormalizeOr(Cross(tang[0], sideVec[0]), rootN);
@@ -397,6 +589,15 @@ namespace Rococo::Animatrix
 					sideVec[k] = NormalizeOr(prevS, sideVec[k - 1]);
 					norm[k] = NormalizeOr(Cross(tang[k], sideVec[k]), norm[k - 1]);
 				}
+			}
+
+			// rootLeft and rootRight arrive in curve order. Match them to the card's width axis so the card does not twist.
+			Vec3 edgeL = rootLeft;
+			Vec3 edgeR = rootRight;
+			if (Dot(edgeR - edgeL, sideVec[0]) < 0.0f)
+			{
+				edgeL = rootRight;
+				edgeR = rootLeft;
 			}
 
 			ObjectVertex grid[HairCardOverlay::MAX_ROWS][3] = {};
@@ -421,7 +622,45 @@ namespace Rococo::Animatrix
 					surface.PushOutside(pC, clearance, nullptr, shrink);
 					surface.PushOutside(pR, clearance * 0.85f, nullptr, shrink);
 				}
-				if (k == 0) pC = anchorPos + rootN * (0.35f * extraClearance);
+				if (k == 0)
+				{
+					// The root edge follows the parting curve, or the layer offset of it, across the card and on the scalp.
+					// A straight edge across the card, square to a fanned departure, pivots about the centre and pushes one corner over the curve.
+					pL = edgeL;
+					pC = anchorPos;
+					pR = edgeR;
+				}
+				else
+				{
+					// Carry the root edge down with the centreline and blend it into the draped width over the first part of the card,
+					// so the first segments leave the curve along the scalp instead of kinking onto the ribbon frame.
+					float blend = SmoothStep01(v / 0.22f);
+					if (blend < 0.999f)
+					{
+						Vec3 moved = pos[k] - pos[0];
+						Vec3 carriedL = edgeL + moved;
+						Vec3 carriedR = edgeR + moved;
+						if (surface.IsValid() && v < 0.22f)
+						{
+							if (hasFlow)
+							{
+								surface.PushOutside(carriedL, clearance * 0.85f, nullptr, shrink);
+								surface.PushOutside(carriedR, clearance * 0.85f, nullptr, shrink);
+							}
+							else
+							{
+								Vec3 nL = norm[k];
+								Vec3 nR = norm[k];
+								surface.ProjectToScalp(carriedL, OUT nL);
+								surface.ProjectToScalp(carriedR, OUT nR);
+								carriedL = carriedL + nL * clearance;
+								carriedR = carriedR + nR * clearance;
+							}
+						}
+						pL = carriedL + (pL - carriedL) * blend;
+						pR = carriedR + (pR - carriedR) * blend;
+					}
+				}
 
 				Vec3 nL = NormalizeOr(norm[k] - sideVec[k] * 0.15f, norm[k]);
 				Vec3 nC = norm[k];
@@ -449,11 +688,116 @@ namespace Rococo::Animatrix
 					const ObjectVertex& b = grid[k][c + 1];
 					const ObjectVertex& d = grid[k + 1][c];
 					const ObjectVertex& e = grid[k + 1][c + 1];
-					mb.AddTriangle(a, b, e);
-					mb.AddTriangle(a, e, d);
+					outVerts.push_back(a);
+					outVerts.push_back(b);
+					outVerts.push_back(e);
+					outVerts.push_back(a);
+					outVerts.push_back(e);
+					outVerts.push_back(d);
 				}
 			}
-			outTriCount += segCount * PARTING_ACROSS_QUADS * 2;
+		}
+
+		void EmitDrapedCardTriangles(
+			const IHairHeadSurface& surface,
+			cr_vec3 anchorPos,
+			cr_vec3 anchorNormal,
+			cr_vec3 departDir,
+			cr_vec3 rootLeft,
+			cr_vec3 rootRight,
+			const HairPartingSideSettings& side,
+			float fanRad,
+			const std::vector<Vec3>* flowCurve,
+			float extraClearance,
+			uint32 cardSeed,
+			IMeshBuilder& mb,
+			OUT int32& outTriCount)
+		{
+			std::vector<ObjectVertex> verts;
+			EmitDrapedCardVertices(surface, anchorPos, anchorNormal, departDir, rootLeft, rootRight, side, fanRad, flowCurve, extraClearance, cardSeed, OUT verts);
+			for (size_t i = 0; i + 2 < verts.size(); i += 3)
+			{
+				mb.AddTriangle(verts[i], verts[i + 1], verts[i + 2]);
+			}
+			outTriCount += (int32)(verts.size() / 3);
+		}
+
+		void EmitPartingSideVerticesInternal(
+			const IHairHeadSurface& surface,
+			uint32 partId,
+			const std::vector<Vec3>& curvePts,
+			const std::vector<Vec3>& curveNormals,
+			const std::vector<Vec3>& curveTangents,
+			const HairPartingSideSettings& rawSide,
+			const std::vector<Vec3>& flowCurvePts,
+			int32 partingOrder,
+			int32 sideIdx,
+			OUT std::vector<ObjectVertex>& outVerts)
+		{
+			const int32 sampleCount = (int32)curvePts.size();
+			if (sampleCount < 2 || !surface.IsValid()) return;
+			const HairPartingSideSettings side = ClampSideSettings(rawSide);
+			const std::vector<Vec3>* flowPtr = flowCurvePts.size() >= 2 ? &flowCurvePts : nullptr;
+			for (int32 layer = 0; layer < side.layerCount; layer++)
+			{
+				const float latOffset = (float)layer * side.layerSpacing;
+				const float extraClearance = (float)layer * PARTING_LAYER_LIFT + (float)partingOrder * PARTING_ORDER_LIFT;
+				for (int32 ci = 0; ci < side.cardsPerLayer; ci++)
+				{
+					const float cardCount = (float)side.cardsPerLayer;
+					float uLeft = (float)ci / cardCount;
+					float u = ((float)ci + 0.5f) / cardCount;
+					float uRight = (float)(ci + 1) / cardCount;
+					float fIdx = u * (float)(sampleCount - 1);
+					int32 i0 = clamp((int32)floorf(fIdx), 0, sampleCount - 1);
+					int32 i1 = min(i0 + 1, sampleCount - 1);
+					float frac = fIdx - (float)i0;
+
+					Vec3 basePos = curvePts[(size_t)i0] + (curvePts[(size_t)i1] - curvePts[(size_t)i0]) * frac;
+					Vec3 baseN = NormalizeOr(curveNormals[(size_t)i0] + (curveNormals[(size_t)i1] - curveNormals[(size_t)i0]) * frac, Vec3{ 0.0f, 0.0f, 1.0f });
+					Vec3 baseT = NormalizeOr(curveTangents[(size_t)i0] + (curveTangents[(size_t)i1] - curveTangents[(size_t)i0]) * frac, Vec3{ 1.0f, 0.0f, 0.0f });
+					Vec3 sideDir = PartingSideDirection(baseN, baseT, sideIdx);
+
+					Vec3 anchor = basePos + sideDir * latOffset;
+					Vec3 anchorN = baseN;
+					surface.ProjectToScalp(anchor, OUT anchorN);
+
+					float fanFrac = (side.cardsPerLayer == 1) ? 0.0f : (2.0f * (float)ci / (float)(side.cardsPerLayer - 1) - 1.0f);
+					float fanRad = fanFrac * side.fanAngleDeg * (PI() / 180.0f);
+					Vec3 departDir = NormalizeOr(sideDir * cosf(fanRad) + baseT * sinf(fanRad), sideDir);
+
+					uint32 seedInput = (partId * 73856093u)
+						^ ((uint32)(sideIdx + 1) * 19349663u)
+						^ ((uint32)(layer + 1) * 83492791u)
+						^ ((uint32)(ci + 1) * 2654435761u)
+						^ ((uint32)side.seed * 2246822519u);
+					uint32 cardSeed = SplitMix32Part(seedInput);
+
+					auto sampleRoot = [&](float uu, OUT Vec3& outP)
+					{
+						float f = uu * (float)(sampleCount - 1);
+						int32 a = clamp((int32)floorf(f), 0, sampleCount - 1);
+						int32 b = min(a + 1, sampleCount - 1);
+						float fr = f - (float)a;
+						Vec3 pos = curvePts[(size_t)a] + (curvePts[(size_t)b] - curvePts[(size_t)a]) * fr;
+						Vec3 nrm = NormalizeOr(curveNormals[(size_t)a] + (curveNormals[(size_t)b] - curveNormals[(size_t)a]) * fr, Vec3{ 0.0f, 0.0f, 1.0f });
+						Vec3 tan = NormalizeOr(curveTangents[(size_t)a] + (curveTangents[(size_t)b] - curveTangents[(size_t)a]) * fr, Vec3{ 1.0f, 0.0f, 0.0f });
+						if (latOffset != 0.0f)
+						{
+							pos = pos + PartingSideDirection(nrm, tan, sideIdx) * latOffset;
+							Vec3 pn = nrm;
+							surface.ProjectToScalp(pos, OUT pn);
+						}
+						outP = pos;
+					};
+					Vec3 rootLeft = anchor;
+					Vec3 rootRight = anchor;
+					sampleRoot(uLeft, OUT rootLeft);
+					sampleRoot(uRight, OUT rootRight);
+
+					EmitDrapedCardVertices(surface, anchor, anchorN, departDir, rootLeft, rootRight, side, fanRad, flowPtr, extraClearance, cardSeed, OUT outVerts);
+				}
+			}
 		}
 
 		class HairPartingSystem final : public IHairPartingSystem
@@ -508,10 +852,26 @@ namespace Rococo::Animatrix
 			}
 
 
+			// Flow spline drawing state
+			bool drawingFlow = false;
+			int32 drawingFlowSide = -1;
+			std::vector<Vec3> draftFlowPts;
+			std::vector<Vec3> draftFlowCurvePts;
+			float draftFlowRootU = 0.5f;
+			bool hasFlowPreviewPt = false;
+			Vec3 flowPreviewPt{ 0.0f, 0.0f, 0.0f };
+			bool flowPreviewOnHead = false;
+
 			// Vertex drag state
 			int32 hoveredVertex = -1;
 			int32 draggedVertex = -1;
 			int32 dragRejection = 0;
+			int32 hoveredFlowSide = -1;
+			int32 hoveredFlowVertex = -1;
+			int32 draggedFlowSide = -1;
+			int32 draggedFlowVertex = -1;
+			Vec3 flowDragPlanePt{ 0.0f, 0.0f, 0.0f };
+			Vec3 flowDragPlaneNormal{ 0.0f, 0.0f, 1.0f };
 			HairPartingDebug debug;
 
 			void RecordSpot(cr_vec3 hitPos, const IHairHeadSurface& surface)
@@ -526,8 +886,106 @@ namespace Rococo::Animatrix
 				else SafeFormat(debug.spot, "accepted");
 			}
 
+			void ReleaseMirrorMesh(HairParting& part, int32 sideIdx)
+			{
+				ROID& id = part.mirrorEntityId[sideIdx];
+				if (id && platform.world.ECS.IsActive(id))
+				{
+					if (auto body = API::ForIBodyComponent::Get(id))
+					{
+						body->SetMesh(ID_SYS_MESH::Invalid());
+						body->SetTransparency(1.0f);
+					}
+					platform.world.ECS.Deprecate(id);
+				}
+				id = ROID();
+				if (part.mirrorMeshName[sideIdx].length() > 0)
+				{
+					platform.graphics.meshes.Delete(to_fstring(part.mirrorMeshName[sideIdx]));
+					part.mirrorMeshName[sideIdx] = "";
+				}
+				part.mirrorHasMesh[sideIdx] = false;
+				part.mirrorTriCount[sideIdx] = 0;
+			}
+
+			void ApplyMeshSections(cstr meshName, int32 triCount, IHairCardTextures& textures)
+			{
+				ID_SYS_MESH meshId;
+				AABB meshBounds{};
+				if (!platform.graphics.meshes.TryGetByName(meshName, OUT meshId, OUT meshBounds)) return;
+				platform.graphics.meshes.SetShadowCasting(to_fstring(meshName), true);
+				RAL::RALMeshSection section{};
+				section.firstVertex = 0;
+				section.vertexCount = (uint32)(triCount * 3);
+				section.colour = textures.ColourTexture();
+				section.hairPalette = textures.PaletteTexture();
+				section.normal = textures.NormalTexture();
+				section.srmf = textures.SrmfTexture();
+				section.hairTangent = textures.TangentTexture();
+				section.psAmbientShader = platform.graphics.renderer.Shaders().CreatePixelShader("!shaders/compiled/doll.g.cns.clip.hair.scales.ps");
+				section.isTwoSided = true;
+				section.isAlphaClipped = true;
+				section.isHidden = false;
+				platform.graphics.renderer.Meshes().SetMeshSections(meshId, &section, 1);
+			}
+
+			// Builds (or removes) the reflected copy of the vertices last built for one side
+			void BuildMirrorMesh(HairParting& part, int32 sideIdx, IHairCardTextures& textures, const HairCardSettings& cardSettings)
+			{
+				if (!part.mirrored || !mirrorPlane.valid || !part.sideHasMesh[sideIdx] || part.sideVerts[sideIdx].size() < 3)
+				{
+					ReleaseMirrorMesh(part, sideIdx);
+					return;
+				}
+				textures.EnsureGenerated(cardSettings);
+				auto& mb = platform.graphics.meshes;
+				if (part.mirrorMeshName[sideIdx].length() == 0)
+				{
+					for (;;)
+					{
+						char nameBuf[64];
+						SafeFormat(nameBuf, "animatrix.hair.parting.%u.%c.mirror", nextMeshSerial++, sideIdx == 0 ? 'L' : 'R');
+						ID_SYS_MESH existingId;
+						AABB existingBounds{};
+						if (!mb.TryGetByName(nameBuf, OUT existingId, OUT existingBounds))
+						{
+							part.mirrorMeshName[sideIdx] = nameBuf;
+							break;
+						}
+					}
+				}
+				std::vector<ObjectVertex> verts;
+				AppendReflectedTriangles(mirrorPlane, part.sideVerts[sideIdx], 0, OUT verts);
+				mb.Begin(to_fstring(part.mirrorMeshName[sideIdx]));
+				for (size_t i = 0; i + 2 < verts.size(); i += 3)
+				{
+					mb.AddTriangle(verts[i], verts[i + 1], verts[i + 2]);
+				}
+				mb.End(false, false);
+				int32 triCount = (int32)(verts.size() / 3);
+				ApplyMeshSections(part.mirrorMeshName[sideIdx].c_str(), triCount, textures);
+
+				ROID& entityId = part.mirrorEntityId[sideIdx];
+				if (!entityId || !platform.world.ECS.IsActive(entityId))
+				{
+					entityId = platform.world.ECS.NewROID();
+					auto body = API::ForIBodyComponent::Add(entityId);
+					body->SetModelMatrix(Matrix4x4::Identity());
+					body->SetScale(Vec3{ 1.0f, 1.0f, 1.0f });
+					body->SetMeshByName(to_fstring(part.mirrorMeshName[sideIdx]));
+				}
+				else if (auto body = API::ForIBodyComponent::Get(entityId))
+				{
+					body->SetMeshByName(to_fstring(part.mirrorMeshName[sideIdx]));
+				}
+				part.mirrorHasMesh[sideIdx] = triCount > 0;
+				part.mirrorTriCount[sideIdx] = triCount;
+			}
+
 			void ReleaseSideMesh(HairParting& part, int32 sideIdx)
 			{
+				ReleaseMirrorMesh(part, sideIdx);
+				part.sideVerts[sideIdx].clear();
 				ROID& id = part.sideEntityId[sideIdx];
 				if (id && platform.world.ECS.IsActive(id))
 				{
@@ -554,6 +1012,14 @@ namespace Rococo::Animatrix
 				ReleaseSideMesh(part, 0);
 				ReleaseSideMesh(part, 1);
 			}
+
+			mutable HairMirrorPlane mirrorPlane;
+			mutable std::vector<Vec3> mirrorCurvePts;
+			mutable std::vector<Vec3> mirrorControlPts;
+			mutable std::vector<Vec3> mirrorFlowCurvePts[2];
+			mutable std::vector<Vec3> mirrorFlowControlPts[2];
+			mutable std::vector<Vec3> mirrorDraftCurvePts;
+			mutable std::vector<Vec3> mirrorDraftPts;
 
 			void BuildSideMesh(
 				HairParting& part,
@@ -601,7 +1067,11 @@ namespace Rococo::Animatrix
 					const float extraClearance = (float)layer * PARTING_LAYER_LIFT + (float)partingOrder * PARTING_ORDER_LIFT;
 					for (int32 ci = 0; ci < side.cardsPerLayer; ci++)
 					{
-						float u = (side.cardsPerLayer == 1) ? 0.5f : ((float)ci / (float)(side.cardsPerLayer - 1));
+						// Every layer covers the whole curve with equal spans, and each card is anchored at the centre of its span.
+						const float cardCount = (float)side.cardsPerLayer;
+						float uLeft = (float)ci / cardCount;
+						float u = ((float)ci + 0.5f) / cardCount;
+						float uRight = (float)(ci + 1) / cardCount;
 						float fIdx = u * (float)(sampleCount - 1);
 						int32 i0 = clamp((int32)floorf(fIdx), 0, sampleCount - 1);
 						int32 i1 = min(i0 + 1, sampleCount - 1);
@@ -616,7 +1086,8 @@ namespace Rococo::Animatrix
 						Vec3 anchorN = baseN;
 						surface.ProjectToScalp(anchor, OUT anchorN);
 
-						float fanFrac = (side.cardsPerLayer == 1) ? 0.0f : ((u - 0.5f) * 2.0f);
+						// Spread the fan over its full range from the first card to the last.
+						float fanFrac = (side.cardsPerLayer == 1) ? 0.0f : (2.0f * (float)ci / (float)(side.cardsPerLayer - 1) - 1.0f);
 						float fanRad = fanFrac * side.fanAngleDeg * (PI() / 180.0f);
 						Vec3 departDir = NormalizeOr(sideDir * cosf(fanRad) + baseT * sinf(fanRad), sideDir);
 
@@ -627,11 +1098,37 @@ namespace Rococo::Animatrix
 							^ ((uint32)side.seed * 2246822519u);
 						uint32 cardSeed = SplitMix32Part(seedInput);
 
-						EmitDrapedCardTriangles(surface, anchor, anchorN, departDir, side, extraClearance, cardSeed, mb, OUT totalTris);
+						auto sampleRoot = [&](float uu, OUT Vec3& outP)
+						{
+							float f = uu * (float)(sampleCount - 1);
+							int32 a = clamp((int32)floorf(f), 0, sampleCount - 1);
+							int32 b = min(a + 1, sampleCount - 1);
+							float fr = f - (float)a;
+							Vec3 pos = part.curvePts[(size_t)a] + (part.curvePts[(size_t)b] - part.curvePts[(size_t)a]) * fr;
+							Vec3 nrm = NormalizeOr(part.curveNormals[(size_t)a] + (part.curveNormals[(size_t)b] - part.curveNormals[(size_t)a]) * fr, Vec3{ 0.0f, 0.0f, 1.0f });
+							Vec3 tan = NormalizeOr(part.curveTangents[(size_t)a] + (part.curveTangents[(size_t)b] - part.curveTangents[(size_t)a]) * fr, Vec3{ 1.0f, 0.0f, 0.0f });
+							if (latOffset != 0.0f)
+							{
+								pos = pos + PartingSideDirection(nrm, tan, sideIdx) * latOffset;
+								Vec3 pn = nrm;
+								surface.ProjectToScalp(pos, OUT pn);
+							}
+							outP = pos;
+						};
+						Vec3 rootLeft = anchor;
+						Vec3 rootRight = anchor;
+						sampleRoot(uLeft, OUT rootLeft);
+						sampleRoot(uRight, OUT rootRight);
+
+						const std::vector<Vec3>* flowPtr = part.flowCurvePts[sideIdx].size() >= 2 ? &part.flowCurvePts[sideIdx] : nullptr;
+						EmitDrapedCardTriangles(surface, anchor, anchorN, departDir, rootLeft, rootRight, side, fanRad, flowPtr, extraClearance, cardSeed, mb, OUT totalTris);
 						totalCards++;
 					}
 				}
 				mb.End(false, false);
+
+				part.sideVerts[sideIdx].clear();
+				EmitPartingSideVerticesInternal(surface, part.id, part.curvePts, part.curveNormals, part.curveTangents, part.sides[sideIdx], part.flowCurvePts[sideIdx], partingOrder, sideIdx, OUT part.sideVerts[sideIdx]);
 
 				ID_SYS_MESH meshId;
 				AABB meshBounds{};
@@ -683,6 +1180,119 @@ namespace Rococo::Animatrix
 				part.sideHasMesh[sideIdx] = true;
 				part.sideCardCount[sideIdx] = totalCards;
 				part.sideTriCount[sideIdx] = totalTris;
+				BuildMirrorMesh(part, sideIdx, textures, cardSettings);
+				if (part.mirrorHasMesh[sideIdx])
+				{
+					part.sideCardCount[sideIdx] += totalCards;
+					part.sideTriCount[sideIdx] += part.mirrorTriCount[sideIdx];
+				}
+			}
+
+			static Vec3 SamplePartingCurveAt(const HairParting& part, float u)
+			{
+				if (part.curvePts.empty()) return Vec3{ 0.0f, 0.0f, 0.0f };
+				const int32 count = (int32)part.curvePts.size();
+				if (count == 1) return part.curvePts[0];
+				float f = clamp(u, 0.0f, 1.0f) * (float)(count - 1);
+				int32 i0 = clamp((int32)floorf(f), 0, count - 1);
+				int32 i1 = min(i0 + 1, count - 1);
+				float frac = f - (float)i0;
+				return part.curvePts[(size_t)i0] + (part.curvePts[(size_t)i1] - part.curvePts[(size_t)i0]) * frac;
+			}
+
+			static bool FindClosestPartingCurvePoint(const HairParting& part, cr_vec3 rayOrig, cr_vec3 rayDir, OUT Vec3& outPt, OUT float& outU)
+			{
+				const int32 count = (int32)part.curvePts.size();
+				if (count < 2) return false;
+				Vec3 dir = NormalizeOr(rayDir, Vec3{ 0.0f, 0.0f, -1.0f });
+				float bestScore = 1.0e30f;
+				bool foundFront = false;
+				Vec3 bestPt = part.curvePts[0];
+				float bestU = 0.0f;
+				for (int32 pass = 0; pass < 2; pass++)
+				{
+					for (int32 i = 0; i < count; i++)
+					{
+						const Vec3& p = part.curvePts[(size_t)i];
+						if (pass == 0 && i < (int32)part.curveNormals.size())
+						{
+							Vec3 toEye = NormalizeOr(rayOrig - p, Vec3{ 0.0f, 0.0f, 1.0f });
+							if (Dot(part.curveNormals[(size_t)i], toEye) < -0.15f) continue;
+						}
+						Vec3 v = p - rayOrig;
+						float t = Dot(v, dir);
+						if (t <= 0.01f) continue;
+						Vec3 perp = v - dir * t;
+						float score = LengthSq(perp) / (t * t);
+						if (score < bestScore)
+						{
+							bestScore = score;
+							bestPt = p;
+							bestU = (float)i / (float)(count - 1);
+							if (pass == 0) foundFront = true;
+						}
+					}
+					if (foundFront) break;
+				}
+				outPt = bestPt;
+				outU = bestU;
+				return bestScore < 1.0e29f;
+			}
+
+			void RebuildDraftFlowCurve()
+			{
+				if (draftFlowPts.empty())
+				{
+					draftFlowCurvePts.clear();
+					return;
+				}
+				if (hasFlowPreviewPt && LengthSq(flowPreviewPt - draftFlowPts.back()) > 1.0e-8f)
+				{
+					std::vector<Vec3> tmp = draftFlowPts;
+					tmp.push_back(flowPreviewPt);
+					BuildFlowCurveFromControls(tmp, OUT draftFlowCurvePts);
+				}
+				else if (draftFlowPts.size() >= 2)
+				{
+					BuildFlowCurveFromControls(draftFlowPts, OUT draftFlowCurvePts);
+				}
+				else
+				{
+					draftFlowCurvePts.clear();
+				}
+			}
+
+			void FindClosestFlowVertex(
+				Vec2i cursor,
+				const Matrix4x4& worldToScreen,
+				Vec2i screenSpan,
+				OUT int32& outSide,
+				OUT int32& outIdx,
+				OUT float& outDistSq) const
+			{
+				outSide = -1;
+				outIdx = -1;
+				outDistSq = PARTING_VERTEX_PICK_PX * PARTING_VERTEX_PICK_PX;
+				if (selectedIndex < 0 || (size_t)selectedIndex >= partings.size()) return;
+				const HairParting& part = partings[(size_t)selectedIndex];
+				for (int32 s = 0; s < 2; s++)
+				{
+					const auto& pts = part.flowControlPts[s];
+					for (size_t i = 0; i < pts.size(); i++)
+					{
+						Vec2 sp{};
+						if (!ProjectToScreen(pts[i], worldToScreen, screenSpan, OUT sp)) continue;
+						float dx = sp.x - (float)cursor.x;
+						float dy = sp.y - (float)cursor.y;
+						float dSq = dx * dx + dy * dy;
+						if (dSq <= outDistSq)
+						{
+							outDistSq = dSq;
+							outSide = s;
+							outIdx = (int32)i;
+						}
+					}
+				}
 			}
 
 			int32 FindClosestVertex(
@@ -747,6 +1357,123 @@ namespace Rococo::Animatrix
 				previewCurvePts.clear();
 				hoveredVertex = -1;
 				draggedVertex = -1;
+				drawingFlow = false;
+				drawingFlowSide = -1;
+				draftFlowPts.clear();
+				draftFlowCurvePts.clear();
+				hasFlowPreviewPt = false;
+				hoveredFlowSide = -1;
+				hoveredFlowVertex = -1;
+				draggedFlowSide = -1;
+				draggedFlowVertex = -1;
+			}
+
+			void BeginFlowSpline(int32 side) override
+			{
+				hoverCache.valid = false;
+				if (selectedIndex < 0 || (size_t)selectedIndex >= partings.size()) return;
+				int32 sideIdx = side == 1 ? 1 : 0;
+				if (drawingFlow && drawingFlowSide == sideIdx)
+				{
+					CancelFlowSpline();
+					return;
+				}
+				creating = false;
+				hasFirstPoint = false;
+				hasCursor = false;
+				cursorValid = false;
+				previewCurvePts.clear();
+				draggedVertex = -1;
+				hoveredVertex = -1;
+				draggedFlowSide = -1;
+				draggedFlowVertex = -1;
+				hoveredFlowSide = -1;
+				hoveredFlowVertex = -1;
+				drawingFlow = true;
+				drawingFlowSide = sideIdx;
+				draftFlowPts.clear();
+				draftFlowCurvePts.clear();
+				draftFlowRootU = 0.5f;
+				hasFlowPreviewPt = false;
+				flowPreviewOnHead = false;
+			}
+
+			void ClearFlowSpline(int32 side) override
+			{
+				hoverCache.valid = false;
+				int32 sideIdx = side == 1 ? 1 : 0;
+				if (drawingFlow && drawingFlowSide == sideIdx)
+				{
+					CancelFlowSpline();
+				}
+				if (selectedIndex < 0 || (size_t)selectedIndex >= partings.size()) return;
+				HairParting& part = partings[(size_t)selectedIndex];
+				if (!part.flowControlPts[sideIdx].empty() || !part.flowCurvePts[sideIdx].empty())
+				{
+					part.flowControlPts[sideIdx].clear();
+					part.flowCurvePts[sideIdx].clear();
+					part.sideDirty[sideIdx] = true;
+				}
+				if (draggedFlowSide == sideIdx) { draggedFlowSide = -1; draggedFlowVertex = -1; }
+				if (hoveredFlowSide == sideIdx) { hoveredFlowSide = -1; hoveredFlowVertex = -1; }
+			}
+
+			bool FinishFlowSpline(OUT HString& outStatus) override
+			{
+				hoverCache.valid = false;
+				if (!drawingFlow) return false;
+				if (draftFlowPts.size() < 2)
+				{
+					outStatus = "Add at least 2 points before pressing Enter (or press Esc to cancel)";
+					return false;
+				}
+				if (selectedIndex >= 0 && (size_t)selectedIndex < partings.size() && drawingFlowSide >= 0 && drawingFlowSide <= 1)
+				{
+					HairParting& part = partings[(size_t)selectedIndex];
+					part.flowControlPts[drawingFlowSide] = draftFlowPts;
+					part.flowRootU[drawingFlowSide] = draftFlowRootU;
+					BuildFlowCurveFromControls(part.flowControlPts[drawingFlowSide], OUT part.flowCurvePts[drawingFlowSide]);
+					part.sideDirty[drawingFlowSide] = true;
+					char msg[128];
+					SafeFormat(msg, "%s flow spline saved (%d pts) - press Generate to rebuild cards", drawingFlowSide == 1 ? "Right" : "Left", (int)draftFlowPts.size());
+					outStatus = msg;
+				}
+				CancelFlowSpline();
+				return true;
+			}
+
+			bool UndoFlowSplinePoint(OUT HString& outStatus) override
+			{
+				hoverCache.valid = false;
+				if (!drawingFlow) return false;
+				if (draftFlowPts.empty())
+				{
+					outStatus = "No flow points to undo (Esc cancels)";
+					return false;
+				}
+				draftFlowPts.pop_back();
+				RebuildDraftFlowCurve();
+				char msg[96];
+				if (draftFlowPts.empty()) SafeFormat(msg, "Flow start removed - click on the parting curve to start");
+				else SafeFormat(msg, "Removed last flow point (%d remaining)", (int)draftFlowPts.size());
+				outStatus = msg;
+				return true;
+			}
+
+			void CancelFlowSpline() override
+			{
+				hoverCache.valid = false;
+				drawingFlow = false;
+				drawingFlowSide = -1;
+				draftFlowPts.clear();
+				draftFlowCurvePts.clear();
+				hasFlowPreviewPt = false;
+				flowPreviewOnHead = false;
+			}
+
+			bool IsDrawingFlowSpline() const override
+			{
+				return drawingFlow;
 			}
 
 			void BeginNewParting() override
@@ -763,6 +1490,7 @@ namespace Rococo::Animatrix
 				previewCurvePts.clear();
 				draggedVertex = -1;
 				hoveredVertex = -1;
+				CancelFlowSpline();
 			}
 
 			void CancelNewParting() override
@@ -793,6 +1521,11 @@ namespace Rococo::Animatrix
 				}
 				hoveredVertex = -1;
 				draggedVertex = -1;
+				hoveredFlowSide = -1;
+				hoveredFlowVertex = -1;
+				draggedFlowSide = -1;
+				draggedFlowVertex = -1;
+				CancelFlowSpline();
 			}
 
 			void DeleteSelectedParting() override
@@ -816,6 +1549,11 @@ namespace Rococo::Animatrix
 				}
 				hoveredVertex = -1;
 				draggedVertex = -1;
+				hoveredFlowSide = -1;
+				hoveredFlowVertex = -1;
+				draggedFlowSide = -1;
+				draggedFlowVertex = -1;
+				CancelFlowSpline();
 			}
 
 			void MoveSelectedPartingUp() override
@@ -866,7 +1604,12 @@ namespace Rococo::Animatrix
 
 			void InvalidateHover() override { hoverCache.valid = false; }
 
-			void HoverAt(Vec2i cursor, cr_vec3 rayOrig, cr_vec3 rayDir, const Matrix4x4& worldToScreen, Vec2i screenSpan, const IHairHeadSurface& surface) override
+			void RememberMirrorPlane(const IHairHeadSurface& surface) const override
+			{
+				if (surface.IsValid()) mirrorPlane = MakeMirrorPlane(surface);
+			}
+
+			void HoverAt(Vec2i cursor, cr_vec3 rayOrig, cr_vec3 rayDir, cr_vec3 camForward, const Matrix4x4& worldToScreen, Vec2i screenSpan, const IHairHeadSurface& surface) override
 			{
 				if (hoverCache.valid && !hoverCache.dragging && surface.IsValid() &&
 					hoverCache.cursor.x == cursor.x && hoverCache.cursor.y == cursor.y &&
@@ -879,7 +1622,7 @@ namespace Rococo::Animatrix
 				}
 				debug.hoverSkipped = false;
 				hoverCache.valid = false;
-				UpdateHover(cursor, rayOrig, rayDir, worldToScreen, screenSpan, surface);
+				UpdateHover(cursor, rayOrig, rayDir, camForward, worldToScreen, screenSpan, surface);
 				hoverCache.valid = true;
 				hoverCache.dragging = false;
 				hoverCache.cursor = cursor;
@@ -890,13 +1633,58 @@ namespace Rococo::Animatrix
 				SafeFormat(hoverCache.spot, "%s", debug.spot);
 			}
 
-			void UpdateHover(Vec2i cursor, cr_vec3 rayOrig, cr_vec3 rayDir, const Matrix4x4& worldToScreen, Vec2i screenSpan, const IHairHeadSurface& surface)
+			void UpdateHover(Vec2i cursor, cr_vec3 rayOrig, cr_vec3 rayDir, cr_vec3 camForward, const Matrix4x4& worldToScreen, Vec2i screenSpan, const IHairHeadSurface& surface)
 			{
 				debug.previewMs = -1.0f;
 				previewCached = false;
 				if (!surface.IsValid())
 				{
 					SafeFormat(debug.spot, "rejected - no head surface");
+					return;
+				}
+				if (drawingFlow)
+				{
+					hasFlowPreviewPt = false;
+					flowPreviewOnHead = false;
+					if (selectedIndex < 0 || (size_t)selectedIndex >= partings.size())
+					{
+						CancelFlowSpline();
+						return;
+					}
+					const HairParting& part = partings[(size_t)selectedIndex];
+					if (draftFlowPts.empty())
+					{
+						Vec3 pt{ 0.0f, 0.0f, 0.0f };
+						float u = 0.5f;
+						if (FindClosestPartingCurvePoint(part, rayOrig, rayDir, OUT pt, OUT u))
+						{
+							hasFlowPreviewPt = true;
+							flowPreviewPt = pt;
+							flowPreviewOnHead = true;
+							SafeFormat(debug.spot, "flow start on parting curve");
+						}
+					}
+					else
+					{
+						Vec3 hitPos{ 0.0f, 0.0f, 0.0f };
+						Vec3 hitNormal{ 0.0f, 0.0f, 1.0f };
+						if (surface.RayPick(rayOrig, rayDir, OUT hitPos, OUT hitNormal))
+						{
+							hasFlowPreviewPt = true;
+							flowPreviewPt = hitPos;
+							flowPreviewOnHead = true;
+							SafeFormat(debug.spot, "flow point on head surface");
+						}
+						else if (IntersectCameraPlane(rayOrig, rayDir, draftFlowPts.back(), camForward, OUT hitPos))
+						{
+							hasFlowPreviewPt = true;
+							flowPreviewPt = hitPos;
+							flowPreviewOnHead = false;
+							SafeFormat(debug.spot, "flow point in camera plane");
+						}
+						PartingTimerScope previewTimer(&debug.previewMs);
+						RebuildDraftFlowCurve();
+					}
 					return;
 				}
 				if (creating)
@@ -952,18 +1740,83 @@ namespace Rococo::Animatrix
 					return;
 				}
 
-				if (draggedVertex < 0)
+				if (draggedVertex < 0 && draggedFlowVertex < 0)
 				{
 					hoveredVertex = FindClosestVertex(cursor, rayOrig, worldToScreen, screenSpan);
+					int32 fSide = -1;
+					int32 fIdx = -1;
+					float fDistSq = 0.0f;
+					FindClosestFlowVertex(cursor, worldToScreen, screenSpan, OUT fSide, OUT fIdx, OUT fDistSq);
+					if (fSide >= 0 && fIdx >= 0)
+					{
+						hoveredFlowSide = fSide;
+						hoveredFlowVertex = fIdx;
+						hoveredVertex = -1;
+					}
+					else
+					{
+						hoveredFlowSide = -1;
+						hoveredFlowVertex = -1;
+					}
 				}
 				debug.hasSpot = false;
 				debug.hasDistance = false;
 				SafeFormat(debug.spot, "not creating - press New to start a parting");
 			}
 
-			bool ClickAt(cr_vec3 rayOrig, cr_vec3 rayDir, const IHairHeadSurface& surface, OUT HString& outStatus) override
+			bool ClickAt(cr_vec3 rayOrig, cr_vec3 rayDir, cr_vec3 camForward, const IHairHeadSurface& surface, OUT HString& outStatus) override
 			{
 				hoverCache.valid = false;
+				if (drawingFlow)
+				{
+					if (!surface.IsValid() || selectedIndex < 0 || (size_t)selectedIndex >= partings.size())
+					{
+						SafeFormat(debug.click, "rejected - no active parting/surface");
+						return true;
+					}
+					const HairParting& part = partings[(size_t)selectedIndex];
+					if (draftFlowPts.empty())
+					{
+						Vec3 pt{ 0.0f, 0.0f, 0.0f };
+						float u = 0.5f;
+						if (!FindClosestPartingCurvePoint(part, rayOrig, rayDir, OUT pt, OUT u))
+						{
+							outStatus = "Click near the parting curve to start the flow spline";
+							SafeFormat(debug.click, "rejected - no parting curve point");
+							return true;
+						}
+						draftFlowRootU = u;
+						draftFlowPts.push_back(pt);
+						hasFlowPreviewPt = false;
+						RebuildDraftFlowCurve();
+						outStatus = "Flow start set: click to add points (Enter finishes, Backspace undoes, Esc cancels)";
+						SafeFormat(debug.click, "flow start set");
+						return true;
+					}
+					Vec3 pt{ 0.0f, 0.0f, 0.0f };
+					Vec3 hitNormal{ 0.0f, 0.0f, 1.0f };
+					bool onHead = surface.RayPick(rayOrig, rayDir, OUT pt, OUT hitNormal);
+					if (!onHead && !IntersectCameraPlane(rayOrig, rayDir, draftFlowPts.back(), camForward, OUT pt))
+					{
+						outStatus = "Could not place flow point from this angle";
+						SafeFormat(debug.click, "rejected - plane miss");
+						return true;
+					}
+					if (Length(pt - draftFlowPts.back()) < 0.002f)
+					{
+						outStatus = "Point is too close to the previous flow point";
+						SafeFormat(debug.click, "rejected - duplicate flow point");
+						return true;
+					}
+					draftFlowPts.push_back(pt);
+					hasFlowPreviewPt = false;
+					RebuildDraftFlowCurve();
+					char msg[128];
+					SafeFormat(msg, "Flow point %d added (%s) - Enter finishes, Backspace undoes, Esc cancels", (int)draftFlowPts.size(), onHead ? "on head" : "in air");
+					outStatus = msg;
+					SafeFormat(debug.click, "flow point %d added", (int)draftFlowPts.size());
+					return true;
+				}
 				if (!creating || !surface.IsValid())
 				{
 					SafeFormat(debug.click, creating ? "rejected - no head surface" : "ignored - not creating a parting");
@@ -1053,19 +1906,41 @@ namespace Rococo::Animatrix
 				return true;
 			}
 
-			bool BeginVertexDrag(Vec2i cursor, cr_vec3 eyePos, const Matrix4x4& worldToScreen, Vec2i screenSpan, const IHairHeadSurface& surface) override
+			bool BeginVertexDrag(Vec2i cursor, cr_vec3 eyePos, cr_vec3 camForward, const Matrix4x4& worldToScreen, Vec2i screenSpan, const IHairHeadSurface& surface) override
 			{
 				hoverCache.valid = false;
-				if (creating || !surface.IsValid()) return false;
+				if (creating || drawingFlow || !surface.IsValid()) return false;
+				int32 fSide = -1;
+				int32 fIdx = -1;
+				float fDistSq = 0.0f;
+				FindClosestFlowVertex(cursor, worldToScreen, screenSpan, OUT fSide, OUT fIdx, OUT fDistSq);
+				if (fSide >= 0 && fIdx >= 0 && selectedIndex >= 0 && (size_t)selectedIndex < partings.size())
+				{
+					const HairParting& part = partings[(size_t)selectedIndex];
+					if ((size_t)fIdx < part.flowControlPts[fSide].size())
+					{
+						draggedFlowSide = fSide;
+						draggedFlowVertex = fIdx;
+						hoveredFlowSide = fSide;
+						hoveredFlowVertex = fIdx;
+						flowDragPlanePt = part.flowControlPts[fSide][(size_t)fIdx];
+						flowDragPlaneNormal = NormalizeOr(camForward, Vec3{ 0.0f, 1.0f, 0.0f });
+						draggedVertex = -1;
+						dragRejection = 0;
+						return true;
+					}
+				}
 				int32 idx = FindClosestVertex(cursor, eyePos, worldToScreen, screenSpan);
 				if (idx < 0) return false;
 				draggedVertex = idx;
 				dragRejection = 0;
 				hoveredVertex = idx;
+				draggedFlowSide = -1;
+				draggedFlowVertex = -1;
 				return true;
 			}
 
-			void DragVertexAt(Vec2i cursor, cr_vec3 rayOrig, cr_vec3 rayDir, const IHairHeadSurface& surface, OUT HString& outStatus) override
+			void DragVertexAt(Vec2i cursor, cr_vec3 rayOrig, cr_vec3 rayDir, cr_vec3 camForward, const IHairHeadSurface& surface, OUT HString& outStatus) override
 			{
 				if (hoverCache.valid && hoverCache.dragging &&
 					hoverCache.cursor.x == cursor.x && hoverCache.cursor.y == cursor.y &&
@@ -1076,7 +1951,7 @@ namespace Rococo::Animatrix
 				}
 				hoverCache.valid = false;
 				debug.previewMs = -1.0f;
-				DragVertex(rayOrig, rayDir, surface, OUT outStatus);
+				DragVertex(rayOrig, rayDir, camForward, surface, OUT outStatus);
 				hoverCache.valid = true;
 				hoverCache.dragging = true;
 				hoverCache.cursor = cursor;
@@ -1085,10 +1960,47 @@ namespace Rococo::Animatrix
 				SafeFormat(hoverCache.spot, "%s", debug.spot);
 			}
 
-			void DragVertex(cr_vec3 rayOrig, cr_vec3 rayDir, const IHairHeadSurface& surface, OUT HString& outStatus) override
+			void DragVertex(cr_vec3 rayOrig, cr_vec3 rayDir, cr_vec3 camForward, const IHairHeadSurface& surface, OUT HString& outStatus) override
 			{
-				if (draggedVertex < 0 || selectedIndex < 0 || (size_t)selectedIndex >= partings.size() || !surface.IsValid()) return;
+				if (selectedIndex < 0 || (size_t)selectedIndex >= partings.size() || !surface.IsValid()) return;
 				HairParting& part = partings[(size_t)selectedIndex];
+
+				if (draggedFlowSide >= 0 && draggedFlowSide <= 1 && draggedFlowVertex >= 0)
+				{
+					auto& pts = part.flowControlPts[draggedFlowSide];
+					if ((size_t)draggedFlowVertex >= pts.size()) return;
+					if (draggedFlowVertex == 0)
+					{
+						Vec3 pt{ 0.0f, 0.0f, 0.0f };
+						float u = part.flowRootU[draggedFlowSide];
+						if (FindClosestPartingCurvePoint(part, rayOrig, rayDir, OUT pt, OUT u))
+						{
+							pts[0] = pt;
+							part.flowRootU[draggedFlowSide] = u;
+							part.sideDirty[draggedFlowSide] = true;
+							PartingTimerScope curveTimer(&debug.previewMs);
+							BuildFlowCurveFromControls(pts, OUT part.flowCurvePts[draggedFlowSide]);
+							SafeFormat(debug.spot, "dragging flow start on parting curve");
+						}
+						return;
+					}
+					Vec3 pt{ 0.0f, 0.0f, 0.0f };
+					Vec3 hitNormal{ 0.0f, 0.0f, 1.0f };
+					bool onHead = surface.RayPick(rayOrig, rayDir, OUT pt, OUT hitNormal);
+					if (!onHead)
+					{
+						Vec3 planeN = NormalizeOr(camForward, flowDragPlaneNormal);
+						if (!IntersectCameraPlane(rayOrig, rayDir, flowDragPlanePt, planeN, OUT pt)) return;
+					}
+					pts[(size_t)draggedFlowVertex] = pt;
+					part.sideDirty[draggedFlowSide] = true;
+					PartingTimerScope curveTimer(&debug.previewMs);
+					BuildFlowCurveFromControls(pts, OUT part.flowCurvePts[draggedFlowSide]);
+					SafeFormat(debug.spot, onHead ? "dragging flow point on head" : "dragging flow point in camera plane");
+					return;
+				}
+
+				if (draggedVertex < 0) return;
 				if ((size_t)draggedVertex >= part.controlPts.size()) return;
 
 				Vec3 hitPos{ 0.0f, 0.0f, 0.0f };
@@ -1105,32 +2017,67 @@ namespace Rococo::Animatrix
 				if (!surface.IsPartingPoint(hitPos))
 				{
 					dragRejection = 1;
-					outStatus = "Parting vertices must stay above eye and ear level";
+					outStatus = "Parting vertices must stay above eye/ear level (nape hairline at the back)";
 					return;
 				}
 
+				Vec3 prevPos = part.controlPts[(size_t)draggedVertex];
+				Vec3 prevNormal = part.controlNormals[(size_t)draggedVertex];
 				dragRejection = 0;
 				part.controlPts[(size_t)draggedVertex] = hitPos;
 				part.controlNormals[(size_t)draggedVertex] = hitNormal;
+				if (part.mirrored)
+				{
+					mirrorPlane = MakeMirrorPlane(surface);
+					std::vector<Vec3> newCurve, newNormals, newTangents;
+					BuildCurveFromControls(part.controlPts, surface, OUT newCurve, OUT newNormals, OUT newTangents);
+					if (SideOfMirrorPlane(mirrorPlane, newCurve, part.controlPts) != part.mirrorSide)
+					{
+						part.controlPts[(size_t)draggedVertex] = prevPos;
+						part.controlNormals[(size_t)draggedVertex] = prevNormal;
+						dragRejection = 3;
+						outStatus = "A mirrored parting must stay entirely on its own side of the head's centre line";
+						return;
+					}
+				}
 				part.sideDirty[0] = part.sideDirty[1] = true;
 				PartingTimerScope curveTimer(&debug.previewMs);
 				BuildCurveFromControls(part.controlPts, surface, OUT part.curvePts, OUT part.curveNormals, OUT part.curveTangents);
+				for (int32 s = 0; s < 2; s++)
+				{
+					if (part.flowControlPts[s].size() >= 2)
+					{
+						part.flowControlPts[s][0] = SamplePartingCurveAt(part, part.flowRootU[s]);
+						BuildFlowCurveFromControls(part.flowControlPts[s], OUT part.flowCurvePts[s]);
+					}
+				}
 			}
 
 			void EndVertexDrag() override
 			{
 				hoverCache.valid = false;
+				if (draggedFlowSide >= 0 && draggedFlowVertex >= 0)
+				{
+					if (selectedIndex >= 0 && (size_t)selectedIndex < partings.size() && draggedFlowSide <= 1)
+					{
+						partings[(size_t)selectedIndex].sideDirty[draggedFlowSide] = true;
+					}
+					draggedFlowSide = -1;
+					draggedFlowVertex = -1;
+					return;
+				}
 				if (draggedVertex < 0) return;
 				draggedVertex = -1;
 				if (selectedIndex >= 0 && (size_t)selectedIndex < partings.size())
 				{
-					partings[(size_t)selectedIndex].sideDirty[0] = partings[(size_t)selectedIndex].sideDirty[1] = true;
+					partings[(size_t)selectedIndex].sideDirty[0] = true;
+					partings[(size_t)selectedIndex].sideDirty[1] = true;
 				}
 			}
 
 			bool IsDraggingVertex() const override
 			{
-				return draggedVertex >= 0;
+				return draggedVertex >= 0 || draggedFlowVertex >= 0;
 			}
 
 			bool GenerateSelectedSide(int32 side, const IHairHeadSurface& surface, IHairCardTextures& textures, const HairCardSettings& cardSettings) override
@@ -1139,6 +2086,7 @@ namespace Rococo::Animatrix
 				const size_t i = (size_t)selectedIndex;
 				HairParting& part = partings[i];
 				int32 sideIdx = side == 1 ? 1 : 0;
+				mirrorPlane = MakeMirrorPlane(surface);
 				try
 				{
 					BuildSideMesh(part, (int32)i, sideIdx, surface, textures, cardSettings);
@@ -1155,6 +2103,52 @@ namespace Rococo::Animatrix
 				}
 				part.sideDirty[sideIdx] = false;
 				part.sideGenerated[sideIdx] = part.sideHasMesh[sideIdx];
+				return true;
+			}
+
+			void ToggleSelectedMirror(const IHairHeadSurface& surface, IHairCardTextures& textures, const HairCardSettings& cardSettings, OUT HString& outStatus) override
+			{
+				if (selectedIndex < 0 || (size_t)selectedIndex >= partings.size())
+				{
+					outStatus = "Select a parting before pressing Mirror";
+					return;
+				}
+				HairParting& part = partings[(size_t)selectedIndex];
+				if (part.mirrored)
+				{
+					part.mirrored = false;
+					part.mirrorSide = 0;
+					ReleaseMirrorMesh(part, 0);
+					ReleaseMirrorMesh(part, 1);
+					outStatus = "Parting mirror off";
+					return;
+				}
+				mirrorPlane = MakeMirrorPlane(surface);
+				int32 side = SideOfMirrorPlane(mirrorPlane, part.curvePts, part.controlPts);
+				if (side == 0)
+				{
+					outStatus = "Mirror needs the parting curve entirely on the left or the right of the head's centre line";
+					return;
+				}
+				part.mirrored = true;
+				part.mirrorSide = side;
+				for (int32 sIdx = 0; sIdx < 2; sIdx++)
+				{
+					BuildMirrorMesh(part, sIdx, textures, cardSettings);
+				}
+				outStatus = "Parting mirrored to the opposite side of the head";
+			}
+
+			bool ToggleSelectedHidden(OUT HString& outStatus) override
+			{
+				if (selectedIndex < 0 || (size_t)selectedIndex >= partings.size())
+				{
+					outStatus = "Select a parting before pressing Show";
+					return false;
+				}
+				HairParting& part = partings[(size_t)selectedIndex];
+				part.hidden = !part.hidden;
+				outStatus = part.hidden ? "Parting cards hidden (still saved and baked)" : "Parting cards shown";
 				return true;
 			}
 
@@ -1180,10 +2174,14 @@ namespace Rococo::Animatrix
 						if (!part.sideHasMesh[sideIdx]) continue;
 						ID_SYS_MESH meshId;
 						AABB meshBounds{};
+						if (part.mirrorHasMesh[sideIdx] && part.mirrorMeshName[sideIdx].length() > 0)
+						{
+							ApplyMeshSections(part.mirrorMeshName[sideIdx].c_str(), part.mirrorTriCount[sideIdx], textures);
+						}
 						if (!mb.TryGetByName(part.sideMeshName[sideIdx].c_str(), OUT meshId, OUT meshBounds)) continue;
 						RAL::RALMeshSection section{};
 						section.firstVertex = 0;
-						section.vertexCount = (uint32)(part.sideTriCount[sideIdx] * 3);
+						section.vertexCount = (uint32)((part.sideTriCount[sideIdx] - part.mirrorTriCount[sideIdx]) * 3);
 						section.colour = textures.ColourTexture();
 						section.hairPalette = textures.PaletteTexture();
 						section.normal = textures.NormalTexture();
@@ -1204,9 +2202,14 @@ namespace Rococo::Animatrix
 				{
 					for (int32 s = 0; s < 2; s++)
 					{
+						if (part.hidden) continue;
 						if (part.sideHasMesh[s] && part.sideEntityId[s])
 						{
 							sb.AddDynamicObject(part.sideEntityId[s]);
+						}
+						if (part.mirrorHasMesh[s] && part.mirrorEntityId[s])
+						{
+							sb.AddDynamicObject(part.mirrorEntityId[s]);
 						}
 					}
 				}
@@ -1253,6 +2256,88 @@ namespace Rococo::Animatrix
 					overlay.selectedVertex = draggedVertex;
 					overlay.hoveredVertex = hoveredVertex;
 					overlay.dragRejection = draggedVertex >= 0 ? dragRejection : 0;
+					overlay.selectedFlowSide = draggedFlowSide;
+					overlay.selectedFlowVertex = draggedFlowVertex;
+					overlay.hoveredFlowSide = hoveredFlowSide;
+					overlay.hoveredFlowVertex = hoveredFlowVertex;
+					for (int32 s = 0; s < 2; s++)
+					{
+						if (!part.flowCurvePts[s].empty())
+						{
+							overlay.flow[s].curvePts = part.flowCurvePts[s].data();
+							overlay.flow[s].curveCount = (int32)part.flowCurvePts[s].size();
+						}
+						if (!part.flowControlPts[s].empty())
+						{
+							overlay.flow[s].vertices = part.flowControlPts[s].data();
+							overlay.flow[s].vertexCount = (int32)part.flowControlPts[s].size();
+						}
+					}
+					if (drawingFlow)
+					{
+						overlay.isDrawingFlow = true;
+						overlay.drawingFlowSide = drawingFlowSide;
+						if (!draftFlowCurvePts.empty())
+						{
+							overlay.draftFlow.curvePts = draftFlowCurvePts.data();
+							overlay.draftFlow.curveCount = (int32)draftFlowCurvePts.size();
+						}
+						if (!draftFlowPts.empty())
+						{
+							overlay.draftFlow.vertices = draftFlowPts.data();
+							overlay.draftFlow.vertexCount = (int32)draftFlowPts.size();
+						}
+						overlay.hasFlowPreviewPt = hasFlowPreviewPt;
+						overlay.flowPreviewPt = flowPreviewPt;
+						overlay.flowPreviewOnHead = flowPreviewOnHead;
+					}
+
+					if (part.mirrored && mirrorPlane.valid)
+					{
+						overlay.isMirrored = true;
+						mirrorCurvePts.clear();
+						for (const Vec3& p : part.curvePts) mirrorCurvePts.push_back(ReflectPointAcross(mirrorPlane, p));
+						mirrorControlPts.clear();
+						for (const Vec3& p : part.controlPts) mirrorControlPts.push_back(ReflectPointAcross(mirrorPlane, p));
+						overlay.mirrorCurveCount = min((int32)mirrorCurvePts.size(), HairPartingOverlay::MAX_CURVE_PTS);
+						for (int32 i = 0; i < overlay.mirrorCurveCount; i++) overlay.mirrorCurvePts[i] = mirrorCurvePts[(size_t)i];
+						overlay.mirrorVertexCount = min((int32)mirrorControlPts.size(), HairPartingOverlay::MAX_VERTICES);
+						for (int32 i = 0; i < overlay.mirrorVertexCount; i++) overlay.mirrorVertices[i] = mirrorControlPts[(size_t)i];
+						for (int32 s = 0; s < 2; s++)
+						{
+							mirrorFlowCurvePts[s].clear();
+							for (const Vec3& p : part.flowCurvePts[s]) mirrorFlowCurvePts[s].push_back(ReflectPointAcross(mirrorPlane, p));
+							mirrorFlowControlPts[s].clear();
+							for (const Vec3& p : part.flowControlPts[s]) mirrorFlowControlPts[s].push_back(ReflectPointAcross(mirrorPlane, p));
+							if (!mirrorFlowCurvePts[s].empty())
+							{
+								overlay.mirrorFlow[s].curvePts = mirrorFlowCurvePts[s].data();
+								overlay.mirrorFlow[s].curveCount = (int32)mirrorFlowCurvePts[s].size();
+							}
+							if (!mirrorFlowControlPts[s].empty())
+							{
+								overlay.mirrorFlow[s].vertices = mirrorFlowControlPts[s].data();
+								overlay.mirrorFlow[s].vertexCount = (int32)mirrorFlowControlPts[s].size();
+							}
+						}
+						if (drawingFlow)
+						{
+							mirrorDraftCurvePts.clear();
+							for (const Vec3& p : draftFlowCurvePts) mirrorDraftCurvePts.push_back(ReflectPointAcross(mirrorPlane, p));
+							mirrorDraftPts.clear();
+							for (const Vec3& p : draftFlowPts) mirrorDraftPts.push_back(ReflectPointAcross(mirrorPlane, p));
+							if (!mirrorDraftCurvePts.empty())
+							{
+								overlay.mirrorDraftFlow.curvePts = mirrorDraftCurvePts.data();
+								overlay.mirrorDraftFlow.curveCount = (int32)mirrorDraftCurvePts.size();
+							}
+							if (!mirrorDraftPts.empty())
+							{
+								overlay.mirrorDraftFlow.vertices = mirrorDraftPts.data();
+								overlay.mirrorDraftFlow.vertexCount = (int32)mirrorDraftPts.size();
+							}
+						}
+					}
 
 					const int32 count = (int32)part.curvePts.size();
 					if (count >= 2 && part.curveNormals.size() >= (size_t)count && part.curveTangents.size() >= (size_t)count)
@@ -1275,15 +2360,136 @@ namespace Rococo::Animatrix
 				}
 			}
 
+			void AppendAllVertices(const Matrix4x4& worldToHeadLocal, const IHairHeadSurface& surface, OUT std::vector<ObjectVertex>& outVerts) const override
+			{
+				for (size_t i = 0; i < partings.size(); i++)
+				{
+					const HairParting& part = partings[i];
+					for (int32 s = 0; s < 2; s++)
+					{
+						if (!part.sideHasMesh[s]) continue;
+						std::vector<ObjectVertex> worldVerts;
+						EmitPartingSideVerticesInternal(surface, part.id, part.curvePts, part.curveNormals, part.curveTangents, part.sides[s], part.flowCurvePts[s], (int32)i, s, OUT worldVerts);
+						if (part.mirrored)
+						{
+							HairMirrorPlane plane = MakeMirrorPlane(surface);
+							if (plane.valid) AppendReflectedTriangles(plane, worldVerts, 0, OUT worldVerts);
+						}
+						outVerts.reserve(outVerts.size() + worldVerts.size());
+						for (auto v : worldVerts)
+						{
+							v.position = TransformPosition(worldToHeadLocal, v.position);
+							v.normal = NormalizeOr(TransformDirection(worldToHeadLocal, v.normal), Vec3{ 0.0f, 0.0f, 1.0f });
+							outVerts.push_back(v);
+						}
+					}
+				}
+			}
+
+			void ExportRecords(const Matrix4x4& worldToHeadLocal, OUT std::vector<HairStylePartingRecord>& outRecords) const override
+			{
+				outRecords.clear();
+				for (const auto& part : partings)
+				{
+					HairStylePartingRecord rec{};
+					for (const auto& p : part.controlPts)
+					{
+						rec.controlPts.push_back(TransformPosition(worldToHeadLocal, p));
+					}
+					for (int32 s = 0; s < 2; s++)
+					{
+						rec.sides[s] = part.sides[s];
+						rec.sideGenerated[s] = part.sideGenerated[s];
+						rec.flowRootU[s] = part.flowRootU[s];
+						for (const auto& fp : part.flowControlPts[s])
+						{
+							rec.flowControlPts[s].push_back(TransformPosition(worldToHeadLocal, fp));
+						}
+					}
+					rec.mirrored = part.mirrored;
+					outRecords.push_back(std::move(rec));
+				}
+			}
+
+			void ImportRecords(
+				const std::vector<HairStylePartingRecord>& records,
+				const Matrix4x4& headLocalToWorld,
+				const IHairHeadSurface& surface,
+				IHairCardTextures& textures,
+				const HairCardSettings& cardSettings) override
+			{
+				Clear();
+				mirrorPlane = MakeMirrorPlane(surface);
+				for (size_t i = 0; i < records.size(); i++)
+				{
+					const auto& rec = records[i];
+					if (rec.controlPts.size() < 2) continue;
+					HairParting part;
+					part.id = nextPartingId++;
+					part.controlPts.resize(rec.controlPts.size());
+					part.controlNormals.resize(rec.controlPts.size());
+					for (size_t k = 0; k < rec.controlPts.size(); k++)
+					{
+						Vec3 wp = TransformPosition(headLocalToWorld, rec.controlPts[k]);
+						Vec3 wn{ 0.0f, 0.0f, 1.0f };
+						if (surface.IsValid()) surface.ProjectToScalp(wp, OUT wn);
+						part.controlPts[k] = wp;
+						part.controlNormals[k] = wn;
+					}
+					BuildCurveFromControls(part.controlPts, surface, OUT part.curvePts, OUT part.curveNormals, OUT part.curveTangents);
+					for (int32 s = 0; s < 2; s++)
+					{
+						part.sides[s] = ClampSideSettings(rec.sides[s]);
+						part.flowRootU[s] = clamp(rec.flowRootU[s], 0.0f, 1.0f);
+						part.flowControlPts[s].clear();
+						for (const auto& fp : rec.flowControlPts[s])
+						{
+							part.flowControlPts[s].push_back(TransformPosition(headLocalToWorld, fp));
+						}
+						if (part.flowControlPts[s].size() >= 2)
+						{
+							part.flowControlPts[s][0] = SamplePartingCurveAt(part, part.flowRootU[s]);
+							BuildFlowCurveFromControls(part.flowControlPts[s], OUT part.flowCurvePts[s]);
+						}
+						part.sideDirty[s] = true;
+						part.sideGenerated[s] = false;
+					}
+					if (rec.mirrored)
+					{
+						int32 side = SideOfMirrorPlane(mirrorPlane, part.curvePts, part.controlPts);
+						if (side != 0)
+						{
+							part.mirrored = true;
+							part.mirrorSide = side;
+						}
+					}
+					partings.push_back(std::move(part));
+					for (int32 s = 0; s < 2; s++)
+					{
+						if (rec.sideGenerated[s])
+						{
+							BuildSideMesh(partings.back(), (int32)(partings.size() - 1), s, surface, textures, cardSettings);
+						}
+					}
+				}
+				if (!partings.empty()) selectedIndex = 0;
+			}
+
 			HairPartingDebug& Debug() override { return debug; }
 
 			void FillTelemetry(OUT HairCardTelemetry& telemetry) const override
 			{
 				telemetry.partingDebug = debug;
 				telemetry.partingCardsState = 0;
+				telemetry.selectedPartingMirrored = false;
+				telemetry.selectedPartingHidden = false;
+				for (int32 i = 0; i < HairCardTelemetry::MAX_PARTING_NAMES; i++) telemetry.partingMirrored[i] = false;
+				for (int32 i = 0; i < HairCardTelemetry::MAX_PARTING_NAMES; i++) telemetry.partingHidden[i] = false;
 				if (selectedIndex >= 0 && (size_t)selectedIndex < partings.size())
 				{
 					const HairParting& part = partings[(size_t)selectedIndex];
+					telemetry.selectedPartingMirrored = part.mirrored;
+					telemetry.selectedPartingHidden = part.hidden;
 					for (int32 s = 0; s < 2; s++)
 					{
 						telemetry.sideCardsState[s] = !part.sideGenerated[s] ? 1 : part.sideDirty[s] ? 2 : 3;
@@ -1305,18 +2511,27 @@ namespace Rococo::Animatrix
 				}
 				telemetry.isCreatingParting = creating;
 				telemetry.partingPickStep = !creating ? 0 : (hasFirstPoint ? 2 : 1);
+				telemetry.isDrawingFlow = drawingFlow;
+				telemetry.drawingFlowSide = drawingFlowSide;
+				telemetry.drawingFlowPointCount = (int32)draftFlowPts.size();
+				telemetry.sideFlowPointCount[0] = 0;
+				telemetry.sideFlowPointCount[1] = 0;
 				telemetry.partingCount = (int32)partings.size();
 				telemetry.selectedPartingIndex = selectedIndex;
 				int32 listed = min((int32)partings.size(), HairCardTelemetry::MAX_PARTING_NAMES);
 				for (int32 i = 0; i < listed; i++)
 				{
 					telemetry.partingIds[i] = partings[(size_t)i].id;
+					telemetry.partingMirrored[i] = partings[(size_t)i].mirrored;
+					telemetry.partingHidden[i] = partings[(size_t)i].hidden;
 				}
 				if (selectedIndex >= 0 && (size_t)selectedIndex < partings.size())
 				{
 					const HairParting& part = partings[(size_t)selectedIndex];
 					telemetry.sides[0] = part.sides[0];
 					telemetry.sides[1] = part.sides[1];
+					telemetry.sideFlowPointCount[0] = (int32)part.flowControlPts[0].size();
+					telemetry.sideFlowPointCount[1] = (int32)part.flowControlPts[1].size();
 					telemetry.activePartingCards = part.sideCardCount[0] + part.sideCardCount[1];
 					telemetry.activePartingTriangles = part.sideTriCount[0] + part.sideTriCount[1];
 				}
@@ -1329,6 +2544,30 @@ namespace Rococo::Animatrix
 				}
 			}
 		};
+	}
+
+	void EmitHairPartingSideVertices(
+		const IHairHeadSurface& surface,
+		const HairStylePartingRecord& partRec,
+		int32 partingOrder,
+		int32 sideIdx,
+		const HairMirrorPlane* mirrorPlane,
+		OUT std::vector<Graphics::ObjectVertex>& outVerts)
+	{
+		if (partRec.controlPts.size() < 2 || !surface.IsValid()) return;
+		std::vector<Vec3> curvePts, curveNormals, curveTangents;
+		BuildCurveFromControls(partRec.controlPts, surface, OUT curvePts, OUT curveNormals, OUT curveTangents);
+		std::vector<Vec3> flowCurvePts;
+		if (partRec.flowControlPts[sideIdx].size() >= 2)
+		{
+			BuildFlowCurveFromControls(partRec.flowControlPts[sideIdx], OUT flowCurvePts);
+		}
+		size_t start = outVerts.size();
+		EmitPartingSideVerticesInternal(surface, (uint32)(partingOrder + 1), curvePts, curveNormals, curveTangents, partRec.sides[sideIdx], flowCurvePts, partingOrder, sideIdx, OUT outVerts);
+		if (partRec.mirrored && mirrorPlane && mirrorPlane->valid)
+		{
+			AppendReflectedTriangles(*mirrorPlane, outVerts, start, OUT outVerts);
+		}
 	}
 
 	IHairPartingSystem* CreateHairPartingSystem(Platform& platform)

@@ -328,7 +328,13 @@ namespace
 		ROID bodyId;
 		ROID appendageIds[MAX_DOLL_APPENDAGES];
 		std::vector<int32> appendageMaps[MAX_DOLL_APPENDAGES];
+		bool appendageIsHair[MAX_DOLL_APPENDAGES] = {};
 		int32 appendageEntityCount = 0;
+		HString fighterHairstyles[2]; // Host holds [0]=Main, [1]=Opponent saved hairstyle filenames (blank = original hair)
+		AutoFree<IHairStyleTextureCache> hairStyleTexCache;
+		HString customHairMeshName;
+		ROID customHairEntityId;
+		bool customHairActive = false;
 		bool hasDoll = false;
 		HString error;
 
@@ -896,6 +902,11 @@ namespace
 		bool hasHeadWorldPosition = false;
 		FighterSenseLog senseLog;
 
+		// Rolling combat recorder (host stage only): single contiguous ring buffer, zero per-frame heap allocation
+		AutoFree<ICombatRecorder> combatRecorder;
+		int32 recordBufferMB = 16;
+		CombatBonePose recordScratchBones[COMBAT_LOG_MAX_FIGHTERS][COMBAT_LOG_MAX_BONES] = {};
+
 		// The physics of her arms and the weapon: the weapon with her hands and forearms lumped at its grips, a rigid body driven by muscles towards the intention
 		Maths::Physics::RigidBodyState armBody;
 		Maths::Physics::MassProperties armMass;
@@ -1157,8 +1168,135 @@ namespace
 			else armour->Destroy();
 		}
 
+		static bool IsHairSectionSpec(const SectionSettings& s)
+		{
+			return s.hairTangent.length() > 0 || (s.alphaClip && s.twoSided);
+		}
+
+		bool IsAppendageHair(cstr subModel) const
+		{
+			for (int32 i = 0; i < config.doll.sectionCount; i++)
+			{
+				if (EqI(config.doll.sections[i].subModel.c_str(), subModel) && IsHairSectionSpec(config.doll.sections[i]))
+				{
+					return true;
+				}
+			}
+			for (cstr p = subModel; p && *p; ++p)
+			{
+				if ((p[0] == 'h' || p[0] == 'H') &&
+					(p[1] == 'a' || p[1] == 'A') &&
+					(p[2] == 'i' || p[2] == 'I') &&
+					(p[3] == 'r' || p[3] == 'R'))
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+
+		void ReleaseCustomHair()
+		{
+			if (customHairEntityId && platform.world.ECS.IsActive(customHairEntityId))
+			{
+				if (auto b = API::ForIBodyComponent::Get(customHairEntityId))
+				{
+					b->SetMesh(ID_SYS_MESH::Invalid());
+					b->SetTransparency(1.0f);
+				}
+				platform.world.ECS.Deprecate(customHairEntityId);
+			}
+			customHairEntityId = ROID();
+			if (customHairMeshName.length() > 0)
+			{
+				platform.graphics.meshes.Delete(to_fstring(customHairMeshName));
+				customHairMeshName = "";
+			}
+			customHairActive = false;
+		}
+
+		void CollectFighterHeadLocalPoints(OUT std::vector<Vec3>& outPts) const
+		{
+			outPts.clear();
+			if (!hasDoll || !bodyId || headBone < 0) return;
+			ROID srcEntity = bodyId;
+			for (int32 i = 0; i < appendageEntityCount && i < config.doll.appendageCount; i++)
+			{
+				if (config.doll.face.length() > 0 && EqI(config.doll.face.c_str(), config.doll.appendages[i].c_str()))
+				{
+					srcEntity = appendageIds[i];
+					break;
+				}
+			}
+			auto skel = API::ForISkeletonComponent::Get(srcEntity);
+			if (!skel && srcEntity != bodyId) skel = API::ForISkeletonComponent::Get(bodyId);
+			auto* pose = skel ? skel->DollPose() : nullptr;
+			auto* subModel = skel ? skel->DollSubModel() : nullptr;
+			if (!pose || !subModel || subModel->GetLODCount() <= 0) return;
+			Matrix4x4 invHead = InvertMatrix(pose->GetBoneWorld(headBone));
+			auto verts = subModel->Lod(0).GetVertexArray();
+			outPts.reserve(min((size_t)2048, verts.nElements));
+			size_t step = max((size_t)1, verts.nElements / 2048);
+			for (size_t i = 0; i < verts.nElements; i += step)
+			{
+				Vec3 lp = TransformPosition(invHead, verts.data[i].position);
+				if (LengthSq(lp) < 0.09f) outPts.push_back(lp);
+			}
+		}
+
+		void RebuildCustomHair()
+		{
+			ReleaseCustomHair();
+			if (!isActive || !hasDoll || headBone < 0) return;
+			auto& h = HostStage();
+			int32 party = PartyIndex();
+			const HString& styleFile = h.fighterHairstyles[party];
+			if (styleFile.length() == 0) return;
+			if (!h.hairStyleTexCache) h.hairStyleTexCache = CreateHairStyleTextureCache(platform);
+
+			char mName[64] = {};
+			SafeFormat(mName, "animatrix.weapons.hair.%d", (int)party);
+			customHairMeshName = mName;
+			std::vector<Vec3> headPts;
+			if (!IsBakedHairStyleFileName(styleFile.c_str()))
+			{
+				CollectFighterHeadLocalPoints(OUT headPts);
+			}
+			char errBuf[256] = {};
+			// Symmetry plane of the head in head-bone-local space, from the doll's model axes rather than the bone's own axes
+			HairMirrorPlane mirrorPlane;
+			if (!headPts.empty())
+			{
+				auto skel = API::ForISkeletonComponent::Get(bodyId);
+				auto* pose = skel ? skel->DollPose() : nullptr;
+				if (pose)
+				{
+					Matrix4x4 invHead = InvertMatrix(pose->GetBoneWorld(headBone));
+					Vec3 modelForward = NormalizeOr(config.doll.modelForward, Vec3{ 1.0f, 0.0f, 0.0f });
+					Vec3 up = Vec3{ 0.0f, 0.0f, 1.0f };
+					Vec3 front = modelForward - up * Dot(modelForward, up);
+					Vec3 lateralModel = NormalizeOr(Cross(front, up), Vec3{ 0.0f, -1.0f, 0.0f });
+					Vec3 sum{ 0.0f, 0.0f, 0.0f };
+					for (const Vec3& p : headPts) sum = sum + p;
+					mirrorPlane.origin = sum * (1.0f / (float)headPts.size());
+					mirrorPlane.lateral = NormalizeOr(TransformDirection(invHead, lateralModel), Vec3{ 0.0f, 1.0f, 0.0f });
+					mirrorPlane.valid = true;
+				}
+			}
+			if (BuildHairStyleMeshForHead(platform, *h.hairStyleTexCache, styleFile.c_str(), mName, headPts, mirrorPlane, OUT customHairEntityId, OUT errBuf, sizeof(errBuf)))
+			{
+				customHairActive = true;
+			}
+			else
+			{
+				ReleaseCustomHair();
+				if (errBuf[0]) error = errBuf;
+			}
+		}
+
 		void DestroyEntities()
 		{
+			ReleaseCustomHair();
 			if (targetView) targetView->SetBody(nullptr, Matrix4x4::Identity());
 			opponent = nullptr; // Its bodies go with it
 			if (!host)
@@ -1564,6 +1702,7 @@ namespace
 						dolls.AppendDollSkinnedMeshName(populator, modelId, subModelName, 0);
 					}
 					ROID id = CreateBody(model, meshName);
+					appendageIsHair[appendageEntityCount] = IsAppendageHair(doll.appendages[i].c_str());
 					appendageIds[appendageEntityCount++] = id;
 					dolls.BindSkinnedBody(id, modelId, subModelName);
 
@@ -2032,7 +2171,12 @@ namespace
 				sb.AddDynamicObject(bodyId);
 				for (int32 i = 0; i < appendageEntityCount; i++)
 				{
+					if (customHairActive && appendageIsHair[i]) continue;
 					sb.AddDynamicObject(appendageIds[i]);
+				}
+				if (customHairActive && customHairEntityId)
+				{
+					sb.AddDynamicObject(customHairEntityId);
 				}
 				// The garments the doll dresser shows: the shirt, the trousers and the soles
 				if (!host && dresserBodyGiven)
@@ -7366,8 +7510,14 @@ namespace
 			if (body) body->SetModelMatrix(bodyToWorld);
 			if (headBone >= 0)
 			{
-				headWorldPosition = (bodyToWorld * pose->GetBoneWorld(headBone)).GetPosition();
+				Matrix4x4 headWorld = bodyToWorld * pose->GetBoneWorld(headBone);
+				headWorldPosition = headWorld.GetPosition();
 				hasHeadWorldPosition = true;
+				if (customHairActive && customHairEntityId)
+				{
+					auto hairBody = API::ForIBodyComponent::Get(customHairEntityId);
+					if (hairBody) hairBody->SetModelMatrix(headWorld);
+				}
 			}
 			else
 			{
@@ -10257,6 +10407,11 @@ namespace
 			bool wasActive = isActive;
 			if (wasActive) Deactivate();
 			config = newConfig;
+			if (!host)
+			{
+				fighterHairstyles[0] = config.mainHairstyle;
+				fighterHairstyles[1] = config.opponentHairstyle;
+			}
 			footwork = nullptr; // Made again from the new settings when the AI mode next runs
 			fighter = nullptr;
 			if (isAIMode) EnsureFighter();
@@ -10335,6 +10490,7 @@ namespace
 			GiveDollToDresser();
 			UpdateDresser();
 			RebuildArmour();
+			RebuildCustomHair();
 			if (!host)
 			{
 				if (dummyMode == ESparringMode::Opponent) CreateOpponent();
@@ -10379,6 +10535,10 @@ namespace
 				StepFighter(simDt);
 				if (opponent) opponent->StepFighter(simDt);
 				ResolveStrikes();
+				if (!host && combatRecorder && combatRecorder->IsRecording())
+				{
+					CaptureRecordedFrame(simDt);
+				}
 			}
 			UpdateCamera(realDt);
 			UpdateLights();
@@ -10815,7 +10975,13 @@ namespace
 				dresser->SetDollDescription(description);
 				RebuildArmour();
 				UpdateDresser();
+				RebuildCustomHair();
 				RebuildSceneList();
+			}
+			else
+			{
+				RebuildCustomHair();
+				HostStage().RebuildSceneList();
 			}
 		}
 
@@ -11080,6 +11246,314 @@ namespace
 			return BodyPose();
 		}
 
+		void SetFighterHairstyle(int32 fighterIndex, cstr fileName) override
+		{
+			if (host) return;
+			int32 idx = fighterIndex == 1 ? 1 : 0;
+			fighterHairstyles[idx] = (fileName && *fileName) ? fileName : "";
+			if (idx == 0) config.mainHairstyle = fighterHairstyles[0];
+			else config.opponentHairstyle = fighterHairstyles[1];
+			if (isActive)
+			{
+				if (idx == 0) RebuildCustomHair();
+				else if (opponent) opponent->RebuildCustomHair();
+				RebuildSceneList();
+			}
+		}
+
+		cstr FighterHairstyle(int32 fighterIndex) const override
+		{
+			const WeaponStage& h = host ? *host : *this;
+			int32 idx = fighterIndex == 1 ? 1 : 0;
+			return h.fighterHairstyles[idx].c_str();
+		}
+
+		static void CopyFixedText(OUT char* dst, size_t cap, cstr src)
+		{
+			if (!dst || cap == 0) return;
+			if (!src) { dst[0] = 0; return; }
+			size_t i = 0;
+			while (src[i] && i + 1 < cap) { dst[i] = src[i]; ++i; }
+			dst[i] = 0;
+		}
+
+		static Quat QuatFromRotMatrix(const Matrix4x4& m)
+		{
+			// Orthonormalize upper-left 3x3 columns before extracting quaternion
+			Vec3 c0 = NormalizeOr(Vec3{ m.row0.x, m.row1.x, m.row2.x }, Vec3{ 1, 0, 0 });
+			Vec3 c1 = Vec3{ m.row0.y, m.row1.y, m.row2.y };
+			c1 = NormalizeOr(c1 - c0 * Dot(c0, c1), Vec3{ 0, 1, 0 });
+			Vec3 c2 = NormalizeOr(Cross(c0, c1), Vec3{ 0, 0, 1 });
+			float r00 = c0.x, r01 = c1.x, r02 = c2.x;
+			float r10 = c0.y, r11 = c1.y, r12 = c2.y;
+			float r20 = c0.z, r21 = c1.z, r22 = c2.z;
+			float trace = r00 + r11 + r22;
+			Quat q{ { 0.0f, 0.0f, 0.0f }, 1.0f };
+			if (trace > 0.0f)
+			{
+				float s = sqrtf(trace + 1.0f) * 2.0f;
+				q.s = 0.25f * s;
+				q.v.x = (r21 - r12) / s;
+				q.v.y = (r02 - r20) / s;
+				q.v.z = (r10 - r01) / s;
+			}
+			else if (r00 > r11 && r00 > r22)
+			{
+				float s = sqrtf(max(1.0e-8f, 1.0f + r00 - r11 - r22)) * 2.0f;
+				q.s = (r21 - r12) / s;
+				q.v.x = 0.25f * s;
+				q.v.y = (r01 + r10) / s;
+				q.v.z = (r02 + r20) / s;
+			}
+			else if (r11 > r22)
+			{
+				float s = sqrtf(max(1.0e-8f, 1.0f + r11 - r00 - r22)) * 2.0f;
+				q.s = (r02 - r20) / s;
+				q.v.x = (r01 + r10) / s;
+				q.v.y = 0.25f * s;
+				q.v.z = (r12 + r21) / s;
+			}
+			else
+			{
+				float s = sqrtf(max(1.0e-8f, 1.0f + r22 - r00 - r11)) * 2.0f;
+				q.s = (r10 - r01) / s;
+				q.v.x = (r02 + r20) / s;
+				q.v.y = (r12 + r21) / s;
+				q.v.z = 0.25f * s;
+			}
+			float lenSq = q.v.x * q.v.x + q.v.y * q.v.y + q.v.z * q.v.z + q.s * q.s;
+			if (lenSq > 1.0e-12f)
+			{
+				float inv = 1.0f / sqrtf(lenSq);
+				q.v.x *= inv; q.v.y *= inv; q.v.z *= inv; q.s *= inv;
+			}
+			else
+			{
+				q = Quat{ { 0.0f, 0.0f, 0.0f }, 1.0f };
+			}
+			return q;
+		}
+
+		void FillCombatEquipment(OUT CombatFighterEquipment& eq) const
+		{
+			eq = CombatFighterEquipment{};
+			const WeaponStage& h = host ? *host : *this;
+			int32 party = host ? 1 : 0;
+			CopyFixedText(eq.dollName, sizeof(eq.dollName), config.doll.path.c_str());
+			auto* wp = HeldWeapon();
+			CopyFixedText(eq.weaponName, sizeof(eq.weaponName), wp ? wp->name.c_str() : "");
+			CopyFixedText(eq.hairstyle, sizeof(eq.hairstyle), h.fighterHairstyles[party].c_str());
+			eq.showShirt = !host && showShirt;
+			eq.showTrousers = !host && showTrousers;
+			eq.showSoles = !host && showSoles;
+			eq.showTights = !host && showTights;
+			eq.showBodywear = !host && showBodywear;
+			eq.shirtSettings = shirtSettings;
+			eq.trousersSettings = trousersSettings;
+			eq.solesSettings = solesSettings;
+			eq.tightsSettings = tightsSettings;
+			eq.bodywearSettings = bodywearSettings;
+			eq.armourSettings = armourSettings;
+			eq.hasMorph = h.hasAssignedMorph[party];
+			if (eq.hasMorph) eq.morphSettings = h.assignedMorph[party];
+		}
+
+		void FillCombatFighterFrame(OUT CombatFighterFrame& ff, OUT CombatBonePose* outBones, int32 maxBones) const
+		{
+			ff = CombatFighterFrame{};
+			if (!hasDoll || !bodyId) return;
+			ff.isPresent = 1;
+
+			Matrix4x4 bodyMat = lastModel;
+			if (auto body = API::ForIBodyComponent::Get(bodyId))
+			{
+				bodyMat = body->Model();
+			}
+			ff.bodyToWorld = bodyMat;
+
+			auto* wp = HeldWeapon();
+			if (weaponId && wp)
+			{
+				ff.hasWeapon = 1;
+				if (auto wb = API::ForIBodyComponent::Get(weaponId))
+				{
+					ff.weaponWorld = wb->Model();
+				}
+				else
+				{
+					ff.weaponWorld = weaponWorld;
+				}
+			}
+
+			auto skel = API::ForISkeletonComponent::Get(bodyId);
+			auto* pose = skel ? skel->DollPose() : nullptr;
+
+			ShieldGrip sg;
+			if (!host && armour && ShouldShowShield() && armour->TryGetShieldGrip(sg) && pose && sg.handBone >= 0 && sg.handBone < pose->BoneCount())
+			{
+				ff.hasShield = 1;
+				ff.shieldWorld = bodyMat * pose->GetBoneWorld(sg.handBone);
+			}
+
+			if (pose && outBones && maxBones > 0)
+			{
+				int32 nBones = min(maxBones, pose->BoneCount());
+				for (int32 b = 0; b < nBones; ++b)
+				{
+					int32 parent = pose->Parent(b);
+					Matrix4x4 worldB = pose->GetBoneWorld(b);
+					Matrix4x4 localB = (parent >= 0 && parent < nBones) ? (InvertMatrix(pose->GetBoneWorld(parent)) * worldB) : worldB;
+					outBones[b].localPos = localB.GetPosition();
+					outBones[b].localRot = QuatFromRotMatrix(localB);
+				}
+			}
+
+			auto* guard = Guard();
+			auto* swing = Swing();
+			auto* target = Target();
+			Combat::VulnerableSpot spot;
+
+			ff.isDead = isDead ? 1 : 0;
+			ff.isHitRagdoll = isHitRagdoll ? 1 : 0;
+			ff.isAI = IsAIOn() ? 1 : 0;
+			ff.isPhysics = (IsPhysicsOn() && hasArmBody) ? 1 : 0;
+			ff.isAttacking = isAttacking ? 1 : 0;
+			ff.isAttackLaunched = isAttackLaunched ? 1 : 0;
+			ff.isSwinging = isSwinging ? 1 : 0;
+			ff.isGuardActive = isGuardActive ? 1 : 0;
+			ff.isWithdrawing = isWithdrawing ? 1 : 0;
+			ff.isCharging = footPose.isCharging ? 1 : 0;
+			ff.isBraking = footPose.isBraking ? 1 : 0;
+			ff.isFootworkBusy = (footwork && footwork->IsBusy()) ? 1 : 0;
+			ff.hasExchange = exchange ? 1 : 0;
+			ff.mayStartAttack = (exchange && exchangeCommand.mayStartAttack) ? 1 : 0;
+			ff.isExchangeAttackUnderWay = (exchange && exchange->IsAttackUnderWay()) ? 1 : 0;
+
+			ff.weaponIndex = weaponIndex;
+			ff.guardChoice = guardChoice;
+			ff.swingChoice = swingChoice;
+			ff.swingPhase = (int32)phase;
+			ff.attackEntry = (int32)attackEntry;
+			ff.approachPhase = (int32)approachPhase;
+			ff.exchangePhase = (int32)(exchange && IsAIOn() ? exchange->Phase() : Combat::EExchangePhase::Waiting);
+			ff.defencePhase = (int32)(defence ? defence->Phase() : Combat::EDefencePhase::Open);
+			ff.footworkMode = (int32)(footwork ? footwork->Footwork() : Weapons().fighter.startFootwork);
+			ff.lastMove = (int32)(!IsAIOn() ? EFighterMove::Hold : isSwinging ? EFighterMove::Swing : footPose.move != EFighterMove::Hold ? footPose.move : lastMove);
+			ff.attacksInSequence = exchange ? exchange->AttacksInSequence() : 0;
+			ff.sequenceLength = exchange ? exchange->SequenceLength() : 0;
+			ff.scoreHits = score.hits;
+			ff.scoreParries = score.parries;
+			ff.scoreHitsTaken = score.hitsTaken;
+
+			ff.swingSeconds = swingSeconds;
+			ff.swingSpeed = swingSpeed;
+			ff.slide = slide;
+			ff.gripSlide = heldGripSlide;
+			ff.lunge = lunge;
+			ff.travel = (footwork && IsAIOn()) ? footwork->Travel() : 0.0f;
+			ff.targetDistance = targetDistance;
+			ff.chargeSpeed = (footwork && IsAIOn()) ? footwork->Speed() : 0.0f;
+			ff.waitRemaining = exchange ? exchange->WaitRemaining() : 0.0f;
+			ff.aggression = exchange ? exchange->Aggression() : (aggression >= 0 ? aggression : Weapons().exchange.aggression);
+			ff.weaponLag = weaponLag;
+			ff.balanceShift = Length(balanceShift);
+			ff.sense = senseLog.sense;
+			ff.decision = senseLog.decision;
+
+			CopyFixedText(ff.weaponName, sizeof(ff.weaponName), wp ? wp->name.c_str() : "");
+			CopyFixedText(ff.guardName, sizeof(ff.guardName), guard ? guard->name.c_str() : "");
+			CopyFixedText(ff.swingName, sizeof(ff.swingName), swing ? swing->name.c_str() : "");
+			CopyFixedText(ff.attackSpot, sizeof(ff.attackSpot), (target && isAttacking && target->TryGetSpot(attackSpot, OUT spot)) ? Combat::VulnerableSpotName(spot.spot) : "");
+			CopyFixedText(ff.gazeSpot, sizeof(ff.gazeSpot), (target && target->TryGetSpot(gazeSpot, OUT spot)) ? Combat::VulnerableSpotName(spot.spot) : "");
+			CopyFixedText(ff.attackResult, sizeof(ff.attackResult), senseLog.attackResult);
+			CopyFixedText(ff.lastEvent, sizeof(ff.lastEvent), lastEvent);
+			CopyFixedText(ff.intention, sizeof(ff.intention), bubbleIntention);
+		}
+
+		void BuildCombatSessionHeader(OUT CombatSessionHeader& hdr) const
+		{
+			hdr = CombatSessionHeader{};
+			hdr.combatRules = Root().combatRules;
+			hdr.dummyMode = hasDummyModeSet || isActive ? dummyMode : Weapons().dummy.mode;
+			hdr.initialFighterCount = (opponent && opponent->hasDoll) ? 2 : 1;
+
+			auto skel = API::ForISkeletonComponent::Get(bodyId);
+			const auto* sub = skel ? skel->DollSubModel() : nullptr;
+			auto* pose = skel ? skel->DollPose() : nullptr;
+			if (sub && pose)
+			{
+				auto bones = sub->GetBoneArray();
+				int32 nBones = min(COMBAT_LOG_MAX_BONES, min((int32)bones.nElements, pose->BoneCount()));
+				hdr.boneCount = nBones;
+				for (int32 i = 0; i < nBones; ++i)
+				{
+					CopyFixedText(hdr.boneNames[i], sizeof(hdr.boneNames[i]), bones.data[i].boneName);
+				}
+			}
+
+			FillCombatEquipment(OUT hdr.fighters[0]);
+			if (opponent && opponent->hasDoll)
+			{
+				opponent->FillCombatEquipment(OUT hdr.fighters[1]);
+			}
+		}
+
+		void CaptureRecordedFrame(float simDt)
+		{
+			if (!combatRecorder || !combatRecorder->IsRecording()) return;
+			int32 fCount = (opponent && opponent->hasDoll) ? 2 : 1;
+			CombatFighterFrame ff[COMBAT_LOG_MAX_FIGHTERS];
+			CombatFighterEquipment eq[COMBAT_LOG_MAX_FIGHTERS];
+			const CombatBonePose* bonePtrs[COMBAT_LOG_MAX_FIGHTERS] = { recordScratchBones[0], recordScratchBones[1] };
+
+			FillCombatFighterFrame(OUT ff[0], recordScratchBones[0], COMBAT_LOG_MAX_BONES);
+			FillCombatEquipment(OUT eq[0]);
+			if (opponent && opponent->hasDoll)
+			{
+				opponent->FillCombatFighterFrame(OUT ff[1], recordScratchBones[1], COMBAT_LOG_MAX_BONES);
+				opponent->FillCombatEquipment(OUT eq[1]);
+			}
+			else
+			{
+				bonePtrs[1] = nullptr;
+			}
+
+			combatRecorder->RecordFrame(simDt, fCount, ff, bonePtrs, eq);
+		}
+
+		void SetRecordBufferMB(int32 megabytes) override
+		{
+			if (host) return;
+			if (combatRecorder && combatRecorder->IsRecording()) return; // Locked while recording
+			recordBufferMB = clamp(megabytes, 16, 1024);
+		}
+
+		bool ToggleRecording(OUT char* outStatus, size_t outStatusCapacity) override
+		{
+			if (host) return false;
+			if (!combatRecorder) combatRecorder = CreateCombatRecorder();
+			if (combatRecorder->IsRecording())
+			{
+				combatRecorder->Stop();
+				if (outStatus && outStatusCapacity > 0) SafeFormat(outStatus, outStatusCapacity, "Recording stopped; buffer freed.");
+				return true;
+			}
+			if (!hasDoll || !bodyId)
+			{
+				if (outStatus && outStatusCapacity > 0) SafeFormat(outStatus, outStatusCapacity, "Cannot record: no doll loaded on Weapons stage.");
+				return false;
+			}
+			CombatSessionHeader hdr;
+			BuildCombatSessionHeader(OUT hdr);
+			return combatRecorder->Start(recordBufferMB, hdr, outStatus, outStatusCapacity);
+		}
+
+		bool SnapshotRecording(OUT char* outSavedFileName, size_t outFileNameCapacity, OUT char* outStatus, size_t outStatusCapacity) override
+		{
+			if (host || !combatRecorder) return false;
+			return combatRecorder->SnapshotToSEXML(platform, outSavedFileName, outFileNameCapacity, outStatus, outStatusCapacity);
+		}
+
 		void GetTelemetry(WeaponTelemetry& t) const override
 		{
 			auto* weapon = HeldWeapon();
@@ -11087,6 +11561,9 @@ namespace
 			auto* swing = Swing();
 			t.hasDoll = hasDoll;
 			t.error = error.c_str();
+			const WeaponStage& h = host ? *host : *this;
+			t.mainHairstyle = h.fighterHairstyles[0].c_str();
+			t.opponentHairstyle = h.fighterHairstyles[1].c_str();
 			t.isKeyframeMode = isKeyframeMode;
 			t.keyframeIndex = isKeyframeMode ? keyframeIndex : -1;
 			t.keyframeCount = isKeyframeMode ? keyframeCount : 0;
@@ -11174,6 +11651,14 @@ namespace
 			t.opponentSense = opponent ? opponent->senseLog : FighterSenseLog();
 			t.fighterState = BuildAttackStateLog();
 			t.opponentState = opponent ? opponent->BuildAttackStateLog() : FighterAttackStateLog();
+			const WeaponStage& recHost = host ? *host : *this;
+			t.isRecording = recHost.combatRecorder && recHost.combatRecorder->IsRecording();
+			t.recordBufferMB = recHost.recordBufferMB;
+			t.recordedFrames = t.isRecording ? recHost.combatRecorder->FrameCount() : 0;
+			t.totalRecordedFrames = t.isRecording ? recHost.combatRecorder->TotalFramesCaptured() : 0;
+			t.recordedSeconds = t.isRecording ? recHost.combatRecorder->SecondsHeld() : 0.0f;
+			t.recordBytesUsed = t.isRecording ? recHost.combatRecorder->BytesUsed() : 0;
+			t.recordBytesCapacity = t.isRecording ? recHost.combatRecorder->BytesCapacity() : 0;
 		}
 
 		FighterAttackStateLog BuildAttackStateLog() const
