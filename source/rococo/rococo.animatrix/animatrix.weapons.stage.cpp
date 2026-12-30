@@ -150,6 +150,7 @@ namespace
 	const RGBAb DARK_WOOD_COLOUR(85, 56, 32, 255);
 	const RGBAb CANVAS_COLOUR(196, 172, 128, 255);
 	const RGBAb MARK_COLOUR(170, 30, 30, 255);
+	const RGBAb DUMMY_HIT_COLOUR(30, 190, 50, 255);
 
 	// The point the elbow of an arm whose hand grips a weapon bends towards. Only the part of the pole across the line from the shoulder to the hand bends the arm: the part along it does nothing.
 	// A hand ahead of her shoulder takes a pole down, out to its side and a little forward, so the elbow hangs down and out beneath the arm.
@@ -409,6 +410,8 @@ namespace
 			Vec3 kneePole[2]{ { 0, 0, 0 }, { 0, 0, 0 } };
 			Vec3 kneePos[2]{ { 0, 0, 0 }, { 0, 0, 0 } };   // The authored knees, to rebuild the knee pole between the two roundhouse frames
 			bool poleFromKnee = false;                      // Set on a blend of roundhouse-prep and roundhouse-final: the knee pole is rebuilt from the blended knee
+			Vec3 kickHipPos[2]{ { 0, 0, 0 }, { 0, 0, 0 } };  // The authored hips, facing space
+			Vec3 kickContact[2]{ { 0, 0, 0 }, { 0, 0, 0 } }; // Where the kick strikes: 0.10 m past the ankle along the shin, as the strike is scored, facing space
 			Vec3 footFingers[2]{ { 1, 0, 0 }, { 1, 0, 0 } };
 			Vec3 footPalm[2]{ { 0, 0, 1 }, { 0, 0, 1 } };
 			Vec3 handPos[2]{ { 0, 0, 0 }, { 0, 0, 0 } };
@@ -595,6 +598,20 @@ namespace
 		bool punchAimCommitted = false;         // Set just before contact: the aim no longer corrects
 		bool punchAimUsable = false;            // This frame's punch has an aim
 		Vec3 punchAimPoint{ 0, 0, 0 };          // Facing space
+		bool kickAimActive = false;
+		bool kickAimCommitted = false;          // Set just before contact: the kick's aim no longer corrects
+		bool kickAimUsable = false;             // This frame's kick has an aim
+
+		// Dummy mode only: each dummy spot is red until a scored hit turns it green. When all are green they flash and reset to red
+		static constexpr int32 MAX_DUMMY_SPOTS = 16;
+		bool dummySpotHit[MAX_DUMMY_SPOTS] = { false };
+		float dummyFlashSeconds = -1.0f;        // Time into the flash once every spot is green, or below 0 when not flashing
+		bool dummySpotMeshDirty = false;
+		int32 dummySpotMisses[MAX_DUMMY_SPOTS] = { 0 };
+		int32 dummySkipSpot = -1;               // A red spot missed twice running, passed over for the next choice
+		int32 dummyChosenSpot = -1;             // The red spot the current dummy-mode attack goes for
+		bool dummyAttackHit = false;            // Whether the current dummy-mode attack scored
+		Vec3 kickAimPoint{ 0, 0, 0 };           // Facing space
 
 		// What she fights (ESparringMode), and the Opponent mode's second fighter: a stage of this class in the opponent's role, that has no scene of its own. Its doll and weapon are drawn in the scene of
 		// the stage that made it, its host. Each fighter thinks in her own facing space, standing at its origin and facing +x; placement maps that to the world, and her target is seen in it through targetView
@@ -1592,7 +1609,14 @@ namespace
 					Combat::VulnerableSpot spot;
 					if (dummy->TryGetLocalSpot(Combat::TargetSpotIndex{ i }, OUT spot))
 					{
-						AddBall(rod, mb, spot.worldPosition, 0.018f, MARK_COLOUR, 0.3f);
+						RGBAb colour = MARK_COLOUR;
+						if (IsDummySpotMode() && i < MAX_DUMMY_SPOTS)
+						{
+							bool green = dummySpotHit[i];
+							if (dummyFlashSeconds >= 0.0f) green = ((int32)(dummyFlashSeconds / DUMMY_FLASH_COLOUR_SECONDS) % 2) == 0;
+							if (green) colour = DUMMY_HIT_COLOUR;
+						}
+						AddBall(rod, mb, spot.worldPosition, 0.018f, colour, 0.3f);
 					}
 				}
 			}
@@ -2505,6 +2529,7 @@ namespace
 			auto* target = Target();
 			// Every interval her eyes pick a spot, perhaps the same, perhaps the one she attacks, and hold on its live position
 			if (target && gaze) gazeSpot = gaze->Advance(dt, *target, isAttacking ? attackSpot : Combat::TargetSpotIndex::Invalid());
+			if (!host) AdvanceDummySpotFlash(dt);
 			if (hasDoll)
 			{
 				AdvanceFighter(dt);
@@ -3067,6 +3092,9 @@ namespace
 					Matrix4x4 footWorld = heading0 * bodyPose->GetBoneWorld(footBones[side]);
 					v.anklePos[side] = footWorld.GetPosition();
 					v.kneePos[side] = kneePos;
+					v.kickHipPos[side] = hipPos;
+					Vec3 shin = v.anklePos[side] - kneePos;
+					v.kickContact[side] = v.anklePos[side] + NormalizeOr(shin, Vec3{ 1, 0, 0 }) * KICK_CONTACT_PAST_ANKLE;
 					v.kneePole[side] = ComputeAuthoredLimbPole(hipPos, kneePos, v.anklePos[side], Vec3{ 0.35f, sideSign * 0.15f, 0.10f });
 
 					Matrix4x4 legEndFrame = rig->Limbs().LimbEndFrame(legNames[side]);
@@ -5065,6 +5093,7 @@ namespace
 
 		void ResetAIState()
 		{
+			ResetDummySpots();
 			hasArmBody = false;
 			armWeapon = -1;
 			weaponLag = 0;
@@ -5150,6 +5179,20 @@ namespace
 		void EndAttack()
 		{
 			bool wasAttacking = isAttacking;
+			if (wasAttacking && IsDummySpotMode() && dummyChosenSpot >= 0 && dummyChosenSpot < MAX_DUMMY_SPOTS)
+			{
+				if (dummyAttackHit || dummySpotHit[dummyChosenSpot])
+				{
+					dummySpotMisses[dummyChosenSpot] = 0;
+				}
+				else if (++dummySpotMisses[dummyChosenSpot] >= 2)
+				{
+					// Missed twice running: the next choice passes it over for another red spot, and it can be picked again later
+					dummySkipSpot = dummyChosenSpot;
+					dummySpotMisses[dummyChosenSpot] = 0;
+				}
+				dummyChosenSpot = -1;
+			}
 			CancelAttack();
 			if (gaze) gaze->Lock(Combat::TargetSpotIndex::Invalid());
 			if (wasAttacking && exchange) exchange->OnAttackEnded();
@@ -5244,7 +5287,20 @@ namespace
 			}
 			Combat::VulnerableSpot spot;
 			attackSpot = gazeSpot;
-			if (IsBucklerGuardActive() && exchangeCommand.isRiposte && hasParryLine)
+			// Dummy mode: the attack goes for a red spot, picked uniformly, and her eyes follow it
+			if (IsDummySpotMode())
+			{
+				if (dummyFlashSeconds >= 0.0f)
+				{
+					SafeFormat(attackResult, "Held: spots flashing");
+					return false;
+				}
+				Combat::TargetSpotIndex red = PickRedDummySpot();
+				if (red) attackSpot = red;
+				dummyChosenSpot = red ? red.value : -1;
+				dummyAttackHit = false;
+			}
+			if (IsBucklerGuardActive() && exchangeCommand.isRiposte && hasParryLine && !IsDummySpotMode())
 			{
 				// After the buckler pushes the strike aside, riposte toward an unexpected opposite height/flank
 				float parryMidZ = 0.5f * (parryLineA.z + parryLineB.z);
@@ -5349,7 +5405,7 @@ namespace
 			swingChoice = attackProfiles[k].id;
 			Combat::CombatBalanceSettings attackBalance = AttackBalanceFor(k);
 			approach->SetSettings(attackBalance);
-			approach->Start(attackProfiles[k], sense);
+			approach->Start(ApproachProfileFor(k, spot.worldPosition), sense);
 			isAttacking = true;
 			isAttackLaunched = false;
 			attackClock = 0;
@@ -5445,7 +5501,7 @@ namespace
 			// Unarmed strikes are short: throw from where she stands only once she has closed into actual standing strike range.
 			if (IsUnarmed() && attackProfile >= 0 && Swing())
 			{
-				float reach = attackProfiles[attackProfile].strikeReach;
+				float reach = ApproachProfileFor(attackProfile, spot.worldPosition).strikeReach;
 				float tol = Weapons().attack.balance.rangeTolerance;
 				bool inStrikeRange = targetDistance <= reach + tol && IsJabChinInReach() && IsFacingOpponentForAttack();
 				if (inStrikeRange)
@@ -5483,7 +5539,7 @@ namespace
 				attackEntry = command.entry;
 				if (command.entry == Combat::EAttackEntry::Charge)
 				{
-					approach->Start(attackProfiles[attackProfile], sense); // The dummy is still out of reach: charge again
+					approach->Start(ApproachProfileFor(attackProfile, spot.worldPosition), sense); // The dummy is still out of reach: charge again
 				}
 				else if (!footwork->IsBusy() || (isRiposte && command.entry == Combat::EAttackEntry::StandStill))
 				{
@@ -6716,6 +6772,13 @@ namespace
 					{
 						Vec3 kickAim = (isAI && isAttacking && isAttackLaunched) ? (aimShift * swingExtension) : Vec3{ 0, 0, 0 };
 						Vec3 fkAnkle = (model * pose->GetBoneWorld(footBones[i])).GetPosition();
+						if (kickAimUsable && KickAimWeight() > 1.0e-4f)
+						{
+							// The kick is aimed at the live spot: the leg is solved by IK to the aimed ankle
+							Vec3 aimHip = (model * pose->GetBoneWorld(hipBones[i] >= 0 ? hipBones[i] : footBones[i])).GetPosition();
+							Vec3 aimKnee = (model * pose->GetBoneWorld(kneeBones[i] >= 0 ? kneeBones[i] : footBones[i])).GetPosition();
+							kickAim = AimKickAnkle(fkAnkle, aimKnee, aimHip, legLengths[i]) - fkAnkle;
+						}
 						if (Length(kickAim) <= 1.0e-4f)
 						{
 							directKickLeg = true;
@@ -6753,7 +6816,13 @@ namespace
 					else
 					{
 						Vec3 kfAnkle = kf.anklePos[i] + unarmedState.lowKickModelOffset;
-						if (i == unarmedState.kickLeg && isAI && isAttacking && isAttackLaunched)
+						if (i == unarmedState.kickLeg && kickAimUsable)
+						{
+							Vec3 aimHip = (model * pose->GetBoneWorld(hipBones[i] >= 0 ? hipBones[i] : footBones[i])).GetPosition();
+							Vec3 aimKnee = kf.kneePos[i] + unarmedState.lowKickModelOffset;
+							kfAnkle = AimKickAnkle(kfAnkle, aimKnee, aimHip, legLengths[i]);
+						}
+						else if (i == unarmedState.kickLeg && isAI && isAttacking && isAttackLaunched)
 						{
 							kfAnkle = kfAnkle + aimShift * swingExtension;
 							Vec3 hipPos = (model * pose->GetBoneWorld(hipBones[i] >= 0 ? hipBones[i] : footBones[i])).GetPosition();
@@ -7598,6 +7667,7 @@ namespace
 			TrackPunchSpot(dt);
 			unarmedState = ComputeUnarmedStrikeState(carry, aim);
 			UpdatePunchAim(dt);
+			UpdateKickAim(dt);
 			Degrees counter = Radians{ counterTurn };
 			Degrees hipYaw{ stance.hipYaw.degrees + counter.degrees + unarmedState.hipYawDeg };
 			Vec3 modelPos{ BodyLunge() + carry.x + balanceShift.x + unarmedState.pelvisShiftX, carry.y + balanceShift.y + unarmedState.pelvisShiftY, -stance.crouch - unarmedState.crouchDelta - lungeCrouch + carry.z };
@@ -10410,6 +10480,7 @@ namespace
 				{
 					isStrikeResolved = true;
 					score.hits++;
+					NoteDummySpotHit(i);
 					SafeFormat(lastEvent, "%s hit the dummy: %s", FighterName(), Combat::VulnerableSpotName(spot.spot));
 					return;
 				}
@@ -10849,6 +10920,7 @@ namespace
 		void ChangeWeapon(int32 index)
 		{
 			if (isAttacking) EndAttack();
+			ResetDummySpots();
 			if (defence) defence->Cancel();
 			isGuardActive = false;
 			isParryPoseApplied = false;
@@ -10903,6 +10975,13 @@ namespace
 		static constexpr float PUNCH_LEAD_MAX_SECONDS = 0.35f;    // The most of the target's motion ahead that a punch leads
 		static constexpr float PUNCH_LEAD_MAX_METRES = 0.30f;     // And the most it leads it by
 		static constexpr float PUNCH_AIM_SPEED = 3.0f;            // Metres a second the punch's aim may move, so the fist never swerves
+		static constexpr float DUMMY_FLASH_COLOUR_SECONDS = 0.25f; // Each colour of the flash when every dummy spot is green
+		static constexpr float KICK_CONTACT_PAST_ANKLE = 0.10f;    // The scored kick segment runs from the knee to this far past the ankle, along the shin
+		static constexpr float KICK_AIM_MAX_SHIFT = 0.30f;        // The furthest the kicking ankle is moved from its authored pose to reach the spot, metres
+		static constexpr float KICK_AIM_START_SHARE = 0.45f;      // The aim starts this far through the swing, as a share of the time to the strike
+		static constexpr float KICK_AIM_FULL_SHARE = 0.80f;       // And is fully applied this far through, before the aim commits
+		static constexpr float KICK_RANGE_MARGIN = 0.04f;         // Short of her furthest reach, so the kick lands with a little to spare
+		static constexpr float KICK_MIN_DISTANCE = 0.30f;         // Nearer than this to its spot a kick has no room
 		static constexpr float PUNCH_COMMIT_SECONDS = 0.04f;      // The aim stops correcting this long before contact, so a late dodge can still make the punch miss
 		static constexpr float PUNCH_MAX_OFF_LINE_DEG = 40.0f;    // The furthest off straight ahead a punch is aimed
 		static constexpr float PUNCH_KNUCKLE_AHEAD = 0.07f;       // From the wrist to the knuckles of the closed fist, along the forearm
@@ -10928,9 +11007,9 @@ namespace
 			{
 			case EUnarmedMove::StraightJab:     return UnarmedMoveRange{ 2.4f, 0.25f, 0.14f, 35.0f };
 			case EUnarmedMove::Uppercut:        return UnarmedMoveRange{ 1.5f, 0.16f, 0.0f, 30.0f };
-			case EUnarmedMove::LowKick:         return UnarmedMoveRange{ 1.6f, 0.40f, 0.08f, 35.0f };
-			case EUnarmedMove::RoundhouseKick:  return UnarmedMoveRange{ 1.8f, 0.62f, 0.10f, 40.0f };
-			case EUnarmedMove::HighKick:        return UnarmedMoveRange{ 0.7f, 0.68f, 0.08f, 35.0f };
+			case EUnarmedMove::LowKick:         return UnarmedMoveRange{ 1.6f, KICK_MIN_DISTANCE, 0.0f, 35.0f };
+			case EUnarmedMove::RoundhouseKick:  return UnarmedMoveRange{ 1.8f, KICK_MIN_DISTANCE, 0.0f, 40.0f };
+			case EUnarmedMove::HighKick:        return UnarmedMoveRange{ 0.7f, KICK_MIN_DISTANCE, 0.0f, 35.0f };
 			default:                            return UnarmedMoveRange{ 0.0f, 0.0f, 0.0f, 0.0f };
 			}
 		}
@@ -10951,6 +11030,15 @@ namespace
 			Combat::VulnerableSpot g;
 			if (target->TryGetSpot(gazeIdx, OUT g) && (targets.bits == 0 || Combat::HasSpot(targets, g.spot)))
 			{
+				spotIndex = gazeIdx;
+				spot = g;
+				return true;
+			}
+			if (IsDummySpotMode() && target->TryGetSpot(gazeIdx, OUT g))
+			{
+				// The chosen red spot stays the target: a move not meant for it is not used, unless no move is meant for that spot,
+				// when the move whose own spot is nearest to it is used and still aimed at it
+				if (AnyAttackMeantFor(g.spot)) return false;
 				spotIndex = gazeIdx;
 				spot = g;
 				return true;
@@ -10977,6 +11065,180 @@ namespace
 			return found;
 		}
 
+		bool IsDummySpotMode() const
+		{
+			return !host && dummy != nullptr && dummyMode == ESparringMode::Dummy;
+		}
+
+		void ResetDummySpots()
+		{
+			for (int32 i = 0; i < MAX_DUMMY_SPOTS; i++)
+			{
+				dummySpotHit[i] = false;
+				dummySpotMisses[i] = 0;
+			}
+			dummyFlashSeconds = -1.0f;
+			dummySkipSpot = -1;
+			dummyChosenSpot = -1;
+			dummyAttackHit = false;
+			dummySpotMeshDirty = true;
+		}
+
+		// Advances the flash on simulation time: three red and green flashes, 0.25 s a colour, then every spot is red again
+		void AdvanceDummySpotFlash(float dt)
+		{
+			if (dummySpotMeshDirty)
+			{
+				dummySpotMeshDirty = false;
+				if (dummy) BuildDummyMesh();
+			}
+			if (dummyFlashSeconds < 0.0f) return;
+			int32 before = (int32)(dummyFlashSeconds / DUMMY_FLASH_COLOUR_SECONDS);
+			dummyFlashSeconds += max(0.0f, dt);
+			if (dummyFlashSeconds >= 6.0f * DUMMY_FLASH_COLOUR_SECONDS)
+			{
+				ResetDummySpots();
+				dummySpotMeshDirty = false;
+				if (dummy) BuildDummyMesh();
+				return;
+			}
+			if ((int32)(dummyFlashSeconds / DUMMY_FLASH_COLOUR_SECONDS) != before && dummy) BuildDummyMesh();
+		}
+
+		// A scored hit on the dummy: the spot it landed on turns green, whichever was aimed at
+		void NoteDummySpotHit(int32 spotIndex)
+		{
+			if (!IsDummySpotMode() || spotIndex < 0 || spotIndex >= MAX_DUMMY_SPOTS) return;
+			dummyAttackHit = true;
+			if (dummyChosenSpot >= 0 && dummyChosenSpot < MAX_DUMMY_SPOTS) dummySpotMisses[dummyChosenSpot] = 0;
+			if (!dummySpotHit[spotIndex])
+			{
+				dummySpotHit[spotIndex] = true;
+				if (dummy) BuildDummyMesh();
+			}
+			bool allHit = true;
+			for (int32 i = 0; dummy && i < dummy->SpotCount() && i < MAX_DUMMY_SPOTS; i++)
+			{
+				if (!dummySpotHit[i]) allHit = false;
+			}
+			if (allHit && dummyFlashSeconds < 0.0f) dummyFlashSeconds = 0.0f;
+		}
+
+		// Whether any attack of hers, armed or unarmed, is meant for this spot
+		bool AnyAttackMeantFor(Combat::EVulnerableSpot spot) const
+		{
+			for (int32 pi = 0; pi < profileCount; pi++)
+			{
+				const auto& targets = attackProfiles[pi].targets;
+				if (targets.bits == 0 || Combat::HasSpot(targets, spot)) return true;
+			}
+			return false;
+		}
+
+		// Dummy mode: a red spot, picked uniformly, passed over if it was missed twice running and another red spot is left
+		Combat::TargetSpotIndex PickRedDummySpot()
+		{
+			if (!dummy) return Combat::TargetSpotIndex::Invalid();
+			int32 red[MAX_DUMMY_SPOTS];
+			int32 count = 0;
+			int32 allRed[MAX_DUMMY_SPOTS];
+			int32 allCount = 0;
+			for (int32 i = 0; i < dummy->SpotCount() && i < MAX_DUMMY_SPOTS; i++)
+			{
+				if (dummySpotHit[i]) continue;
+				allRed[allCount++] = i;
+				if (i != dummySkipSpot) red[count++] = i;
+			}
+			if (count == 0)
+			{
+				for (int32 i = 0; i < allCount; i++) red[count++] = allRed[i];
+			}
+			dummySkipSpot = -1;
+			if (count == 0) return Combat::TargetSpotIndex::Invalid();
+			int32 pick = (int32)(Random::NextFloat(attackRng, 0.0f, 1.0f) * (float)count);
+			if (pick >= count) pick = count - 1;
+			return Combat::TargetSpotIndex{ red[pick] };
+		}
+
+		// The authored final pose of an unarmed kick, for the rear leg that kicks, or null if it is not loaded
+		const LowKickKeyframeVariant* KickFinalPose(EUnarmedMove move, OUT int32& kickLeg, OUT int32& supportLeg) const
+		{
+			bool isLeftLead = stance.lead == EWeaponHand::Left;
+			int32 leadIdx = isLeftLead ? 0 : 1;
+			kickLeg = 1 - leadIdx;
+			supportLeg = leadIdx;
+			if (move == EUnarmedMove::LowKick) return hasLowKickPose && lowKickVariants[kickLeg].isValid ? &lowKickVariants[kickLeg] : nullptr;
+			if (move == EUnarmedMove::HighKick) return hasHighKickPose && highKickVariants[kickLeg].isValid ? &highKickVariants[kickLeg] : nullptr;
+			if (move == EUnarmedMove::RoundhouseKick) return hasRoundhousePoses && roundhouseFinalVariants[kickLeg].isValid ? &roundhouseFinalVariants[kickLeg] : nullptr;
+			return nullptr;
+		}
+
+		// Where the kick's contact point is in her facing space when the authored final pose is placed with its support ankle on her stance support foot
+		bool TryGetKickAuthoredContact(EUnarmedMove move, OUT Vec3& contact, OUT Vec3& hip) const
+		{
+			int32 kickLeg = 0;
+			int32 supportLeg = 0;
+			const LowKickKeyframeVariant* kf = KickFinalPose(move, OUT kickLeg, OUT supportLeg);
+			if (!kf) return false;
+			bool isLeftLead = stance.lead == EWeaponHand::Left;
+			Vec3 foot = isLeftLead ? stance.leadFoot : stance.rearFoot;
+			if (IsAIOn())
+			{
+				float outward = foot.y >= 0 ? 1.0f : -1.0f;
+				foot.x += footPose.leadFootShift.x;
+				foot.y += footPose.leadFootShift.y + outward * footPose.spread;
+			}
+			Vec3 offset = foot - kf->anklePos[supportLeg];
+			// The support ankle is placed at its bind height, as the kick pose is placed when it is drawn
+			auto* bodyPose = BodyPose();
+			offset.z = (bodyPose && footBones[supportLeg] >= 0 ? bodyPose->GetBindWorld(footBones[supportLeg]).GetPosition().z : 0.0f) - kf->anklePos[supportLeg].z;
+			contact = kf->kickContact[kickLeg] + offset;
+			hip = kf->kickHipPos[kickLeg] + offset;
+			return true;
+		}
+
+		// The furthest ahead of her origin the kick's contact can reach on a spot, from the authored pose moved by at most KICK_AIM_MAX_SHIFT,
+		// and with the leg no longer than its length: model-derived from the loaded pose and the leg
+		float KickForwardReach(EUnarmedMove move, cr_vec3 spot) const
+		{
+			Vec3 contact{ 0, 0, 0 };
+			Vec3 hip{ 0, 0, 0 };
+			if (!TryGetKickAuthoredContact(move, OUT contact, OUT hip)) return -1.0f;
+			int32 kickLeg = 0;
+			int32 supportLeg = 0;
+			KickFinalPose(move, OUT kickLeg, OUT supportLeg);
+			// The contact is a little past the ankle, so the hip can put it this far away
+			float legReach = legLengths[kickLeg] * 0.97f + KICK_CONTACT_PAST_ANKLE;
+			float dy = spot.y - hip.y;
+			float dz = spot.z - hip.z;
+			float across = dy * dy + dz * dz;
+			float ahead = across < legReach * legReach ? sqrtf(legReach * legReach - across) : 0.0f;
+			float byLeg = hip.x + ahead;
+			// The authored contact, plus the aim's shift towards the spot, but never beyond the leg
+			Vec3 toSpot = spot - contact;
+			float len = Length(toSpot);
+			Vec3 shifted = contact;
+			if (len > 1.0e-4f) shifted = contact + toSpot * (min(len, KICK_AIM_MAX_SHIFT) / len);
+			float byPose = shifted.x;
+			return min(byLeg, max(byPose, contact.x)) - KICK_RANGE_MARGIN;
+		}
+
+		// The attack profile the approach closes to: for an unarmed kick, its reach is the kick's own, from its authored pose and leg
+		Combat::AttackProfile ApproachProfileFor(int32 k, cr_vec3 spot) const
+		{
+			Combat::AttackProfile p = attackProfiles[k];
+			if (IsUnarmed() && k >= 0 && k < profileCount)
+			{
+				auto move = Weapons().swings[swingIndices[attackProfiles[k].id]].unarmedMove;
+				if (IsUnarmedKickMove(move))
+				{
+					float kickReach = KickForwardReach(move, spot);
+					if (kickReach > 0.0f) p.strikeReach = kickReach;
+				}
+			}
+			return p;
+		}
+
 		// Whether the move can land on its spot from where she stands, judging where the spot will be when the strike arrives
 		EUnarmedFit UnarmedMoveFit(int32 profile, cr_vec3 spot, bool relaxed) const
 		{
@@ -11000,6 +11262,11 @@ namespace
 			float angleSlack = relaxed ? UNARM_ANGLE_MARGIN_DEG : 0.0f;
 			if (dx <= 0.0f || angle > min(UNARM_MAX_OFF_ANGLE_DEG, range.maxAngleDeg) + angleSlack) return EUnarmedFit::OffAngle;
 			float reach = attackProfiles[profile].strikeReach + range.reachBonus + Weapons().attack.balance.rangeTolerance;
+			if (IsUnarmedKickMove(sw.unarmedMove))
+			{
+				float kickReach = KickForwardReach(sw.unarmedMove, predicted);
+				if (kickReach > 0.0f) reach = kickReach;
+			}
 			if (distance > reach + slack) return EUnarmedFit::TooFar;
 			if (distance < range.minDistance - slack) return EUnarmedFit::TooClose;
 			return EUnarmedFit::Fits;
@@ -11158,7 +11425,7 @@ namespace
 			float distance = Combat::GetDistanceAlongFacing(sense.base, spot.worldPosition, sense.facing);
 			Combat::CombatBalanceSettings attackBalance = AttackBalanceFor(k);
 			approach->SetSettings(attackBalance);
-			approach->Start(attackProfiles[k], sense);
+			approach->Start(ApproachProfileFor(k, spot.worldPosition), sense);
 			isAttacking = true;
 			isAttackLaunched = false;
 			attackClock = 0;
@@ -11274,6 +11541,80 @@ namespace
 			if (poseSeconds <= dur) return above;
 			float back = Maths::SmoothStep01(clamp((poseSeconds - dur) / rec, 0.0f, 1.0f));
 			return Lerp(above, guard, back);
+		}
+
+		// The point an unarmed kick is aimed at, in her facing space: the live spot, led by its motion over the time left to contact.
+		// The aim follows it at a limited speed and stops correcting just before contact, so a late dodge can still make the kick miss
+		void UpdateKickAim(float dt)
+		{
+			kickAimUsable = false;
+			auto* sw = Swing();
+			if (!IsAIOn() || !IsUnarmed() || !isSwinging || !sw || !IsUnarmedKickMove(sw->unarmedMove))
+			{
+				kickAimActive = false;
+				return;
+			}
+			auto* target = Target();
+			Combat::VulnerableSpot spot;
+			if (!target || !target->TryGetSpot(attackSpot, OUT spot))
+			{
+				kickAimActive = false;
+				return;
+			}
+			float approachSec = hasSwingFrom ? max(0.0f, sw->approach) : 0.0f;
+			float strikeAt = approachSec + max(0.05f, sw->duration);
+			float toContact = strikeAt - swingSeconds;
+			if (!kickAimActive)
+			{
+				kickAimActive = true;
+				kickAimCommitted = false;
+				kickAimPoint = spot.worldPosition;
+			}
+			if (toContact <= PUNCH_COMMIT_SECONDS) kickAimCommitted = true;
+			if (!kickAimCommitted)
+			{
+				float lead = clamp(toContact, 0.0f, PUNCH_LEAD_MAX_SECONDS);
+				Vec3 ahead = punchSpotVelocity * lead;
+				float len = Length(ahead);
+				if (len > PUNCH_LEAD_MAX_METRES) ahead = ahead * (PUNCH_LEAD_MAX_METRES / len);
+				Vec3 wanted = spot.worldPosition + ahead;
+				Vec3 step = wanted - kickAimPoint;
+				float stepLen = Length(step);
+				float most = PUNCH_AIM_SPEED * max(0.0f, dt);
+				if (stepLen > most && stepLen > 1.0e-5f) step = step * (most / stepLen);
+				kickAimPoint = kickAimPoint + step;
+			}
+			kickAimUsable = true;
+		}
+
+		// How far through its aim a kick is: 0 before KICK_AIM_START_SHARE of the way to the strike, 1 from KICK_AIM_FULL_SHARE, smooth between
+		float KickAimWeight() const
+		{
+			auto* sw = Swing();
+			if (!sw) return 0.0f;
+			float approachSec = hasSwingFrom ? max(0.0f, sw->approach) : 0.0f;
+			float strikeAt = approachSec + max(0.05f, sw->duration);
+			float from = approachSec + KICK_AIM_START_SHARE * (strikeAt - approachSec);
+			float full = approachSec + KICK_AIM_FULL_SHARE * (strikeAt - approachSec);
+			return Maths::SmoothStep01(clamp((swingSeconds - from) / max(0.01f, full - from), 0.0f, 1.0f));
+		}
+
+		// Moves a kicking ankle from where the authored pose puts it towards the aim, by at most KICK_AIM_MAX_SHIFT, keeping the leg within its length
+		Vec3 AimKickAnkle(cr_vec3 ankle, cr_vec3 knee, cr_vec3 hip, float legLength) const
+		{
+			if (!kickAimUsable) return ankle;
+			float w = KickAimWeight();
+			if (w <= 1.0e-4f) return ankle;
+			Vec3 contact = ankle + NormalizeOr(ankle - knee, Vec3{ 1, 0, 0 }) * KICK_CONTACT_PAST_ANKLE;
+			Vec3 shift = kickAimPoint - contact;
+			float len = Length(shift);
+			if (len > KICK_AIM_MAX_SHIFT && len > 1.0e-5f) shift = shift * (KICK_AIM_MAX_SHIFT / len);
+			Vec3 aimed = ankle + shift * w;
+			Vec3 fromHip = aimed - hip;
+			float dist = Length(fromHip);
+			float maxReach = legLength * 0.97f;
+			if (dist > maxReach && dist > 1.0e-4f) aimed = hip + fromHip * (maxReach / dist);
+			return aimed;
 		}
 
 		// The point the punching fist is aimed at, in her facing space: the live spot of the attack, led by its motion over the time left to contact.
