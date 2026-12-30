@@ -141,8 +141,8 @@
 	(Key (Time 0.32) (Phase Strike) (#Vec3 Hold 0.91 0.01 0.98) (#Vec3 Point 1 0.04 -0.40) (#Vec3 Edge 0 0 -1))
 )
 // ---- Unarmed kickboxing moves ----
-// Straight lead jab to the head, throat or upper chest
-(Swing (Name StraightJab) (#List Weapons Unarmed) (From KickboxingGuard) (To KickboxingGuard) (Approach 0.0) (Duration 0.20) (Recovery 0.26) (Lunge 0.14) (Kind Thrust) (Targets "Head Throat Chest") (Reach 0.78) (UnarmedMove StraightJab) :
+// Straight lead jab to the head, throat, upper chest or shoulders
+(Swing (Name StraightJab) (#List Weapons Unarmed) (From KickboxingGuard) (To KickboxingGuard) (Approach 0.0) (Duration 0.20) (Recovery 0.26) (Lunge 0.14) (Kind Thrust) (Targets "Head Throat Chest LeftShoulder RightShoulder") (Reach 0.78) (UnarmedMove StraightJab) :
 	(Key (Time 0.04) (Phase WindUp) (#Vec3 Hold 0.26 0.12 1.38) (#Vec3 Point 1 0 0) (#Vec3 Edge 0 0 -1))
 	(Key (Time 0.12) (Phase Strike) (#Vec3 Hold 0.78 0.04 1.44) (#Vec3 Point 1 0 0) (#Vec3 Edge 0 0 -1))
 	(Key (Time 0.18) (Phase FollowThrough) (#Vec3 Hold 0.58 0.08 1.41) (#Vec3 Point 1 0 0) (#Vec3 Edge 0 0 -1))

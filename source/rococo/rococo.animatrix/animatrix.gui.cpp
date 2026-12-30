@@ -2164,6 +2164,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddSlider("Swing speed", EAnimatrixSetting::SwingSpeed, 0.1, 2.0, 0.05, 1.0, "x%.2f");
 			AddButtonRow("View", ERowKind::Toggle, { ButtonSpec{ "Volumes", EAnimatrixAction::ToggleWeaponVolumes }, ButtonSpec{ "Reset view", EAnimatrixAction::WeaponViewReset } });
 			AddComboRow("Camera", { ButtonSpec{ "Follow", EAnimatrixAction::WeaponCameraFollow }, ButtonSpec{ "Free", EAnimatrixAction::WeaponCameraFree } });
+			AddComboRow("View", { ButtonSpec{ "Free look", EAnimatrixAction::CombatViewFreeLook }, ButtonSpec{ "FP from main", EAnimatrixAction::CombatViewFPMain }, ButtonSpec{ "FP from opponent", EAnimatrixAction::CombatViewFPOpponent } });
 			AddComboRow("Pose variation", { ButtonSpec{ "Off", EAnimatrixAction::PoseVariationOff }, ButtonSpec{ "On", EAnimatrixAction::PoseVariationOn } });
 			AddSlider("Variation range", EAnimatrixSetting::PoseVariationRange, 1.0, 4.0, 0.1, 1.0, "%.1f deg");
 			AddSlider("Variation period", EAnimatrixSetting::PoseVariationPeriod, 100.0, 400.0, 10.0, 1.0, "%.0f ms");
@@ -4821,6 +4822,9 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				}
 			case EAnimatrixAction::WeaponCameraFollow: return !weaponShown.isFreeCamera;
 			case EAnimatrixAction::WeaponCameraFree: return weaponShown.isFreeCamera;
+			case EAnimatrixAction::CombatViewFreeLook: return weaponShown.fpView == 0;
+			case EAnimatrixAction::CombatViewFPMain: return weaponShown.fpView == 1;
+			case EAnimatrixAction::CombatViewFPOpponent: return weaponShown.fpView == 2;
 			case EAnimatrixAction::DummyModeNone: return weaponShown.dummyMode == ESparringMode::None;
 			case EAnimatrixAction::PoseVariationOff: return !weaponShown.isPoseVariationOn;
 			case EAnimatrixAction::PoseVariationOn: return weaponShown.isPoseVariationOn;

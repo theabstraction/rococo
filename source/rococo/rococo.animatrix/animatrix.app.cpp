@@ -3102,6 +3102,9 @@ namespace
 			case EAnimatrixAction::WeaponViewReset: weaponStage->ResetView(); break;
 			case EAnimatrixAction::WeaponCameraFollow: weaponStage->SetFreeCamera(false); break;
 			case EAnimatrixAction::WeaponCameraFree: weaponStage->SetFreeCamera(true); break;
+			case EAnimatrixAction::CombatViewFreeLook: weaponStage->SetFirstPersonView(0); break;
+			case EAnimatrixAction::CombatViewFPMain: weaponStage->SetFirstPersonView(1); break;
+			case EAnimatrixAction::CombatViewFPOpponent: weaponStage->SetFirstPersonView(2); break;
 			case EAnimatrixAction::ToggleWeaponAI:
 				{
 					WeaponTelemetry wt{};

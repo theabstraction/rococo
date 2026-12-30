@@ -330,6 +330,11 @@ namespace
 		ROID appendageIds[MAX_DOLL_APPENDAGES];
 		std::vector<int32> appendageMaps[MAX_DOLL_APPENDAGES];
 		bool appendageIsHair[MAX_DOLL_APPENDAGES] = {};
+		bool appendageIsFace[MAX_DOLL_APPENDAGES] = {};
+		int32 neckRootBone = -1; // The first bone of the gaze head chain, the neck: in first person its skin and the head are collapsed
+		bool isHeadCollapsed = false; // First person: the neck's IK correction is replaced for drawing. The solved one is kept here and put back before the pose is used again
+		Matrix4x4 headCorrectionBeforeCollapse = Matrix4x4::Identity();
+		int32 fpView = 0;        // The combat view: 0 free look, 1 first person from the main fighter, 2 from the opponent or the dummy
 		int32 appendageEntityCount = 0;
 		HString fighterHairstyles[2]; // Host holds [0]=Main, [1]=Opponent saved hairstyle filenames (blank = original hair)
 		AutoFree<IHairStyleTextureCache> hairStyleTexCache;
@@ -1744,6 +1749,7 @@ namespace
 					}
 					ROID id = CreateBody(model, meshName);
 					appendageIsHair[appendageEntityCount] = IsAppendageHair(doll.appendages[i].c_str());
+					appendageIsFace[appendageEntityCount] = doll.face.length() > 0 && EqI(doll.face.c_str(), doll.appendages[i].c_str());
 					appendageIds[appendageEntityCount++] = id;
 					dolls.BindSkinnedBody(id, modelId, subModelName);
 
@@ -2204,18 +2210,29 @@ namespace
 		}
 
 		// Her bodies in the scene: the doll, the weapon and, when shown, the volumes
+		// Whether the first person view is through this fighter's eyes
+		bool IsFirstPersonViewed() const
+		{
+			int32 view = host ? host->fpView : fpView;
+			if (view == 1) return host == nullptr;
+			if (view == 2) return host != nullptr;
+			return false;
+		}
+
 		void AddFighterBodies()
 		{
 			auto& sb = platform.graphics.scene.Builder();
+			bool hideHead = IsFirstPersonViewed();
 			if (hasDoll)
 			{
 				sb.AddDynamicObject(bodyId);
 				for (int32 i = 0; i < appendageEntityCount; i++)
 				{
 					if (customHairActive && appendageIsHair[i]) continue;
+					if (hideHead && (appendageIsHair[i] || appendageIsFace[i])) continue; // First person: her face, eyes, lashes and hair are not drawn
 					sb.AddDynamicObject(appendageIds[i]);
 				}
-				if (customHairActive && customHairEntityId)
+				if (customHairActive && customHairEntityId && !hideHead)
 				{
 					sb.AddDynamicObject(customHairEntityId);
 				}
@@ -2579,6 +2596,14 @@ namespace
 					look.turnRate = g.headTurnRate;
 					rig->LookAt().SetLookAtSettings(look);
 					HString last = LastBoneOf(g.headChain.c_str());
+					{
+						char first[64] = "";
+						cstr chain = g.headChain.c_str();
+						int32 n = 0;
+						while (chain[n] && chain[n] != ' ' && n < 63) { first[n] = chain[n]; n++; }
+						first[n] = 0;
+						neckRootBone = FindBoneIndex(bones, first);
+					}
 					headBone = FindBoneIndex(bones, last.c_str());
 					hasHeadChain = headBone >= 0;
 				}
@@ -3554,7 +3579,94 @@ namespace
 			{
 				forward = FreeForward();
 			}
-			PlaceCamera(isFreeCamera ? freeEye : cameraEye, forward);
+			Vec3 eye = isFreeCamera ? freeEye : cameraEye;
+			if (!host && fpView != 0)
+			{
+				Vec3 fpEye{ 0, 0, 0 };
+				Vec3 fpForward{ 1, 0, 0 };
+				if (TryGetFirstPersonView(OUT fpEye, OUT fpForward))
+				{
+					eye = fpEye;
+					forward = fpForward;
+				}
+			}
+			PlaceCamera(eye, forward);
+		}
+
+		// The first person camera: at the fighter's eyes, looking along her head's forward. In dummy mode, FP from opponent looks from the dummy's head towards her
+		bool TryGetFirstPersonView(OUT Vec3& eye, OUT Vec3& forward)
+		{
+			if (fpView == 2 && !opponent)
+			{
+				if (!dummy) return false;
+				Matrix4x4 dummyToWorld = dummy->DummyToWorld();
+				Vec3 head = TransformPosition(dummyToWorld, Vec3{ 0, 0, 1.63f });
+				Combat::VulnerableSpot spot;
+				Combat::TargetSpotIndex hi = Combat::FindSpot(*dummy, Combat::EVulnerableSpot::Head);
+				if (dummy->TryGetSpot(hi, OUT spot)) head = spot.worldPosition;
+				eye = head;
+				forward = NormalizeOr(headWorldPosition - head, Vec3{ -1, 0, 0 });
+				eye = head + forward * 0.03f; // Clear of the dummy's own head
+				return true;
+			}
+			WeaponStage* who = fpView == 2 ? (WeaponStage*)opponent : this;
+			if (!who || !who->hasDoll) return false;
+			who->RestoreCollapsedHead(); // While paused the pose is not solved again: the eyes and head are read from the solved pose
+			Matrix4x4 bodyToWorld = who->posedBodyToWorld;
+			auto* pose = who->BodyPose();
+			if (!pose || who->headBone < 0) return false;
+			Matrix4x4 headWorld = bodyToWorld * pose->GetBoneWorld(who->headBone);
+			Vec3 modelForward = NormalizeOr(who->config.doll.modelForward, Vec3{ 1, 0, 0 });
+			// The skin matrix, bind to posed, turns the model's forward with the head. The bone's own axes need not be the model's
+			forward = NormalizeOr(TransformDirection(bodyToWorld * pose->GetSkinMatrix(who->headBone), modelForward), Vec3{ 1, 0, 0 });
+			eye = headWorld.GetPosition() + forward * 0.08f + Vec3{ 0, 0, 0.06f };
+			if (who->eyeCount > 0)
+			{
+				Vec3 sum{ 0, 0, 0 };
+				int32 n = 0;
+				const Skinning::ISkeletonPose* eyePose = pose;
+				if (who->eyeAppendage >= 0 && who->eyeAppendage < who->appendageEntityCount)
+				{
+					auto sk = API::ForISkeletonComponent::Get(who->appendageIds[who->eyeAppendage]);
+					eyePose = sk ? sk->DollPose() : nullptr;
+				}
+				for (int32 i = 0; eyePose && i < who->eyeCount; i++)
+				{
+					if (who->eyeBones[i] < 0) continue;
+					sum = sum + (bodyToWorld * eyePose->GetBoneWorld(who->eyeBones[i])).GetPosition();
+					n++;
+				}
+				if (n > 0) eye = sum * (1.0f / (float)n) + forward * 0.02f;
+			}
+			who->CollapseHeadForFirstPerson();
+			return true;
+		}
+
+		// Collapses the neck and head of the body mesh to a point, for drawing only: RestoreCollapsedHead puts the solved neck back before the pose is used again
+		void CollapseHeadForFirstPerson()
+		{
+			auto* pose = BodyPose();
+			int32 bone = neckRootBone >= 0 ? neckRootBone : headBone;
+			if (isHeadCollapsed || !pose || bone < 0 || bone >= pose->BoneCount()) return;
+			if (!pose->TryGetIKCorrection(bone, OUT headCorrectionBeforeCollapse)) headCorrectionBeforeCollapse = Matrix4x4::Identity();
+			isHeadCollapsed = true;
+			Matrix4x4 collapse = Matrix4x4::Scale(0.001f, 0.001f, 0.001f);
+			pose->SetIKCorrection(bone, collapse);
+			if (auto skeleton = API::ForISkeletonComponent::Get(bodyId)) skeleton->MarkPaletteStale();
+		}
+
+		// Puts back the neck as solved, if first person collapsed it and nothing has posed it since
+		void RestoreCollapsedHead()
+		{
+			if (!isHeadCollapsed) return;
+			isHeadCollapsed = false;
+			auto* pose = BodyPose();
+			int32 bone = neckRootBone >= 0 ? neckRootBone : headBone;
+			if (!pose || bone < 0 || bone >= pose->BoneCount()) return;
+			Matrix4x4 correction = Matrix4x4::Identity();
+			if (!pose->TryGetIKCorrection(bone, OUT correction) || correction.row0.x > 0.0011f || correction.row0.x < 0.0009f) return;
+			pose->SetIKCorrection(bone, headCorrectionBeforeCollapse);
+			if (auto skeleton = API::ForISkeletonComponent::Get(bodyId)) skeleton->MarkPaletteStale();
 		}
 
 		// Camera space: x right, y up, looking down -z. The camera's orientation is the rotation whose columns are those axes in world space
@@ -3593,6 +3705,24 @@ namespace
 			Maths::Kinematics::GetYawPitchInFrame(cameraTarget - cameraEye, Vec3{ 1, 0, 0 }, Vec3{ 0, 0, 1 }, OUT yaw, OUT pitch);
 			freeYaw = Maths::WrapToFullTurn(Degrees(yaw));
 			freePitch = Degrees{ clamp(Degrees(pitch).degrees, -FREE_CAMERA_PITCH_LIMIT_DEGREES, FREE_CAMERA_PITCH_LIMIT_DEGREES) };
+		}
+
+		void SetFirstPersonView(int32 view) override
+		{
+			if (host) return;
+			RestoreCollapsedHead();
+			if (opponent) ((WeaponStage*)opponent)->RestoreCollapsedHead();
+			fpView = clamp(view, 0, 2);
+			if (isActive)
+			{
+				RebuildSceneList();
+				UpdateCamera(0);
+			}
+		}
+
+		int32 FirstPersonView() const override
+		{
+			return fpView;
 		}
 
 		void SetFreeCamera(bool isFree) override
@@ -5455,11 +5585,31 @@ namespace
 			}
 
 			if (!IsJabChinInReach()) return; // The chin is not yet in reach of the jab: close further first
+			// The last gate before an unarmed swing: the strike, with only the travel this entry really makes, must reach the live spot, else she keeps closing
+			if (IsUnarmed() && IsAIOn() && !UnarmedStrikeReaches(command.entry == Combat::EAttackEntry::Step || command.entry == Combat::EAttackEntry::Lunge ? command.entryTravel : 0.0f))
+			{
+				Combat::VulnerableSpot live;
+				auto* liveTarget = Target();
+				if (approach && liveTarget && liveTarget->TryGetSpot(attackSpot, OUT live)) approach->Start(ApproachProfileFor(attackProfile, live.worldPosition), ApproachSenseOf(live.worldPosition));
+				return;
+			}
 			attackEntry = command.entry;
 			PlaySwing();
 			isAttackLaunched = true;
 			if (approach) approach->Cancel();
 			approachPhase = Combat::EApproachPhase::Ready;
+		}
+
+		// Whether an unarmed strike from where she stands, plus the travel this strike really makes, reaches the live spot of the attack
+		bool UnarmedStrikeReaches(float extraTravel) const
+		{
+			auto* target = Target();
+			Combat::VulnerableSpot spot;
+			if (!target || attackProfile < 0 || attackProfile >= profileCount || !target->TryGetSpot(attackSpot, OUT spot)) return false;
+			auto sense = ApproachSenseOf(spot.worldPosition);
+			float distance = Combat::GetDistanceAlongFacing(sense.base, spot.worldPosition, sense.facing);
+			float reach = ApproachProfileFor(attackProfile, spot.worldPosition).strikeReach;
+			return distance <= reach + Weapons().attack.balance.rangeTolerance + max(0.0f, extraTravel);
 		}
 
 		// While the attack is under way: the distance is closed by the approach, braking before range, then the entry is launched, and the strike is aimed at the live spot
@@ -10894,6 +11044,8 @@ namespace
 			if (!isActive) return;
 			float realDt = clamp((float)dt, 0.0f, 0.1f);
 			float simDt = realDt * clamp(timeScale, 0.0f, 1.0f);
+			RestoreCollapsedHead();
+			if (opponent) opponent->RestoreCollapsedHead();
 			if (bubbleFlash > 0.0f) bubbleFlash = max(0.0f, bubbleFlash - realDt * 1.8f);
 			if (opponent && opponent->bubbleFlash > 0.0f) opponent->bubbleFlash = max(0.0f, opponent->bubbleFlash - realDt * 1.8f);
 			if (!isKeyframeMode && simDt > 0.0f)
@@ -11194,6 +11346,11 @@ namespace
 			offset.z = (bodyPose && footBones[supportLeg] >= 0 ? bodyPose->GetBindWorld(footBones[supportLeg]).GetPosition().z : 0.0f) - kf->anklePos[supportLeg].z;
 			contact = kf->kickContact[kickLeg] + offset;
 			hip = kf->kickHipPos[kickLeg] + offset;
+			// The support foot's shift carries her travel, so the contact is ahead of where she was placed. Her reach is measured from where she is now,
+			// as the distance to the spot is, so take her travel off: otherwise her reach grew as she closed and a kick started from far away
+			float travel = footwork ? footwork->Travel() : 0.0f;
+			contact.x -= travel;
+			hip.x -= travel;
 			return true;
 		}
 
@@ -12339,6 +12496,7 @@ namespace
 
 		void DragView(int32 dx, int32 dy) override
 		{
+			if (!host && fpView != 0) return; // First person: the head drives the view, and free look comes back as it was left
 			if (isFreeCamera)
 			{
 				// Looks about the free camera where it is. Dragged to the right, the view turns to the right (the yaw is anticlockwise from +x seen from above, so it decreases)
@@ -12363,6 +12521,7 @@ namespace
 
 		void RotateViewBy(Degrees turn) override
 		{
+			if (!host && fpView != 0) return;
 			if (isFreeCamera)
 			{
 				freeYaw = Maths::WrapToFullTurn(Degrees{ freeYaw.degrees + turn.degrees });
@@ -12825,6 +12984,7 @@ namespace
 			t.hasRagdoll = ragdoll != nullptr;
 			t.isRagdollAsleep = isDead && ragdoll && ragdoll->IsAsleep();
 			t.isFreeCamera = isFreeCamera;
+			t.fpView = fpView;
 			t.timeScale = timeScale;
 			t.intentionInterval = intentionInterval;
 			t.opponentIntentionInterval = opponent ? opponent->intentionInterval : opponentIntentionInterval;

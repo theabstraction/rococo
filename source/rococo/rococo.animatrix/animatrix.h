@@ -1071,6 +1071,7 @@ namespace Rococo::Animatrix
 		bool hasRagdoll = false;     // The doll file gives the bones of her ragdoll, so Kill can work
 		bool isRagdollAsleep = false; // Her ragdoll has come to rest
 		bool isFreeCamera = false;    // The free camera is on, rather than the combat camera that frames the fighters
+		int32 fpView = 0;             // The combat view: 0 free look, 1 first person from the main fighter, 2 from the opponent or the dummy
 		float timeScale = 1.0f;                   // 0 paused to 1 normal speed, Weapons combat debugger
 		float intentionInterval = 0.10f;          // Fighter 1 minimum simulation time between AI intention changes, seconds
 		float opponentIntentionInterval = 0.10f;  // Fighter 2 minimum simulation time between AI intention changes, seconds
@@ -1184,6 +1185,8 @@ namespace Rococo::Animatrix
 		// its view levelled to the floor, Up and Down arrows raise and lower it, and the drag and the turn keys look about it. The combat camera goes on following the fighters unseen,
 		// so Off returns to it. R puts the free camera back where the combat camera is, looking the same way
 		virtual void SetFreeCamera(bool isFree) = 0;
+		virtual void SetFirstPersonView(int32 view) = 0; // 0 free look, 1 first person from the main fighter, 2 from the opponent or the dummy
+		[[nodiscard]] virtual int32 FirstPersonView() const = 0;
 		[[nodiscard]] virtual bool IsFreeCamera() const = 0;
 		// Moves the free camera by its own axes: forward along its levelled view, right along its right and up along the world's up, each -1 to 1, at the given speed in metres a second, for real seconds
 		virtual void MoveFreeCamera(float forward, float right, float up, float metresPerSecond, float realSeconds) = 0;
@@ -2057,6 +2060,7 @@ namespace Rococo::Animatrix
 		ToggleKill,        // Kills her, a ragdoll that drops its weapon, or brings her back to life in her guard
 		WeaponCameraFollow, // The Camera choice of the Weapons mode: the combat camera that frames the fighters,
 		WeaponCameraFree,   // or the free camera, moved with W A S D and Up and Down and looked about by dragging
+		CombatViewFreeLook, CombatViewFPMain, CombatViewFPOpponent, // The combat view combo box: free look, first person from the main fighter, or from the opponent
 		ModeCloth,          // The Cloth tool of the toolbar
 		ClothReset,         // Hangs the cloth still from the beam again
 		ClothViewReset,     // The Cloth camera back to where it starts
