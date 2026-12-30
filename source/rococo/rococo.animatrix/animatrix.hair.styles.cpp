@@ -33,6 +33,13 @@ namespace Rococo::Animatrix
 		constexpr cstr HAIRSTYLE_MODEL_EXT = ".hairmodel";
 		constexpr uint32 HAIRMODEL_MAGIC = 0x444D4852u; // "RHMD"
 		constexpr uint32 HAIRMODEL_VERSION = 1u;
+		constexpr uint32 HAIRMODEL_BUN_TAIL_MAGIC = 0x4E554248u; // 'HBUN', starts the bun range tail after the vertices
+
+		struct HairModelBunTail
+		{
+			uint32 magic = HAIRMODEL_BUN_TAIL_MAGIC;
+			uint32 rangeCount = 0;
+		};
 
 		struct HairModelHeader
 		{
@@ -439,9 +446,10 @@ namespace Rococo::Animatrix
 				IHairCardTextures* textures = nullptr;
 			};
 			std::vector<Entry> entries;
+			AutoFree<IHairBraidTextures> braids;
 
 		public:
-			explicit HairStyleTextureCache(Platform& _platform) : platform(_platform) {}
+			explicit HairStyleTextureCache(Platform& _platform) : platform(_platform), braids(CreateHairBraidTextures(_platform)) {}
 
 			~HairStyleTextureCache()
 			{
@@ -453,6 +461,8 @@ namespace Rococo::Animatrix
 			}
 
 			void Free() override { delete this; }
+
+			IHairBraidTextures& Braids() override { return *braids; }
 
 			IHairCardTextures& GetOrCreate(const HairCardSettings& settings) override
 			{
@@ -556,14 +566,7 @@ namespace Rococo::Animatrix
 				for (const auto& bun : data.buns)
 				{
 					b.AddDirective("Bun");
-					b.AddAtomicAttribute("Coils", bun.settings.coilCount);
-					AppendFloat(b, "CoilWidth", bun.settings.coilWidth);
-					AppendFloat(b, "Turns", bun.settings.turns);
-					AppendFloat(b, "Radius", bun.settings.radius);
-					AppendFloat(b, "Height", bun.settings.height);
-					AppendFloat(b, "TwistDeg", bun.settings.twistDeg);
-					b.AddAtomicAttribute("Seed", bun.settings.seed);
-					b.AddAtomicAttribute("Braids", bun.settings.braidCount);
+					WriteBunSettingsAttributes(b, bun.settings);
 					AppendVec3(b, "AttachPos", bun.attachPos);
 					AppendVec3(b, "AttachNormal", bun.attachNormal);
 					b.CloseDirective();
@@ -695,14 +698,7 @@ namespace Rococo::Animatrix
 						else if (EqI(fq, "Bun"))
 						{
 							HairStyleBunRecord bun{};
-							bun.settings.coilCount = ParseInt(d, "Coils", bun.settings.coilCount);
-							bun.settings.coilWidth = ParseFloat(d, "CoilWidth", bun.settings.coilWidth);
-							bun.settings.turns = ParseFloat(d, "Turns", bun.settings.turns);
-							bun.settings.radius = ParseFloat(d, "Radius", bun.settings.radius);
-							bun.settings.height = ParseFloat(d, "Height", bun.settings.height);
-							bun.settings.twistDeg = ParseFloat(d, "TwistDeg", bun.settings.twistDeg);
-							bun.settings.seed = ParseInt(d, "Seed", bun.settings.seed);
-							bun.settings.braidCount = clamp(ParseInt(d, "Braids", 0), 0, 12);
+							ReadBunSettingsAttributes(d, OUT bun.settings);
 							for (size_t k = 0; k < d.NumberOfChildren(); k++)
 							{
 								auto& ch = d.GetChild(k);
@@ -734,6 +730,7 @@ namespace Rococo::Animatrix
 		cstr name,
 		const HairCardSettings& cardSettings,
 		const std::vector<Graphics::ObjectVertex>& headLocalVerts,
+		const std::vector<HairBunVertexRange>& bunRanges,
 		OUT char* errBuf,
 		size_t errCap)
 	{
@@ -775,6 +772,17 @@ namespace Rococo::Animatrix
 		std::vector<uint8> bytes(sizeof(hdr) + vertexBytes);
 		memcpy(bytes.data(), &hdr, sizeof(hdr));
 		memcpy(bytes.data() + sizeof(hdr), packed.data(), vertexBytes);
+
+		// Bun ranges follow the vertices, so each bun is drawn with its braid texture. Older builds read only the vertices and ignore this tail
+		if (!bunRanges.empty())
+		{
+			HairModelBunTail tail{};
+			tail.rangeCount = (uint32)bunRanges.size();
+			size_t at = bytes.size();
+			bytes.resize(at + sizeof(tail) + bunRanges.size() * sizeof(HairBunVertexRange));
+			memcpy(bytes.data() + at, &tail, sizeof(tail));
+			memcpy(bytes.data() + at + sizeof(tail), bunRanges.data(), bunRanges.size() * sizeof(HairBunVertexRange));
+		}
 		try
 		{
 			IO::SaveBinaryFile(sysPath, bytes.data(), bytes.size());
@@ -792,10 +800,12 @@ namespace Rococo::Animatrix
 		cstr fileName,
 		OUT HairCardSettings& outCardSettings,
 		OUT std::vector<Graphics::ObjectVertex>& outHeadLocalVerts,
+		OUT std::vector<HairBunVertexRange>& outBunRanges,
 		OUT char* errBuf,
 		size_t errCap)
 	{
 		outHeadLocalVerts.clear();
+		outBunRanges.clear();
 		if (!fileName || !*fileName)
 		{
 			if (errBuf && errCap > 0) SafeFormat(errBuf, errCap, "No hairstyle model selected");
@@ -854,6 +864,23 @@ namespace Rococo::Animatrix
 			ov.material = mat;
 			outHeadLocalVerts[i] = ov;
 		}
+
+		const size_t tailAt = sizeof(hdr) + vertexBytes;
+		if (loader->Length() >= tailAt + sizeof(HairModelBunTail))
+		{
+			HairModelBunTail tail{};
+			memcpy(&tail, loader->GetData() + tailAt, sizeof(tail));
+			const size_t rangeBytes = (size_t)tail.rangeCount * sizeof(HairBunVertexRange);
+			if (tail.magic == HAIRMODEL_BUN_TAIL_MAGIC && tail.rangeCount <= 4096u && loader->Length() >= tailAt + sizeof(tail) + rangeBytes)
+			{
+				outBunRanges.resize(tail.rangeCount);
+				if (rangeBytes > 0) memcpy(outBunRanges.data(), loader->GetData() + tailAt + sizeof(tail), rangeBytes);
+				for (auto& range : outBunRanges)
+				{
+					if (range.firstVertex > outHeadLocalVerts.size() || range.vertexCount > outHeadLocalVerts.size() - range.firstVertex) { outBunRanges.clear(); break; }
+				}
+			}
+		}
 		return true;
 	}
 
@@ -908,6 +935,49 @@ namespace Rococo::Animatrix
 		return new HairStyleTextureCache(platform);
 	}
 
+	// Splits a hairstyle mesh into sections: the hair cards keep the card strip maps, and each bun range gets its braid maps.
+	// Every section shares the card palette, so buns take the hair colours
+	void AppendHairStyleSections(Platform& platform, IHairCardTextures& textures, IHairBraidTextures& braids, uint32 vertexCount, const std::vector<HairBunVertexRange>& bunRanges, OUT std::vector<RAL::RALMeshSection>& outSections)
+	{
+		outSections.clear();
+		auto shader = platform.graphics.renderer.Shaders().CreatePixelShader("!shaders/compiled/doll.g.cns.clip.hair.scales.ps");
+		auto addCards = [&](uint32 first, uint32 count)
+		{
+			if (count == 0) return;
+			RAL::RALMeshSection section{};
+			section.firstVertex = first;
+			section.vertexCount = count;
+			section.colour = textures.ColourTexture();
+			section.hairPalette = textures.PaletteTexture();
+			section.normal = textures.NormalTexture();
+			section.srmf = textures.SrmfTexture();
+			section.hairTangent = textures.TangentTexture();
+			section.psAmbientShader = shader;
+			section.isTwoSided = true;
+			section.isAlphaClipped = true;
+			outSections.push_back(section);
+		};
+		std::vector<HairBunVertexRange> sorted = bunRanges;
+		std::sort(sorted.begin(), sorted.end(), [](const HairBunVertexRange& a, const HairBunVertexRange& b) { return a.firstVertex < b.firstVertex; });
+		uint32 cursor = 0;
+		for (const auto& range : sorted)
+		{
+			if (range.firstVertex < cursor || range.firstVertex + range.vertexCount > vertexCount) continue;
+			addCards(cursor, range.firstVertex - cursor);
+			RAL::RALMeshSection section{};
+			section.firstVertex = range.firstVertex;
+			section.vertexCount = range.vertexCount;
+			braids.GetMaps(range.depthStrength, OUT section.colour, OUT section.normal, OUT section.srmf, OUT section.hairTangent);
+			section.hairPalette = textures.PaletteTexture();
+			section.psAmbientShader = shader;
+			section.isTwoSided = true;
+			section.isAlphaClipped = true;
+			outSections.push_back(section);
+			cursor = range.firstVertex + range.vertexCount;
+		}
+		addCards(cursor, vertexCount - cursor);
+	}
+
 	bool BuildHairStyleMeshForHead(
 		Platform& platform,
 		IHairStyleTextureCache& texCache,
@@ -921,9 +991,10 @@ namespace Rococo::Animatrix
 	{
 		HairCardSettings cardSettings{};
 		std::vector<ObjectVertex> verts;
+		std::vector<HairBunVertexRange> bunRanges;
 		if (IsBakedHairStyleFileName(fileName))
 		{
-			if (!LoadBakedHairStyleModel(platform, fileName, OUT cardSettings, OUT verts, errBuf, errCap))
+			if (!LoadBakedHairStyleModel(platform, fileName, OUT cardSettings, OUT verts, OUT bunRanges, errBuf, errCap))
 			{
 				return false;
 			}
@@ -955,9 +1026,14 @@ namespace Rococo::Animatrix
 			}
 			for (const auto& bun : data.buns)
 			{
-				Vec3 bunAxis = HairBunSkullAxis(surface, bun.attachPos, bun.settings.radius * 1.06f + 0.5f * bun.settings.coilWidth, bun.attachNormal);
+				Vec3 bunAxis = HairBunSkullAxis(surface, bun.attachPos, bun.settings.ringRadius + bun.settings.tubeRadius, bun.attachNormal);
 				Vec3 bunPos = HairBunSeatedPos(surface, bun.attachPos, bunAxis, bun.settings);
-				EmitHairBunVertices(bunPos, bunAxis, bun.settings, OUT verts);
+				HairBunVertexRange range{};
+				range.firstVertex = (uint32)verts.size();
+				EmitHairBunVertices(bunPos, bunAxis, bun.settings, &texCache.Braids(), OUT verts);
+				range.vertexCount = (uint32)verts.size() - range.firstVertex;
+				range.depthStrength = bun.settings.depthStrength;
+				if (range.vertexCount > 0) bunRanges.push_back(range);
 			}
 		}
 
@@ -985,18 +1061,12 @@ namespace Rococo::Animatrix
 		}
 
 		mb.SetShadowCasting(to_fstring(meshName), true);
-		RAL::RALMeshSection section{};
-		section.firstVertex = 0;
-		section.vertexCount = (uint32)verts.size();
-		section.colour = textures.ColourTexture();
-		section.hairPalette = textures.PaletteTexture();
-		section.normal = textures.NormalTexture();
-		section.srmf = textures.SrmfTexture();
-		section.hairTangent = textures.TangentTexture();
-		section.psAmbientShader = platform.graphics.renderer.Shaders().CreatePixelShader("!shaders/compiled/doll.g.cns.clip.hair.scales.ps");
-		section.isTwoSided = true;
-		section.isAlphaClipped = true;
-		platform.graphics.renderer.Meshes().SetMeshSections(meshId, &section, 1);
+		std::vector<RAL::RALMeshSection> sections;
+		AppendHairStyleSections(platform, textures, texCache.Braids(), (uint32)verts.size(), bunRanges, OUT sections);
+		platform.graphics.renderer.Meshes().SetMeshSections(meshId, sections.data(), (uint32)sections.size());
+		std::vector<float> boundDepths;
+		for (const auto& range : bunRanges) boundDepths.push_back(range.depthStrength);
+		texCache.Braids().SetCombinedMeshDepths(meshName, boundDepths);
 
 		if (!ioEntityId || !platform.world.ECS.IsActive(ioEntityId))
 		{

@@ -3228,13 +3228,14 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				ButtonSpec{ "Generate", EAnimatrixAction::HairBunGenerate }
 			}); recordTabRow(1);
 			hairBunStateText = &AddReadOnly("Bun state"); recordTabRow(1);
-			AddSlider("Coils", EAnimatrixSetting::HairBunCoils, 1.0, 12.0, 1.0, 1.0, "%.0f"); recordTabRow(1);
-			AddSlider("Coil width", EAnimatrixSetting::HairBunCoilWidth, 0.8, 20.0, 0.1, 0.01, "%.1f cm"); recordTabRow(1);
-			AddSlider("Turns", EAnimatrixSetting::HairBunTurns, 0.5, 6.0, 0.1, 1.0, "%.1f"); recordTabRow(1);
-			AddSlider("Radius", EAnimatrixSetting::HairBunRadius, 1.5, 15.0, 0.25, 0.01, "%.1f cm"); recordTabRow(1);
+			AddSlider("Rings", EAnimatrixSetting::HairBunRings, 1.0, 8.0, 1.0, 1.0, "%.0f"); recordTabRow(1);
+			AddSlider("Tube radius", EAnimatrixSetting::HairBunTubeRadius, 0.4, 5.0, 0.1, 0.01, "%.1f cm"); recordTabRow(1);
+			AddSlider("Ring radius", EAnimatrixSetting::HairBunRadius, 1.0, 12.0, 0.25, 0.01, "%.1f cm"); recordTabRow(1);
 			AddSlider("Height", EAnimatrixSetting::HairBunHeight, 1.0, 15.0, 0.25, 0.01, "%.1f cm"); recordTabRow(1);
 			AddSlider("Twist", EAnimatrixSetting::HairBunTwist, -180.0, 180.0, 5.0, 1.0, "%.0f deg"); recordTabRow(1);
-			AddSlider("Braids", EAnimatrixSetting::HairBunBraids, 0.0, 12.0, 1.0, 1.0, "%.0f"); recordTabRow(1);
+			AddSlider("Tilt", EAnimatrixSetting::HairBunTilt, -60.0, 60.0, 1.0, 1.0, "%.0f deg"); recordTabRow(1);
+			AddSlider("Braid pitch", EAnimatrixSetting::HairBunBraidPitch, 0.8, 8.0, 0.1, 0.01, "%.1f cm"); recordTabRow(1);
+			AddSlider("Depth", EAnimatrixSetting::HairBunDepth, 0.0, 2.0, 0.05, 1.0, "%.2f"); recordTabRow(1);
 
 			AddHeader("Bun Spec (SEXML)"); recordTabRow(1);
 			{
@@ -4223,13 +4224,14 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixSetting::HairPartingRightCurl: return (float)hairShown.sides[1].curlLevel;
 			case EAnimatrixSetting::HairPartingGather: return hairShown.sides[0].gather;
 			case EAnimatrixSetting::HairPartingRightGather: return hairShown.sides[1].gather;
-			case EAnimatrixSetting::HairBunCoils: return (float)hairShown.bunSettings.coilCount;
-			case EAnimatrixSetting::HairBunCoilWidth: return hairShown.bunSettings.coilWidth;
-			case EAnimatrixSetting::HairBunTurns: return hairShown.bunSettings.turns;
-			case EAnimatrixSetting::HairBunRadius: return hairShown.bunSettings.radius;
+			case EAnimatrixSetting::HairBunRings: return (float)hairShown.bunSettings.ringCount;
+			case EAnimatrixSetting::HairBunTubeRadius: return hairShown.bunSettings.tubeRadius;
+			case EAnimatrixSetting::HairBunBraidPitch: return hairShown.bunSettings.braidPitch;
+			case EAnimatrixSetting::HairBunRadius: return hairShown.bunSettings.ringRadius;
 			case EAnimatrixSetting::HairBunHeight: return hairShown.bunSettings.height;
 			case EAnimatrixSetting::HairBunTwist: return hairShown.bunSettings.twistDeg;
-			case EAnimatrixSetting::HairBunBraids: return (float)hairShown.bunSettings.braidCount;
+			case EAnimatrixSetting::HairBunTilt: return hairShown.bunSettings.tiltDeg;
+			case EAnimatrixSetting::HairBunDepth: return hairShown.bunSettings.depthStrength;
 			case EAnimatrixSetting::CombatRecordBufferMB: return (float)weaponShown.recordBufferMB;
 			case EAnimatrixSetting::AnalysisScrubFrame: return (float)analysisShown.currentPos;
 			case EAnimatrixSetting::AnalysisSpeed: return analysisShown.playbackSpeed;

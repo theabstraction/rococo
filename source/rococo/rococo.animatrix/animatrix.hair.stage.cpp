@@ -741,6 +741,7 @@ namespace Rococo::Animatrix
 
 			HairCardSettings cardSettings;
 			AutoFree<IHairCardTextures> cardTextures;
+			AutoFree<IHairBraidTextures> braidTextures;
 			AutoFree<IHairPartingSystem> partings;
 			AutoFree<IHairBunSystem> buns;
 			bool isViewingBakedModel = false;
@@ -2717,6 +2718,7 @@ namespace Rococo::Animatrix
 			HairStage(Platform& _platform)
 				: platform(_platform)
 				, cardTextures(CreateHairCardTextures(_platform))
+				, braidTextures(CreateHairBraidTextures(_platform))
 				, partings(CreateHairPartingSystem(_platform))
 				, buns(CreateHairBunSystem(_platform))
 			{
@@ -2769,6 +2771,7 @@ namespace Rococo::Animatrix
 					bakedMeshName = "";
 				}
 				isViewingBakedModel = false;
+				if (braidTextures) braidTextures->SetCombinedMeshDepths("animatrix.hair.baked.preview", std::vector<float>());
 			}
 
 			~HairStage()
@@ -3812,7 +3815,8 @@ namespace Rococo::Animatrix
 				Matrix4x4 worldToHead = InvertMatrix(HeadBoneWorldMatrix());
 				std::vector<ObjectVertex> verts;
 				if (partings) partings->AppendAllVertices(worldToHead, headSurface, OUT verts);
-				if (buns) buns->AppendAllVertices(worldToHead, headSurface, OUT verts);
+				std::vector<HairBunVertexRange> bunRanges;
+				if (buns) buns->AppendAllVertices(worldToHead, headSurface, OUT verts, OUT bunRanges);
 				for (const auto& card : placedCards)
 				{
 					if (!card.hasMesh) continue;
@@ -3837,7 +3841,7 @@ namespace Rococo::Animatrix
 					}
 				}
 				char err[256] = {};
-				if (!SaveBakedHairStyleModel(platform, name, cardSettings, verts, OUT err, sizeof(err)))
+				if (!SaveBakedHairStyleModel(platform, name, cardSettings, verts, bunRanges, OUT err, sizeof(err)))
 				{
 					status = err;
 					return false;
@@ -3864,7 +3868,8 @@ namespace Rococo::Animatrix
 				{
 					HairCardSettings loadedSettings{};
 					std::vector<ObjectVertex> verts;
-					if (!LoadBakedHairStyleModel(platform, fileName, OUT loadedSettings, OUT verts, OUT err, sizeof(err)))
+					std::vector<HairBunVertexRange> bakedBunRanges;
+					if (!LoadBakedHairStyleModel(platform, fileName, OUT loadedSettings, OUT verts, OUT bakedBunRanges, OUT err, sizeof(err)))
 					{
 						status = err;
 						return false;
@@ -3886,18 +3891,12 @@ namespace Rococo::Animatrix
 					if (mb.TryGetByName(bakedMeshName.c_str(), OUT meshId, OUT bounds))
 					{
 						mb.SetShadowCasting(to_fstring(bakedMeshName), true);
-						RAL::RALMeshSection section{};
-						section.firstVertex = 0;
-						section.vertexCount = (uint32)verts.size();
-						section.colour = cardTextures->ColourTexture();
-						section.hairPalette = cardTextures->PaletteTexture();
-						section.normal = cardTextures->NormalTexture();
-						section.srmf = cardTextures->SrmfTexture();
-						section.hairTangent = cardTextures->TangentTexture();
-						section.psAmbientShader = platform.graphics.renderer.Shaders().CreatePixelShader("!shaders/compiled/doll.g.cns.clip.hair.scales.ps");
-						section.isTwoSided = true;
-						section.isAlphaClipped = true;
-						platform.graphics.renderer.Meshes().SetMeshSections(meshId, &section, 1);
+						std::vector<RAL::RALMeshSection> sections;
+						AppendHairStyleSections(platform, *cardTextures, *braidTextures, (uint32)verts.size(), bakedBunRanges, OUT sections);
+						platform.graphics.renderer.Meshes().SetMeshSections(meshId, sections.data(), (uint32)sections.size());
+						std::vector<float> boundDepths;
+						for (const auto& range : bakedBunRanges) boundDepths.push_back(range.depthStrength);
+						braidTextures->SetCombinedMeshDepths("animatrix.hair.baked.preview", boundDepths);
 
 						bakedEntityId = platform.world.ECS.NewROID();
 						auto body = API::ForIBodyComponent::Add(bakedEntityId);

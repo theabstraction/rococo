@@ -13,6 +13,7 @@
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.garment.stage.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.gui.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.hair.buns.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.hair.braid.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.hair.cards.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.hair.partings.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.hair.stage.cpp" />

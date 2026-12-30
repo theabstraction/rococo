@@ -3932,31 +3932,31 @@ namespace
 				hairStage->SetPartingSideSettings(1, ps);
 				break;
 			}
-			case EAnimatrixSetting::HairBunCoils:
+			case EAnimatrixSetting::HairBunRings:
 			{
 				HairBunSettings bs = hairStage->BunSettings();
-				bs.coilCount = (int32)roundf(value);
+				bs.ringCount = (int32)roundf(value);
 				hairStage->SetBunSettings(bs);
 				break;
 			}
-			case EAnimatrixSetting::HairBunCoilWidth:
+			case EAnimatrixSetting::HairBunTubeRadius:
 			{
 				HairBunSettings bs = hairStage->BunSettings();
-				bs.coilWidth = value;
+				bs.tubeRadius = value;
 				hairStage->SetBunSettings(bs);
 				break;
 			}
-			case EAnimatrixSetting::HairBunTurns:
+			case EAnimatrixSetting::HairBunBraidPitch:
 			{
 				HairBunSettings bs = hairStage->BunSettings();
-				bs.turns = value;
+				bs.braidPitch = value;
 				hairStage->SetBunSettings(bs);
 				break;
 			}
 			case EAnimatrixSetting::HairBunRadius:
 			{
 				HairBunSettings bs = hairStage->BunSettings();
-				bs.radius = value;
+				bs.ringRadius = value;
 				hairStage->SetBunSettings(bs);
 				break;
 			}
@@ -3964,13 +3964,6 @@ namespace
 			{
 				HairBunSettings bs = hairStage->BunSettings();
 				bs.height = value;
-				hairStage->SetBunSettings(bs);
-				break;
-			}
-			case EAnimatrixSetting::HairBunBraids:
-			{
-				HairBunSettings bs = hairStage->BunSettings();
-				bs.braidCount = (int32)roundf(value);
 				hairStage->SetBunSettings(bs);
 				break;
 			}
@@ -3993,6 +3986,20 @@ namespace
 			{
 				HairBunSettings bs = hairStage->BunSettings();
 				bs.twistDeg = value;
+				hairStage->SetBunSettings(bs);
+				break;
+			}
+			case EAnimatrixSetting::HairBunTilt:
+			{
+				HairBunSettings bs = hairStage->BunSettings();
+				bs.tiltDeg = value;
+				hairStage->SetBunSettings(bs);
+				break;
+			}
+			case EAnimatrixSetting::HairBunDepth:
+			{
+				HairBunSettings bs = hairStage->BunSettings();
+				bs.depthStrength = value;
 				hairStage->SetBunSettings(bs);
 				break;
 			}

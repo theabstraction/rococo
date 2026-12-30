@@ -1,5 +1,5 @@
 // Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
-// Coiled hair bun editor and standalone SEXML bun spec serialization for the Animatrix Hair Editor.
+// Ring hair bun editor and standalone SEXML bun spec serialization for the Animatrix Hair Editor.
 
 #include "animatrix.h"
 #include "animatrix.impl.h"
@@ -39,14 +39,15 @@ namespace Rococo::Animatrix
 		HairBunSettings ClampBunSettings(const HairBunSettings& in)
 		{
 			HairBunSettings s = in;
-			s.coilCount = clamp(s.coilCount, 1, 12);
-			s.coilWidth = clamp(s.coilWidth, 0.008f, 0.200f);
-			s.turns = clamp(s.turns, 0.5f, 6.0f);
-			s.radius = clamp(s.radius, 0.015f, 0.150f);
+			s.ringCount = clamp(s.ringCount, 1, 8);
+			s.ringRadius = clamp(s.ringRadius, 0.010f, 0.120f);
+			s.tubeRadius = clamp(s.tubeRadius, 0.004f, 0.050f);
 			s.height = clamp(s.height, 0.010f, 0.150f);
+			s.tiltDeg = clamp(s.tiltDeg, -60.0f, 60.0f);
 			s.twistDeg = clamp(s.twistDeg, -180.0f, 180.0f);
+			s.braidPitch = clamp(s.braidPitch, 0.008f, 0.080f);
+			s.depthStrength = clamp(s.depthStrength, 0.0f, 2.0f);
 			s.seed = clamp(s.seed, 1, 999);
-			s.braidCount = clamp(s.braidCount, 0, s.coilCount);
 			return s;
 		}
 
@@ -119,11 +120,14 @@ namespace Rococo::Animatrix
 			Vec3 fittedPos{ 0.0f, 0.0f, 0.0f };   // Base centre after seating into the scalp
 			Vec3 fittedAxis{ 0.0f, 0.0f, 1.0f };  // Axis from the skull shape
 			bool fitted = false;
+			bool boundBraid = false;       // The current mesh section holds a braid texture
+			float boundBraidDepth = 0.0f;  // Depth strength of the braid texture that mesh section holds
 		};
 
 		class HairBunSystem final : public IHairBunSystem
 		{
 			Platform& platform;
+			AutoFree<IHairBraidTextures> braidTextures;
 			std::vector<HairBun> buns;
 			uint32 nextBunId = 1;
 			uint32 nextMeshSerial = 1;
@@ -133,6 +137,18 @@ namespace Rococo::Animatrix
 			Vec3 cursorPos{ 0.0f, 0.0f, 0.0f };
 			Vec3 cursorNormal{ 0.0f, 0.0f, 1.0f };
 			HairBunSettings defaultSettings;
+
+			// Keeps the braid textures that live bun meshes are bound to. The renderer releases textures immediately,
+			// so this runs only after the mesh sections have been replaced or the mesh removed
+			void TrimBraidTextures()
+			{
+				std::vector<float> live;
+				for (const auto& b : buns)
+				{
+					if (b.boundBraid) live.push_back(b.boundBraidDepth);
+				}
+				braidTextures->ReleaseUnused(live);
+			}
 
 			void ReleaseBunMesh(HairBun& bun)
 			{
@@ -153,12 +169,14 @@ namespace Rococo::Animatrix
 				}
 				bun.hasMesh = false;
 				bun.triCount = 0;
+				bun.boundBraid = false;
+				TrimBraidTextures();
 			}
 
 			void FitBun(HairBun& bun, const IHairHeadSurface& surface) const
 			{
 				bun.settings = ClampBunSettings(bun.settings);
-				float foot = bun.settings.radius * 1.06f + 0.5f * bun.settings.coilWidth;
+				float foot = bun.settings.ringRadius + bun.settings.tubeRadius;
 				bun.fittedAxis = HairBunSkullAxis(surface, bun.attachPos, foot, bun.attachNormal);
 				bun.fittedPos = HairBunSeatedPos(surface, bun.attachPos, bun.fittedAxis, bun.settings);
 				bun.fitted = surface.IsValid();
@@ -186,7 +204,7 @@ namespace Rococo::Animatrix
 				}
 
 				std::vector<ObjectVertex> verts;
-				EmitHairBunVertices(bun.fitted ? bun.fittedPos : bun.attachPos, bun.fitted ? bun.fittedAxis : bun.attachNormal, bun.settings, OUT verts);
+				EmitHairBunVertices(bun.fitted ? bun.fittedPos : bun.attachPos, bun.fitted ? bun.fittedAxis : bun.attachNormal, bun.settings, &*braidTextures, OUT verts);
 				if (verts.size() < 3)
 				{
 					ReleaseBunMesh(bun);
@@ -208,15 +226,16 @@ namespace Rococo::Animatrix
 					RAL::RALMeshSection section{};
 					section.firstVertex = 0;
 					section.vertexCount = (uint32)verts.size();
-					section.colour = textures.ColourTexture();
+					// The braid maps, and the hair card palette so the bun takes the same root, tip and variation colours as the rest of the hair
+					braidTextures->GetMaps(bun.settings.depthStrength, OUT section.colour, OUT section.normal, OUT section.srmf, OUT section.hairTangent);
 					section.hairPalette = textures.PaletteTexture();
-					section.normal = textures.NormalTexture();
-					section.srmf = textures.SrmfTexture();
-					section.hairTangent = textures.TangentTexture();
 					section.psAmbientShader = platform.graphics.renderer.Shaders().CreatePixelShader("!shaders/compiled/doll.g.cns.clip.hair.scales.ps");
 					section.isTwoSided = true;
 					section.isAlphaClipped = true;
 					platform.graphics.renderer.Meshes().SetMeshSections(meshId, &section, 1);
+					bun.boundBraid = true;
+					bun.boundBraidDepth = bun.settings.depthStrength;
+					TrimBraidTextures();
 
 					if (!bun.entityId || !platform.world.ECS.IsActive(bun.entityId))
 					{
@@ -239,7 +258,7 @@ namespace Rococo::Animatrix
 			}
 
 		public:
-			explicit HairBunSystem(Platform& _platform) : platform(_platform) {}
+			explicit HairBunSystem(Platform& _platform) : platform(_platform), braidTextures(CreateHairBraidTextures(_platform)) {}
 
 			~HairBunSystem()
 			{
@@ -414,15 +433,16 @@ namespace Rococo::Animatrix
 					RAL::RALMeshSection section{};
 					section.firstVertex = 0;
 					section.vertexCount = (uint32)(bun.triCount * 3);
-					section.colour = textures.ColourTexture();
+					// The braid maps, and the hair card palette so the bun takes the same root, tip and variation colours as the rest of the hair
+					braidTextures->GetMaps(bun.settings.depthStrength, OUT section.colour, OUT section.normal, OUT section.srmf, OUT section.hairTangent);
 					section.hairPalette = textures.PaletteTexture();
-					section.normal = textures.NormalTexture();
-					section.srmf = textures.SrmfTexture();
-					section.hairTangent = textures.TangentTexture();
 					section.psAmbientShader = platform.graphics.renderer.Shaders().CreatePixelShader("!shaders/compiled/doll.g.cns.clip.hair.scales.ps");
 					section.isTwoSided = true;
 					section.isAlphaClipped = true;
 					platform.graphics.renderer.Meshes().SetMeshSections(meshId, &section, 1);
+					bun.boundBraid = true;
+					bun.boundBraidDepth = bun.settings.depthStrength;
+					TrimBraidTextures();
 				}
 			}
 
@@ -434,16 +454,21 @@ namespace Rococo::Animatrix
 				}
 			}
 
-			void AppendAllVertices(const Matrix4x4& worldToHeadLocal, const IHairHeadSurface& surface, OUT std::vector<ObjectVertex>& outVerts) const override
+			void AppendAllVertices(const Matrix4x4& worldToHeadLocal, const IHairHeadSurface& surface, OUT std::vector<ObjectVertex>& outVerts, OUT std::vector<HairBunVertexRange>& outRanges) const override
 			{
 				for (const auto& bunIn : buns)
 				{
 					if (!bunIn.hasMesh) continue;
+					HairBunVertexRange range{};
+					range.firstVertex = (uint32)outVerts.size();
 					HairBun bun = bunIn;
 					FitBun(bun, surface);
 					Vec3 localPos = TransformPosition(worldToHeadLocal, bun.fitted ? bun.fittedPos : bun.attachPos);
 					Vec3 localNorm = NormalizeOrBun(TransformDirection(worldToHeadLocal, bun.fitted ? bun.fittedAxis : bun.attachNormal), Vec3{ 0.0f, 0.0f, 1.0f });
-					EmitHairBunVertices(localPos, localNorm, bun.settings, OUT outVerts);
+					EmitHairBunVertices(localPos, localNorm, bun.settings, &*braidTextures, OUT outVerts);
+					range.vertexCount = (uint32)outVerts.size() - range.firstVertex;
+					range.depthStrength = bun.settings.depthStrength;
+					if (range.vertexCount > 0) outRanges.push_back(range);
 				}
 			}
 
@@ -501,7 +526,7 @@ namespace Rococo::Animatrix
 						Vec3 ref = (fabsf(N.z) < 0.9f) ? Vec3{ 0.0f, 0.0f, 1.0f } : Vec3{ 1.0f, 0.0f, 0.0f };
 						Vec3 u = NormalizeOrBun(Cross(ref, N), Vec3{ 1.0f, 0.0f, 0.0f });
 						Vec3 v = NormalizeOrBun(Cross(N, u), Vec3{ 0.0f, 1.0f, 0.0f });
-						float foot = bun.settings.radius * 1.06f + 0.5f * bun.settings.coilWidth;
+						float foot = bun.settings.ringRadius + bun.settings.tubeRadius;
 						overlay.hasBunAxis = true;
 						overlay.bunAxisBase = bun.fittedPos;
 						overlay.bunAxisTip = bun.fittedPos + N * max(0.02f, bun.settings.height);
@@ -574,10 +599,10 @@ namespace Rococo::Animatrix
 	{
 		if (!surface.IsValid()) return attachPos - axis * 0.002f;
 		HairBunSettings s = settings;
-		s.coilWidth = clamp(s.coilWidth, 0.008f, 0.200f);
-		s.radius = clamp(s.radius, 0.015f, 0.150f);
-		// Outer edge of the base: the outermost coil centre plus half a coil width lying across the scalp
-		float foot = s.radius * 1.06f + 0.5f * s.coilWidth;
+		s.tubeRadius = clamp(s.tubeRadius, 0.004f, 0.050f);
+		s.ringRadius = clamp(s.ringRadius, 0.010f, 0.120f);
+		// Outer edge of the base: the bottom ring centre circle plus its tube
+		float foot = s.ringRadius + s.tubeRadius;
 		Vec3 ref = (fabsf(axis.z) < 0.9f) ? Vec3{ 0.0f, 0.0f, 1.0f } : Vec3{ 1.0f, 0.0f, 0.0f };
 		Vec3 u = NormalizeOrBun(Cross(ref, axis), Vec3{ 1.0f, 0.0f, 0.0f });
 		Vec3 v = NormalizeOrBun(Cross(axis, u), Vec3{ 0.0f, 1.0f, 0.0f });
@@ -600,65 +625,202 @@ namespace Rococo::Animatrix
 
 	namespace
 	{
-		void EmitRibbonStrip(
-			const std::vector<Vec3>& pts,
-			const std::vector<Vec3>& sides,
-			const std::vector<Vec3>& outs,
-			float halfW,
-			float arch,
-			cr_vec3 basePos,
-			cr_vec3 N,
-			bool clampBase,
-			OUT std::vector<Graphics::ObjectVertex>& outVerts)
+		constexpr float BUN_TOP_RING_SCALE = 0.55f;      // Radius of the top ring as a fraction of the bottom ring radius, so the stack narrows to a dome
+		constexpr int32 BUN_TUBE_SEGMENTS = 14;          // Minimum quads round the tube of a ring
+		constexpr int32 BUN_SEGMENTS_PER_PLAIT = 12;     // Quads round the tube for each plait laid round it, so the displaced lobes are resolved
+		constexpr int32 BUN_SEGMENTS_PER_BRAID_PERIOD = 8; // Quads along the ring for each braid period, so the displaced lobes are resolved
+		constexpr float BUN_MIN_RING_STEP_RAD = 0.12f;   // Radians, largest step round a ring, about 7 degrees, for a smooth silhouette
+		constexpr int32 BUN_MIN_RING_SEGMENTS = 24;
+		constexpr int32 BUN_MAX_TRIANGLES_PER_RING = 12000;  // Limits the tessellation of one ring
+		constexpr int32 BUN_MAX_RING_TRIANGLES = 48000;      // Limits the tessellation of all rings of one bun
+		constexpr int32 BUN_MAX_RING_SEGMENTS = 320;
+		constexpr float BUN_CAP_OVERLAP = 0.35f;         // Cap edge reaches this fraction of a tube radius into the top ring, so no gap shows
+		constexpr float BUN_CORE_INSET = 0.6f;           // Core radius inside the ring centre circles, in tube radii, closing gaps between stacked rings
+		constexpr int32 BUN_CAP_RINGS = 3;               // Concentric rings of vertices on the top cap
+		constexpr float BUN_DEG_TO_RAD = 3.14159265f / 180.0f;
+
+		void AddTri(OUT std::vector<Graphics::ObjectVertex>& out, const ObjectVertex& a, const ObjectVertex& b, const ObjectVertex& c, cr_vec3 outward)
 		{
-			const int32 steps = (int32)pts.size() - 1;
-			const auto mat = MaterialVertexData::Untextured(RGBAb(255, 255, 255, 255), 0.5f);
-			ObjectVertex prev[3] = {};
-			ObjectVertex cur[3] = {};
-			for (int32 k = 0; k <= steps; k++)
+			Vec3 faceN = Cross(b.position - a.position, c.position - a.position);
+			if (Dot(faceN, outward) < 0.0f)
 			{
-				const float t = steps > 0 ? (float)k / (float)steps : 0.0f;
-				const Vec3& p = pts[(size_t)k];
-				const Vec3& sideVec = sides[(size_t)k];
-				const Vec3& outN = outs[(size_t)k];
-				Vec3 pL = p - sideVec * halfW;
-				Vec3 pC = p + outN * arch;
-				Vec3 pR = p + sideVec * halfW;
-				if (clampBase)
+				out.push_back(a);
+				out.push_back(c);
+				out.push_back(b);
+			}
+			else
+			{
+				out.push_back(a);
+				out.push_back(b);
+				out.push_back(c);
+			}
+		}
+
+		ObjectVertex MakeVertex(cr_vec3 p, cr_vec3 n, float u, float v)
+		{
+			ObjectVertex ov{};
+			ov.position = p;
+			ov.normal = n;
+			ov.uv = Vec2{ u, v };
+			ov.material = MaterialVertexData::Untextured(RGBAb(255, 255, 255, 255), 0.5f);
+			return ov;
+		}
+
+		// Plaits laid side by side round the tube, a whole number so the texture joins round the tube, chosen so one plait is about as wide as one braid period is long
+		int32 PlaitsRoundTube(float tubeR, float braidPitch)
+		{
+			const float tubeCircumference = 2.0f * PI() * tubeR;
+			return clamp((int32)floorf(tubeCircumference / max(braidPitch, 0.001f) + 0.5f), 1, 8);
+		}
+
+		// Texture repeats along the ring: one repeat holds HAIR_BRAID_PERIODS_PER_REPEAT braid periods, and braid pitch is the length of one period
+		int32 TextureRepeatsAlong(float circumference, float braidPitch)
+		{
+			const float repeatLength = braidPitch * (float)HAIR_BRAID_PERIODS_PER_REPEAT;
+			return max(1, (int32)floorf(circumference / max(repeatLength, 0.001f) + 0.5f));
+		}
+
+		// One ring: a tube of radius tubeR bent round a circle of radius ringR, centred at centre in the plane of U and V, axis N.
+		// V runs round the ring with a whole number of texture repeats, U a whole number of plaits round the tube. The seam duplicates vertices so no triangle spans a UV jump
+		void EmitRing(cr_vec3 centre, cr_vec3 U, cr_vec3 V, cr_vec3 N, float ringR, float tubeR, float braidPitch, float twistTurns, float depthStrength, int32 ringCount, const IHairBraidTextures* braids, OUT std::vector<Graphics::ObjectVertex>& out)
+		{
+			const float circumference = 2.0f * PI() * ringR;
+			const int32 repeats = TextureRepeatsAlong(circumference, braidPitch);
+			const int32 plaits = PlaitsRoundTube(tubeR, braidPitch);
+			int32 segments = (int32)ceilf(2.0f * PI() / BUN_MIN_RING_STEP_RAD);
+			segments = max(segments, repeats * HAIR_BRAID_PERIODS_PER_REPEAT * BUN_SEGMENTS_PER_BRAID_PERIOD);
+			segments = clamp(segments, BUN_MIN_RING_SEGMENTS, BUN_MAX_RING_SEGMENTS);
+			int32 tubeSegments = max(BUN_TUBE_SEGMENTS, plaits * BUN_SEGMENTS_PER_PLAIT);
+			const int32 triangleLimit = min(BUN_MAX_TRIANGLES_PER_RING, BUN_MAX_RING_TRIANGLES / max(ringCount, 1));
+			if (2 * segments * tubeSegments > triangleLimit)
+			{
+				const float scale = sqrtf((float)triangleLimit / (float)(2 * segments * tubeSegments));
+				segments = max(8, (int32)floorf((float)segments * scale));
+				tubeSegments = max(8, (int32)floorf((float)tubeSegments * scale));
+			}
+
+			// Sample the braid relief once per grid point. The closing row and column reuse the first, so the seams have no crack
+			std::vector<float> reliefGrid((size_t)segments * (size_t)tubeSegments, 0.0f);
+			if (braids && depthStrength > 0.0f)
+			{
+				for (int32 i = 0; i < segments; i++)
 				{
-					auto clampPt = [&](Vec3& pt)
+					for (int32 j = 0; j < tubeSegments; j++)
 					{
-						float alongN = Dot(pt - basePos, N);
-						if (alongN < -0.003f) pt = pt + N * (-0.003f - alongN);
-					};
-					clampPt(pL);
-					clampPt(pC);
-					clampPt(pR);
-				}
-				const float us[3] = { 0.0f, 0.5f, 1.0f };
-				const Vec3 ps[3] = { pL, pC, pR };
-				const Vec3 ns[3] = { NormalizeOrBun(outN - sideVec * 0.20f, outN), outN, NormalizeOrBun(outN + sideVec * 0.20f, outN) };
-				for (int32 col = 0; col < 3; col++)
-				{
-					cur[col] = ObjectVertex{};
-					cur[col].position = ps[col];
-					cur[col].normal = ns[col];
-					cur[col].uv = Vec2{ us[col], t };
-					cur[col].material = mat;
-				}
-				if (k > 0)
-				{
-					for (int32 col = 0; col < 2; col++)
-					{
-						outVerts.push_back(prev[col]);
-						outVerts.push_back(prev[col + 1]);
-						outVerts.push_back(cur[col + 1]);
-						outVerts.push_back(prev[col]);
-						outVerts.push_back(cur[col + 1]);
-						outVerts.push_back(cur[col]);
+						const float u = (float)plaits * (float)j / (float)tubeSegments;
+						const float v = (float)repeats * (float)i / (float)segments + twistTurns;
+						reliefGrid[(size_t)i * (size_t)tubeSegments + (size_t)j] = braids->SampleRelief(depthStrength, u, v);
 					}
 				}
-				for (int32 col = 0; col < 3; col++) prev[col] = cur[col];
+			}
+
+			for (int32 i = 0; i < segments; i++)
+			{
+				for (int32 j = 0; j < tubeSegments; j++)
+				{
+					ObjectVertex q[4] = {};
+					Vec3 outward{ 0.0f, 0.0f, 1.0f };
+					for (int32 c = 0; c < 4; c++)
+					{
+						int32 ii = i + (c >> 1);
+						int32 jj = j + (c & 1);
+						// The seam duplicates the UVs, but takes exactly the same position as the start of the ring or tube
+						float phi = 2.0f * PI() * (float)(ii % segments) / (float)segments;
+						float psi = 2.0f * PI() * (float)(jj % tubeSegments) / (float)tubeSegments;
+						Vec3 radial = U * cosf(phi) + V * sinf(phi);
+						// psi = 0 on the outside of the ring, pi/2 on top
+						Vec3 n = radial * cosf(psi) + N * sinf(psi);
+						float v = (float)repeats * (float)ii / (float)segments + twistTurns;
+						float u = (float)plaits * (float)jj / (float)tubeSegments;
+						// Displace the tube by the same braid relief and UVs as the texture, so the lobes stand out of the silhouette.
+						// Keep the smooth tube normal: the normal map already supplies the braid relief, and tilting both would count it twice
+						float relief = reliefGrid[(size_t)(ii % segments) * (size_t)tubeSegments + (size_t)(jj % tubeSegments)];
+						float radius = tubeR * (1.0f + relief);
+						Vec3 p = centre + radial * (ringR + radius * cosf(psi)) + N * (radius * sinf(psi));
+						q[c] = MakeVertex(p, n, u, v);
+						if (c == 0) outward = n;
+					}
+					AddTri(OUT out, q[0], q[2], q[3], outward);
+					AddTri(OUT out, q[0], q[3], q[1], outward);
+				}
+			}
+		}
+
+		// Closes the top of the bun with a slightly domed cap, so the scalp cannot be seen through the hole of the top ring.
+		// The braid texture is laid on it with V running round the cap, continuing the direction of the rings
+		void EmitTopCap(cr_vec3 centre, cr_vec3 U, cr_vec3 V, cr_vec3 N, float capR, float domeH, float braidPitch, float twistTurns, OUT std::vector<Graphics::ObjectVertex>& out)
+		{
+			const int32 repeats = TextureRepeatsAlong(2.0f * PI() * capR, braidPitch);
+			int32 segments = clamp((int32)ceilf(2.0f * PI() / BUN_MIN_RING_STEP_RAD), BUN_MIN_RING_SEGMENTS, BUN_MAX_RING_SEGMENTS);
+			auto capPoint = [&](float phi, float r, OUT Vec3& p, OUT Vec3& n)
+			{
+				float t = capR > 1.0e-5f ? r / capR : 0.0f;
+				Vec3 radial = U * cosf(phi) + V * sinf(phi);
+				p = centre + radial * r + N * (domeH * (1.0f - t * t));
+				n = NormalizeOrBun(N + radial * (2.0f * domeH * t / max(capR, 1.0e-5f)), N);
+			};
+			// Centre fan
+			for (int32 i = 0; i < segments; i++)
+			{
+				float phi0 = 2.0f * PI() * (float)i / (float)segments;
+				float phi1 = 2.0f * PI() * (float)(i + 1) / (float)segments;
+				float r1 = capR / (float)BUN_CAP_RINGS;
+				Vec3 pc{ 0, 0, 0 }, nc{ 0, 0, 1 }, p0{ 0, 0, 0 }, n0{ 0, 0, 1 }, p1{ 0, 0, 0 }, n1{ 0, 0, 1 };
+				capPoint(0.0f, 0.0f, OUT pc, OUT nc);
+				capPoint(phi0, r1, OUT p0, OUT n0);
+				capPoint(phi1, r1, OUT p1, OUT n1);
+				float uCentre = 0.25f;
+				ObjectVertex c = MakeVertex(pc, nc, uCentre, twistTurns);
+				ObjectVertex a = MakeVertex(p0, n0, uCentre + 0.25f / (float)BUN_CAP_RINGS, (float)repeats * (float)i / (float)segments + twistTurns);
+				ObjectVertex b = MakeVertex(p1, n1, uCentre + 0.25f / (float)BUN_CAP_RINGS, (float)repeats * (float)(i + 1) / (float)segments + twistTurns);
+				AddTri(OUT out, c, a, b, N);
+			}
+			for (int32 k = 1; k < BUN_CAP_RINGS; k++)
+			{
+				float ra = capR * (float)k / (float)BUN_CAP_RINGS;
+				float rb = capR * (float)(k + 1) / (float)BUN_CAP_RINGS;
+				for (int32 i = 0; i < segments; i++)
+				{
+					ObjectVertex q[4] = {};
+					for (int32 c = 0; c < 4; c++)
+					{
+						int32 ii = i + (c >> 1);
+						float rr = (c & 1) ? rb : ra;
+						float phi = 2.0f * PI() * (float)ii / (float)segments;
+						Vec3 p{ 0, 0, 0 }, n{ 0, 0, 1 };
+						capPoint(phi, rr, OUT p, OUT n);
+						float u = 0.25f + 0.25f * rr / capR;
+						q[c] = MakeVertex(p, n, u, (float)repeats * (float)ii / (float)segments + twistTurns);
+					}
+					AddTri(OUT out, q[0], q[2], q[3], N);
+					AddTri(OUT out, q[0], q[3], q[1], N);
+				}
+			}
+		}
+
+		// A core inside the rings, from the scalp up to the top cap, so gaps between stacked rings show hair and not the scalp
+		void EmitCore(cr_vec3 base, cr_vec3 U, cr_vec3 V, cr_vec3 N, float coreR, float zBottom, float zTop, float braidPitch, float twistTurns, OUT std::vector<Graphics::ObjectVertex>& out)
+		{
+			if (zTop <= zBottom || coreR <= 0.001f) return;
+			const int32 repeats = TextureRepeatsAlong(2.0f * PI() * coreR, braidPitch);
+			int32 segments = clamp((int32)ceilf(2.0f * PI() / BUN_MIN_RING_STEP_RAD), BUN_MIN_RING_SEGMENTS, BUN_MAX_RING_SEGMENTS);
+			for (int32 i = 0; i < segments; i++)
+			{
+				ObjectVertex q[4] = {};
+				Vec3 outward{ 0, 0, 1 };
+				for (int32 c = 0; c < 4; c++)
+				{
+					int32 ii = i + (c >> 1);
+					float phi = 2.0f * PI() * (float)ii / (float)segments;
+					Vec3 radial = U * cosf(phi) + V * sinf(phi);
+					float z = (c & 1) ? zTop : zBottom;
+					// U runs up the core, once round the braid texture over the core's circumference, so the frame is not degenerate
+						float u = 0.5f + (z - zBottom) / max(2.0f * PI() * coreR, 0.001f);
+						q[c] = MakeVertex(base + radial * coreR + N * z, radial, u, (float)repeats * (float)ii / (float)segments + twistTurns);
+					if (c == 0) outward = radial;
+				}
+				AddTri(OUT out, q[0], q[2], q[3], outward);
+				AddTri(OUT out, q[0], q[3], q[1], outward);
 			}
 		}
 	}
@@ -667,102 +829,95 @@ namespace Rococo::Animatrix
 		cr_vec3 attachPos,
 		cr_vec3 attachNormal,
 		const HairBunSettings& rawSettings,
+		const IHairBraidTextures* braids,
 		OUT std::vector<Graphics::ObjectVertex>& outVerts)
 	{
 		const HairBunSettings s = ClampBunSettings(rawSettings);
-		const Vec3 N = NormalizeOrBun(attachNormal, Vec3{ 0.0f, 0.0f, 1.0f });
-		Vec3 ref = (fabsf(N.z) < 0.9f) ? Vec3{ 0.0f, 0.0f, 1.0f } : Vec3{ 1.0f, 0.0f, 0.0f };
-		Vec3 baseU = NormalizeOrBun(Cross(ref, N), Vec3{ 1.0f, 0.0f, 0.0f });
-		Vec3 baseV = NormalizeOrBun(Cross(N, baseU), Vec3{ 0.0f, 1.0f, 0.0f });
+		const Vec3 N0 = NormalizeOrBun(attachNormal, Vec3{ 0.0f, 0.0f, 1.0f });
+		Vec3 ref = (fabsf(N0.z) < 0.9f) ? Vec3{ 0.0f, 0.0f, 1.0f } : Vec3{ 1.0f, 0.0f, 0.0f };
+		Vec3 baseU = NormalizeOrBun(Cross(ref, N0), Vec3{ 1.0f, 0.0f, 0.0f });
+		Vec3 baseV = NormalizeOrBun(Cross(N0, baseU), Vec3{ 0.0f, 1.0f, 0.0f });
 
-		const float twistRad = s.twistDeg * (PI() / 180.0f);
-		const float ct = cosf(twistRad);
-		const float st = sinf(twistRad);
-		const Vec3 U = baseU * ct + baseV * st;
-		const Vec3 V = -baseU * st + baseV * ct;
+		const float twistRad = s.twistDeg * BUN_DEG_TO_RAD;
+		const Vec3 U = baseU * cosf(twistRad) + baseV * sinf(twistRad);
+		const Vec3 V = -baseU * sinf(twistRad) + baseV * cosf(twistRad);
 
-		const Vec3 bunCentre = attachPos + N * (s.height * 0.28f);
-		const int32 steps = clamp((int32)ceilf(s.turns * 18.0f), 16, 96);
-		const int32 braids = clamp(s.braidCount, 0, s.coilCount);
+		// Tilt leans the bun axis away from the scalp normal, towards U, which the twist turns round the scalp normal
+		const float tiltRad = s.tiltDeg * BUN_DEG_TO_RAD;
+		const Vec3 N = NormalizeOrBun(N0 * cosf(tiltRad) + U * sinf(tiltRad), N0);
+		const Vec3 U2 = NormalizeOrBun(U - N * Dot(U, N), U);
+		const Vec3 V2 = NormalizeOrBun(Cross(N, U2), V);
 
-		for (int32 c = 0; c < s.coilCount; c++)
+		const float twistTurns = s.twistDeg / 360.0f;
+
+		const int32 rings = s.ringCount;
+		const float tubeR = s.tubeRadius;
+		const float zBottom = tubeR;
+		const float zTop = max(s.height - tubeR, tubeR);
+		float topRingR = s.ringRadius;
+		float topZ = zBottom;
+		for (int32 i = 0; i < rings; i++)
 		{
-			const float fracC = (s.coilCount > 1) ? ((float)c / (float)(s.coilCount - 1)) : 0.5f;
-			const float baseAngle = (2.0f * PI() * (float)c) / (float)s.coilCount;
-			const float rScale = 0.92f + 0.14f * fracC;
-			const float hScale = 0.94f + 0.10f * (1.0f - fracC);
-			// The outermost coils (largest radius scale) are the braided ones
-			const bool braided = c >= s.coilCount - braids;
-
-			std::vector<Vec3> centrePts((size_t)steps + 1);
-			for (int32 k = 0; k <= steps; k++)
-			{
-				const float t = (float)k / (float)steps;
-				const float theta = baseAngle + 2.0f * PI() * s.turns * t;
-				const float r = s.radius * rScale * (1.0f - 0.86f * powf(t, 1.25f));
-				const float h = s.height * hScale * sinf(0.5f * PI() * powf(t, 0.85f));
-				centrePts[(size_t)k] = attachPos + U * (r * cosf(theta)) + V * (r * sinf(theta)) + N * (h - 0.002f);
-			}
-
-			std::vector<Vec3> tangs((size_t)steps + 1), sides((size_t)steps + 1), outs((size_t)steps + 1);
-			for (int32 k = 0; k <= steps; k++)
-			{
-				const Vec3& p = centrePts[(size_t)k];
-				Vec3 rawT = (k == 0) ? (centrePts[1] - centrePts[0]) :
-					(k == steps ? (centrePts[(size_t)k] - centrePts[(size_t)(k - 1)]) :
-					(centrePts[(size_t)(k + 1)] - centrePts[(size_t)(k - 1)]));
-				Vec3 tang = NormalizeOrBun(rawT, U);
-				// Ribbon width lies across the coil, roughly along the scalp, so even a coil wider than the bun radius stays a flat coil
-				Vec3 side = Cross(tang, N);
-				Vec3 radial = p - attachPos;
-				radial = radial - N * Dot(radial, N);
-				if (LengthSq(side) < 1.0e-8f) side = radial;
-				side = NormalizeOrBun(side, U);
-				if (LengthSq(radial) > 1.0e-8f && Dot(side, radial) < 0.0f) side = -side;
-				Vec3 domeOut = NormalizeOrBun(p - bunCentre, N);
-				Vec3 outN = NormalizeOrBun(domeOut - tang * Dot(domeOut, tang), N);
-				if (Dot(outN, domeOut) < 0.0f) outN = -outN;
-				tangs[(size_t)k] = tang;
-				sides[(size_t)k] = side;
-				outs[(size_t)k] = outN;
-			}
-
-			if (!braided)
-			{
-				const float halfW = 0.5f * s.coilWidth * 0.86f;
-				const float arch = min(0.006f, halfW * 0.30f);
-				EmitRibbonStrip(centrePts, sides, outs, halfW, arch, attachPos, N, true, OUT outVerts);
-				continue;
-			}
-
-			// Three-strand plait: each strand orbits the coil path, crossing over and under the others
-			const int32 bsteps = clamp(steps * 3, 48, 240);
-			const float strandHalfW = 0.5f * s.coilWidth / 3.0f * 1.15f;
-			const float orbit = s.coilWidth / 3.0f * 0.55f;
-			const float crossings = max(4.0f, s.turns * 6.0f);
-			for (int32 strand = 0; strand < 3; strand++)
-			{
-				std::vector<Vec3> pts((size_t)bsteps + 1), ss((size_t)bsteps + 1), os((size_t)bsteps + 1);
-				const float phase = 2.0f * PI() * (float)strand / 3.0f;
-				for (int32 k = 0; k <= bsteps; k++)
-				{
-					const float t = (float)k / (float)bsteps;
-					const float f = t * (float)steps;
-					int32 i0 = clamp((int32)floorf(f), 0, steps - 1);
-					float fr = f - (float)i0;
-					Vec3 p = centrePts[(size_t)i0] + (centrePts[(size_t)(i0 + 1)] - centrePts[(size_t)i0]) * fr;
-					Vec3 side = NormalizeOrBun(sides[(size_t)i0] + (sides[(size_t)(i0 + 1)] - sides[(size_t)i0]) * fr, sides[(size_t)i0]);
-					Vec3 outN = NormalizeOrBun(outs[(size_t)i0] + (outs[(size_t)(i0 + 1)] - outs[(size_t)i0]) * fr, outs[(size_t)i0]);
-					const float ang = phase + 2.0f * PI() * crossings * t;
-					// Taper the plait at both ends so the strands meet
-					const float taper = min(1.0f, min(t, 1.0f - t) * 12.0f + 0.15f);
-					pts[(size_t)k] = p + side * (orbit * cosf(ang) * taper) + outN * (orbit * 0.8f * sinf(ang) * taper);
-					ss[(size_t)k] = side;
-					os[(size_t)k] = outN;
-				}
-				EmitRibbonStrip(pts, ss, os, strandHalfW, min(0.003f, strandHalfW * 0.3f), attachPos, N, true, OUT outVerts);
-			}
+			float f = rings > 1 ? (float)i / (float)(rings - 1) : 0.0f;
+			float ringR = s.ringRadius * (1.0f - (1.0f - BUN_TOP_RING_SCALE) * f);
+			float z = rings > 1 ? zBottom + (zTop - zBottom) * f : zBottom;
+			EmitRing(attachPos + N * z, U2, V2, N, ringR, tubeR, s.braidPitch, twistTurns, s.depthStrength, rings, braids, OUT outVerts);
+			topRingR = ringR;
+			topZ = z;
 		}
+
+		// Top cap closes the hole of the top ring
+		float capR = max(topRingR - tubeR, 0.0f) + tubeR * BUN_CAP_OVERLAP;
+		EmitTopCap(attachPos + N * topZ, U2, V2, N, capR, tubeR * 0.5f, s.braidPitch, twistTurns, OUT outVerts);
+
+		float coreR = max(0.002f, topRingR - tubeR * BUN_CORE_INSET);
+		EmitCore(attachPos, U2, V2, N, coreR, -0.004f, topZ, s.braidPitch, twistTurns, OUT outVerts);
+	}
+
+	// Writes the ring bun settings of a bun spec or a hairstyle bun
+	void WriteBunSettingsAttributes(ISEXMLBuilder& b, const HairBunSettings& s)
+	{
+		b.AddAtomicAttribute("Rings", s.ringCount);
+		AppendFloatAttr(b, "RingRadius", s.ringRadius);
+		AppendFloatAttr(b, "TubeRadius", s.tubeRadius);
+		AppendFloatAttr(b, "Height", s.height);
+		AppendFloatAttr(b, "TiltDeg", s.tiltDeg);
+		AppendFloatAttr(b, "TwistDeg", s.twistDeg);
+		AppendFloatAttr(b, "BraidPitch", s.braidPitch);
+		AppendFloatAttr(b, "DepthStrength", s.depthStrength);
+		b.AddAtomicAttribute("Seed", s.seed);
+	}
+
+	// Reads ring bun settings. Older Strands and Braids attributes are ignored: every bun is a three strand plait. A bun saved by the older coiled bun editor has Coils and no Rings: its size is mapped to rings,
+	// keeping the outer footprint (base radius plus half a coil width) and taking the tube radius from half the coil width
+	void ReadBunSettingsAttributes(const ISEXMLDirective& d, OUT HairBunSettings& s)
+	{
+		s.seed = ParseIntAttr(d, "Seed", s.seed);
+		s.height = ParseFloatAttr(d, "Height", s.height);
+		s.twistDeg = ParseFloatAttr(d, "TwistDeg", s.twistDeg);
+		if (d.FindAttributeByName("Rings"))
+		{
+			s.ringCount = ParseIntAttr(d, "Rings", s.ringCount);
+			s.ringRadius = ParseFloatAttr(d, "RingRadius", s.ringRadius);
+			s.tubeRadius = ParseFloatAttr(d, "TubeRadius", s.tubeRadius);
+			s.tiltDeg = ParseFloatAttr(d, "TiltDeg", s.tiltDeg);
+			s.braidPitch = ParseFloatAttr(d, "BraidPitch", s.braidPitch);
+			s.depthStrength = ParseFloatAttr(d, "DepthStrength", s.depthStrength);
+			return;
+		}
+		if (!d.FindAttributeByName("Coils")) return;
+		const int32 coils = clamp(ParseIntAttr(d, "Coils", 3), 1, 12);
+		const float coilWidth = clamp(ParseFloatAttr(d, "CoilWidth", 0.025f), 0.008f, 0.200f);
+		const float turns = clamp(ParseFloatAttr(d, "Turns", 2.0f), 0.5f, 6.0f);
+		const float oldRadius = clamp(ParseFloatAttr(d, "Radius", 0.045f), 0.015f, 0.150f);
+		const float oldFoot = oldRadius * 1.06f + 0.5f * coilWidth;
+		s.tubeRadius = clamp(0.5f * coilWidth, 0.004f, 0.050f);
+		s.ringRadius = clamp(oldFoot - s.tubeRadius, 0.010f, 0.120f);
+		// The old coils were ribbons spiralling up a dome; one ring for every two coils, at least two, gives a similar stack
+		s.ringCount = coils == 1 ? 1 : clamp((coils + 1) / 2, 2, 8);
+		// Old turns wound each coil round the bun; more turns meant a tighter wind, mapped to a shorter braid repeat
+		s.braidPitch = clamp(0.06f / turns, 0.008f, 0.080f);
+		s.tiltDeg = 0.0f;
 	}
 
 	bool SaveBunSpecSEXML(Platform& platform, cstr name, const HairBunSettings& rawSettings, OUT char* errBuf, size_t errCap)
@@ -782,15 +937,8 @@ namespace Rococo::Animatrix
 			OS::SaveSXMLBySysPath(sysPath, false, [&s](ISEXMLBuilder& b)
 			{
 				b.AddDirective("HairBunSpec");
-				b.AddAtomicAttribute("Version", 1);
-				b.AddAtomicAttribute("Coils", s.coilCount);
-				AppendFloatAttr(b, "CoilWidth", s.coilWidth);
-				AppendFloatAttr(b, "Turns", s.turns);
-				AppendFloatAttr(b, "Radius", s.radius);
-				AppendFloatAttr(b, "Height", s.height);
-				AppendFloatAttr(b, "TwistDeg", s.twistDeg);
-				b.AddAtomicAttribute("Seed", s.seed);
-				b.AddAtomicAttribute("Braids", s.braidCount);
+				b.AddAtomicAttribute("Version", 2);
+				WriteBunSettingsAttributes(b, s);
 				b.CloseDirective();
 			});
 			return true;
@@ -829,14 +977,7 @@ namespace Rococo::Animatrix
 				{
 					auto& d = top[i];
 					if (!EqI(d.FQName(), "HairBunSpec")) continue;
-					loaded.coilCount = ParseIntAttr(d, "Coils", loaded.coilCount);
-					loaded.coilWidth = ParseFloatAttr(d, "CoilWidth", loaded.coilWidth);
-					loaded.turns = ParseFloatAttr(d, "Turns", loaded.turns);
-					loaded.radius = ParseFloatAttr(d, "Radius", loaded.radius);
-					loaded.height = ParseFloatAttr(d, "Height", loaded.height);
-					loaded.twistDeg = ParseFloatAttr(d, "TwistDeg", loaded.twistDeg);
-					loaded.seed = ParseIntAttr(d, "Seed", loaded.seed);
-					loaded.braidCount = ParseIntAttr(d, "Braids", 0);
+					ReadBunSettingsAttributes(d, OUT loaded);
 					found = true;
 					break;
 				}

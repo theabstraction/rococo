@@ -299,6 +299,33 @@ namespace Rococo::Animatrix
 
 	[[nodiscard]] IHairCardTextures* CreateHairCardTextures(Platform& platform);
 
+	// ---- animatrix.hair.braid.cpp: procedural braided bundle texture for hair buns ----
+
+	ROCOCO_INTERFACE IHairBraidTextures
+	{
+		// Generates, if needed, the three strand braid maps for this depth strength, and gives the colour scales, normal, SRMF and strand tangent maps
+		virtual void GetMaps(float depthStrength, OUT ID_TEXTURE& scales, OUT ID_TEXTURE& normal, OUT ID_TEXTURE& srmf, OUT ID_TEXTURE& tangent) = 0;
+		// Signed braid relief at texture coordinates (u, v), as a fraction of the bun tube radius, scaled by depth strength; 0 at depth 0
+		virtual float SampleRelief(float depthStrength, float u, float v) const = 0;
+		// Releases the depth-dependent textures of every depth not in liveDepths. The caller must list the depth of every mesh still bound to this cache,
+		// because the renderer frees a released texture at once and does not track mesh sections
+		virtual void ReleaseUnused(const std::vector<float>& liveDepths) = 0;
+		// Records the depths bound by a combined hairstyle mesh, replacing its previous depths, and releases textures no recorded mesh uses
+		virtual void SetCombinedMeshDepths(cstr meshName, const std::vector<float>& depths) = 0;
+		virtual void Free() = 0;
+	};
+
+	[[nodiscard]] IHairBraidTextures* CreateHairBraidTextures(Platform& platform);
+	constexpr int32 HAIR_BRAID_PERIODS_PER_REPEAT = 2; // Braid periods along V in one braid texture repeat
+
+	// A run of bun vertices inside a combined hairstyle mesh, drawn with its own braid texture
+	struct HairBunVertexRange
+	{
+		uint32 firstVertex = 0;
+		uint32 vertexCount = 0;
+		float depthStrength = 1.0f;
+	};
+
 	// ---- animatrix.hair.partings.cpp: scalp parting curves and layered fan hair card generation ----
 
 	ROCOCO_INTERFACE IHairHeadSurface
@@ -464,7 +491,7 @@ namespace Rococo::Animatrix
 		virtual void RefitToScalp(const IHairHeadSurface& surface, IHairCardTextures& textures, const HairCardSettings& cardSettings) = 0;
 		virtual void RefreshTextures(IHairCardTextures& textures) = 0;
 		virtual void AppendSceneEntities(Graphics::ISceneBuilder& sb) const = 0;
-		virtual void AppendAllVertices(const Matrix4x4& worldToHeadLocal, const IHairHeadSurface& surface, OUT std::vector<Graphics::ObjectVertex>& outVerts) const = 0;
+		virtual void AppendAllVertices(const Matrix4x4& worldToHeadLocal, const IHairHeadSurface& surface, OUT std::vector<Graphics::ObjectVertex>& outVerts, OUT std::vector<HairBunVertexRange>& outRanges) const = 0;
 		virtual void ExportRecords(const Matrix4x4& worldToHeadLocal, OUT std::vector<HairStyleBunRecord>& outRecords) const = 0;
 		virtual void ImportRecords(const std::vector<HairStyleBunRecord>& records, const Matrix4x4& headLocalToWorld, const IHairHeadSurface& surface, IHairCardTextures& textures, const HairCardSettings& cardSettings) = 0;
 		virtual void GetOverlay(OUT HairPartingOverlay& overlay) const = 0;
@@ -473,11 +500,13 @@ namespace Rococo::Animatrix
 	};
 
 	[[nodiscard]] IHairBunSystem* CreateHairBunSystem(Platform& platform);
-	void EmitHairBunVertices(cr_vec3 attachPos, cr_vec3 attachNormal, const HairBunSettings& settings, OUT std::vector<Graphics::ObjectVertex>& outVerts);
+	void EmitHairBunVertices(cr_vec3 attachPos, cr_vec3 attachNormal, const HairBunSettings& settings, const IHairBraidTextures* braids, OUT std::vector<Graphics::ObjectVertex>& outVerts);
 	// Bun axis from the overall skull: the direction out of the cranium centre, averaged over the bun footprint. Independent of single triangles and of the camera
 	Vec3 HairBunSkullAxis(const IHairHeadSurface& surface, cr_vec3 attachPos, float footprint, cr_vec3 fallback);
 	// Seats the bun so its base rim sinks into the curved scalp: moves attachPos inward along the axis as needed
 	Vec3 HairBunSeatedPos(const IHairHeadSurface& surface, cr_vec3 attachPos, cr_vec3 axis, const HairBunSettings& settings);
+	void WriteBunSettingsAttributes(Sex::SEXML::ISEXMLBuilder& b, const HairBunSettings& settings);
+	void ReadBunSettingsAttributes(const Sex::SEXML::ISEXMLDirective& d, OUT HairBunSettings& settings);
 	bool SaveBunSpecSEXML(Platform& platform, cstr name, const HairBunSettings& settings, OUT char* errBuf, size_t errCap);
 	bool LoadBunSpecSEXML(Platform& platform, cstr fileName, OUT HairBunSettings& outSettings, OUT char* errBuf, size_t errCap);
 	void ListSavedBunSpecs(Platform& platform, OUT std::vector<HString>& outFiles);
@@ -485,16 +514,18 @@ namespace Rococo::Animatrix
 	ROCOCO_INTERFACE IHairStyleTextureCache
 	{
 		virtual IHairCardTextures& GetOrCreate(const HairCardSettings& settings) = 0;
+		virtual IHairBraidTextures& Braids() = 0;
 		virtual void Free() = 0;
 	};
 
 	[[nodiscard]] IHairStyleTextureCache* CreateHairStyleTextureCache(Platform& platform);
 	bool SaveEditableHairStyleSEXML(Platform& platform, cstr name, const HairStyleEditableData& data, OUT char* errBuf, size_t errCap);
 	bool LoadEditableHairStyleSEXML(Platform& platform, cstr fileName, OUT HairStyleEditableData& outData, OUT char* errBuf, size_t errCap);
-	bool SaveBakedHairStyleModel(Platform& platform, cstr name, const HairCardSettings& cardSettings, const std::vector<Graphics::ObjectVertex>& headLocalVerts, OUT char* errBuf, size_t errCap);
-	bool LoadBakedHairStyleModel(Platform& platform, cstr fileName, OUT HairCardSettings& outCardSettings, OUT std::vector<Graphics::ObjectVertex>& outHeadLocalVerts, OUT char* errBuf, size_t errCap);
+	bool SaveBakedHairStyleModel(Platform& platform, cstr name, const HairCardSettings& cardSettings, const std::vector<Graphics::ObjectVertex>& headLocalVerts, const std::vector<HairBunVertexRange>& bunRanges, OUT char* errBuf, size_t errCap);
+	bool LoadBakedHairStyleModel(Platform& platform, cstr fileName, OUT HairCardSettings& outCardSettings, OUT std::vector<Graphics::ObjectVertex>& outHeadLocalVerts, OUT std::vector<HairBunVertexRange>& outBunRanges, OUT char* errBuf, size_t errCap);
 	bool IsBakedHairStyleFileName(cstr fileName);
 	void ListSavedHairStyles(Platform& platform, OUT std::vector<SavedHairStyleEntry>& outEntries);
+	void AppendHairStyleSections(Platform& platform, IHairCardTextures& textures, IHairBraidTextures& braids, uint32 vertexCount, const std::vector<HairBunVertexRange>& bunRanges, OUT std::vector<RAL::RALMeshSection>& outSections);
 	bool BuildHairStyleMeshForHead(Platform& platform, IHairStyleTextureCache& texCache, cstr fileName, cstr meshName, const std::vector<Vec3>& fighterHeadLocalPoints, const HairMirrorPlane& mirrorPlane, OUT Components::ROID& ioEntityId, OUT char* errBuf, size_t errCap);
 
 	// Shared ping-path access for hairstyle and bun resources.

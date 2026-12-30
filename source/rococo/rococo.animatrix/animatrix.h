@@ -1701,14 +1701,16 @@ namespace Rococo::Animatrix
 
 	struct HairBunSettings
 	{
-		int32 coilCount = 3;            // 1 .. 12 coiled hair ribbons
-		float coilWidth = 0.025f;       // Metres, 0.008 .. 0.200
-		float turns = 2.0f;             // 0.5 .. 6.0 spiral turns per coil
-		float radius = 0.045f;          // Metres, 0.015 .. 0.150 base radius
-		float height = 0.045f;          // Metres, 0.010 .. 0.150 dome height
-		float twistDeg = 0.0f;          // Degrees, -180 .. 180 rotation about the surface-normal axis
-		int32 seed = 1;                 // 1 .. 999
-		int32 braidCount = 0;           // 0 .. coilCount outermost coils built as three-strand braids
+		// A bun is a stack of rings, each a tube bent round a circle, textured with a braided bundle
+		int32 ringCount = 4;            // 1 .. 8 rings stacked from the scalp to the top of the bun
+		float ringRadius = 0.040f;      // Metres, 0.010 .. 0.120 radius of the circle of the bottom ring, to the tube centre
+		float tubeRadius = 0.014f;      // Metres, 0.004 .. 0.050 radius of the tube of each ring
+		float height = 0.045f;          // Metres, 0.010 .. 0.150 from the scalp to the top of the bun
+		float tiltDeg = 0.0f;           // Degrees, -60 .. 60 lean of the bun axis away from the scalp normal, towards the twist direction
+		float twistDeg = 0.0f;          // Degrees, -180 .. 180 direction of the lean, and rotation of the braid pattern round the bun
+		float braidPitch = 0.025f;      // Metres, 0.008 .. 0.080 length along the bundle of one braid period
+		float depthStrength = 1.0f;     // 0 .. 2 relief of the braid normals, crevice darkening and ring displacement, 0 is a smooth tube
+		int32 seed = 1;                 // 1 .. 999 kept from older bun specs
 	};
 
 	struct HairPartingOverlay
@@ -2525,13 +2527,13 @@ namespace Rococo::Animatrix
 		HairPartingRightCurl = 136,          // 1 to 9 end curl level on the right
 		HairPartingGather = 137,             // 0 to 1 flow gather on the left side (0 parallel, 1 converge to guide end)
 		HairPartingRightGather = 138,        // 0 to 1 flow gather on the right side (0 parallel, 1 converge to guide end)
-		HairBunCoils = 139,                  // 1 to 12 coils in the selected hair bun
-		HairBunCoilWidth = 140,              // 0.008 to 0.200 m coil width
-		HairBunTurns = 141,                  // 0.5 to 6.0 spiral turns per coil
-		HairBunRadius = 142,                 // 0.015 to 0.150 m base radius
+		HairBunRings = 139,                  // 1 to 8 rings in the selected hair bun
+		HairBunTubeRadius = 140,             // 0.004 to 0.050 m tube radius of each ring
+		HairBunBraidPitch = 141,             // 0.008 to 0.080 m length of one braid repeat along the bundle
+		HairBunRadius = 142,                 // 0.010 to 0.120 m radius of the bottom ring
 		HairBunHeight = 143,                 // 0.010 to 0.150 m dome height
 		HairBunTwist = 144,                  // -180 to 180 deg rotation about surface normal
-		HairBunBraids = 145,                 // 0 to coil count outermost coils braided
+		// 145 is reserved (formerly the bun strand setting), so the values of the settings after it do not change
 		CombatRecordBufferMB = 146,          // 16 to 1024 MB rolling combat log buffer size
 		AnalysisScrubFrame = 147,            // 0 to frameCount-1 frame index in Analysis playback
 		AnalysisSpeed = 148,                 // 0.05 to 2.0 slow-motion playback speed in Analysis mode
@@ -2539,7 +2541,9 @@ namespace Rococo::Animatrix
 		AnalysisLoopEnd = 150,               // 0 to frameCount-1 loop end frame in Analysis mode
 		ModelMorphHeadSize = 151,            // 0 to 20, percent increase of the head and neck size (headSize 1.0 to 1.2)
 		ModelMorphLegSize = 152,             // -20 to 50, percent change of the leg bulk (legSize 0.8 to 1.5)
-		Count = 153
+		HairBunTilt = 153,                   // -60 to 60 deg lean of the selected bun axis
+		HairBunDepth = 154,                  // 0 to 2 relief of the braid texture on the selected bun
+		Count = 155
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range
