@@ -5016,6 +5016,14 @@ namespace
 			EAnimatrixAction action = EAnimatrixAction::None;
 			if (mode == EAnimatrixMode::Weapons)
 			{
+				// While the combat recorder runs, releasing the space bar saves the log and ends the recording, as the camera button does.
+				// The press is dropped, so that it does not also start a swing in the last frames of the log
+				if (key.VKey == KEY_SPACE && weaponStage->IsRecording())
+				{
+					if (key.IsUp()) Execute(EAnimatrixAction::CombatSnapshot);
+					return;
+				}
+
 				// The Weapons mode has none of the walk's shortcuts
 				switch (key.VKey)
 				{

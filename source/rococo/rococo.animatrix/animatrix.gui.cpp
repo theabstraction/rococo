@@ -2178,7 +2178,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			{
 				weaponTexts[3 + i] = &AddReadOnly(names[i]);
 			}
-			weaponTexts[7]->SetText("Space swings, R resets the view, right drag turns. Free camera: W A S D, Up Down");
+			weaponTexts[7]->SetText("Space swings, or ends and saves the log while recording. R resets the view, right drag turns. Free camera: W A S D, Up Down");
 
 			AddHeader("AI");
 			cstr aiNames[3] = { "Footwork", "Physics", "Balance" };

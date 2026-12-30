@@ -11594,6 +11594,11 @@ namespace
 			return combatRecorder->Start(recordBufferMB, hdr, outStatus, outStatusCapacity);
 		}
 
+		bool IsRecording() const override
+		{
+			return !host && combatRecorder && combatRecorder->IsRecording();
+		}
+
 		bool SnapshotRecording(OUT char* outSavedFileName, size_t outFileNameCapacity, OUT char* outStatus, size_t outStatusCapacity) override
 		{
 			if (host || !combatRecorder) return false;

@@ -1194,6 +1194,7 @@ namespace Rococo::Animatrix
 		virtual void AssignMorph(bool toOpponent, const DollMorphSettings& morph) = 0;
 		virtual void SetRecordBufferMB(int32 megabytes) = 0;
 		virtual bool ToggleRecording(OUT char* outStatus, size_t outStatusCapacity) = 0;
+		[[nodiscard]] virtual bool IsRecording() const = 0; // True while the combat recorder is logging
 		virtual bool SnapshotRecording(OUT char* outSavedFileName, size_t outFileNameCapacity, OUT char* outStatus, size_t outStatusCapacity) = 0;
 		virtual void GetTelemetry(WeaponTelemetry& telemetry) const = 0;
 		virtual void Free() = 0;
