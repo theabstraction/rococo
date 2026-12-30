@@ -367,6 +367,7 @@ namespace
 			Vec3 kickTarget{ 0, 0, 0 };
 			float supportFootPivotDeg = 0.0f;
 			float hipYawDeg = 0.0f;
+			float pelvisShiftX = 0.0f;     // How far her pelvis moves ahead, metres
 			float pelvisShiftY = 0.0f;
 			float crouchDelta = 0.0f;
 			float spineTwistDeg = 0.0f;
@@ -384,6 +385,7 @@ namespace
 			bool useLowKickKeyframe = false; // Single-keyframe Low_kick loaded from user-pose.sexml
 			bool useJabKeyframe = false;     // Single-keyframe Jab-Final loaded from user-pose.sexml, blended in by its saved local rotations
 			float jabWeight = 0.0f;          // 0 = guard, 1 = Jab-Final
+			float jabShoulderTurnDeg = 0.0f; // How far the punching shoulder is pushed forward about the chest on top of Jab-Final, degrees, to her left positive
 			bool useHighKickKeyframe = false; // Single-keyframe High-Kick-Better loaded from user-pose.sexml, its kicking leg driven by the saved local rotations
 			bool useRoundhouseKeyframes = false; // Authored roundhouse keyframes (roundhouse-prep, optional roundhouse-prep-to-final, roundhouse-final) from user-pose.sexml
 			int32 roundhouseFromFrame = 0;       // 0 = prep, 1 = prep-to-final, 2 = final
@@ -6046,6 +6048,69 @@ namespace
 			return 0.5f * (HeelAnkleRise(0, heelRad) + HeelAnkleRise(1, heelRad));
 		}
 
+		// The body of the authored jab. Her hips and shoulders turn in and her weight goes forward, the fist gathers speed all the way to the strike key and is still moving as it lands,
+		// the locked arm stays in the target until the Duration ends, and the arm comes back ahead of the body over the Recovery
+		void ComputeJabBodyDrive(UnarmedStrikeState& s, float poseSeconds, float strikeAt, float endAt, float recovery, int32 leadIdx, float leadSign) const
+		{
+			constexpr float HIP_TURN_DEG = 30.0f;
+			constexpr float SPINE_TURN_DEG = 16.0f;
+			constexpr float SHOULDER_TURN_DEG = 10.0f;
+			constexpr float COIL_DEG = 8.0f;            // The hips wind up this far the other way while the lead foot is brought back
+			constexpr float WEIGHT_FORWARD = 0.08f;     // Metres her pelvis moves into the punch
+			constexpr float WEIGHT_BACK = 0.03f;        // Metres it sits back in the wind up
+			constexpr float STEP_IN = 0.08f;            // Metres the lead foot lands ahead of the stance
+			constexpr float HIPS_ARRIVE = 1.3f;         // The hips finish their turn at this multiple of the time to the strike, so they still drive the fist as it lands
+			constexpr float ARM_BACK = 0.75f;           // The share of the recovery in which the arm is back in the guard, ahead of the body
+
+			bool isStepping = jabBackStep > 0;
+			float coil = isStepping ? Maths::SmoothStep01(swingSeconds / max(0.01f, jabPrepSeconds)) : 0.0f;
+			float arm = 0.0f;
+			float body = 0.0f;
+			float foot = 0.0f;
+			if (poseSeconds <= endAt)
+			{
+				float t = clamp(poseSeconds / max(0.01f, strikeAt), 0.0f, 1.0f);
+				arm = t * t;
+				body = Maths::SmoothStep01(t / HIPS_ARRIVE);
+				foot = Maths::SmoothStep01(poseSeconds / max(0.01f, endAt));
+				coil *= 1.0f - body;
+			}
+			else
+			{
+				float r = clamp((poseSeconds - endAt) / max(0.01f, recovery), 0.0f, 1.0f);
+				arm = 1.0f - Maths::SmoothStep01(r / ARM_BACK);
+				body = 1.0f - Maths::SmoothStep01(r);
+				foot = body;
+				coil = 0.0f;
+			}
+
+			s.jabWeight = arm;
+			s.hipYawDeg = leadSign * (COIL_DEG * coil - HIP_TURN_DEG * body);
+			s.spineTwistDeg = -leadSign * SPINE_TURN_DEG * body;
+			s.jabShoulderTurnDeg = -leadSign * SHOULDER_TURN_DEG * body;
+			s.punchChestTurnDeg = s.hipYawDeg + s.spineTwistDeg;
+			s.pelvisShiftX = WEIGHT_FORWARD * body - WEIGHT_BACK * coil;
+
+			if (!isStepping) return;
+			s.punchStepLeg = leadIdx;
+			if (swingSeconds < jabPrepSeconds)
+			{
+				float back = Maths::SmoothStep01(swingSeconds / max(0.01f, jabPrepSeconds));
+				s.punchStep = -jabBackStep * back;
+				s.punchStepLift = 0.04f * sinf(3.14159265f * back);
+			}
+			else if (poseSeconds <= endAt)
+			{
+				s.punchStep = Lerp(-jabBackStep, STEP_IN, foot);
+				s.punchStepLift = 0.04f * sinf(3.14159265f * foot);
+			}
+			else
+			{
+				s.punchStep = STEP_IN * foot;
+				s.punchStepLift = 0.015f * sinf(3.14159265f * foot);
+			}
+		}
+
 		// Computes limb targets and body mechanics for an active unarmed kickboxing move
 		UnarmedStrikeState ComputeUnarmedStrikeState(cr_vec3 carry, cr_vec3 aim) const
 		{
@@ -6153,6 +6218,11 @@ namespace
 					}
 					s.punchArm = jabArm;
 					s.useJabKeyframe = true;
+					if (!isCrosspieceJab)
+					{
+						ComputeJabBodyDrive(s, poseSeconds, strikeAt, contactAt, rec, leadIdx, leadSign);
+						break;
+					}
 					s.jabWeight = ku;
 					if (jabBackStep > 0)
 					{
@@ -7337,6 +7407,76 @@ namespace
 				Quat q = InterpolateRotations(from, br.localRotation, ku);
 				SetDisplayedLocalRotation(pose, br.bone, q);
 			}
+			if (!isCrosspieceJab) TurnShouldersIntoJab(pose, arm, ku);
+		}
+
+		// Turns a bone, and all that hangs from it, about the vertical through its joint, to her left positive
+		void TurnBoneAboutUp(Skinning::ISkeletonPose& pose, int32 bone, float degrees) const
+		{
+			Matrix4x4 world = PoseExtractPureRotation(pose.GetBoneWorld(bone));
+			Matrix4x4 turn = PoseTranspose3x3(world) * Matrix4x4::RotateRHAnticlockwiseZ(Degrees{ degrees }) * world;
+			Matrix4x4 local = Matrix4x4::Identity();
+			Matrix4x4::FromQuat(DisplayedLocalRotation(pose, bone), local);
+			Quat q;
+			Matrix4x4::GetRotationQuat(local * turn, q);
+			SetDisplayedLocalRotation(pose, bone, q);
+		}
+
+		// Jab-Final sets the spine square to the hips, so the turn of the chest and of the punching shoulder is put back on top of it, by the jab weight.
+		// The punching arm and the head are turned back by as much, so the shoulder drives the fist further along the line Jab-Final punches on, and she keeps looking at her target
+		void TurnShouldersIntoJab(Skinning::ISkeletonPose& pose, int32 arm, float weight) const
+		{
+			constexpr int32 MAX_CHAIN = 16;
+			constexpr float REAR_GUARD_SHARE = 0.5f; // The share of the chest's turn taken back out of the other arm, so its hand stays by the chin
+			int32 nBones = pose.BoneCount();
+			auto isBone = [nBones](int32 bone) { return bone >= 0 && bone < nBones; };
+			if (!isBone(headBone) || !isBone(shoulderBones[0]) || !isBone(shoulderBones[1])) return;
+
+			auto isAbove = [&pose, &isBone](int32 ancestor, int32 bone)
+			{
+				for (int32 b = pose.Parent(bone); isBone(b); b = pose.Parent(b))
+				{
+					if (b == ancestor) return true;
+				}
+				return false;
+			};
+
+			// The spine is what the head and the shoulder both hang from, the neck what only the head does, and the clavicle what only the shoulder does
+			int32 spine[MAX_CHAIN];
+			int32 spineCount = 0;
+			int32 neck[MAX_CHAIN];
+			int32 neckCount = 0;
+			for (int32 b = headBone; isBone(b) && b != pelvisBone; b = pose.Parent(b))
+			{
+				if (isAbove(pelvisBone, b) && isAbove(b, shoulderBones[arm]))
+				{
+					if (spineCount < MAX_CHAIN) spine[spineCount++] = b;
+				}
+				else if (!isAbove(b, shoulderBones[arm]) && neckCount < MAX_CHAIN)
+				{
+					neck[neckCount++] = b;
+				}
+			}
+			int32 clavicle = pose.Parent(shoulderBones[arm]);
+			bool hasClavicle = isBone(clavicle) && !isAbove(clavicle, headBone);
+
+			float chestTurn = unarmedState.hipYawDeg * weight;
+			if (spineCount > 0)
+			{
+				float twist = unarmedState.spineTwistDeg * weight;
+				for (int32 i = spineCount - 1; i >= 0; i--) TurnBoneAboutUp(pose, spine[i], twist / (float)spineCount);
+				chestTurn += twist;
+			}
+			float armTurn = chestTurn;
+			if (hasClavicle)
+			{
+				float push = unarmedState.jabShoulderTurnDeg * weight;
+				TurnBoneAboutUp(pose, clavicle, push);
+				armTurn += push;
+			}
+			TurnBoneAboutUp(pose, shoulderBones[arm], -armTurn);
+			TurnBoneAboutUp(pose, shoulderBones[1 - arm], -chestTurn * REAR_GUARD_SHARE);
+			for (int32 i = neckCount - 1; i >= 0; i--) TurnBoneAboutUp(pose, neck[i], -chestTurn / (float)neckCount);
 		}
 
 		void PoseDoll(float dt)
@@ -7354,7 +7494,7 @@ namespace
 			unarmedState = ComputeUnarmedStrikeState(carry, aim);
 			Degrees counter = Radians{ counterTurn };
 			Degrees hipYaw{ stance.hipYaw.degrees + counter.degrees + unarmedState.hipYawDeg };
-			Vec3 modelPos{ BodyLunge() + carry.x + balanceShift.x, carry.y + balanceShift.y + unarmedState.pelvisShiftY, -stance.crouch - unarmedState.crouchDelta - lungeCrouch + carry.z };
+			Vec3 modelPos{ BodyLunge() + carry.x + balanceShift.x + unarmedState.pelvisShiftX, carry.y + balanceShift.y + unarmedState.pelvisShiftY, -stance.crouch - unarmedState.crouchDelta - lungeCrouch + carry.z };
 			if (unarmedState.isActive && (unarmedState.useLowKickKeyframe || unarmedState.useRoundhouseKeyframes || unarmedState.useHighKickKeyframe) && unarmedState.kickLeg >= 0 && unarmedState.kickLeg < 2 && unarmedState.supportLeg >= 0 && unarmedState.supportLeg < 2 && (unarmedState.useHighKickKeyframe ? highKickVariants[unarmedState.kickLeg].isValid : (unarmedState.useRoundhouseKeyframes ? hasRoundhousePoses : lowKickVariants[unarmedState.kickLeg].isValid)))
 			{
 				int32 sup = unarmedState.supportLeg;
