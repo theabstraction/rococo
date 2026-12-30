@@ -4716,6 +4716,96 @@ namespace
 			}
 		}
 
+		// Straightens each unarmed wrist onto its solved forearm, and rolls the palm: towards her own face for an uppercut, down for a jab,
+		// otherwise as the guard posed it. Only unarmed hands: a hand gripping a weapon keeps its grip
+		void AlignUnarmedWrists(Skinning::ISkeletonPose& pose, cr_m4x4 model)
+		{
+			Matrix4x4 invModel = InvertMatrix(model);
+			for (int32 i = 0; i < 2; i++)
+			{
+				auto& hr = handRigs[i];
+				if (!hr.isBuilt || handBones[i] < 0 || elbowBones[i] < 0) continue;
+				Vec3 elbow = (model * pose.GetBoneWorld(elbowBones[i])).GetPosition();
+				Matrix4x4 handWorld = model * pose.GetBoneWorld(handBones[i]);
+				Vec3 wrist = handWorld.GetPosition();
+				Vec3 forearm = NormalizeOr(wrist - elbow, Vec3{ 1, 0, 0 });
+				Vec3 fingers = NormalizeOr(TransformDirection(handWorld, hr.fingerDirection), forearm);
+				Vec3 palm = NormalizeOr(TransformDirection(handWorld, hr.palmNormal), Vec3{ 0, 0, 1 });
+
+				// Turn the hand so its fingers follow the forearm
+				Vec3 axis = Cross(fingers, forearm);
+				float axisLen = Length(axis);
+				float angle = atan2f(axisLen, Dot(fingers, forearm));
+				if (axisLen > 1.0e-5f && angle > 1.0e-4f)
+				{
+					TurnBoneInFacing(pose, handBones[i], model, invModel, axis * (1.0f / axisLen), angle);
+					handWorld = model * pose.GetBoneWorld(handBones[i]);
+					fingers = NormalizeOr(TransformDirection(handWorld, hr.fingerDirection), forearm);
+					palm = NormalizeOr(TransformDirection(handWorld, hr.palmNormal), palm);
+				}
+
+				// Roll about the forearm towards the palm wanted for this punch
+				bool isPunchingArm = unarmedState.isActive && unarmedState.punchArm == i && unarmedState.punchWeight > 1.0e-4f;
+				if (!isPunchingArm) continue;
+				Vec3 wanted{ 0, 0, 0 };
+				if (unarmedState.move == EUnarmedMove::Uppercut) wanted = Vec3{ -1, 0, 0 };
+				else if (unarmedState.move == EUnarmedMove::StraightJab) wanted = Vec3{ 0, 0, -1 };
+				else continue;
+				Vec3 palmFlat = palm - fingers * Dot(palm, fingers);
+				Vec3 wantFlat = wanted - fingers * Dot(wanted, fingers);
+				if (!TryNormalize(palmFlat, palmFlat) || !TryNormalize(wantFlat, wantFlat)) continue;
+				float roll = atan2f(Dot(Cross(palmFlat, wantFlat), fingers), Dot(palmFlat, wantFlat));
+				roll *= clamp(unarmedState.punchWeight, 0.0f, 1.0f);
+				if (fabsf(roll) > 1.0e-4f)
+				{
+					TurnBoneInFacing(pose, handBones[i], model, invModel, fingers, roll);
+				}
+			}
+		}
+
+		// Turns a bone about an axis given in facing space, by an IK correction on top of its pose
+		void TurnBoneInFacing(Skinning::ISkeletonPose& pose, int32 bone, cr_m4x4 model, cr_m4x4 invModel, cr_vec3 facingAxis, float radians)
+		{
+			UNUSED(model);
+			Vec3 modelAxis = TransformDirection(invModel, facingAxis);
+			Matrix4x4 world = pose.GetBoneWorld(bone);
+			TurnBone(pose, bone, world, modelAxis, radians);
+		}
+
+		// Keeps each unarmed finger's bend at the knuckle within a closed fist's range: the proximal phalanx no more than FIST_PROXIMAL_MAX_DEG from the metacarpal
+		void LimitUnarmedFingerBend(Skinning::ISkeletonPose& pose)
+		{
+			constexpr float FIST_PROXIMAL_MAX_DEG = 86.0f;
+			for (int32 i = 0; i < 2; i++)
+			{
+				auto& hr = handRigs[i];
+				if (!hr.isBuilt) continue;
+				for (int32 f = 0; f < hr.fingerCount; f++)
+				{
+					const FingerChain& c = hr.fingers[f];
+					if (c.count < 1) continue;
+					int32 bone = c.bones[0];
+					int32 parent = pose.Parent(bone);
+					if (bone < 0 || parent < 0) continue;
+					for (int32 it = 0; it < 3; it++)
+					{
+						Matrix4x4 world = pose.GetBoneWorld(bone);
+						Vec3 o = world.GetPosition();
+						Vec3 end = FingerJointEnd(pose, c, 0, world);
+						Vec3 prev = o - pose.GetBoneWorld(parent).GetPosition();
+						Vec3 seg = end - o;
+						if (Length(prev) < 1.0e-5f || Length(seg) < 1.0e-5f) break;
+						float bend = Degrees(Radians{ acosf(clamp(Dot(prev, seg) / (Length(prev) * Length(seg)), -1.0f, 1.0f)) }).degrees;
+						if (bend <= FIST_PROXIMAL_MAX_DEG + 0.5f) break;
+						Vec3 axis{ 0, 0, 0 };
+						TransformDirection(world, c.flexAxes[0], axis);
+						if (!TryNormalize(axis, axis)) break;
+						TurnBone(pose, bone, world, axis, -Radians(Degrees{ bend - FIST_PROXIMAL_MAX_DEG }).radians);
+					}
+				}
+			}
+		}
+
 		// Closes both hands into kickboxing fists using the doll's configured finger and thumb chains
 		void SolveUnarmedFists(Skinning::ISkeletonPose& pose, cr_m4x4 /*model*/)
 		{
@@ -4741,51 +4831,6 @@ namespace
 				{
 					OpposeThumb(pose, hr.thumb, h.thumbOpposition, gripPoint, gripAxis);
 					CloseChain(pose, hr.thumb, h.thumbFlex, h.fingerRadius, gripPoint, gripAxis, FIST_CORE_RADIUS, true);
-				}
-			}
-		}
-
-		// The punching hand closes from the loose guard into a tight fist as the punch goes out, and opens back to the loose guard over the recovery.
-		// The defensive hand keeps the loose guard. Only the unarmed hands: weapon grips are closed by SolveGrasps
-		void TightenPunchingFist(Skinning::ISkeletonPose& pose)
-		{
-			if (!unarmedState.isActive || unarmedState.punchArm < 0 || unarmedState.punchArm > 1) return;
-			float tight = clamp(unarmedState.punchWeight, 0.0f, 1.0f);
-			if (tight <= 1.0e-4f) return;
-			int32 i = unarmedState.punchArm;
-			auto& hr = handRigs[i];
-			if (!hr.isBuilt) return;
-
-			// Extra bend of each finger joint on top of the loose guard, degrees, root first: the fingers curl fully into the palm
-			const float extraFlex[3] = { 50.0f, 70.0f, 45.0f };
-			for (int32 f = 0; f < hr.fingerCount; f++)
-			{
-				const FingerChain& c = hr.fingers[f];
-				for (int32 j = 0; j < c.count; j++)
-				{
-					int32 bone = c.bones[j];
-					Matrix4x4 world = pose.GetBoneWorld(bone);
-					Vec3 axis{ 0, 0, 0 };
-					TransformDirection(world, c.flexAxes[j], axis);
-					if (!TryNormalize(axis, axis)) continue;
-					float degrees = extraFlex[j < 3 ? j : 2] * tight;
-					TurnBone(pose, bone, world, axis, Radians(Degrees{ degrees }).radians);
-				}
-			}
-
-			// The thumb wraps across the front of the curled fingers
-			if (hr.hasThumb)
-			{
-				const FingerChain& c = hr.thumb;
-				for (int32 j = 0; j < c.count; j++)
-				{
-					int32 bone = c.bones[j];
-					Matrix4x4 world = pose.GetBoneWorld(bone);
-					Vec3 axis{ 0, 0, 0 };
-					TransformDirection(world, c.flexAxes[j], axis);
-					if (!TryNormalize(axis, axis)) continue;
-					float degrees = (j == 0 ? 20.0f : 30.0f) * tight;
-					TurnBone(pose, bone, world, axis, Radians(Degrees{ degrees }).radians);
 				}
 			}
 		}
@@ -5298,44 +5343,7 @@ namespace
 				}
 			}
 
-			// Unarmed punches from the feet as they are. After a rear-hand strike has brought the rear foot up level with the lead foot,
-			// the follow-up is a jab with the leading arm. From a stance whose lead foot is ahead, a punch may instead be the rear-hand
-			// strike, whose hip twist brings the rear foot forward
-			if (IsUnarmed() && k >= 0)
-			{
-				auto chosen = Weapons().swings[swingIndices[attackProfiles[k].id]].unarmedMove;
-				if (chosen == EUnarmedMove::StraightJab || chosen == EUnarmedMove::Uppercut)
-				{
-					Vec3 leadNow = stance.leadFoot;
-					Vec3 rearNow = stance.rearFoot;
-					if (IsAIOn())
-					{
-						leadNow = leadNow + footPose.leadFootShift;
-						rearNow = rearNow + footPose.rearFootShift;
-					}
-					rearNow.x += rearFootHeld;
-					EUnarmedMove wanted = chosen;
-					if (rearFootHeld > 0 && leadNow.x <= rearNow.x + JAB_PARALLEL_TOLERANCE)
-					{
-						wanted = EUnarmedMove::StraightJab;
-					}
-					else if (chosen == EUnarmedMove::StraightJab && leadNow.x > rearNow.x + JAB_PARALLEL_TOLERANCE && Random::NextFloat(attackRng, 0.0f, 1.0f) < 0.5f)
-					{
-						wanted = EUnarmedMove::Uppercut;
-					}
-					if (wanted != chosen)
-					{
-						for (int32 pi = 0; pi < profileCount; pi++)
-						{
-							if (Weapons().swings[swingIndices[attackProfiles[pi].id]].unarmedMove == wanted)
-							{
-								k = pi;
-								break;
-							}
-						}
-					}
-				}
-			}
+			// Unarmed punches are thrown from the feet as they are. An uppercut does not depend on which foot is ahead, so it is never swapped for a jab
 
 			attackProfile = k;
 			swingChoice = attackProfiles[k].id;
@@ -6303,33 +6311,75 @@ namespace
 				}
 				break;
 			case EUnarmedMove::Uppercut:
-				s.punchArm = rearIdx;
-				s.punchWeight = u;
-				s.punchTarget = target;
-				if (poseSeconds <= dur && tNorm < 0.45f)
 				{
-					s.crouchDelta = 0.07f * sinf((tNorm / 0.45f) * 3.14159265f);
-				}
-				else
-				{
-					s.crouchDelta = -0.03f * strikePeak;
-				}
-				// The rear hip turns the rear shoulder forward
-				s.hipYawDeg = 32.0f * leadSign * punchDrive;
-				s.spineTwistDeg = 20.0f * leadSign * punchDrive;
-				s.spineLeanDeg = -4.0f * punchDrive;
-				s.punchLock = punchDrive;
-				s.punchChestTurnDeg = s.hipYawDeg + s.spineTwistDeg;
-				s.punchStepLeg = rearIdx;
-				s.punchStep = 0.12f * punchDrive;
-				s.punchStepLift = 0.035f * sinf(3.14159265f * clamp(punchDrive, 0.0f, 1.0f));
-				if (rearStrikeAdvance > 0)
-				{
-					s.straightRearPunch = true;
-					// Forward with the hip twist, and kept there over the recovery for the follow-up jab
-					float brought = poseSeconds <= dur ? punchDrive : 1.0f;
-					s.punchStep = rearStrikeAdvance * brought;
-					s.punchStepLift = 0.045f * sinf(3.14159265f * clamp(brought, 0.0f, 1.0f)) * (poseSeconds <= dur ? 1.0f : 0.0f);
+					// A rear-hand uppercut: the rear side loads with a short dip, then the legs and hips drive the body up and round through the hit.
+					// The feet stay planted: the rear foot is not brought forward
+					s.punchArm = rearIdx;
+					s.punchWeight = u;
+					s.punchTarget = target;
+					float loadAt = 0.36f * strikeAt;
+					for (int32 k = 0; k < sw->keyCount; k++)
+					{
+						if (sw->keys[k].phase == ESwingPhase::WindUp)
+						{
+							loadAt = approachSecondsForPunch + clamp(sw->keys[k].time, 0.01f, dur);
+							break;
+						}
+					}
+					if (loadAt >= strikeAt) loadAt = 0.5f * strikeAt;
+					// The body and hips keep driving through the strike and finish at the follow-through, so nothing stops at the hit
+					float followAt = -1.0f;
+					for (int32 k = 0; k < sw->keyCount; k++)
+					{
+						if (sw->keys[k].phase == ESwingPhase::FollowThrough)
+						{
+							followAt = approachSecondsForPunch + clamp(sw->keys[k].time, 0.0f, dur);
+							break;
+						}
+					}
+					if (followAt <= strikeAt) followAt = strikeAt + 0.5f * max(0.01f, dur - strikeAt);
+					float drive = 0.0f;
+					if (poseSeconds <= followAt)
+					{
+						drive = Maths::SmoothStep01(poseSeconds / max(0.01f, followAt));
+					}
+					else if (poseSeconds <= dur)
+					{
+						drive = 1.0f;
+					}
+					else
+					{
+						drive = 1.0f - Maths::SmoothStep01(clamp((poseSeconds - dur) / rec, 0.0f, 1.0f));
+					}
+					constexpr float LOAD_CROUCH = 0.06f;   // How far the body dips as the rear side loads, metres
+					constexpr float DRIVE_RISE = 0.05f;    // How far the legs drive the body up through the hit, above the stance, metres
+					if (poseSeconds <= loadAt)
+					{
+						s.crouchDelta = LOAD_CROUCH * Maths::SmoothStep01(poseSeconds / max(0.01f, loadAt));
+					}
+					else if (poseSeconds <= followAt)
+					{
+						float rise = Maths::SmoothStep01((poseSeconds - loadAt) / max(0.01f, followAt - loadAt));
+						s.crouchDelta = Lerp(LOAD_CROUCH, -DRIVE_RISE, rise);
+					}
+					else if (poseSeconds <= dur)
+					{
+						s.crouchDelta = -DRIVE_RISE;
+					}
+					else
+					{
+						float back = Maths::SmoothStep01(clamp((poseSeconds - dur) / rec, 0.0f, 1.0f));
+						s.crouchDelta = -DRIVE_RISE * (1.0f - back);
+					}
+					// The rear hip turns the rear shoulder forward, and keeps turning through the hit
+					s.hipYawDeg = 44.0f * leadSign * drive;
+					s.spineTwistDeg = 26.0f * leadSign * drive;
+					s.spineLeanDeg = -3.0f * drive;
+					s.punchLock = 0.0f;
+					s.punchChestTurnDeg = s.hipYawDeg + s.spineTwistDeg;
+					s.punchStepLeg = -1;
+					s.punchStep = 0.0f;
+					s.punchStepLift = 0.0f;
 				}
 				break;
 			case EUnarmedMove::LowKick:
@@ -6948,6 +6998,13 @@ namespace
 								handPalm = Normalize(Lerp(handPalm, Vec3{ 0.0f, 0.0f, -1.0f }, pw));
 								elbowPole = (shoulder + handTarget) * 0.5f + sideAxis * 0.18f + Vec3{ 0.0f, 0.0f, -0.16f };
 							}
+						}
+
+						if (unarmedState.isActive && unarmedState.punchArm == i && unarmedState.move == EUnarmedMove::Uppercut)
+						{
+							// The uppercut's own path: the live aim shapes only the end of the arc
+							handTarget = UppercutWristPath(guardTarget, shoulder, armLengths[i], sideAxis);
+							elbowPole = shoulder + forward * 0.06f + sideAxis * 0.10f + Vec3{ 0.0f, 0.0f, -0.45f };
 						}
 
 						if (tauntState.isActive && tauntState.weight > 1.0e-4f && !unarmedState.isActive)
@@ -7665,8 +7722,11 @@ namespace
 			SolveGrasps(*pose, model, weapon);
 			if (!weapon && IsUnarmed())
 			{
+				AlignUnarmedWrists(*pose, model);
+				AlignUnarmedWrists(*pose, model);
 				SolveUnarmedFists(*pose, model);
-				TightenPunchingFist(*pose);
+				LimitUnarmedFingerBend(*pose);
+				LimitUnarmedFingerBend(*pose);
 			}
 			HandVariationSnapshot jabHandSnap;
 			if (weapon && isCrosspieceJab && unarmedState.isActive && unarmedState.useJabKeyframe)
@@ -8503,7 +8563,9 @@ namespace
 			}
 			else if (!weapon && IsUnarmed())
 			{
+				AlignUnarmedWrists(*pose, model);
 				SolveUnarmedFists(*pose, model);
+				LimitUnarmedFingerBend(*pose);
 			}
 
 			if (eyeAppendage == -1) AimEyes(*pose, model, dt);
@@ -8964,7 +9026,9 @@ namespace
 			}
 			else if (IsUnarmed())
 			{
+				AlignUnarmedWrists(*pose, model);
 				SolveUnarmedFists(*pose, model);
+				LimitUnarmedFingerBend(*pose);
 			}
 
 			if (eyeAppendage == -1) AimEyes(*pose, model, dt);
@@ -9561,7 +9625,9 @@ namespace
 			}
 			else if (!weapon && IsUnarmed())
 			{
+				AlignUnarmedWrists(*pose, model);
 				SolveUnarmedFists(*pose, model);
+				LimitUnarmedFingerBend(*pose);
 			}
 
 			if (eyeAppendage == -1) AimEyes(*pose, model, dt);
@@ -9837,8 +9903,9 @@ namespace
 			SolveGrasps(*pose, lastModel, weapon);
 			if (!weapon && IsUnarmed())
 			{
+				AlignUnarmedWrists(*pose, lastModel);
 				SolveUnarmedFists(*pose, lastModel);
-				TightenPunchingFist(*pose);
+				LimitUnarmedFingerBend(*pose);
 			}
 			if (eyeAppendage == -1) AimEyes(*pose, lastModel, 0.0f);
 
@@ -10860,7 +10927,7 @@ namespace
 			switch (move)
 			{
 			case EUnarmedMove::StraightJab:     return UnarmedMoveRange{ 2.4f, 0.25f, 0.14f, 35.0f };
-			case EUnarmedMove::Uppercut:        return UnarmedMoveRange{ 1.5f, 0.20f, 0.12f, 30.0f };
+			case EUnarmedMove::Uppercut:        return UnarmedMoveRange{ 1.5f, 0.16f, 0.0f, 30.0f };
 			case EUnarmedMove::LowKick:         return UnarmedMoveRange{ 1.6f, 0.40f, 0.08f, 35.0f };
 			case EUnarmedMove::RoundhouseKick:  return UnarmedMoveRange{ 1.8f, 0.62f, 0.10f, 40.0f };
 			case EUnarmedMove::HighKick:        return UnarmedMoveRange{ 0.7f, 0.68f, 0.08f, 35.0f };
@@ -11136,6 +11203,79 @@ namespace
 		}
 
 
+		// The rear wrist's path in an uppercut, in her facing space: from the guard it dips to about lower-rib height as the rear side loads,
+		// then drives up in an arc, bowing forward, to the live aim, arriving at the strike key at speed with the elbow bent about 90 degrees and tucked under the fist.
+		// It follows through a little above, and goes back to the guard over the recovery
+		Vec3 UppercutWristPath(cr_vec3 guard, cr_vec3 shoulder, float armLength, cr_vec3 sideAxis) const
+		{
+			auto* sw = Swing();
+			if (!sw) return guard;
+			float poseSeconds = jabPrepSeconds > 0 ? max(0.0f, swingSeconds - jabPrepSeconds) : swingSeconds;
+			float dur = max(0.05f, sw->duration);
+			float rec = max(0.05f, sw->recovery);
+			float approachSec = hasSwingFrom ? max(0.0f, sw->approach) : 0.0f;
+			float strikeAt = approachSec + 0.55f * dur;
+			float loadAt = -1.0f;
+			float followAt = -1.0f;
+			for (int32 k = 0; k < sw->keyCount; k++)
+			{
+				float keyAt = approachSec + clamp(sw->keys[k].time, 0.0f, dur);
+				if (sw->keys[k].phase == ESwingPhase::Strike) strikeAt = keyAt;
+				else if (sw->keys[k].phase == ESwingPhase::WindUp && loadAt < 0) loadAt = keyAt;
+				else if (sw->keys[k].phase == ESwingPhase::FollowThrough && followAt < 0) followAt = keyAt;
+			}
+			if (loadAt <= approachSec || loadAt >= strikeAt) loadAt = approachSec + 0.36f * (strikeAt - approachSec);
+			if (followAt <= strikeAt) followAt = strikeAt + 0.5f * max(0.01f, dur - strikeAt);
+
+			// The wrist stops short of the aim by the knuckles, which lead it upwards
+			Vec3 contact = shoulder + Vec3{ 0.20f, 0.0f, 0.24f };
+			if (punchAimUsable)
+			{
+				contact = punchAimPoint - Vec3{ 0.0f, 0.0f, PUNCH_KNUCKLE_AHEAD };
+			}
+			// The elbow stays bent between about 70 and 110 degrees
+			Vec3 fromShoulder = contact - shoulder;
+			float dist = Length(fromShoulder);
+			float nearest = armLength * 0.57f;
+			float furthest = armLength * 0.80f;
+			if (dist > 1.0e-4f)
+			{
+				float use = clamp(dist, nearest, furthest);
+				contact = shoulder + fromShoulder * (use / dist);
+			}
+			if (contact.x < shoulder.x + 0.10f) contact.x = shoulder.x + 0.10f;
+
+			Vec3 load = guard;
+			load.x = guard.x - 0.03f;
+			load.z = shoulder.z - 0.22f;
+			if (load.z > contact.z - 0.20f) load.z = contact.z - 0.20f;
+			if (load.z < shoulder.z - 0.34f) load.z = shoulder.z - 0.34f;
+			Vec3 above = contact + Vec3{ 0.01f, 0.0f, 0.07f };
+
+			if (poseSeconds <= loadAt)
+			{
+				return Lerp(guard, load, Maths::SmoothStep01(poseSeconds / max(0.01f, loadAt)));
+			}
+			if (poseSeconds <= strikeAt)
+			{
+				float u = clamp((poseSeconds - loadAt) / max(0.01f, strikeAt - loadAt), 0.0f, 1.0f);
+				float f = u * u; // Speeding up all the way, fastest at the strike
+				Vec3 on = Lerp(load, contact, f);
+				float bow = f * (1.0f - f) * (1.0f - f);
+				on.x += 0.24f * bow;
+				on.y += (shoulder.y + sideAxis.y * 0.02f - on.y) * 0.6f * bow;
+				return on;
+			}
+			if (poseSeconds <= followAt)
+			{
+				float u = clamp((poseSeconds - strikeAt) / max(0.01f, followAt - strikeAt), 0.0f, 1.0f);
+				return Lerp(contact, above, 1.0f - (1.0f - u) * (1.0f - u));
+			}
+			if (poseSeconds <= dur) return above;
+			float back = Maths::SmoothStep01(clamp((poseSeconds - dur) / rec, 0.0f, 1.0f));
+			return Lerp(above, guard, back);
+		}
+
 		// The point the punching fist is aimed at, in her facing space: the live spot of the attack, led by its motion over the time left to contact.
 		// The aim follows that point at a limited speed, and stops correcting just before contact, so a late dodge can still make the punch miss
 		void UpdatePunchAim(float dt)
@@ -11373,19 +11513,8 @@ namespace
 					jabPrepSeconds = clamp(jabBackStep / 2.0f, 0.12f, 0.30f);
 				}
 			}
-			// A rear-hand strike from a stance whose lead foot is ahead: the hip twist brings the rear foot forward, level with the lead foot
+			// An uppercut keeps both feet planted, so the rear foot is not brought forward
 			rearStrikeAdvance = 0;
-			if (IsUnarmed() && swing->unarmedMove == EUnarmedMove::Uppercut && rearFootHeld <= 0)
-			{
-				Vec3 leadNow = stance.leadFoot;
-				Vec3 rearNow = stance.rearFoot;
-				if (IsAIOn())
-				{
-					leadNow = leadNow + footPose.leadFootShift;
-					rearNow = rearNow + footPose.rearFootShift;
-				}
-				if (leadNow.x > rearNow.x + JAB_PARALLEL_TOLERANCE) rearStrikeAdvance = leadNow.x - rearNow.x;
-			}
 			if (swing->unarmedMove != EUnarmedMove::StraightJab && swing->unarmedMove != EUnarmedMove::Uppercut && rearFootHeld > 0)
 			{
 				// Another move: the rear foot goes back to the stance

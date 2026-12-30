@@ -149,10 +149,10 @@
 )
 
 // Rear-hand uppercut driving up under the chin or into the body
-(Swing (Name Uppercut) (#List Weapons Unarmed) (From KickboxingGuard) (To KickboxingGuard) (Approach 0.0) (Duration 0.46) (Recovery 0.34) (Lunge 0.12) (Kind Cut) (Targets "Head Throat Chest Abdomen") (Reach 0.64) (UnarmedMove Uppercut) :
-	(Key (Time 0.14) (Phase WindUp) (#Vec3 Hold 0.18 -0.22 0.96) (#Vec3 Point 1 0 -0.2) (#Vec3 Edge 0 0 1))
-	(Key (Time 0.28) (Phase Strike) (#Vec3 Hold 0.62 -0.02 1.44) (#Vec3 Point 0.5 0 0.85) (#Vec3 Edge 0 0 1))
-	(Key (Time 0.40) (Phase FollowThrough) (#Vec3 Hold 0.52 0.06 1.54) (#Vec3 Point 0.3 0 0.95) (#Vec3 Edge 0 0 1))
+(Swing (Name Uppercut) (#List Weapons Unarmed) (From KickboxingGuard) (To KickboxingGuard) (Approach 0.0) (Duration 0.34) (Recovery 0.28) (Lunge 0.12) (Kind Cut) (Targets "Head Throat Chest Abdomen") (Reach 0.44) (UnarmedMove Uppercut) :
+	(Key (Time 0.08) (Phase WindUp) (#Vec3 Hold 0.18 -0.22 0.96) (#Vec3 Point 1 0 -0.2) (#Vec3 Edge 0 0 1))
+	(Key (Time 0.18) (Phase Strike) (#Vec3 Hold 0.62 -0.02 1.44) (#Vec3 Point 0.5 0 0.85) (#Vec3 Edge 0 0 1))
+	(Key (Time 0.26) (Phase FollowThrough) (#Vec3 Hold 0.52 0.06 1.54) (#Vec3 Point 0.3 0 0.95) (#Vec3 Edge 0 0 1))
 )
 
 // Low kick with the rear leg into the opponent's legs
