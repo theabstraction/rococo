@@ -14174,6 +14174,16 @@ namespace
 			}
 		}
 
+		void SetCombatEffects(const CombatEffectsSettings& effects) override
+		{
+			Root().config.effects = effects;
+		}
+
+		CombatEffectsSettings CombatEffects() const override
+		{
+			return Root().config.effects;
+		}
+
 		void SetRecordBufferMB(int32 megabytes) override
 		{
 			if (host) return;
@@ -14313,6 +14323,7 @@ namespace
 			const WeaponStage& recHost = host ? *host : *this;
 			t.isRecording = recHost.combatRecorder && recHost.combatRecorder->IsRecording();
 			t.recordBufferMB = recHost.recordBufferMB;
+			t.effects = recHost.config.effects;
 			t.recordedFrames = t.isRecording ? recHost.combatRecorder->FrameCount() : 0;
 			t.totalRecordedFrames = t.isRecording ? recHost.combatRecorder->TotalFramesCaptured() : 0;
 			t.recordedSeconds = t.isRecording ? recHost.combatRecorder->SecondsHeld() : 0.0f;

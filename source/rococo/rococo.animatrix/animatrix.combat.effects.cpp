@@ -45,7 +45,8 @@ namespace Rococo::Animatrix
 			Vec3 normal{ 0, 0, 1 };     // Bone space outward normal of a cut point
 			float age = 0.0f;          // Seconds
 			float lifetime = 0.0f;     // Seconds
-			float size = 0.005f;       // Metres
+			float size = 0.005f;       // Metres, as spawned
+			float sizeScale = 1.0f;    // The random share of the size setting, so a later change of size shows on points already made
 			float dripTimer = 0.0f;    // Seconds until a cut point drips
 			uint32 seed = 0;
 		};
@@ -92,10 +93,17 @@ namespace Rococo::Animatrix
 			CombatEffectEvent pending[MAX_PENDING_EVENTS];
 			int32 pendingCount = 0;
 
+			int32 LiveLimit() const
+			{
+				return clamp(settings.maxParticles, 64, COMBAT_EFFECT_CAPACITY);
+			}
+
 			EffectPoint& Alloc()
 			{
+				int32 limit = LiveLimit();
+				if (nextSlot >= limit) nextSlot = 0;
 				EffectPoint& p = points[nextSlot];
-				nextSlot = (nextSlot + 1) % COMBAT_EFFECT_CAPACITY;
+				nextSlot = (nextSlot + 1) % limit;
 				p = EffectPoint();
 				return p;
 			}
@@ -134,7 +142,8 @@ namespace Rococo::Animatrix
 					p.velocity = dir * speed + Vec3{ 0, 0, -0.3f };
 					p.age = 0.0f;
 					p.lifetime = life * rng.Range(0.6f, 1.0f);
-					p.size = settings.sparkSize * rng.Range(0.7f, 1.2f);
+					p.sizeScale = rng.Range(0.7f, 1.2f);
+					p.size = settings.sparkSize * p.sizeScale;
 				}
 			}
 
@@ -154,7 +163,8 @@ namespace Rococo::Animatrix
 					p.velocity = dir * settings.bloodSpeed * rng.Range(0.3f, 1.0f) + Vec3{ 0, 0, 0.4f };
 					p.age = 0.0f;
 					p.lifetime = settings.bloodLifetime * rng.Range(0.6f, 1.0f);
-					p.size = settings.bloodSize * rng.Range(0.6f, 1.3f);
+					p.sizeScale = rng.Range(0.6f, 1.3f);
+					p.size = settings.bloodSize * p.sizeScale;
 				}
 			}
 
@@ -179,7 +189,8 @@ namespace Rococo::Animatrix
 					p.normal = n;
 					p.age = 0.0f;
 					p.lifetime = max(0.1f, settings.cutLifetime);
-					p.size = settings.cutSize * rng.Range(0.8f, 1.2f);
+					p.sizeScale = rng.Range(0.8f, 1.2f);
+					p.size = settings.cutSize * p.sizeScale;
 					p.seed = rng.Next();
 					p.dripTimer = settings.dripInterval > 0.0f ? settings.dripInterval * rng.Range(0.3f, 1.7f) : 1.0e9f;
 				}
@@ -195,7 +206,8 @@ namespace Rococo::Animatrix
 				p.velocity = Vec3{ rng.Range(-0.05f, 0.05f), rng.Range(-0.05f, 0.05f), -DRIP_SPEED };
 				p.age = 0.0f;
 				p.lifetime = max(0.05f, settings.dripLifetime) * rng.Range(0.7f, 1.0f);
-				p.size = settings.bloodSize * 0.8f;
+				p.sizeScale = 0.8f;
+				p.size = settings.bloodSize * p.sizeScale;
 			}
 
 			void Play(const CombatEffectEvent& ev)
@@ -227,6 +239,12 @@ namespace Rococo::Animatrix
 			{
 				settings = s;
 				settings.sparkLifetime = clamp(settings.sparkLifetime, 0.02f, SPARK_MAX_LIFETIME_SECONDS);
+				settings.maxParticles = clamp(settings.maxParticles, 64, COMBAT_EFFECT_CAPACITY);
+				settings.sparkBrightness = clamp(settings.sparkBrightness, 0.0f, 2.0f);
+				settings.bloodBrightness = clamp(settings.bloodBrightness, 0.0f, 2.0f);
+				// Points past a smaller limit are dropped, so the newest that fit stay
+				for (int32 i = settings.maxParticles; i < COMBAT_EFFECT_CAPACITY; i++) points[i].kind = EEffectKind::Dead;
+				if (nextSlot >= settings.maxParticles) nextSlot = 0;
 			}
 
 			void Clear() override
@@ -365,6 +383,9 @@ namespace Rococo::Animatrix
 					const EffectPoint& p = points[i];
 					if (p.kind == EEffectKind::Dead) continue;
 
+					float baseSize = p.kind == EEffectKind::Spark ? settings.sparkSize : (p.kind == EEffectKind::Cut ? settings.cutSize : settings.bloodSize);
+					float drawSize = baseSize * p.sizeScale;
+
 					Vec3 world = p.position;
 					float fade = 1.0f;
 					if (p.kind == EEffectKind::Cut)
@@ -375,7 +396,7 @@ namespace Rococo::Animatrix
 						// Lift it a little towards the eye, so it sits on the visible surface rather than in it
 						Vec3 toEye = eye - world;
 						float len = Length(toEye);
-						if (len > 1.0e-4f) world += toEye * (CUT_SURFACE_LIFT * p.size / len);
+						if (len > 1.0e-4f) world += toEye * (CUT_SURFACE_LIFT * drawSize / len);
 						float left = p.lifetime - p.age;
 						fade = clamp(left / CUT_FADE_SECONDS, 0.0f, 1.0f);
 					}
@@ -387,7 +408,7 @@ namespace Rococo::Animatrix
 					Graphics::ParticleVertex v;
 					v.worldPosition = world;
 					bool blood = p.kind != EEffectKind::Spark;
-					Vec3 colour = blood ? settings.bloodColour : settings.sparkColour;
+					Vec3 colour = blood ? settings.bloodColour * settings.bloodBrightness : settings.sparkColour * settings.sparkBrightness;
 					float alpha = 1.0f;
 					if (blood)
 					{
@@ -401,7 +422,9 @@ namespace Rococo::Animatrix
 					}
 					v.colour = RGBAb(ToByte(colour.x), ToByte(colour.y), ToByte(colour.z), ToByte(alpha));
 					// geometry.x: the sprite radius in clip units at one metre, scaled by the shader's perspective. geometry.y: 1 for blood, drawn alpha blended. geometry.z: its opacity
-					v.geometry = Vec4{ p.size * SPRITE_CLIP_PER_METRE, blood ? 1.0f : 0.0f, BLOOD_OPACITY, 0.0f }; // geometry.z 5 cancels the 0.2 of plasma.ps, for blood and for sparks
+					// geometry.z 5 cancels the 0.2 of plasma.ps. Blood brightness below 1 also thins the opacity, down to 1
+					float opacity = blood ? clamp(BLOOD_OPACITY * settings.bloodBrightness, 1.0f, BLOOD_OPACITY) : BLOOD_OPACITY;
+					v.geometry = Vec4{ drawSize * SPRITE_CLIP_PER_METRE, blood ? 1.0f : 0.0f, opacity, 0.0f };
 					particles.AddPlasma(v);
 				}
 			}

@@ -1071,6 +1071,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		enum { MAX_CLOTHING_SECTIONS = 28 };
 		ClothingSection clothingSections[MAX_CLOTHING_SECTIONS];
 		int32 clothingSectionCount = 0;
+		int32 fxSectionIndex = -1;          // The FX section of the left panel, shown only in the combat mode
+		IGRPanel* fxHeaderRow = nullptr;    // The header row of that section
 
 		enum { CLOTHING_COLOUR_COUNT = 28 }; // 0..18 clothing, 19 headwear, 20 headwear trim, 21 armour metal, 22 armour straps, 23 shield face, 24 mail, 25 hair root, 26 hair tip, 27 hair variation
 		IGRWidgetText* tightsPaintText = nullptr;
@@ -1182,6 +1184,15 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			}
 		}
 
+		void ApplyFxSectionVisibility()
+		{
+			if (fxSectionIndex < 0 || fxSectionIndex >= clothingSectionCount) return;
+			auto& sec = clothingSections[fxSectionIndex];
+			bool show = mode == EAnimatrixMode::Weapons;
+			if (fxHeaderRow) fxHeaderRow->SetCollapsed(!show);
+			if (sec.body) sec.body->Panel().SetCollapsed(!show || !sec.isExpanded);
+		}
+
 		void SetClothingSectionExpanded(int32 index, bool isExpanded)
 		{
 			if (index < 0 || index >= clothingSectionCount) return;
@@ -1197,6 +1208,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				SafeFormat(title, "%s %s", isExpanded ? "[-]" : "[+]", sec.caption);
 				sec.headerButton->SetTitle(title);
 			}
+			if (index == fxSectionIndex) ApplyFxSectionVisibility();
 			if (!isExpanded)
 			{
 				if (draggedSlider >= 0 && sliders[draggedSlider].row && !IsOnShow(sliders[draggedSlider].row->Panel()))
@@ -2048,10 +2060,36 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddSlider("Head size", EAnimatrixSetting::ModelMorphHeadSize, 0.0, 20.0, 1.0, 1.0, "+%.0f%%");
 			AddSlider("Leg size", EAnimatrixSetting::ModelMorphLegSize, -20.0, 50.0, 1.0, 1.0, "%+.0f%%");
 			EndClothingSection();
+
+			// FX: sparks, blood and cut lines of the combat mode. Shown only in that mode, collapsed until its header is clicked
+			BeginClothingSection("FX", false);
+			fxSectionIndex = clothingSectionCount - 1;
+			if (fxSectionIndex >= 0 && clothingSections[fxSectionIndex].headerButton)
+			{
+				fxHeaderRow = clothingSections[fxSectionIndex].headerButton->Panel().Parent();
+			}
+			AddComboRow("Effects", { ButtonSpec{ "Off", EAnimatrixAction::FxEnabledOff }, ButtonSpec{ "On", EAnimatrixAction::FxEnabledOn } });
+			AddSlider("Max particles", EAnimatrixSetting::FxMaxParticles, 64.0, 1024.0, 16.0, 1.0, "%.0f");
+			AddSlider("Spark life", EAnimatrixSetting::FxSparkLifetime, 0.02, 0.20, 0.01, 1.0, "%.2f s");
+			AddSlider("Spark count", EAnimatrixSetting::FxSparkCount, 1.0, 64.0, 1.0, 1.0, "%.0f");
+			AddSlider("Spark size", EAnimatrixSetting::FxSparkSize, 0.002, 0.040, 0.001, 1.0, "%.3f m");
+			AddSlider("Spark bright", EAnimatrixSetting::FxSparkBrightness, 0.0, 2.0, 0.05, 1.0, "x%.2f");
+			AddSlider("Spark speed", EAnimatrixSetting::FxSparkSpeed, 0.0, 4.0, 0.1, 1.0, "%.1f m/s");
+			AddSlider("Blood life", EAnimatrixSetting::FxBloodLifetime, 0.05, 5.0, 0.05, 1.0, "%.2f s");
+			AddSlider("Blood count", EAnimatrixSetting::FxBloodCount, 1.0, 64.0, 1.0, 1.0, "%.0f");
+			AddSlider("Blood size", EAnimatrixSetting::FxBloodSize, 0.002, 0.040, 0.001, 1.0, "%.3f m");
+			AddSlider("Blood bright", EAnimatrixSetting::FxBloodBrightness, 0.0, 2.0, 0.05, 1.0, "x%.2f");
+			AddSlider("Cut life", EAnimatrixSetting::FxCutLifetime, 1.0, 60.0, 1.0, 1.0, "%.0f s");
+			AddSlider("Cut size", EAnimatrixSetting::FxCutSize, 0.002, 0.030, 0.001, 1.0, "%.3f m");
+			AddSlider("Cut spacing", EAnimatrixSetting::FxCutSpacing, 0.003, 0.050, 0.001, 1.0, "%.3f m");
+			AddSlider("Drip interval", EAnimatrixSetting::FxDripInterval, 0.0, 10.0, 0.1, 1.0, "%.1f s");
+			EndClothingSection();
+
 			AddSlider("Cloth gloss", EAnimatrixSetting::ClothGloss, 0.0, 1.0, 0.01, 1.0, "%.2f");
 			if (clothOnlyRowCount < MAX_CLOTH_ONLY_ROWS) clothOnlyRows[clothOnlyRowCount++] = lastRow;
 			buildingClothingGroup = EClothingGroup::None;
 			isBuildingClothing = false;
+			ApplyFxSectionVisibility();
 		}
 
 
@@ -3912,6 +3950,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				EPanelTab::Stage);
 			if (panel && mode != EAnimatrixMode::Locomotion) panel->Panel().SetCollapsed(false);
 			if (clothingPanel) clothingPanel->Panel().SetCollapsed(mode == EAnimatrixMode::HairEditor || mode == EAnimatrixMode::Analysis);
+			ApplyFxSectionVisibility();
 			ApplyHairSubTabVisibility();
 			SyncClothingRows();
 		}
@@ -4411,6 +4450,20 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixSetting::ModelMorphArmSize: return clamp(t.modelMorph.armSize, 0.75f, 3.0f);
 			case EAnimatrixSetting::ModelMorphHeadSize: return (clamp(t.modelMorph.headSize, 1.0f, 1.2f) - 1.0f) * 100.0f;
 			case EAnimatrixSetting::ModelMorphLegSize: return (clamp(t.modelMorph.legSize, 0.8f, 1.5f) - 1.0f) * 100.0f;
+			case EAnimatrixSetting::FxMaxParticles: return (float)weaponShown.effects.maxParticles;
+			case EAnimatrixSetting::FxSparkLifetime: return weaponShown.effects.sparkLifetime;
+			case EAnimatrixSetting::FxSparkCount: return (float)weaponShown.effects.sparkCount;
+			case EAnimatrixSetting::FxSparkSize: return weaponShown.effects.sparkSize;
+			case EAnimatrixSetting::FxSparkBrightness: return weaponShown.effects.sparkBrightness;
+			case EAnimatrixSetting::FxSparkSpeed: return weaponShown.effects.sparkSpeed;
+			case EAnimatrixSetting::FxBloodLifetime: return weaponShown.effects.bloodLifetime;
+			case EAnimatrixSetting::FxBloodCount: return (float)weaponShown.effects.bloodCount;
+			case EAnimatrixSetting::FxBloodSize: return weaponShown.effects.bloodSize;
+			case EAnimatrixSetting::FxBloodBrightness: return weaponShown.effects.bloodBrightness;
+			case EAnimatrixSetting::FxCutLifetime: return weaponShown.effects.cutLifetime;
+			case EAnimatrixSetting::FxCutSize: return weaponShown.effects.cutSize;
+			case EAnimatrixSetting::FxCutSpacing: return weaponShown.effects.cutSpacing;
+			case EAnimatrixSetting::FxDripInterval: return weaponShown.effects.dripInterval;
 			case EAnimatrixSetting::HeadwearScale: return t.armour.headwear.scale;
 			case EAnimatrixSetting::HeadwearClearance: return t.armour.headwear.clearance;
 			case EAnimatrixSetting::HeadwearVerticalOffset: return t.armour.headwear.verticalOffset;
@@ -4972,6 +5025,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixAction::DummyModeOpponent: return weaponShown.dummyMode == ESparringMode::Opponent;
 			case EAnimatrixAction::CombatModeSport: return weaponShown.combatRules == ECombatRulesMode::Sport;
 			case EAnimatrixAction::CombatModeCombat: return weaponShown.combatRules == ECombatRulesMode::Combat;
+			case EAnimatrixAction::FxEnabledOff: return !weaponShown.effects.enabled;
+			case EAnimatrixAction::FxEnabledOn: return weaponShown.effects.enabled;
 			case EAnimatrixAction::CombatRecordToggle: return weaponShown.isRecording;
 			case EAnimatrixAction::CombatRecordExpandToggle: return isRecordBufferExpanded;
 			case EAnimatrixAction::AnalysisPlayPause: return analysisShown.isPlaying;

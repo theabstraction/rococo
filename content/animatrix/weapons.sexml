@@ -415,4 +415,7 @@
 	(CutJitter 0.003)
 	(DripInterval 2.5)       // Mean seconds between drips from one cut point, 0 for none
 	(DripLifetime 0.7)
+	(SparkBrightness 1.0)    // Multiplies the spark colour, 0 to 2. 1 is the colour as given
+	(BloodBrightness 1.0)    // Multiplies the blood colour, and the opacity of blood and cut points, 0 to 2. 1 is as given
+	(MaxParticles 1024)      // The most points live at once, 64 to 1024. The newest replace the oldest
 )

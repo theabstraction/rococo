@@ -2086,6 +2086,20 @@ namespace Rococo::Animatrix
 	{ "Root radius", "Radius of the braided ponytail at the scalp (0.5 to 5 cm, default 2.0 cm). Used when Shape is Braided ponytail." },
 	{ "Tip radius", "Radius of the braided ponytail at the tip (0.2 to 4 cm, default 0.8 cm). Used when Shape is Braided ponytail." },
 	{ "Curve", "How sharply the ponytail turns from the scalp normal to hanging down (0 to 1, default 0.6). Used when Shape is Braided ponytail." },
+	{ "Max particles", "The most sparks, blood drops and cut points live at once, 64 to 1024. The newest replace the oldest. Not saved: the weapons file gives it again when it reloads." },
+	{ "Spark life", "The longest a spark lives, 0.02 to 0.2 seconds. Sparks die within 200 ms." },
+	{ "Spark count", "Sparks at a steel on steel contact of SparkFullImpulse or more, 1 to 64." },
+	{ "Spark size", "The radius of a spark sprite, in metres." },
+	{ "Spark bright", "Multiplies the spark colour, 0 to 2. 1 is the colour in the weapons file." },
+	{ "Spark speed", "The fastest a spark leaves the contact, in metres a second." },
+	{ "Blood life", "The longest a blood drop flies before it dies, in seconds." },
+	{ "Blood count", "Drops where an edged weapon hits flesh, 1 to 64." },
+	{ "Blood size", "The radius of a blood drop sprite, in metres." },
+	{ "Blood bright", "Multiplies the blood colour, and the opacity of blood and cut points, 0 to 2. 1 is as given." },
+	{ "Cut life", "How long the points of a cut stay on her, in seconds." },
+	{ "Cut size", "The radius of a cut point sprite, in metres." },
+	{ "Cut spacing", "Metres between the points of a cut line." },
+	{ "Drip interval", "Mean seconds between drips from one cut point. 0 stops drips." },
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");
@@ -2356,6 +2370,9 @@ namespace Rococo::Animatrix
 			else if (Eq(name, "DripLifetime")) e.dripLifetime = clamp(GetFloat(a), 0.02f, 5.0f);
 			else if (Eq(name, "BloodColour")) e.bloodColour = GetVec3(a);
 			else if (Eq(name, "SparkColour")) e.sparkColour = GetVec3(a);
+			else if (Eq(name, "SparkBrightness")) e.sparkBrightness = clamp(GetFloat(a), 0.0f, 2.0f);
+			else if (Eq(name, "BloodBrightness")) e.bloodBrightness = clamp(GetFloat(a), 0.0f, 2.0f);
+			else if (Eq(name, "MaxParticles")) e.maxParticles = clamp(GetInt(a), 64, 1024);
 			else ThrowUnknown(d, a);
 		}
 	}

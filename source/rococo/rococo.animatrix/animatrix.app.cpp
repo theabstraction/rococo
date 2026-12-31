@@ -3236,6 +3236,15 @@ namespace
 			case EAnimatrixAction::PoseVariationOn: weaponStage->SetPoseVariation(true); break;
 			case EAnimatrixAction::CombatModeSport: weaponStage->SetCombatRulesMode(ECombatRulesMode::Sport); break;
 			case EAnimatrixAction::CombatModeCombat: weaponStage->SetCombatRulesMode(ECombatRulesMode::Combat); break;
+			case EAnimatrixAction::FxEnabledOff:
+			case EAnimatrixAction::FxEnabledOn:
+			{
+				if (!weaponStage) break;
+				CombatEffectsSettings fx = weaponStage->CombatEffects();
+				fx.enabled = action == EAnimatrixAction::FxEnabledOn;
+				weaponStage->SetCombatEffects(fx);
+				break;
+			}
 			case EAnimatrixAction::OpponentWeaponNext: weaponStage->CycleOpponentWeapon(1); break;
 			case EAnimatrixAction::OpponentWeaponPrevious: weaponStage->CycleOpponentWeapon(-1); break;
 			case EAnimatrixAction::AssignMorphToMain:
@@ -4078,6 +4087,44 @@ namespace
 			case EAnimatrixSetting::CombatRecordBufferMB:
 				weaponStage->SetRecordBufferMB((int32)roundf(value));
 				break;
+			case EAnimatrixSetting::FxMaxParticles:
+			case EAnimatrixSetting::FxSparkLifetime:
+			case EAnimatrixSetting::FxSparkCount:
+			case EAnimatrixSetting::FxSparkSize:
+			case EAnimatrixSetting::FxSparkBrightness:
+			case EAnimatrixSetting::FxSparkSpeed:
+			case EAnimatrixSetting::FxBloodLifetime:
+			case EAnimatrixSetting::FxBloodCount:
+			case EAnimatrixSetting::FxBloodSize:
+			case EAnimatrixSetting::FxBloodBrightness:
+			case EAnimatrixSetting::FxCutLifetime:
+			case EAnimatrixSetting::FxCutSize:
+			case EAnimatrixSetting::FxCutSpacing:
+			case EAnimatrixSetting::FxDripInterval:
+			{
+				if (!weaponStage) break;
+				CombatEffectsSettings fx = weaponStage->CombatEffects();
+				switch (setting)
+				{
+				case EAnimatrixSetting::FxMaxParticles: fx.maxParticles = clamp((int32)roundf(value), 64, 1024); break;
+				case EAnimatrixSetting::FxSparkLifetime: fx.sparkLifetime = clamp(value, 0.02f, 0.2f); break;
+				case EAnimatrixSetting::FxSparkCount: fx.sparkCount = clamp((int32)roundf(value), 1, 64); break;
+				case EAnimatrixSetting::FxSparkSize: fx.sparkSize = clamp(value, 0.002f, 0.040f); break;
+				case EAnimatrixSetting::FxSparkBrightness: fx.sparkBrightness = clamp(value, 0.0f, 2.0f); break;
+				case EAnimatrixSetting::FxSparkSpeed: fx.sparkSpeed = clamp(value, 0.0f, 4.0f); break;
+				case EAnimatrixSetting::FxBloodLifetime: fx.bloodLifetime = clamp(value, 0.05f, 5.0f); break;
+				case EAnimatrixSetting::FxBloodCount: fx.bloodCount = clamp((int32)roundf(value), 1, 64); break;
+				case EAnimatrixSetting::FxBloodSize: fx.bloodSize = clamp(value, 0.002f, 0.040f); break;
+				case EAnimatrixSetting::FxBloodBrightness: fx.bloodBrightness = clamp(value, 0.0f, 2.0f); break;
+				case EAnimatrixSetting::FxCutLifetime: fx.cutLifetime = clamp(value, 0.1f, 600.0f); break;
+				case EAnimatrixSetting::FxCutSize: fx.cutSize = clamp(value, 0.002f, 0.030f); break;
+				case EAnimatrixSetting::FxCutSpacing: fx.cutSpacing = clamp(value, 0.003f, 0.050f); break;
+				case EAnimatrixSetting::FxDripInterval: fx.dripInterval = clamp(value, 0.0f, 10.0f); break;
+				default: break;
+				}
+				weaponStage->SetCombatEffects(fx);
+				break;
+			}
 			case EAnimatrixSetting::AnalysisScrubFrame:
 				analysisStage->SetScrubPos((int32)roundf(value));
 				break;

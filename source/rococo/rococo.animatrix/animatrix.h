@@ -675,6 +675,9 @@ namespace Rococo::Animatrix
 		float dripLifetime = 0.7f;        // Seconds. The longest a drip falls before it dies
 		Vec3 bloodColour{ 0.30f, 0.015f, 0.02f }; // Linear RGB of blood and cut points
 		Vec3 sparkColour{ 1.0f, 0.82f, 0.45f };   // Linear RGB of sparks, drawn additively so they glow
+		float sparkBrightness = 1.0f;     // Multiplies the spark colour. 1 is the colour as given
+		float bloodBrightness = 1.0f;     // Multiplies the blood colour, and the opacity of blood and cut points. 1 is as given
+		int32 maxParticles = 1024;         // The most points live at once, 64 to 1024. The buffer holds 1024, and the newest replace the oldest
 	};
 
 	struct AnimatrixConfig
@@ -1127,6 +1130,7 @@ namespace Rococo::Animatrix
 		bool isHitRagdoll = false;                // Fighter 1 is currently in Combat-mode hit ragdoll
 		bool isRecording = false;
 		int32 recordBufferMB = 16;
+		CombatEffectsSettings effects; // Sparks, blood and cut lines, as the FX section of the left panel shows them
 		int32 recordedFrames = 0;
 		uint64 totalRecordedFrames = 0;
 		float recordedSeconds = 0.0f;
@@ -1231,6 +1235,8 @@ namespace Rococo::Animatrix
 		// Both fighters start unmorphed when the Opponent mode is entered. Does nothing outside the Opponent mode
 		virtual void AssignMorph(bool toOpponent, const DollMorphSettings& morph) = 0;
 		virtual void SetRecordBufferMB(int32 megabytes) = 0;
+		virtual void SetCombatEffects(const CombatEffectsSettings& effects) = 0; // Live FX settings of the host. Not saved: the weapons file gives them again when it reloads
+		[[nodiscard]] virtual CombatEffectsSettings CombatEffects() const = 0;
 		virtual bool ToggleRecording(OUT char* outStatus, size_t outStatusCapacity) = 0;
 		[[nodiscard]] virtual bool IsRecording() const = 0; // True while the combat recorder is logging
 		virtual bool SnapshotRecording(OUT char* outSavedFileName, size_t outFileNameCapacity, OUT char* outStatus, size_t outStatusCapacity) = 0;
@@ -2440,7 +2446,9 @@ namespace Rococo::Animatrix
 		HairBraidZoomColour,
 		HairBraidZoomNormal,
 		HairBraidZoomSRMF,
-		HairBraidZoomTangent
+		HairBraidZoomTangent,
+		FxEnabledOff,                        // Combat effects off
+		FxEnabledOn                          // Combat effects on
 	};
 
 	// The values the panel's sliders set
@@ -2605,7 +2613,21 @@ namespace Rococo::Animatrix
 		HairTailRootRadius = 156,            // 0.005 to 0.050 m radius of the ponytail at the scalp
 		HairTailTipRadius = 157,             // 0.002 to 0.040 m radius of the ponytail at the tip
 		HairTailCurve = 158,                 // 0 to 1 how sharply the ponytail turns down
-		Count = 159
+		FxMaxParticles = 159,                // 64 to 1024 points of sparks, blood and cut lines live at once
+		FxSparkLifetime = 160,               // 0.02 to 0.2 seconds
+		FxSparkCount = 161,                  // 1 to 64 sparks at a steel on steel contact
+		FxSparkSize = 162,                   // Metres, the radius of a spark sprite
+		FxSparkBrightness = 163,             // 0 to 2, multiplies the spark colour
+		FxSparkSpeed = 164,                  // m/s, the fastest a spark leaves the contact
+		FxBloodLifetime = 165,               // 0.05 to 5 seconds
+		FxBloodCount = 166,                  // 1 to 64 drops where a weapon hits flesh
+		FxBloodSize = 167,                   // Metres, the radius of a blood drop sprite
+		FxBloodBrightness = 168,             // 0 to 2, multiplies the blood colour and opacity
+		FxCutLifetime = 169,                 // Seconds a cut point stays on her
+		FxCutSize = 170,                     // Metres, the radius of a cut point sprite
+		FxCutSpacing = 171,                  // Metres between the points of a cut line
+		FxDripInterval = 172,                // Mean seconds between drips from one cut point, 0 for none
+		Count = 173
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range
