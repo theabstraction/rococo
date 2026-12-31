@@ -240,6 +240,82 @@ namespace Rococo::Apparel
 	// Releases the doll dresser component table. Call it after the platform has gone, as the component tables must outlive the ECS that references them
 	ROCOCO_APPAREL_RENDERING_API void ReleaseDollDresserComponents();
 
+
+	// ---- Clothing profiler (rococo.apparel.rendering.cpp) ----
+	// Cheap CPU timers around clothing generation and the per-frame clothing updates, shown in the Profiling section of the Animatrix apparel panel.
+	// Slots are a fixed array: adding to one is two clock reads and an add, with no allocation and no strings
+
+	enum class EApparelProfileSlot : int32
+	{
+		Dresser,                 // The whole doll dresser update of a frame
+		DresserMakeGarments,     // MakeChangedGarments: making again the garments whose settings changed
+		DresserLayer,            // Layering the shirt with the trousers
+		DresserSoles,            // UpdateSoles: heel pose, sole lift and the soles update
+		DresserBodyCover,        // Hiding the body triangles the garments cover
+
+		Shirt,                   // Skinned shirt, per frame
+		ShirtPose,               // Skinning its control points, and CPU Phong tessellation when that fallback is on
+		ShirtUpload,             // GPU Phong control points, or the CPU draw arrays
+		ShirtPlacement,          // Following the doll's model matrix
+		ShirtGenerate,           // Last build: Create or a mesh rebuild
+		ShirtBuildShape,         // geometry->Build
+		ShirtBuildMesh,          // RebuildMesh: draw corners into the renderer mesh, and the Phong samples
+
+		LiveShirt,               // Live-physics shirt, per frame
+		LiveShirtSimulate,       // Cloth physics
+		LiveShirtMesh,           // Normals and the vertex upload
+		LiveShirtGenerate,
+		LiveShirtBuildShape,
+		LiveShirtBuildMesh,
+
+		Trousers,
+		TrousersAdvance,         // Advance: skinning, and the wind simulation when the wind is on
+		TrousersUpload,
+		TrousersPlacement,
+		TrousersGenerate,
+		TrousersBuildShape,
+		TrousersBuildMesh,
+
+		Footwear,                // Soles, shoes, boots and Wellingtons
+		FootwearPose,            // CPU skinning of every shoe corner, both sides
+		FootwearUpload,          // UpdateDynamicPositionsAndNormals
+		FootwearPlacement,
+		FootwearGenerate,
+		FootwearBuildShape,
+		FootwearBuildMesh,
+
+		Tights,                  // Skinned on the GPU: only the placement each frame
+		TightsGenerate,
+		TightsBuildShape,
+		TightsBuildMesh,
+
+		Bodywear,                // Skinned on the GPU: only the placement each frame
+		BodywearGenerate,
+		BodywearBuildShape,
+		BodywearBuildMesh,
+
+		Count
+	};
+
+	// One row per slot. Per-frame slots give the smoothed milliseconds of a frame; generation slots give the last build
+	struct ApparelProfileSnapshot
+	{
+		float solveMs = 0;       // Smoothed CPU time of the scene update, as the solve figure of the overlay
+		float slotMs[(int32)EApparelProfileSlot::Count] = {};     // Smoothed milliseconds a frame, summed over every doll dresser
+		float lastMs[(int32)EApparelProfileSlot::Count] = {};     // Milliseconds of the last frame in which the slot ran, summed over that frame: the last build, for generation slots
+	};
+
+	// Starts a frame: clears the frame sums. Call it before the scene update
+	ROCOCO_APPAREL_RENDERING_API void BeginApparelProfileFrame();
+
+	// Ends a frame: smooths the slots and records the solve time. Call it after the scene update
+	ROCOCO_APPAREL_RENDERING_API void EndApparelProfileFrame(Time::ticks solveTicks);
+
+	ROCOCO_APPAREL_RENDERING_API void GetApparelProfile(OUT ApparelProfileSnapshot& snapshot);
+
+	// Adds the time since construction to a slot. Used through the scopes in rococo.apparel.rendering.internal.h
+	ROCOCO_APPAREL_RENDERING_API void AddApparelProfileTime(EApparelProfileSlot slot, Time::ticks elapsed);
+
 	// While suppressed, AdvanceAnimations still poses the dolls but does not update the doll dressers.
 	// The locomotion stage uses this for its simulation steps, whose garment poses are not drawn, and updates the dressers once afterwards.
 	ROCOCO_APPAREL_RENDERING_API void SetDollDresserPostPoseUpdatesEnabled(bool enabled);

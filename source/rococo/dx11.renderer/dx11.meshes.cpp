@@ -383,8 +383,9 @@ struct DX11Meshes : public IDX11Meshes
 			AutoRelease<ID3D11ShaderResourceView> newSrv;
 			VALIDATEDX11(device.CreateShaderResourceView(newBuf, &srvDesc, &newSrv));
 
-			entry.buffer = newBuf.Detach();
-			entry.srv = newSrv.Detach();
+			// Copy assignment, so the entry takes a reference (and releases any smaller buffer it had) and the locals release theirs. Detach would release them here, leaving the entry dangling
+			entry.buffer = newBuf;
+			entry.srv = newSrv;
 			entry.capacity = nControlPoints;
 		}
 

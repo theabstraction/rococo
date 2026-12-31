@@ -235,6 +235,7 @@ namespace
 
 		void RebuildMesh()
 		{
+			ApparelProfileScope profileScope1(EApparelProfileSlot::ShirtBuildMesh);
 			if (!geometry || !geometry->IsBuilt())
 			{
 				Throw(0, "The shirt mesh %s cannot be rebuilt: the shirt has not been built", meshName.c_str());
@@ -328,6 +329,7 @@ namespace
 
 		void Create(const DollDresserBinding& binding, const ShirtSettings& shirtSettings) override
 		{
+			ApparelProfileScope profileScope2(EApparelProfileSlot::ShirtGenerate);
 			Destroy();
 			cstr owner = binding.owner;
 			if (!binding.bodyId)
@@ -345,7 +347,10 @@ namespace
 
 			try
 			{
-				geometry->Build(input, shirtSettings);
+				{
+				ApparelProfileScope profileScope3(EApparelProfileSlot::ShirtBuildShape);
+					geometry->Build(input, shirtSettings);
+				}
 
 				// Build leaves the draw mesh in the bind pose, so the renderer mesh starts in the bind pose. Update poses it below
 				bodiceMaterial = LoadShirtMaterial(platform, settings.weave);
@@ -374,6 +379,7 @@ namespace
 
 		void SetAppearance(const ShirtSettings& appearance) override
 		{
+			ApparelProfileScope profileScope4(EApparelProfileSlot::ShirtGenerate);
 			bool densityChanged = clamp(settings.meshDensityExp, 0, 6) != clamp(appearance.meshDensityExp, 0, 6);
 			bool boningChanged = settings.boning != appearance.boning;
 			bool weaveChanged = settings.weave != appearance.weave;
@@ -418,24 +424,35 @@ namespace
 		void Update(Components::ROID bodyId) override
 		{
 			if (!IsCreated()) return;
+			ApparelProfileScope profileScope5(EApparelProfileSlot::Shirt);
 			auto* pose = RequirePose("shirt", meshName.c_str(), bodyId);
 
 			// Tucking or untucking changes whether the draw arrays carry the spare triangles. Pose then leaves the draw mesh in the bind pose for the new layout
 			// and reports NeedsMeshRebuild, so the renderer mesh is made again from the bind-pose draw mesh and the shirt is posed again
-			geometry->Pose(*pose);
+			{
+				ApparelProfileScope profileScope6(EApparelProfileSlot::ShirtPose);
+				geometry->Pose(*pose);
+			}
 			if (geometry->NeedsMeshRebuild())
 			{
 				// If the rebuild throws, MeshRebuilt is not called, so the rebuild is not taken as done
 				RebuildMesh();
 				if (auto rebuiltBody = Components::API::ForIBodyComponent::Get(entityId)) rebuiltBody->SetMeshByName(to_fstring(meshName.c_str()));
 				geometry->MeshRebuilt();
-				geometry->Pose(*pose);
+				{
+					ApparelProfileScope profileScope7(EApparelProfileSlot::ShirtPose);
+					geometry->Pose(*pose);
+				}
 			}
 
-			FollowDollModel(bodyId, entityId);
+			{
+				ApparelProfileScope profileScope8(EApparelProfileSlot::ShirtPlacement);
+				FollowDollModel(bodyId, entityId);
+			}
 
 			if (geometry->DrawMeshNeedsUpload())
 			{
+				ApparelProfileScope profileScope9(EApparelProfileSlot::ShirtUpload);
 				if (geometry->IsGpuPhongEnabled())
 				{
 					const ShirtPhongControlPoint* cp = nullptr;
@@ -482,6 +499,7 @@ namespace
 
 		void RebuildMesh()
 		{
+			ApparelProfileScope profileScope10(EApparelProfileSlot::TrousersBuildMesh);
 			if (!geometry || !geometry->IsBuilt())
 			{
 				Throw(0, "The trousers mesh %s cannot be rebuilt: the trousers have not been built", meshName.c_str());
@@ -550,6 +568,7 @@ namespace
 
 		void Create(const DollDresserBinding& binding, const TrousersSettings& trousersSettings) override
 		{
+			ApparelProfileScope profileScope11(EApparelProfileSlot::TrousersGenerate);
 			Destroy();
 			if (!binding.bodyId)
 			{
@@ -566,7 +585,10 @@ namespace
 
 			try
 			{
-				geometry->Build(input, trousersSettings);
+				{
+				ApparelProfileScope profileScope12(EApparelProfileSlot::TrousersBuildShape);
+					geometry->Build(input, trousersSettings);
+				}
 
 				// Build leaves the draw mesh in the bind pose, so the renderer mesh starts in the bind pose. Update poses it below
 				RebuildMesh();
@@ -584,6 +606,7 @@ namespace
 
 		void SetAppearance(const TrousersSettings& appearance) override
 		{
+			ApparelProfileScope profileScope13(EApparelProfileSlot::TrousersGenerate);
 			bool boningChanged = settings.boningSeams != appearance.boningSeams || settings.boningPockets != appearance.boningPockets;
 			settings.colour = appearance.colour;
 			settings.useCustomColour = appearance.useCustomColour;
@@ -641,7 +664,11 @@ namespace
 		void Update(Components::ROID bodyId, float dt = 0.0f) override
 		{
 			if (!IsCreated()) return;
-			FollowDollModel(bodyId, entityId);
+			ApparelProfileScope profileScope14(EApparelProfileSlot::Trousers);
+			{
+				ApparelProfileScope profileScope15(EApparelProfileSlot::TrousersPlacement);
+				FollowDollModel(bodyId, entityId);
+			}
 			auto* pose = RequirePose("trousers", meshName.c_str(), bodyId);
 
 			Matrix4x4 dollModel = Matrix4x4::Identity();
@@ -663,13 +690,19 @@ namespace
 				geometry->SetWind(g, true);
 			}
 
-			geometry->Advance(*pose, dt, pDollModel);
+			{
+				ApparelProfileScope profileScope16(EApparelProfileSlot::TrousersAdvance);
+				geometry->Advance(*pose, dt, pDollModel);
+			}
 
 			const Vec3* pos = nullptr;
 			const Vec3* nrm = nullptr;
 			int32 count = 0;
-			geometry->GetDrawMesh(pos, nrm, count);
-			UpdateMeshPositions(platform, meshId, pos, nrm, count);
+			{
+				ApparelProfileScope profileScope17(EApparelProfileSlot::TrousersUpload);
+				geometry->GetDrawMesh(pos, nrm, count);
+				UpdateMeshPositions(platform, meshId, pos, nrm, count);
+			}
 		}
 
 		void Free() override
@@ -695,6 +728,7 @@ namespace
 
 		void RebuildMesh()
 		{
+			ApparelProfileScope profileScope18(EApparelProfileSlot::FootwearBuildMesh);
 			if (!geometry || !geometry->IsBuilt())
 			{
 				Throw(0, "The soles mesh %s cannot be rebuilt: the soles have not been built", meshName.c_str());
@@ -815,6 +849,7 @@ namespace
 
 		void Create(const DollDresserBinding& binding, const ShoeSettings& solesSettings) override
 		{
+			ApparelProfileScope profileScope19(EApparelProfileSlot::FootwearGenerate);
 			Destroy();
 			if (!binding.bodyId)
 			{
@@ -831,7 +866,10 @@ namespace
 
 			try
 			{
-				geometry->Build(input, solesSettings);
+				{
+				ApparelProfileScope profileScope20(EApparelProfileSlot::FootwearBuildShape);
+					geometry->Build(input, solesSettings);
+				}
 				if (UseGpuSkinning())
 				{
 					cstr helpers = "";
@@ -870,6 +908,7 @@ namespace
 
 		void SetAppearance(const ShoeSettings& appearance) override
 		{
+			ApparelProfileScope profileScope21(EApparelProfileSlot::FootwearGenerate);
 			settings.colour = appearance.colour;
 			settings.upperColour = appearance.upperColour;
 			settings.soleGloss = appearance.soleGloss;
@@ -891,16 +930,26 @@ namespace
 		void Update(Components::ROID bodyId) override
 		{
 			if (!IsCreated()) return;
-			FollowDollModel(bodyId, entityId);
+			ApparelProfileScope profileScope22(EApparelProfileSlot::Footwear);
+			{
+				ApparelProfileScope profileScope23(EApparelProfileSlot::FootwearPlacement);
+				FollowDollModel(bodyId, entityId);
+			}
 			if (UseGpuSkinning()) return;
 			auto* pose = RequirePose("soles", meshName.c_str(), bodyId);
 
-			geometry->Pose(*pose);
+			{
+				ApparelProfileScope profileScope24(EApparelProfileSlot::FootwearPose);
+				geometry->Pose(*pose);
+			}
 			const Vec3* pos = nullptr;
 			const Vec3* nrm = nullptr;
 			int32 count = 0;
-			geometry->GetDrawMesh(pos, nrm, count);
-			UpdateMeshPositions(platform, meshId, pos, nrm, count);
+			{
+				ApparelProfileScope profileScope25(EApparelProfileSlot::FootwearUpload);
+				geometry->GetDrawMesh(pos, nrm, count);
+				UpdateMeshPositions(platform, meshId, pos, nrm, count);
+			}
 		}
 
 		void Free() override
@@ -955,6 +1004,7 @@ namespace
 
 		void RebuildMesh()
 		{
+			ApparelProfileScope profileScope26(EApparelProfileSlot::TightsBuildMesh);
 			if (!geometry || !geometry->IsBuilt())
 			{
 				Throw(0, "The tights mesh %s cannot be rebuilt: the tights have not been built", meshName.c_str());
@@ -1059,6 +1109,7 @@ namespace
 
 		void Create(const DollDresserBinding& binding, const TightsSettings& tightsSettings, const uint8* excludedBodyTriangles, int32 excludedCount, bool nudeBodysuit, const uint8* hiddenFootTriangles, int32 hiddenFootCount) override
 		{
+			ApparelProfileScope profileScope27(EApparelProfileSlot::TightsGenerate);
 			Destroy();
 			if (!binding.bodyId || !binding.doll)
 			{
@@ -1087,7 +1138,10 @@ namespace
 
 			try
 			{
-				geometry->Build(input, helpers, Graphics::BoneMatrices::BONE_MATRIX_CAPACITY, tightsSettings, excludedBodyTriangles, excludedCount, hiddenFootTriangles, hiddenFootCount);
+				{
+				ApparelProfileScope profileScope28(EApparelProfileSlot::TightsBuildShape);
+					geometry->Build(input, helpers, Graphics::BoneMatrices::BONE_MATRIX_CAPACITY, tightsSettings, excludedBodyTriangles, excludedCount, hiddenFootTriangles, hiddenFootCount);
+				}
 				RebuildMesh();
 				entityId = CreateGarmentEntity(platform, "tights", meshName.c_str(), binding);
 				if (auto tightsSkeleton = Components::API::ForISkeletonComponent::Add(entityId))
@@ -1105,6 +1159,7 @@ namespace
 
 		void SetAppearance(const TightsSettings& tightsSettings) override
 		{
+			ApparelProfileScope profileScope29(EApparelProfileSlot::TightsGenerate);
 			settings = tightsSettings;
 			if (!IsCreated()) return;
 			RebuildMesh();
@@ -1122,6 +1177,7 @@ namespace
 		void Update(Components::ROID bodyId) override
 		{
 			if (!IsCreated()) return;
+			ApparelProfileScope profileScope30(EApparelProfileSlot::Tights);
 			// Skinning runs on the GPU using the body's shared bone palette, so only the entity's model matrix tracks the doll each frame
 			FollowDollModel(bodyId, entityId);
 		}
@@ -1183,6 +1239,7 @@ namespace
 
 		void RebuildMesh()
 		{
+			ApparelProfileScope profileScope31(EApparelProfileSlot::BodywearBuildMesh);
 			if (!geometry || !geometry->IsBuilt())
 			{
 				Throw(0, "The bodywear mesh %s cannot be rebuilt: the bodywear has not been built", meshName.c_str());
@@ -1448,6 +1505,7 @@ namespace
 
 		void Create(const DollDresserBinding& binding, const BodywearSettings& bodywearSettings, bool overTights) override
 		{
+			ApparelProfileScope profileScope32(EApparelProfileSlot::BodywearGenerate);
 			Destroy();
 			if (!binding.bodyId || !binding.doll)
 			{
@@ -1482,7 +1540,10 @@ namespace
 
 			try
 			{
-				geometry->Build(input, helpers, Graphics::BoneMatrices::BONE_MATRIX_CAPACITY, bodywearSettings);
+				{
+				ApparelProfileScope profileScope33(EApparelProfileSlot::BodywearBuildShape);
+					geometry->Build(input, helpers, Graphics::BoneMatrices::BONE_MATRIX_CAPACITY, bodywearSettings);
+				}
 				RebuildMesh();
 				CreateAppendageOverlays(binding, input);
 				entityId = CreateGarmentEntity(platform, "bodywear", meshName.c_str(), binding);
@@ -1501,6 +1562,7 @@ namespace
 
 		void SetAppearance(const BodywearSettings& bodywearSettings, bool overTights) override
 		{
+			ApparelProfileScope profileScope34(EApparelProfileSlot::BodywearGenerate);
 			settings = bodywearSettings;
 			layeredOverTights = overTights;
 			if (!IsCreated()) return;
@@ -1543,6 +1605,7 @@ namespace
 		void Update(Components::ROID bodyId) override
 		{
 			if (!IsCreated()) return;
+			ApparelProfileScope profileScope35(EApparelProfileSlot::Bodywear);
 			FollowDollModel(bodyId, entityId);
 			for (int32 ai = 0; ai < MAX_DOLL_APPENDAGES; ai++)
 			{

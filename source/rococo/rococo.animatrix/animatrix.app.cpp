@@ -2017,12 +2017,14 @@ namespace
 			platform.os.installation.OS().EnumerateModifiedFiles(*this);
 			platform.plumbing.publisher.Deliver();
 
+			Apparel::BeginApparelProfileFrame();
 			Time::ticks solveStart = Time::TickCount();
 			ApplyHeldKeys(clock.DT());
 			UpdateScene(Seconds{ clock.DT() });
 			hasFaceSkin = false;
 			faceStudio->Flush();
 			Time::ticks solveEnd = Time::TickCount();
+			Apparel::EndApparelProfileFrame(solveEnd - solveStart);
 
 			RefreshGui();
 
@@ -2253,6 +2255,7 @@ namespace
 				gui->UpdateGarmentDesignPage((Apparel::EGarmentStudioKind)i, gt);
 			}
 			gui->Update(t, walk, name, status);
+			gui->UpdateApparelProfile();
 			UpdateHighlight();
 		}
 

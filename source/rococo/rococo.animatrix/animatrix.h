@@ -2770,6 +2770,9 @@ namespace Rococo::Animatrix
 		virtual void UpdateFacePage(const FacePageInfo& info) = 0;
 		// Refreshes the Weapons page
 		virtual void UpdateWeaponsPage(const WeaponTelemetry& info) = 0;
+		// Refreshes the Profiling section of the left apparel panel from the clothing profiler
+		virtual void UpdateApparelProfile() = 0;
+
 		// Refreshes the Cloth page
 		virtual void UpdateClothPage(const ClothTelemetry& info) = 0;
 		virtual void UpdateShoeDesignPage(const ShoeDesignTelemetry& info) = 0;

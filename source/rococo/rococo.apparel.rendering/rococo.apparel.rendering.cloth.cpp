@@ -218,6 +218,7 @@ namespace
 
 		void BuildMesh()
 		{
+			ApparelProfileScope profileScope1(EApparelProfileSlot::LiveShirtBuildMesh);
 			geometry->UpdateDrawArrays();
 			auto& mb = platform.graphics.meshes;
 			Graphics::MaterialVertexData shirtBase = shirtMaterial;
@@ -394,6 +395,7 @@ namespace
 
 		void Create(const DollDresserBinding& binding, const ShirtSettings& shirtSettings) override
 		{
+			ApparelProfileScope profileScope2(EApparelProfileSlot::LiveShirtGenerate);
 			Destroy();
 			if (!hasDoll)
 			{
@@ -410,7 +412,10 @@ namespace
 
 			try
 			{
-				geometry->Build(shirtSettings);
+				{
+					ApparelProfileScope profileScope3(EApparelProfileSlot::LiveShirtBuildShape);
+					geometry->Build(shirtSettings);
+				}
 
 				// The coverage is taken from the shirt as drafted, before any Advance and before the trousers layer it
 				ComputeBodyCoverage(platform, binding);
@@ -471,6 +476,7 @@ namespace
 
 		void SetAppearance(const ShirtSettings& appearance) override
 		{
+			ApparelProfileScope profileScope4(EApparelProfileSlot::LiveShirtGenerate);
 			bool weaveChanged = settings.weave != appearance.weave;
 			settings = appearance;
 			if (!IsCreated()) return;
@@ -506,12 +512,19 @@ namespace
 			simulationMs = 0;
 			meshMs = 0;
 			if (!IsCreated()) return;
+			ApparelProfileScope profileScope5(EApparelProfileSlot::LiveShirt);
 			float frameDt = clamp(dt, 0.0f, MAX_FRAME_SECONDS);
 			Time::ticks start = Time::TickCount();
-			geometry->Advance(frameDt);
+			{
+				ApparelProfileScope profileScope6(EApparelProfileSlot::LiveShirtSimulate);
+				geometry->Advance(frameDt);
+			}
 			Time::ticks simulated = Time::TickCount();
-			geometry->UpdateNormals();
-			UpdateDrawing();
+			{
+				ApparelProfileScope profileScope7(EApparelProfileSlot::LiveShirtMesh);
+				geometry->UpdateNormals();
+				UpdateDrawing();
+			}
 			Time::ticks meshed = Time::TickCount();
 			simulationMs = (float)Time::ToMilliseconds(simulated - start);
 			meshMs = (float)Time::ToMilliseconds(meshed - simulated);

@@ -13,10 +13,37 @@
 #include <vector>
 #include <string.h>
 #include <math.h>
+#include <rococo.time.h>
+#include <rococo.maths.h>
 
 using namespace Rococo;
 using namespace Rococo::Apparel;
 
+	// ---- Clothing profiler: fixed slots of CPU time, for the Profiling section of the Animatrix apparel panel ----
+
+	struct ApparelProfileSlotState
+	{
+		Time::ticks frameTicks = 0;   // Summed over this frame, over every doll dresser
+		int32 frameCalls = 0;
+		float smoothedMs = 0;        // Exponential average of the frame sums, for the per-frame slots
+		float lastMs = 0;            // The last frame in which a generation slot ran: generation times are shown as the last build
+		bool hasLast = false;
+	};
+
+	ApparelProfileSlotState apparelProfileSlots[(int32)EApparelProfileSlot::Count];
+	float apparelProfileSolveMs = 0;
+	Time::ticks apparelProfileLastFrameEnd = 0;
+	bool apparelProfileHasFrame = false;
+	constexpr float APPAREL_PROFILE_TIME_CONSTANT = 0.25f; // Seconds, as the solve/frame overlay
+
+	void AddApparelProfileTicks(EApparelProfileSlot slot, Time::ticks elapsed)
+	{
+		int32 i = (int32)slot;
+		if (i < 0 || i >= (int32)EApparelProfileSlot::Count) return;
+		ApparelProfileSlotState& s = apparelProfileSlots[i];
+		s.frameTicks += elapsed;
+		s.frameCalls++;
+	}
 namespace
 {
 	int32 nextDollDresserNumber = 0;
@@ -617,9 +644,13 @@ namespace
 
 		void Update(float dt) override
 		{
+			ApparelProfileScope profileScope1(EApparelProfileSlot::Dresser);
 			RequireReady("Update");
 
-			MakeChangedGarments();
+			{
+				ApparelProfileScope profileScope2(EApparelProfileSlot::DresserMakeGarments);
+				MakeChangedGarments();
+			}
 
 			if (IsLiveShirt())
 			{
@@ -627,13 +658,22 @@ namespace
 				clothShirt->Advance(dt);
 			}
 
-			ApplyShirtTrouserLayer(dt);
+			{
+				ApparelProfileScope profileScope3(EApparelProfileSlot::DresserLayer);
+				ApplyShirtTrouserLayer(dt);
+			}
 
 			// The layering poses the trousers when they are shown and the skinned shirt when it is made. Trousers that are not shown, and the skinned shirt of a live-physics outfit,
 			// are destroyed by MakeChangedGarments, so nothing is left to pose here
 
-			UpdateSoles();
-			SyncBodyCover();
+			{
+				ApparelProfileScope profileScope4(EApparelProfileSlot::DresserSoles);
+				UpdateSoles();
+			}
+			{
+				ApparelProfileScope profileScope5(EApparelProfileSlot::DresserBodyCover);
+				SyncBodyCover();
+			}
 		}
 
 		void ForEachGarment(Rococo::Function<void(Components::ROID)> lambda) const override
@@ -978,6 +1018,53 @@ namespace Rococo::Apparel
 
 		// From now on the doll house updates every doll dresser component once a frame, after it has posed the dolls
 		platform.world.dollHouseSupervisor.SetPostPoseAnimator(&dollDresserPostPoseAnimator);
+	}
+
+
+	void BeginApparelProfileFrame()
+	{
+		for (int32 i = 0; i < (int32)EApparelProfileSlot::Count; i++)
+		{
+			apparelProfileSlots[i].frameTicks = 0;
+			apparelProfileSlots[i].frameCalls = 0;
+		}
+	}
+
+	void EndApparelProfileFrame(Time::ticks solveTicks)
+	{
+		Time::ticks now = Time::TickCount();
+		float dt = apparelProfileHasFrame ? (float)(0.001 * Time::ToMilliseconds(now - apparelProfileLastFrameEnd)) : 0.0f;
+		apparelProfileLastFrameEnd = now;
+		bool isFirst = !apparelProfileHasFrame;
+		apparelProfileHasFrame = true;
+		apparelProfileSolveMs = Maths::Smoothing::GetExponentialAverage(apparelProfileSolveMs, (float)Time::ToMilliseconds(solveTicks), dt, APPAREL_PROFILE_TIME_CONSTANT, isFirst);
+		for (int32 i = 0; i < (int32)EApparelProfileSlot::Count; i++)
+		{
+			ApparelProfileSlotState& s = apparelProfileSlots[i];
+			float ms = (float)Time::ToMilliseconds(s.frameTicks);
+			s.smoothedMs = Maths::Smoothing::GetExponentialAverage(s.smoothedMs, ms, dt, APPAREL_PROFILE_TIME_CONSTANT, isFirst);
+			if (s.frameCalls > 0)
+			{
+				s.lastMs = ms;
+				s.hasLast = true;
+			}
+		}
+	}
+
+	void GetApparelProfile(OUT ApparelProfileSnapshot& snapshot)
+	{
+		snapshot.solveMs = apparelProfileSolveMs;
+		for (int32 i = 0; i < (int32)EApparelProfileSlot::Count; i++)
+		{
+			const ApparelProfileSlotState& s = apparelProfileSlots[i];
+			snapshot.slotMs[i] = s.smoothedMs;
+			snapshot.lastMs[i] = s.hasLast ? s.lastMs : 0.0f;
+		}
+	}
+
+	void AddApparelProfileTime(EApparelProfileSlot slot, Time::ticks elapsed)
+	{
+		AddApparelProfileTicks(slot, elapsed);
 	}
 
 	void SetDollDresserPostPoseUpdatesEnabled(bool enabled)

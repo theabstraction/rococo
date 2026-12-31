@@ -1084,6 +1084,29 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		IGRPanel* fxHeaderRow = nullptr;    // The header row of that section
 
 		enum { CLOTHING_COLOUR_COUNT = 28 }; // 0..18 clothing, 19 headwear, 20 headwear trim, 21 armour metal, 22 armour straps, 23 shield face, 24 mail, 25 hair root, 26 hair tip, 27 hair variation
+		// The Profiling section of the left apparel panel: total solve, then each clothing item, then its sub-steps
+		enum { MAX_APPAREL_PROFILE_ROWS = 48 };
+		struct ApparelProfileRow
+		{
+			Apparel::EApparelProfileSlot slot = Apparel::EApparelProfileSlot::Count; // Count for the total solve row
+			bool isLastBuild = false;   // Generation rows show the last build, the others the smoothed time a frame
+		};
+		ApparelProfileRow apparelProfileRows[MAX_APPAREL_PROFILE_ROWS];
+		IGRWidgetText* apparelProfileTexts[MAX_APPAREL_PROFILE_ROWS] = { nullptr };
+		HString apparelProfileLines[MAX_APPAREL_PROFILE_ROWS];
+		int32 apparelProfileRowCount = 0;
+
+		void AddApparelProfileRow(cstr name, Apparel::EApparelProfileSlot slot, bool isLastBuild)
+		{
+			auto& text = AddReadOnly(name);
+			if (apparelProfileRowCount < MAX_APPAREL_PROFILE_ROWS)
+			{
+				apparelProfileRows[apparelProfileRowCount] = ApparelProfileRow{ slot, isLastBuild };
+				apparelProfileTexts[apparelProfileRowCount] = &text;
+				apparelProfileRowCount++;
+			}
+		}
+
 		IGRWidgetText* tightsPaintText = nullptr;
 		HString tightsPaintLine;
 		IGRWidgetText* bodywearPaintText = nullptr;
@@ -1954,6 +1977,54 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				ButtonSpec{ "Heeled-Shoe", EAnimatrixAction::FootwearHeeledShoe }
 			});
 			AddShoeGenerationControls(4, 5, false);
+
+			buildingClothingGroup = EClothingGroup::None;
+			BeginClothingSection("Profiling", false);
+			{
+				using S = Apparel::EApparelProfileSlot;
+				AddApparelProfileRow("Total solve", S::Count, false);
+				AddApparelProfileRow("Dresser", S::Dresser, false);
+				AddApparelProfileRow("  Make garments", S::DresserMakeGarments, false);
+				AddApparelProfileRow("  Shirt/trouser layer", S::DresserLayer, false);
+				AddApparelProfileRow("  Soles and lift", S::DresserSoles, false);
+				AddApparelProfileRow("  Body cover", S::DresserBodyCover, false);
+				AddApparelProfileRow("Shirt", S::Shirt, false);
+				AddApparelProfileRow("  Pose and skin", S::ShirtPose, false);
+				AddApparelProfileRow("  Tessellation upload", S::ShirtUpload, false);
+				AddApparelProfileRow("  Placement", S::ShirtPlacement, false);
+				AddApparelProfileRow("  Generate (last)", S::ShirtGenerate, true);
+				AddApparelProfileRow("    Shape build", S::ShirtBuildShape, true);
+				AddApparelProfileRow("    Mesh build", S::ShirtBuildMesh, true);
+				AddApparelProfileRow("Live shirt", S::LiveShirt, false);
+				AddApparelProfileRow("  Physics", S::LiveShirtSimulate, false);
+				AddApparelProfileRow("  Normals and upload", S::LiveShirtMesh, false);
+				AddApparelProfileRow("  Generate (last)", S::LiveShirtGenerate, true);
+				AddApparelProfileRow("    Shape build", S::LiveShirtBuildShape, true);
+				AddApparelProfileRow("    Mesh build", S::LiveShirtBuildMesh, true);
+				AddApparelProfileRow("Trousers", S::Trousers, false);
+				AddApparelProfileRow("  Advance and pose", S::TrousersAdvance, false);
+				AddApparelProfileRow("  Mesh upload", S::TrousersUpload, false);
+				AddApparelProfileRow("  Placement", S::TrousersPlacement, false);
+				AddApparelProfileRow("  Generate (last)", S::TrousersGenerate, true);
+				AddApparelProfileRow("    Shape build", S::TrousersBuildShape, true);
+				AddApparelProfileRow("    Mesh build", S::TrousersBuildMesh, true);
+				AddApparelProfileRow("Footwear", S::Footwear, false);
+				AddApparelProfileRow("  Pose and skin", S::FootwearPose, false);
+				AddApparelProfileRow("  Mesh upload", S::FootwearUpload, false);
+				AddApparelProfileRow("  Placement", S::FootwearPlacement, false);
+				AddApparelProfileRow("  Generate (last)", S::FootwearGenerate, true);
+				AddApparelProfileRow("    Shape build", S::FootwearBuildShape, true);
+				AddApparelProfileRow("    Mesh build", S::FootwearBuildMesh, true);
+				AddApparelProfileRow("Tights", S::Tights, false);
+				AddApparelProfileRow("  Generate (last)", S::TightsGenerate, true);
+				AddApparelProfileRow("    Shape build", S::TightsBuildShape, true);
+				AddApparelProfileRow("    Mesh build", S::TightsBuildMesh, true);
+				AddApparelProfileRow("Bodywear", S::Bodywear, false);
+				AddApparelProfileRow("  Generate (last)", S::BodywearGenerate, true);
+				AddApparelProfileRow("    Shape build", S::BodywearBuildShape, true);
+				AddApparelProfileRow("    Mesh build", S::BodywearBuildMesh, true);
+			}
+			EndClothingSection();
 			EndClothingGroup();
 
 			buildingClothingGroup = EClothingGroup::None;
@@ -2675,6 +2746,23 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			}
 			clothTexts[8]->SetText("Right drag looks about, WASD flies, Up/Down rise and fall, wheel moves along the view. Space resets the cloths, R resets the view");
 			EndPage();
+		}
+
+		void UpdateApparelProfile() override
+		{
+			Apparel::ApparelProfileSnapshot snapshot;
+			Apparel::GetApparelProfile(OUT snapshot);
+			for (int32 i = 0; i < apparelProfileRowCount; i++)
+			{
+				const ApparelProfileRow& row = apparelProfileRows[i];
+				int32 slot = (int32)row.slot;
+				float ms = 0.0f;
+				if (row.slot == Apparel::EApparelProfileSlot::Count) ms = snapshot.solveMs;
+				else if (slot >= 0 && slot < (int32)Apparel::EApparelProfileSlot::Count) ms = row.isLastBuild ? snapshot.lastMs[slot] : snapshot.slotMs[slot];
+				char line[32];
+				SafeFormat(line, "%.2f ms", ms);
+				SetIfChanged(apparelProfileTexts[i], apparelProfileLines[i], line);
+			}
 		}
 
 		void UpdateClothPage(const ClothTelemetry& info) override
