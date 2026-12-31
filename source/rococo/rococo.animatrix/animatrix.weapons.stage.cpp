@@ -355,6 +355,13 @@ namespace
 		int32 footBones[2] = { -1, -1 };
 		float armLengths[2] = { 0.58f, 0.58f };    // Bind-pose shoulder-to-hand chain length, metres
 		float legLengths[2] = { 0.85f, 0.85f };    // Bind-pose hip-to-ankle chain length, metres
+		Vec3 shoulderBind[2] = { { 0, 0, 0 }, { 0, 0, 0 } }; // Bind-pose shoulders in her facing space (x ahead, y to her left, z up), metres, from the morphed bind pose
+		bool hasShoulderBind[2] = { false, false };
+		float authoredReach[MAX_SWINGS] = { 0 };   // Each attack profile's reach as authored or measured from its strike key, before the body's own reach limits it
+		int32 strikeKeys[MAX_SWINGS] = { 0 };       // The key of the swing whose striking point gave that reach
+		float measuredReach = 0.0f;                // The furthest ahead of her base any of her attacks reaches standing, metres, as last measured
+		float reachShifts[MAX_SWINGS] = { 0 };     // For each attack, how far ahead of its authored hold the weapon can be carried at the strike by her arms; below 0 when they cannot hold it there
+		bool hasReachShift[MAX_SWINGS] = { false };
 		float footBallForward[2] = { 0.0f, 0.0f }; // Horizontal distance from ankle to ball bone along forward, bind pose, metres
 		float footAnkleZ[2] = { 0.0f, 0.0f };      // Bind-pose ankle height above floor, metres
 		Matrix4x4 lastModel = Matrix4x4::Identity();
@@ -637,6 +644,7 @@ namespace
 		// Each copy starts unmorphed when the Opponent mode is entered, and takes the morph settings of the sliders when its Assign morph button is pressed. Kept on the host stage
 		IdDollModel boundModelId = IdDollModel();             // The doll model this fighter's bodies are bound to and drawn from: the shared model, or its own copy in the Opponent mode
 		DollMorphSettings assignedMorph[2];   // [0] hers, [1] the opponent's: the morph settings assigned to each fighter
+		char fighterMorphNames[2][64] = { { 0 }, { 0 } }; // The saved morph chosen for each fighter from its morph combo, or empty
 		bool hasAssignedMorph[2] = { false, false };
 		bool morphCloneReady[2] = { false, false }; // The copy of each fighter has been made, and its skin folded as the shared model's was
 
@@ -1693,6 +1701,7 @@ namespace
 
 				Vec3 best{ 0, 0, 1.2f };
 				float bestTime = 0.5f * sw.duration;
+				int32 bestKey = 0;
 				bool hasStrike = false;
 				for (int32 pass = 0; pass < 2 && !hasStrike; pass++)
 				{
@@ -1707,12 +1716,15 @@ namespace
 						{
 							best = at;
 							bestTime = key.time;
+							bestKey = k;
 							hasStrike = true;
 						}
 					}
 				}
 
 				p.strikeReach = sw.reach > 0 ? sw.reach : max(0.1f, best.x);
+				authoredReach[profileCount] = p.strikeReach;
+				strikeKeys[profileCount] = bestKey;
 				p.strikeHeight = best.z;
 				strikePoints[profileCount] = best;
 				strikeKeyTimes[profileCount] = bestTime;
@@ -1721,6 +1733,177 @@ namespace
 				bool isUnarmedKick = weapon->isUnarmed && (sw.unarmedMove == EUnarmedMove::LowKick || sw.unarmedMove == EUnarmedMove::RoundhouseKick || sw.unarmedMove == EUnarmedMove::HighKick);
 				p.canLunge = !isUnarmedKick;
 				attackProfiles[profileCount++] = p;
+			}
+			ApplyMeasuredReach();
+		}
+
+		// How far ahead the weapon is carried at this moment of the swing to use her arms' reach, metres. 0 unless a weapon strike is under way
+		float StrikeReachCarry() const
+		{
+			if (!isSwinging || swingExtension <= 0.0f || IsUnarmed()) return 0.0f;
+			auto* target = Target();
+			if (!target) return 0.0f;
+			int32 pi = -1;
+			for (int32 i = 0; i < profileCount; i++)
+			{
+				if (attackProfiles[i].id == swingChoice) { pi = i; break; }
+			}
+			if (pi < 0 || !hasReachShift[pi] || reachShifts[pi] <= 0.0f) return 0.0f;
+			Combat::VulnerableSpot spot;
+			Combat::TargetSpotIndex si = isAttacking ? attackSpot : gazeSpot;
+			if (!target->TryGetSpot(si, OUT spot)) return 0.0f;
+			auto sense = ApproachSenseOf(spot.worldPosition);
+			float distance = Combat::GetDistanceAlongFacing(sense.base, spot.worldPosition, sense.facing);
+			float beyond = distance - authoredReach[pi];
+			if (beyond <= 0.0f) return 0.0f;
+			return min(beyond, reachShifts[pi]) * clamp(swingExtension, 0.0f, 1.0f);
+		}
+
+		// Measures the arms and legs and the shoulders again from the bind pose as it is now, after a morph changed it.
+		// ConfigureRig does the same when the doll is first made
+		void MeasureBodyReach()
+		{
+			auto* bodyPose = BodyPose();
+			if (!bodyPose) return;
+			auto& doll = config.doll;
+			Matrix4x4 toFacing = Maths::GetHeadingMatrix(doll.modelForward, Degrees{ 0 }, Vec3{ 0, 0, 0 });
+			for (int32 i = 0; i < 2; i++)
+			{
+				if (shoulderBones[i] >= 0 && elbowBones[i] >= 0 && handBones[i] >= 0 && shoulderBones[i] < bodyPose->BoneCount() && elbowBones[i] < bodyPose->BoneCount() && handBones[i] < bodyPose->BoneCount())
+				{
+					float len = Length(bodyPose->BindOrigin(elbowBones[i]) - bodyPose->BindOrigin(shoulderBones[i])) + Length(bodyPose->BindOrigin(handBones[i]) - bodyPose->BindOrigin(elbowBones[i]));
+					if (len > 0.15f) armLengths[i] = len;
+				}
+				if (hipBones[i] >= 0 && kneeBones[i] >= 0 && footBones[i] >= 0 && hipBones[i] < bodyPose->BoneCount() && kneeBones[i] < bodyPose->BoneCount() && footBones[i] < bodyPose->BoneCount())
+				{
+					float len = Length(bodyPose->BindOrigin(kneeBones[i]) - bodyPose->BindOrigin(hipBones[i])) + Length(bodyPose->BindOrigin(footBones[i]) - bodyPose->BindOrigin(kneeBones[i]));
+					if (len > 0.25f) legLengths[i] = len;
+				}
+				if (shoulderBones[i] >= 0 && shoulderBones[i] < bodyPose->BoneCount())
+				{
+					Vec3 shoulderFacing{ 0, 0, 0 };
+					TransformDirection(toFacing, bodyPose->BindOrigin(shoulderBones[i]), shoulderFacing);
+					shoulderBind[i] = shoulderFacing;
+					hasShoulderBind[i] = true;
+				}
+			}
+		}
+
+		// The share of the leg's length that a step and a lunge carry her, so longer legs step and lunge further.
+		// Chosen so that a leg of REFERENCE_LEG_LENGTH steps and lunges the distances weapons.sexml gives
+		static constexpr float REFERENCE_LEG_LENGTH = 0.85f;
+		static constexpr float ARM_REACH_SHARE = 0.97f;          // Of the arm, as BringGripsWithinReach lets a grip go from its shoulder
+		static constexpr float SHOULDER_DRIVE_AHEAD = 0.06f;     // The shoulder comes forward of its bind place as the chest turns into the strike, metres
+		static constexpr float WEAPON_REACH_SHARE = 1.0f;        // Multiplies the measured reach of weapon strikes
+		static constexpr float PUNCH_REACH_SHARE = 0.99f;        // Of the arm, as a locked jab goes out
+		static constexpr float UPPERCUT_FORWARD_SHARE = 0.70f;   // Of the punch reach, as the uppercut goes forward and up
+
+		float LegStrideScale() const
+		{
+			float leg = 0.5f * (legLengths[0] + legLengths[1]);
+			return leg > 0.25f ? clamp(leg / REFERENCE_LEG_LENGTH, 0.6f, 1.6f) : 1.0f;
+		}
+
+		// How far ahead of her base a grip held by this hand can be, when the grip is dy to the side and dz above or below the shoulder, metres
+		float GripAheadLimit(int32 hand, float dy, float dz) const
+		{
+			float radius = ARM_REACH_SHARE * armLengths[hand];
+			float across = dy * dy + dz * dz;
+			float ahead = across < radius * radius ? sqrtf(radius * radius - across) : 0.0f;
+			return shoulderBind[hand].x + SHOULDER_DRIVE_AHEAD + ahead;
+		}
+
+		// The furthest ahead of her base the striking point of a weapon swing gets standing, from her shoulders, her arms and the weapon:
+		// each hand can hold its grip only as far ahead as its arm reaches, and the striking point is a fixed way ahead of each grip along the weapon.
+		// The furthest forward shift of the authored hold that every grip allows is the limit. Returns false if it cannot be measured
+		bool TryMeasureWeaponReach(int32 profile, OUT float& reach, OUT float& shift) const
+		{
+			auto* weapon = Weapon();
+			if (!weapon || weapon->isUnarmed || profile < 0 || profile >= profileCount) return false;
+			if (!hasShoulderBind[0] || !hasShoulderBind[1]) return false;
+			const auto& sw = Weapons().swings[swingIndices[attackProfiles[profile].id]];
+			if (sw.keyCount <= 0) return false;
+			int32 k = clamp(strikeKeys[profile], 0, sw.keyCount - 1);
+			const auto& key = sw.keys[k];
+			Vec3 dir = NormalizeOr(key.point, Vec3{ 1, 0, 0 });
+			Vec3 hold = key.hold;
+			hold.z -= Weapons().stance.crouch;
+			if (stance.lead != EWeaponHand::Left) hold.y = -hold.y;
+
+			// The weapon as held at the strike: a staff thrust slides the weapon forward through her hands, which moves its forward grip back along it
+			WeaponSettings held = *weapon;
+			if (held.gripCount >= 2 && sw.slide > 0.0f) SlideForwardGrip(held, sw.slide);
+			float holdAlong = WeaponHoldAlong(held);
+			float strikeAlong = sw.buttStrike ? 0.0f : (sw.kind == Combat::EAttackKind::Thrust ? held.length : holdAlong + 0.75f * (held.length - holdAlong));
+
+			float limit = 1.0e9f;
+			int32 grips = 0;
+			for (int32 g = 0; g < held.gripCount && g < 2; g++)
+			{
+				int32 hand = (int32)held.grips[g].hand;
+				if (hand < 0 || hand > 1) continue;
+				Vec3 grip = hold + dir * (held.grips[g].along - holdAlong);
+				// The shoulder on the hand's side: the bind shoulders are mirrored with the stance as the hold is
+				float side = shoulderBind[hand].y;
+				if (stance.lead != EWeaponHand::Left) side = -side;
+				float dy = grip.y - side;
+				float dz = grip.z - (shoulderBind[hand].z - Weapons().stance.crouch);
+				float most = GripAheadLimit(hand, dy, dz) - grip.x;
+				limit = min(limit, most);
+				grips++;
+			}
+			if (grips == 0) return false;
+			shift = limit;
+			Vec3 tip = hold + dir * (strikeAlong - holdAlong);
+			reach = max(0.1f, (tip.x + shift) * WEAPON_REACH_SHARE);
+			return true;
+		}
+
+		// The furthest ahead of her base a punch reaches standing: the shoulder, the arm nearly straight, and the knuckles past the wrist
+		float PunchReach(EUnarmedMove move) const
+		{
+			int32 leadIdx = stance.lead == EWeaponHand::Left ? 0 : 1;
+			int32 arm = move == EUnarmedMove::Uppercut ? 1 - leadIdx : leadIdx;
+			if (!hasShoulderBind[arm]) return -1.0f;
+			float forward = armLengths[arm] * PUNCH_REACH_SHARE + PUNCH_KNUCKLE_AHEAD;
+			if (move == EUnarmedMove::Uppercut) forward *= UPPERCUT_FORWARD_SHARE;
+			return shoulderBind[arm].x + SHOULDER_DRIVE_AHEAD + forward;
+		}
+
+		// Sets each attack's reach from her body as it is now. A weapon swing reaches as far as her arms can hold it, which may be further
+		// or less far than its authored strike key; a punch reaches as far as her shoulder and arm; a kick keeps its own reach, from its pose and leg.
+		// A swing that gives its own Reach in weapons.sexml keeps it
+		void ApplyMeasuredReach()
+		{
+			auto* weapon = Weapon();
+			measuredReach = 0.0f;
+			for (int32 pi = 0; pi < MAX_SWINGS; pi++) { reachShifts[pi] = 0.0f; hasReachShift[pi] = false; }
+			if (!weapon) return;
+			for (int32 pi = 0; pi < profileCount; pi++)
+			{
+				const auto& sw = Weapons().swings[swingIndices[attackProfiles[pi].id]];
+				float reach = authoredReach[pi];
+				if (sw.reach <= 0.0f || weapon->isUnarmed)
+				{
+					if (weapon->isUnarmed)
+					{
+						if (sw.unarmedMove == EUnarmedMove::StraightJab || sw.unarmedMove == EUnarmedMove::Uppercut)
+						{
+							float punch = PunchReach(sw.unarmedMove);
+							if (punch > 0.0f) reach = punch;
+						}
+					}
+					else
+					{
+						float measured = 0.0f;
+						float shift = 0.0f;
+						hasReachShift[pi] = TryMeasureWeaponReach(pi, OUT measured, OUT shift);
+						reachShifts[pi] = hasReachShift[pi] ? shift : 0.0f;
+						if (hasReachShift[pi]) reach = measured;
+					}
+				}
+				attackProfiles[pi].strikeReach = reach;
+				measuredReach = max(measuredReach, reach);
 			}
 		}
 
@@ -1831,6 +2014,7 @@ namespace
 
 				rig = IK::CreateDollRig(bones);
 				ConfigureRig(bones);
+				ApplyMeasuredReach();   // The profiles were built before her limbs were measured
 				BindTargetSpots(bones);
 				hasDoll = true;
 				BuildRagdoll(bones);
@@ -2178,7 +2362,18 @@ namespace
 		{
 			float d = WeaponGuardStandOffDistance();
 			if (auto* other = OtherFighter()) d = max(d, other->WeaponGuardStandOffDistance());
+			// Out of measure is also beyond what either fighter can reach with her longest attack and a lunge, from her measured reach
+			d = max(d, ThreatDistance());
+			if (auto* other = OtherFighter()) d = max(d, other->ThreatDistance());
 			return d;
+		}
+
+		// How far from her base this fighter can strike with her longest attack and a lunge, with a margin, metres
+		float ThreatDistance() const
+		{
+			if (measuredReach <= 0.0f) return 0.0f;
+			constexpr float THREAT_MARGIN = 0.25f; // Beyond the lunge's reach, so she is not hit from the stand-off, metres
+			return measuredReach + max(0.0f, Weapons().attack.balance.lungeDistance) * LegStrideScale() + THREAT_MARGIN;
 		}
 
 		bool IsRestWeaponPenetratingOpponent() const
@@ -2871,6 +3066,16 @@ namespace
 					{
 						float len = Length(bodyPose->BindOrigin(kneeBones[i]) - bodyPose->BindOrigin(hipBones[i])) + Length(bodyPose->BindOrigin(footBones[i]) - bodyPose->BindOrigin(kneeBones[i]));
 						if (len > 0.25f) legLengths[i] = len;
+					}
+					hasShoulderBind[i] = false;
+					if (shoulderBones[i] >= 0 && shoulderBones[i] < bodyPose->BoneCount())
+					{
+						// The bind pose turned so that she faces +x, as facing space is
+						Matrix4x4 toFacing = Maths::GetHeadingMatrix(doll.modelForward, Degrees{ 0 }, Vec3{ 0, 0, 0 });
+						Vec3 shoulderFacing{ 0, 0, 0 };
+						TransformDirection(toFacing, bodyPose->BindOrigin(shoulderBones[i]), shoulderFacing);
+						shoulderBind[i] = shoulderFacing;
+						hasShoulderBind[i] = true;
 					}
 					Vec3 ankleBind = bodyPose->BindOrigin(footBones[i]);
 					footAnkleZ[i] = max(0.0f, ankleBind.z);
@@ -5496,6 +5701,10 @@ namespace
 		Combat::CombatBalanceSettings AttackBalanceFor(int32 profileIndex) const
 		{
 			Combat::CombatBalanceSettings b = Weapons().attack.balance;
+			// Steps and lunges follow her leg length: the sexml distances are for a leg of REFERENCE_LEG_LENGTH
+			float stride = LegStrideScale();
+			b.stepDistance *= stride;
+			b.lungeDistance *= stride;
 			if (IsUnarmed() && profileIndex >= 0 && profileIndex < profileCount)
 			{
 				const auto& sw = Weapons().swings[swingIndices[attackProfiles[profileIndex].id]];
@@ -8079,6 +8288,10 @@ namespace
 				Maths::Physics::StepDampedSpring(weaponRecoilOffset.z, weaponRecoilVelocity.z, 0.0f, 6.0f, 0.85f, 0.0f, dt);
 			}
 			weaponFrame = Matrix4x4::Translate(carry + aim) * WeaponPoseMatrix(weaponPose);
+			// A weapon strike whose target is further than its authored strike, but within her arms' reach, is carried forward to meet it,
+			// as far as her arms allow, in step with the swing. BringGripsWithinReach still holds it back if a grip would leave its arm
+			float reachCarry = StrikeReachCarry();
+			if (reachCarry != 0.0f) weaponFrame.SetPosition(weaponFrame.GetPosition() + Vec3{ reachCarry, 0.0f, 0.0f });
 			pose->ClearIKCorrections();
 			poseLogIKClearCount++;
 			PoseBody(0.0f, model, true);
@@ -13534,6 +13747,9 @@ namespace
 		void RebindDollModel(IdDollModel modelId)
 		{
 			if (!isActive || !hasDoll || !bodyId) return;
+			// The new model may be morphed differently: measure her limbs and shoulders again, and her reach from them
+			MeasureBodyReach();
+			BuildAttackProfiles();
 			auto& doll = config.doll;
 			auto& dolls = platform.world.dollHouse;
 			dolls.BindSkinnedBody(bodyId, modelId, to_fstring(doll.body));
@@ -13568,6 +13784,33 @@ namespace
 			h.hasAssignedMorph[party] = true;
 			ApplyMorphToModel(boundModelId, morph);
 			RebindDollModel(boundModelId);
+		}
+
+		void ApplyFighterMorph(int32 fighterIndex, const DollMorphSettings& morph, cstr name) override
+		{
+			if (host) return;
+			int32 party = fighterIndex == 1 ? 1 : 0;
+			CopyFixedText(fighterMorphNames[party], sizeof(fighterMorphNames[party]), name ? name : "");
+			if (dummyMode == ESparringMode::Opponent)
+			{
+				if (party == 1)
+				{
+					if (opponent) opponent->ApplyAssignedMorph(morph);
+					else
+					{
+						assignedMorph[1] = morph;
+						hasAssignedMorph[1] = true;
+					}
+				}
+				else
+				{
+					ApplyAssignedMorph(morph);
+				}
+				return;
+			}
+			// Outside the Opponent mode both fighters share the stage's model, which the app morphs
+			assignedMorph[party] = morph;
+			hasAssignedMorph[party] = true;
 		}
 
 		void AssignMorph(bool toOpponent, const DollMorphSettings& morph) override
@@ -13932,7 +14175,13 @@ namespace
 			eq.bodywearSettings = bodywearSettings;
 			eq.armourSettings = armourSettings;
 			eq.hasMorph = h.hasAssignedMorph[party];
+			CopyFixedText(eq.morphName, sizeof(eq.morphName), h.fighterMorphNames[party]);
 			if (eq.hasMorph) eq.morphSettings = h.assignedMorph[party];
+			eq.reachArmLength = 0.5f * (armLengths[0] + armLengths[1]);
+			eq.reachLegLength = 0.5f * (legLengths[0] + legLengths[1]);
+			eq.reachStanding = measuredReach;
+			eq.reachStep = Weapons().attack.balance.stepDistance * LegStrideScale();
+			eq.reachLunge = Weapons().attack.balance.lungeDistance * LegStrideScale();
 		}
 
 		void FillCombatFighterFrame(OUT CombatFighterFrame& ff, OUT CombatBonePose* outBones, int32 maxBones) const

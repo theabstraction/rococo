@@ -12,6 +12,7 @@
 #include <rococo.strings.h>
 #include <rococo.ui.h>
 #include <rococo.os.h> // OS::TryGetColourFromDialog, the Windows colour dialog of the colour pickers
+#include <vector>
 #include <math.h> // fabs
 
 using namespace Rococo;
@@ -819,6 +820,13 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		IGRWidgetDivision* assignMorphRows[2] = { nullptr, nullptr }; // The Assign morph buttons of the main fighter and of the opponent, shown in the Opponent mode only
 		IGRWidgetDivision* combatHairRows[2] = { nullptr, nullptr };
 		IGRWidgetComboBox* combatHairCombo[2] = { nullptr, nullptr };
+		IGRWidgetEditBox* morphNameEdit = nullptr;          // The name a morph is saved under or loaded by, in the Model morph section
+		IGRWidgetComboBox* locomotionMorphCombo = nullptr;   // The saved morphs, in the locomotion mode
+		IGRWidgetDivision* locomotionMorphRow = nullptr;
+		IGRWidgetComboBox* combatMorphCombo[2] = { nullptr, nullptr }; // The saved morphs for the main fighter and the opponent, in the combat mode
+		IGRWidgetDivision* combatMorphRows[2] = { nullptr, nullptr };
+		std::vector<HString> savedMorphNames;
+		HString chosenMorphNames[2];
 		IGRWidgetButton* killButton = nullptr;          // Kill, or Revive while she is dead
 		bool isKillTitleRevive = false;
 		HString weaponLines[WEAPON_LINES];
@@ -1444,7 +1452,45 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			if (poseNameEdit && poseNameEdit->Panel().Id() == focus) return true;
 			if (hairStyleNameEdit && hairStyleNameEdit->Panel().Id() == focus) return true;
 			if (hairBunSpecNameEdit && hairBunSpecNameEdit->Panel().Id() == focus) return true;
+			if (morphNameEdit && morphNameEdit->Panel().Id() == focus) return true;
 			return false;
+		}
+
+		void GetMorphNameText(OUT char* buffer, int32 capacity) const override
+		{
+			if (!buffer || capacity <= 0) return;
+			buffer[0] = 0;
+			if (morphNameEdit) morphNameEdit->GetTextAndLength(buffer, capacity);
+		}
+
+		void SetSavedMorphNames(const cstr* names, int32 count, cstr chosenMain, cstr chosenOpponent) override
+		{
+			savedMorphNames.clear();
+			for (int32 i = 0; names && i < count; i++) savedMorphNames.push_back(names[i] ? names[i] : "");
+			chosenMorphNames[0] = chosenMain ? chosenMain : "";
+			chosenMorphNames[1] = chosenOpponent ? chosenOpponent : "";
+			FillMorphCombos();
+		}
+
+		// (Current) changes nothing, (None) is the unmorphed body, then each saved morph
+		void FillMorphCombos()
+		{
+			IGRWidgetComboBox* morphCombos[3] = { locomotionMorphCombo, combatMorphCombo[0], combatMorphCombo[1] };
+			for (int32 c = 0; c < 3; c++)
+			{
+				if (!morphCombos[c]) continue;
+				cstr chosen = chosenMorphNames[c == 2 ? 1 : 0].c_str();
+				morphCombos[c]->ClearItems();
+				morphCombos[c]->AddItem("(Current)", -1);
+				morphCombos[c]->AddItem("(None)", -2);
+				int32 selection = 0;
+				for (int32 i = 0; i < (int32)savedMorphNames.size(); i++)
+				{
+					morphCombos[c]->AddItem(savedMorphNames[(size_t)i].c_str(), i);
+					if (chosen[0] && EqI(savedMorphNames[(size_t)i].c_str(), chosen)) selection = i + 2;
+				}
+				morphCombos[c]->SetSelection(selection);
+			}
 		}
 
 		void GetHairStyleNameText(OUT char* buffer, int32 capacity) const override
@@ -2060,6 +2106,32 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddSlider("Head size", EAnimatrixSetting::ModelMorphHeadSize, 0.0, 20.0, 1.0, 1.0, "+%.0f%%");
 			AddSlider("Leg size", EAnimatrixSetting::ModelMorphLegSize, -20.0, 50.0, 1.0, 1.0, "%+.0f%%");
 			AddSlider("T shape", EAnimatrixSetting::ModelMorphTShape, 0.0, 25.0, 1.0, 1.0, "+%.0f%%");
+			{
+				// Save and load named morphs: content/animatrix/morphs/<name>.morph.sexml
+				auto& valueCell = AddRow("Morph name", ERowKind::Scalar);
+				auto& edit = CreateEditBox(valueCell.Widget(), nullptr, 48, fontId);
+				edit.Panel().SetExpandToParentHorizontally().SetExpandToParentVertically().SetDesc("MorphName");
+				GRAlignmentFlags align;
+				align.Add(EGRAlignment::Left).Add(EGRAlignment::VCentre);
+				edit.SetAlignment(align, { TEXT_INDENT, 0 });
+				edit.SetText("morph_001");
+				morphNameEdit = &edit;
+			}
+			AddButtonRow("Morph file", ERowKind::Choice, {
+				ButtonSpec{ "Save morph", EAnimatrixAction::MorphSave },
+				ButtonSpec{ "Load morph", EAnimatrixAction::MorphLoad }
+			});
+			{
+				auto& valueCell = AddRow("Morph", ERowKind::Choice);
+				locomotionMorphRow = lastRow;
+				auto& combo = CreateComboBox(valueCell.Widget());
+				combo.Panel().SetExpandToParentHorizontally().SetExpandToParentVertically();
+				combo.SetFont(fontId);
+				combo.Subscribe(*this);
+				combo.AddItem("(Current)", -1);
+				combo.SetSelection(0);
+				locomotionMorphCombo = &combo;
+			}
 			EndClothingSection();
 
 			// FX: sparks, blood and cut lines of the combat mode. Shown only in that mode, collapsed until its header is clicked
@@ -2262,6 +2334,23 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddButtonRow("Opp morph", ERowKind::Choice, { ButtonSpec{ "Assign morph", EAnimatrixAction::AssignMorphToOpponent } });
 			assignMorphRows[1] = lastRow;
 			assignMorphRows[1]->Panel().SetCollapsed(true);
+			{
+				cstr labels[2] = { "Main morph list", "Opp morph list" };
+				for (int32 i = 0; i < 2; i++)
+				{
+					auto& valueCell = AddRow(labels[i], ERowKind::Choice);
+					combatMorphRows[i] = lastRow;
+					if (i == 1) combatMorphRows[i]->Panel().SetCollapsed(true);
+					if (i == 0) combatMorphRows[i]->Panel().SetCollapsed(true);
+					auto& combo = CreateComboBox(valueCell.Widget());
+					combo.Panel().SetExpandToParentHorizontally().SetExpandToParentVertically();
+					combo.SetFont(fontId);
+					combo.Subscribe(*this);
+					combo.AddItem("(Current)", -1);
+					combo.SetSelection(0);
+					combatMorphCombo[i] = &combo;
+				}
+			}
 			{
 				auto& valueCell = AddRow("Main hair", ERowKind::Choice);
 				combatHairRows[0] = lastRow;
@@ -2544,6 +2633,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				if (assignMorphRows[i] && assignMorphRows[i]->Panel().IsCollapsed() == isOpponentMode) assignMorphRows[i]->Panel().SetCollapsed(!isOpponentMode);
 			}
 			if (combatHairRows[1] && combatHairRows[1]->Panel().IsCollapsed() == isOpponentMode) combatHairRows[1]->Panel().SetCollapsed(!isOpponentMode);
+			if (combatMorphRows[1] && mode == EAnimatrixMode::Weapons && combatMorphRows[1]->Panel().IsCollapsed() == isOpponentMode) combatMorphRows[1]->Panel().SetCollapsed(!isOpponentMode);
 			if (killButton && isKillTitleRevive != info.isDead)
 			{
 				killButton->SetTitle(info.isDead ? "Revive" : "Kill");
@@ -3952,8 +4042,19 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			if (panel && mode != EAnimatrixMode::Locomotion) panel->Panel().SetCollapsed(false);
 			if (clothingPanel) clothingPanel->Panel().SetCollapsed(mode == EAnimatrixMode::HairEditor || mode == EAnimatrixMode::Analysis);
 			ApplyFxSectionVisibility();
+			ApplyMorphComboVisibility();
 			ApplyHairSubTabVisibility();
 			SyncClothingRows();
+		}
+
+		// The locomotion morph combo shows in the locomotion mode, and the combat ones in the combat mode, the opponent's in the Opponent mode only
+		void ApplyMorphComboVisibility()
+		{
+			if (locomotionMorphRow) locomotionMorphRow->Panel().SetCollapsed(mode != EAnimatrixMode::Locomotion);
+			for (int32 i = 0; i < 2; i++)
+			{
+				if (combatMorphRows[i]) combatMorphRows[i]->Panel().SetCollapsed(mode != EAnimatrixMode::Weapons);
+			}
 		}
 
 		// The trousers are the Locomotion stage's, which the Face mode shows too, and the shirt wind is the Cloth mode's
@@ -4159,6 +4260,21 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			if (ev.combo == combatHairCombo[1])
 			{
 				actions.SelectCombatHairstyle(1, (int32)ev.id);
+				return;
+			}
+			if (ev.combo == locomotionMorphCombo)
+			{
+				actions.SelectMorphPreset(0, (int32)ev.id);
+				return;
+			}
+			if (ev.combo == combatMorphCombo[0])
+			{
+				actions.SelectMorphPreset(0, (int32)ev.id);
+				return;
+			}
+			if (ev.combo == combatMorphCombo[1])
+			{
+				actions.SelectMorphPreset(1, (int32)ev.id);
 				return;
 			}
 			if (ev.combo == analysisLogCombo)

@@ -1236,6 +1236,8 @@ namespace Rococo::Animatrix
 		// The Opponent mode: gives the morph settings to one fighter, hers (toOpponent false) or the opponent's (true), which then keeps them while the Opponent mode lasts.
 		// Both fighters start unmorphed when the Opponent mode is entered. Does nothing outside the Opponent mode
 		virtual void AssignMorph(bool toOpponent, const DollMorphSettings& morph) = 0;
+		// Applies a morph to one fighter in the combat mode: in the Opponent mode to that fighter alone, otherwise to the shared model. name is the saved morph it came from, or empty
+		virtual void ApplyFighterMorph(int32 fighterIndex, const DollMorphSettings& morph, cstr name) = 0;
 		virtual void SetRecordBufferMB(int32 megabytes) = 0;
 		virtual void SetCombatEffects(const CombatEffectsSettings& effects) = 0; // Live FX settings of the host. Not saved: the weapons file gives them again when it reloads
 		[[nodiscard]] virtual CombatEffectsSettings CombatEffects() const = 0;
@@ -2426,6 +2428,8 @@ namespace Rococo::Animatrix
 		HairStyleLoad,
 		HairStyleRefresh,
 		HairStyleClearBaked,
+		MorphSave,               // Saves the Model morph settings under the name in the morph name box, as content/animatrix/morphs/<name>.morph.sexml
+		MorphLoad,               // Loads the morph named in the morph name box into the Model morph settings
 		ModeAnalysis,
 		CombatRecordToggle,
 		CombatSnapshot,
@@ -2666,6 +2670,8 @@ namespace Rococo::Animatrix
 		virtual void SelectHairBunSpec(int32 index) = 0;
 		virtual void SelectHairStyleItem(int32 index) = 0;
 		virtual void SelectCombatHairstyle(int32 fighterIndex, int32 index) = 0;
+		// A morph combo: index -1 is (Current), which changes nothing, -2 is (None), the unmorphed body, and 0 up is a saved morph
+		virtual void SelectMorphPreset(int32 fighterIndex, int32 index) = 0;
 		virtual void SelectAnalysisLog(int32 index) = 0;
 	};
 
@@ -2691,6 +2697,9 @@ namespace Rococo::Animatrix
 		virtual void GetHairBunSpecNameText(OUT char* buffer, int32 capacity) const = 0;
 		virtual void SetSavedHairStyleNames(const cstr* names, int32 count, cstr mainSelected, cstr oppSelected) = 0;
 		virtual void SetSavedBunSpecNames(const cstr* names, int32 count) = 0;
+		virtual void GetMorphNameText(OUT char* buffer, int32 capacity) const = 0;
+		// The saved morphs, by name, for the morph combos of the locomotion and combat modes. chosen[0] and chosen[1] are the morphs chosen for the main fighter and the opponent, or empty
+		virtual void SetSavedMorphNames(const cstr* names, int32 count, cstr chosenMain, cstr chosenOpponent) = 0;
 
 		// Refreshes the property rows, the sliders and toggles from the telemetry and the walk settings the doll has, and the status line. A slider the user moved since the last update sets its value through the actions
 		virtual void Update(const StageTelemetry& telemetry, const Dolls::IK::WalkSettings& walk, cstr presetName, cstr status) = 0;

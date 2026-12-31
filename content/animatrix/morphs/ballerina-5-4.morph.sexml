@@ -1,0 +1,14 @@
+(Morph
+	(Name "ballerina-5-4")
+	(WaistNipPct 4)
+	(WaistNipAbove 0.14000)
+	(WaistNipBelow 0.12000)
+	(UpperLegLen 0.00000)
+	(LowerLegLen 0.00000)
+	(Bulk 1.02000)
+	(TorsoLen 1.00000)
+	(ArmSize 0.81000)
+	(HeadSize 1.01000)
+	(LegSize 0.86000)
+	(TShape 0.02000)
+) // Morph

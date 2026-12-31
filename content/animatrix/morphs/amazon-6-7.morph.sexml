@@ -1,0 +1,14 @@
+(Morph
+	(Name "amazon-6-7")
+	(WaistNipPct 0)
+	(WaistNipAbove 0.14000)
+	(WaistNipBelow 0.12000)
+	(UpperLegLen 0.15000)
+	(LowerLegLen 0.34000)
+	(Bulk 1.34000)
+	(TorsoLen 1.08000)
+	(ArmSize 1.47000)
+	(HeadSize 1.17000)
+	(LegSize 1.21000)
+	(TShape 0.15000)
+) // Morph

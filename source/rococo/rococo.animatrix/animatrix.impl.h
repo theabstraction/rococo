@@ -699,6 +699,13 @@ namespace Rococo::Animatrix
 		BodywearSettings bodywearSettings;
 		ArmourSettings armourSettings;
 		DollMorphSettings morphSettings;
+		char morphName[64] = { 0 };    // The saved morph chosen for her from a morph combo, or empty
+		// Her reach as measured from her morphed bind pose and weapon, metres, and the lengths it comes from
+		float reachArmLength = 0.0f;
+		float reachLegLength = 0.0f;
+		float reachStanding = 0.0f;
+		float reachStep = 0.0f;
+		float reachLunge = 0.0f;
 	};
 
 	struct CombatFighterFrame

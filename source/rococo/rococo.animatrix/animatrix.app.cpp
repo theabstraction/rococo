@@ -22,6 +22,7 @@
 #include <math.h>
 #include <mutex>
 #include <vector>
+#include <algorithm>
 #include <unordered_map>
 #include <stdarg.h>
 #include <string.h>
@@ -35,6 +36,8 @@ using namespace Rococo::Dolls::IK;
 
 namespace
 {
+	constexpr cstr MORPH_FOLDER_PING = "!animatrix/morphs";
+	constexpr cstr MORPH_EXT = ".morph.sexml";
 	constexpr cstr PRESET_FOLDER = "!animatrix/";
 	constexpr cstr DOLL_FOLDER = "!animatrix/dolls/";
 	constexpr cstr DEFAULT_PRESET = "!animatrix/default.sexml";
@@ -174,6 +177,196 @@ namespace
 		int32 selectedHairStyleIdx = -1;
 		std::vector<HString> savedBunSpecs;
 		int32 selectedBunSpecIdx = -1;
+		std::vector<HString> savedMorphs;          // The names of the saved morphs, content/animatrix/morphs/<name>.morph.sexml, sorted
+		HString chosenMorphs[2];                   // The saved morph chosen for the main fighter and the opponent, or empty
+
+		// Lists the saved morphs again and gives them to the morph combos
+		void RefreshSavedMorphs()
+		{
+			savedMorphs.clear();
+			try
+			{
+				HairResourceListing listing(platform, MORPH_FOLDER_PING);
+				platform.plumbing.utilities.EnumerateFiles(listing, MORPH_FOLDER_PING);
+				size_t extLen = strlen(MORPH_EXT);
+				for (const auto& file : listing.names)
+				{
+					cstr name = file.c_str();
+					size_t len = strlen(name);
+					if (len > extLen && EqI(name + len - extLen, MORPH_EXT))
+					{
+					char stem[128] = {};
+					SafeFormat(stem, "%s", name);
+					stem[len - extLen] = 0;
+					savedMorphs.push_back(stem);
+					}
+				}
+			}
+			catch (IException&)
+			{
+			}
+			std::sort(savedMorphs.begin(), savedMorphs.end(), [](const HString& a, const HString& b) { return strcmp(a.c_str(), b.c_str()) < 0; });
+			if (gui)
+			{
+				std::vector<cstr> names;
+				for (const auto& n : savedMorphs) names.push_back(n.c_str());
+				gui->SetSavedMorphNames(names.empty() ? nullptr : names.data(), (int32)names.size(), chosenMorphs[0].c_str(), chosenMorphs[1].c_str());
+			}
+		}
+
+		// The file of a morph name: only letters, digits, spaces, - and _ are kept, so the name cannot leave the morph folder
+		static bool MorphPingOf(cstr name, OUT char* ping, size_t capacity, OUT char* cleanName, size_t cleanCapacity)
+		{
+			size_t w = 0;
+			for (cstr p = name ? name : ""; *p && w + 1 < cleanCapacity; p++)
+			{
+				char c = *p;
+				bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ' || c == '-' || c == '_';
+				if (ok) cleanName[w++] = c;
+			}
+			while (w > 0 && cleanName[w - 1] == ' ') w--;
+			cleanName[w] = 0;
+			size_t start = 0;
+			while (cleanName[start] == ' ') start++;
+			if (start > 0) memmove(cleanName, cleanName + start, w - start + 1);
+			if (!cleanName[0]) return false;
+			SafeFormat(ping, capacity, "%s/%s%s", MORPH_FOLDER_PING, cleanName, MORPH_EXT);
+			return true;
+		}
+
+		bool SaveMorphPreset(cstr name, const DollMorphSettings& m)
+		{
+			char ping[256] = {};
+			char clean[64] = {};
+			if (!MorphPingOf(name, OUT ping, sizeof(ping), OUT clean, sizeof(clean)))
+			{
+				SetStatus("Give the morph a name to save it");
+				return false;
+			}
+			try
+			{
+				char pingDir[256] = {};
+				SafeFormat(pingDir, "%s", MORPH_FOLDER_PING);
+				WideFilePath sysDir;
+				platform.os.installation.ConvertPingPathToSysPath(pingDir, OUT sysDir);
+				if (!IO::IsDirectory(sysDir)) IO::CreateDirectoryFolder(sysDir);
+				WideFilePath sysPath;
+				platform.os.installation.ConvertPingPathToSysPath(ping, OUT sysPath);
+
+				OS::SaveSXMLBySysPath(sysPath, false, [&m, clean](Rococo::Sex::SEXML::ISEXMLBuilder& b)
+				{
+					b.AddDirective("Morph");
+					b.AddStringLiteral("Name", clean);
+					b.AddAtomicAttribute("WaistNipPct", m.waistNipPercent);
+					auto put = [&b](cstr key, float v)
+					{
+						char buf[32] = {};
+						SafeFormat(buf, "%.5f", (double)v);
+						b.AddAtomicAttribute(key, buf);
+					};
+					put("WaistNipAbove", m.waistNipAbove);
+					put("WaistNipBelow", m.waistNipBelow);
+					put("UpperLegLen", m.upperLegLengthen);
+					put("LowerLegLen", m.lowerLegLengthen);
+					put("Bulk", m.bulk);
+					put("TorsoLen", m.torsoLength);
+					put("ArmSize", m.armSize);
+					put("HeadSize", m.headSize);
+					put("LegSize", m.legSize);
+					put("TShape", m.tShape);
+					b.CloseDirective();
+				});
+				SetStatus("Saved morph %s", ping);
+				return true;
+			}
+			catch (IException& ex)
+			{
+				SetStatus("Could not save morph %s: %s", ping, ex.Message());
+				return false;
+			}
+		}
+
+		// Reads a saved morph. A field that is missing keeps its default, and every field is clamped to its slider's range
+		bool LoadMorphPreset(cstr name, OUT DollMorphSettings& m)
+		{
+			char ping[256] = {};
+			char clean[64] = {};
+			m = DollMorphSettings();
+			if (!MorphPingOf(name, OUT ping, sizeof(ping), OUT clean, sizeof(clean)))
+			{
+				SetStatus("Give the morph a name to load it");
+				return false;
+			}
+			try
+			{
+				HairSEXMLResource resource;
+				if (!resource.TryLoad(platform, ping))
+				{
+					SetStatus("No saved morph %s", ping);
+					return false;
+				}
+				std::vector<char> text = resource.Text();
+				bool found = false;
+				DollMorphSettings read;
+				OS::ParseSXMLFromString(ping, text.data(), [&read, &found](const Rococo::Sex::SEXML::ISEXMLDirectiveList& top)
+				{
+					for (size_t i = 0; i < top.NumberOfDirectives(); i++)
+					{
+						auto& d = top[i];
+						if (!EqI(d.FQName(), "Morph")) continue;
+						found = true;
+						auto num = [&d](cstr key, float fallback) -> float
+						{
+							const auto* a = d.FindAttributeByName(key);
+							if (!a) return fallback;
+							cstr s = AsString(a->Value()).c_str();
+							return s && *s ? (float)atof(s) : fallback;
+						};
+						read.waistNipPercent = (int32)floorf(num("WaistNipPct", (float)read.waistNipPercent) + 0.5f);
+						read.waistNipAbove = num("WaistNipAbove", read.waistNipAbove);
+						read.waistNipBelow = num("WaistNipBelow", read.waistNipBelow);
+						read.upperLegLengthen = num("UpperLegLen", read.upperLegLengthen);
+						read.lowerLegLengthen = num("LowerLegLen", read.lowerLegLengthen);
+						read.bulk = num("Bulk", read.bulk);
+						read.torsoLength = num("TorsoLen", read.torsoLength);
+						read.armSize = num("ArmSize", read.armSize);
+						read.headSize = num("HeadSize", read.headSize);
+						read.legSize = num("LegSize", read.legSize);
+						read.tShape = num("TShape", read.tShape);
+					}
+				});
+				if (!found)
+				{
+					SetStatus("%s has no (Morph ...) directive", ping);
+					return false;
+				}
+				m = ClampMorph(read);
+				SetStatus("Loaded morph %s", ping);
+				return true;
+			}
+			catch (IException& ex)
+			{
+				SetStatus("Could not load morph %s: %s", ping, ex.Message());
+				return false;
+			}
+		}
+
+		static DollMorphSettings ClampMorph(const DollMorphSettings& morph)
+		{
+			DollMorphSettings c{};
+			c.waistNipPercent = clamp(morph.waistNipPercent, 0, 10);
+			c.waistNipAbove = clamp(morph.waistNipAbove, 0.02f, 0.30f);
+			c.waistNipBelow = clamp(morph.waistNipBelow, 0.02f, 0.30f);
+			c.upperLegLengthen = clamp(morph.upperLegLengthen, 0.0f, 0.5f);
+			c.lowerLegLengthen = clamp(morph.lowerLegLengthen, 0.0f, 0.5f);
+			c.bulk = clamp(morph.bulk, 0.75f, 2.0f);
+			c.torsoLength = clamp(morph.torsoLength, 0.75f, 1.25f);
+			c.armSize = clamp(morph.armSize, 0.75f, 3.0f);
+			c.headSize = clamp(morph.headSize, 1.0f, 1.2f);
+			c.legSize = clamp(morph.legSize, 0.8f, 1.5f);
+			c.tShape = clamp(morph.tShape, 0.0f, 0.25f);
+			return c;
+		}
 
 		void RefreshSavedHairLists()
 		{
@@ -1148,6 +1341,7 @@ namespace
 			analysisStage->Build(config);
 			if (mode == EAnimatrixMode::Analysis) analysisStage->Activate();
 			RefreshSavedHairLists();
+			RefreshSavedMorphs();
 			RefreshSavedCombatLogs();
 			char verb[128];
 			SafeFormat(verb, "%s: %s", why, isRebuilt ? "stage rebuilt from" : "walk applied live from");
@@ -2938,6 +3132,28 @@ namespace
 			case EAnimatrixAction::HairStyleRefresh:
 				RefreshSavedHairLists();
 				break;
+			case EAnimatrixAction::MorphSave:
+			{
+				char nameBuf[96] = {};
+				if (gui) gui->GetMorphNameText(OUT nameBuf, (int32)sizeof(nameBuf));
+				StageTelemetry t{};
+				stage->GetTelemetry(t);
+				if (SaveMorphPreset(nameBuf, ClampMorph(t.modelMorph))) RefreshSavedMorphs();
+				break;
+			}
+			case EAnimatrixAction::MorphLoad:
+			{
+				char nameBuf[96] = {};
+				if (gui) gui->GetMorphNameText(OUT nameBuf, (int32)sizeof(nameBuf));
+				DollMorphSettings morph;
+				if (LoadMorphPreset(nameBuf, OUT morph))
+				{
+					ApplyModelMorph(morph);
+					chosenMorphs[0] = "";
+					RefreshSavedMorphs();
+				}
+				break;
+			}
 			case EAnimatrixAction::HairStyleClearBaked:
 				hairStage->ClearBakedView();
 				break;
@@ -3733,6 +3949,43 @@ namespace
 			char st[256] = {};
 			analysisStage->LoadLog(savedCombatLogs[(size_t)index].c_str(), OUT st, sizeof(st));
 			if (st[0]) SetStatus(st);
+		}
+
+		bool WeaponTelemetryIsOpponent() const
+		{
+			WeaponTelemetry wt{};
+			weaponStage->GetTelemetry(wt);
+			return wt.dummyMode == ESparringMode::Opponent;
+		}
+
+		void SelectMorphPreset(int32 fighterIndex, int32 index) override
+
+		{
+			if (index == -1) return; // (Current): leave the morph as it is
+			int32 party = fighterIndex == 1 ? 1 : 0;
+			DollMorphSettings morph;
+			cstr name = "";
+			if (index >= 0)
+			{
+				if ((size_t)index >= savedMorphs.size()) return;
+				name = savedMorphs[(size_t)index].c_str();
+				if (!LoadMorphPreset(name, OUT morph)) return;
+			}
+			chosenMorphs[party] = name;
+			bool combat = mode == EAnimatrixMode::Weapons;
+			bool opponentMode = combat && weaponStage && WeaponTelemetryIsOpponent();
+			if (opponentMode)
+			{
+				// Each fighter keeps her own morph
+				weaponStage->ApplyFighterMorph(party, morph, name);
+			}
+			else if (party == 0)
+			{
+				// The shared model: the sliders follow the loaded morph
+				ApplyModelMorph(morph);
+				if (weaponStage) weaponStage->ApplyFighterMorph(0, morph, name);
+			}
+			RefreshSavedMorphs();
 		}
 
 		void SelectCombatHairstyle(int32 fighterIndex, int32 index) override

@@ -18,6 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <vector>
+#include <utility>
 
 using namespace Rococo;
 using namespace Rococo::Strings;
@@ -244,6 +245,13 @@ namespace Rococo::Animatrix
 			b.AddAtomicAttribute("ShowTights", eq.showTights);
 			b.AddAtomicAttribute("ShowBodywear", eq.showBodywear);
 			b.AddAtomicAttribute("HasMorph", eq.hasMorph);
+			if (eq.morphName[0]) b.AddStringLiteral("MorphName", eq.morphName);
+			// The reach measured from her body and weapon: arm shoulder to hand, leg hip to ankle, the furthest standing strike, and her step and lunge
+			AppendFloatAttr(b, "ArmLength", eq.reachArmLength);
+			AppendFloatAttr(b, "LegLength", eq.reachLegLength);
+			AppendFloatAttr(b, "StandingReach", eq.reachStanding);
+			AppendFloatAttr(b, "StepDistance", eq.reachStep);
+			AppendFloatAttr(b, "LungeDistance", eq.reachLunge);
 
 			b.AddAtomicAttribute("ShieldType", (int32)eq.armourSettings.shieldType);
 			AppendFloatAttr(b, "ShieldScale", eq.armourSettings.shieldScale);
@@ -349,6 +357,39 @@ namespace Rococo::Animatrix
 			return 16384u + (size_t)frameCount * perFrame;
 		}
 
+		// The date and time in a saved SEXML file name: DD_MM_YY-HH-MM-SS, local time, two digits each
+		void FormatDateStamp(const struct tm& t, OUT char* outStamp, size_t cap)
+		{
+			SafeFormat(outStamp, cap, "%02d_%02d_%02d-%02d-%02d-%02d",
+				t.tm_mday, t.tm_mon + 1, (t.tm_year + 1900) % 100,
+				t.tm_hour, t.tm_min, t.tm_sec);
+		}
+
+		bool IsDigits(cstr s, size_t n)
+		{
+			for (size_t i = 0; i < n; i++)
+			{
+				if (s[i] < '0' || s[i] > '9') return false;
+			}
+			return true;
+		}
+
+		// Rewrites an old date, YYYYMMDD_HHMMSS, at the start of the part of a log name after "combat_", in the new form DD_MM_YY-HH-MM-SS.
+		// A name already in the new form, or with no date, is left as it is
+		void RewriteOldDateInStem(IN OUT char* stem, size_t cap)
+		{
+			cstr prefix = "combat_";
+			size_t prefixLen = strlen(prefix);
+			if (strncmp(stem, prefix, prefixLen) != 0) return;
+			cstr d = stem + prefixLen;
+			if (strlen(d) < 15 || !IsDigits(d, 8) || d[8] != '_' || !IsDigits(d + 9, 6)) return;
+			char stamp[32] = {};
+			SafeFormat(stamp, "%c%c_%c%c_%c%c-%c%c-%c%c-%c%c", d[6], d[7], d[4], d[5], d[2], d[3], d[9], d[10], d[11], d[12], d[13], d[14]);
+			char rest[128] = {};
+			SafeFormat(rest, "%s", d + 15);
+			SafeFormat(stem, cap, "%s%s%s", prefix, stamp, rest);
+		}
+
 		void FormatTimestampFileName(Platform& platform, OUT char* outFileName, size_t cap)
 		{
 			auto now = std::chrono::system_clock::now();
@@ -359,10 +400,10 @@ namespace Rococo::Animatrix
 #else
 			localtime_r(&tt, &tmNow);
 #endif
+			char stamp[32] = {};
+			FormatDateStamp(tmNow, OUT stamp, sizeof(stamp));
 			char stem[64] = {};
-			SafeFormat(stem, "combat_%04d%02d%02d_%02d%02d%02d",
-				tmNow.tm_year + 1900, tmNow.tm_mon + 1, tmNow.tm_mday,
-				tmNow.tm_hour, tmNow.tm_min, tmNow.tm_sec);
+			SafeFormat(stem, "combat_%s", stamp);
 
 			for (int32 suffix = 0; suffix < 100; ++suffix)
 			{
@@ -407,6 +448,7 @@ namespace Rococo::Animatrix
 		{
 			char stem[128] = {};
 			ExtractLogStem(sourceFileName, OUT stem, sizeof(stem));
+			RewriteOldDateInStem(stem, sizeof(stem));
 
 			for (int32 suffix = 0; suffix < 100; ++suffix)
 			{
@@ -1523,10 +1565,25 @@ namespace Rococo::Animatrix
 					outFileNames.push_back(name);
 				}
 			}
-			std::sort(outFileNames.begin(), outFileNames.end(), [](const HString& a, const HString& b)
+			// Newest first by the file's last write time: the DD_MM_YY date in the name does not sort by time
+			std::vector<std::pair<uint64, HString>> timed;
+			for (const auto& name : outFileNames)
 			{
-				return strcmp(a.c_str(), b.c_str()) > 0; // Newest timestamp first
+				char pingPath[256] = {};
+				SafeFormat(pingPath, "%s/%s", COMBAT_LOG_DIR_PING, name.c_str());
+				WideFilePath sysPath;
+				platform.os.installation.ConvertPingPathToSysPath(pingPath, OUT sysPath);
+				IO::FileStamp stamp{};
+				uint64 t = IO::TryGetFileStamp(sysPath, stamp) ? stamp.writeTime : 0;
+				timed.push_back(std::make_pair(t, name));
+			}
+			std::sort(timed.begin(), timed.end(), [](const std::pair<uint64, HString>& a, const std::pair<uint64, HString>& b)
+			{
+				if (a.first != b.first) return a.first > b.first;
+				return strcmp(a.second.c_str(), b.second.c_str()) > 0;
 			});
+			outFileNames.clear();
+			for (const auto& t : timed) outFileNames.push_back(t.second);
 		}
 		catch (IException&)
 		{
