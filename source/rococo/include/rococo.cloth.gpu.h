@@ -84,6 +84,10 @@ namespace Rococo::Graphics
 		virtual void UploadParticles(const Maths::Physics::PhysicsParticle* particles, int32 count) = 0;
 		virtual void UploadCapsules(const Maths::Physics::ParticleCapsule* capsules, int32 count) = 0;
 		virtual void UploadSdf(const Maths::Physics::ParticleMeshSdfView* sdf) = 0;
+		// Returns true if the GPU SDF build compute shaders are loaded and available
+		[[nodiscard]] virtual bool CanBuildSdf() const = 0;
+		// Builds the narrow-band 3D SDF directly on the GPU into the instance's Texture3D<float> (zero CPU readback)
+		virtual bool BuildSdf(const Maths::Physics::ParticleMeshSdfView& meta, const Maths::Physics::ParticleMeshSdfTriangle* triangles, int32 triangleCount) = 0;
 		virtual void UploadPinTargets(const Vec3* pinStart, const Vec3* pinTargets, int32 count) = 0;
 		virtual void UploadTethers(const Vec3* targets, const float* stiffness, const float* maxDistance, int32 count) = 0;
 		virtual void UploadPartitionSides(const int8* sides, int32 count) = 0;

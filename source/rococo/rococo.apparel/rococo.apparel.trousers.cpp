@@ -1518,6 +1518,7 @@ namespace Rococo::Apparel
 				}
 
 				trousersPhase.Next(EApparelProfileSlot::GenTrousersOrient);
+				Time::ticks drapeSetupStart = Time::TickCount();
 				// 6b. Drape the rows-and-rings mesh below the waistband with Tailor::IClothPhysics:
 				// the fitted waistband rings (r >= rWaistband) stay pinned, while the pelvis and legs settle under gravity
 				// from the body-clear bindPositions toward the tailored cut-cloth rest lengths (restPositions),
@@ -1657,7 +1658,19 @@ namespace Rococo::Apparel
 					settlePhysics->SetPartitionPlane(origin, left, legSides.data(), particleCount, 0.0015f);
 					settlePhysics->SetColliderMesh(colliderVerts.data(), (int32)colliderVerts.size(), colliderTris.data(), (int32)colliderTris.size(), TROUSER_MESH_CLEARANCE);
 
+					Time::ticks drapeSetupTotal = Time::TickCount() - drapeSetupStart;
 					trousersPhase.Next(EApparelProfileSlot::GenTrousersDrapeSetup);
+					AddApparelProfileCount(EApparelProfileSlot::GenTrousersDrapeSetup, (int32)colliderTris.size());
+					Tailor::IClothPhysics::ColliderSetupTimings colTimings;
+					settlePhysics->GetLastColliderSetupTimings(OUT colTimings);
+					AddApparelProfileTime(EApparelProfileSlot::GenTrousersDrapeWeldGrid, colTimings.weldAndGridTicks);
+					AddApparelProfileCount(EApparelProfileSlot::GenTrousersDrapeWeldGrid, colTimings.keptTriangles);
+					EApparelProfileSlot sdfSlot = colTimings.sdfBuiltOnGpu ? EApparelProfileSlot::GenTrousersDrapeSdfGpu : EApparelProfileSlot::GenTrousersDrapeSdfCpu;
+					AddApparelProfileTime(sdfSlot, colTimings.sdfBuildTicks);
+					AddApparelProfileCount(sdfSlot, colTimings.sdfVoxels);
+					if (colTimings.sdfUploadTicks > 0) AddApparelProfileTime(EApparelProfileSlot::GenTrousersDrapeSdfUpload, colTimings.sdfUploadTicks);
+					Time::ticks accountedTicks = colTimings.weldAndGridTicks + colTimings.sdfBuildTicks + colTimings.sdfUploadTicks;
+					AddApparelProfileTime(EApparelProfileSlot::GenTrousersDrapeOther, drapeSetupTotal > accountedTicks ? (drapeSetupTotal - accountedTicks) : 0);
 					const bool usedGpuSettle = settlePhysics->IsUsingGPU();
 					for (int32 frame = 0; frame < SETTLE_FRAMES; frame++)
 					{

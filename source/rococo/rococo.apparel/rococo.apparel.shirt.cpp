@@ -2024,6 +2024,7 @@ namespace Rococo::Apparel
 				}
 
 				shirtPhase.Next(EApparelProfileSlot::GenShirtDraft);
+				Time::ticks drapeSetupStart = Time::TickCount();
 
 				AutoFree<Tailor::IClothPhysicsSupervisor> physics(Tailor::CreateClothPhysics());
 				physics->SetGPUSolver(gpuSolver);
@@ -2047,8 +2048,19 @@ namespace Rococo::Apparel
 				physics->SetColliders(colliders, colliderCount);
 				physics->SetColliderMesh(colliderVerts.data(), (int32)colliderVerts.size(), colliderTris.data(), (int32)colliderTris.size(), SHIRT_MESH_CLEARANCE);
 
+				Time::ticks drapeSetupTotal = Time::TickCount() - drapeSetupStart;
 				shirtPhase.Next(EApparelProfileSlot::GenShirtDrapeSetup);
 				AddApparelProfileCount(EApparelProfileSlot::GenShirtDrapeSetup, (int32)colliderTris.size());
+				Tailor::IClothPhysics::ColliderSetupTimings colTimings;
+				physics->GetLastColliderSetupTimings(OUT colTimings);
+				AddApparelProfileTime(EApparelProfileSlot::GenShirtDrapeWeldGrid, colTimings.weldAndGridTicks);
+				AddApparelProfileCount(EApparelProfileSlot::GenShirtDrapeWeldGrid, colTimings.keptTriangles);
+				EApparelProfileSlot sdfSlot = colTimings.sdfBuiltOnGpu ? EApparelProfileSlot::GenShirtDrapeSdfGpu : EApparelProfileSlot::GenShirtDrapeSdfCpu;
+				AddApparelProfileTime(sdfSlot, colTimings.sdfBuildTicks);
+				AddApparelProfileCount(sdfSlot, colTimings.sdfVoxels);
+				if (colTimings.sdfUploadTicks > 0) AddApparelProfileTime(EApparelProfileSlot::GenShirtDrapeSdfUpload, colTimings.sdfUploadTicks);
+				Time::ticks accountedTicks = colTimings.weldAndGridTicks + colTimings.sdfBuildTicks + colTimings.sdfUploadTicks;
+				AddApparelProfileTime(EApparelProfileSlot::GenShirtDrapeOther, drapeSetupTotal > accountedTicks ? (drapeSetupTotal - accountedTicks) : 0);
 
 				const bool usedGpuSettle = physics->IsUsingGPU();
 				for (int32 frame = 0; frame < SETTLE_FRAMES; frame++)

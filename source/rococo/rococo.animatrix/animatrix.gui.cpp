@@ -59,6 +59,28 @@ namespace
 	const RGBAb BUTTON_EDGE_BOTTOM_RIGHT_PRESSED_HOVERED(80, 80, 150, 255);
 	constexpr int32 BUTTON_GAP = 3;          // Pixels between neighbouring buttons, so each reads as a button of its own
 	const RGBAb TRANSPARENT_COLOUR(0, 0, 0, 0);
+	// Scrollbar colours matching the dark navy and grey panel skin
+	const RGBAb SCROLLER_TRACK_COLOUR(16, 18, 32, 240);
+	const RGBAb SCROLLER_TRACK_COLOUR_HOVERED(22, 26, 44, 245);
+	const RGBAb SCROLLER_TRACK_EDGE_TL(64, 68, 84, 255);
+	const RGBAb SCROLLER_TRACK_EDGE_BR(28, 30, 44, 255);
+	const RGBAb SCROLLER_TRACK_EDGE_TL_HOVERED(96, 102, 128, 255);
+	const RGBAb SCROLLER_TRACK_EDGE_BR_HOVERED(40, 44, 62, 255);
+	const RGBAb SCROLLER_THUMB_COLOUR(112, 118, 134, 255);
+	const RGBAb SCROLLER_THUMB_COLOUR_HOVERED(156, 164, 186, 255);
+	const RGBAb SCROLLER_THUMB_COLOUR_PRESSED(192, 198, 224, 255);
+	const RGBAb SCROLLER_THUMB_COLOUR_PRESSED_HOVERED(210, 216, 240, 255);
+	const RGBAb SCROLLER_THUMB_EDGE_TL(168, 174, 194, 255);
+	const RGBAb SCROLLER_THUMB_EDGE_BR(52, 56, 70, 255);
+	const RGBAb SCROLLER_THUMB_EDGE_TL_HOVERED(224, 228, 244, 255);
+	const RGBAb SCROLLER_THUMB_EDGE_BR_HOVERED(72, 78, 96, 255);
+	const RGBAb SCROLLER_BTN_COLOUR(24, 28, 56, 255);
+	const RGBAb SCROLLER_BTN_COLOUR_HOVERED(40, 48, 88, 255);
+	const RGBAb SCROLLER_BTN_COLOUR_PRESSED(80, 90, 140, 255);
+	const RGBAb SCROLLER_BTN_EDGE_TL(96, 104, 136, 255);
+	const RGBAb SCROLLER_BTN_EDGE_BR(16, 18, 32, 255);
+	const RGBAb SCROLLER_ARROW_COLOUR(200, 206, 224, 255);
+	const RGBAb SCROLLER_ARROW_COLOUR_HOVERED(255, 255, 255, 255);
 
 	constexpr int32 PANEL_WIDTH = 392;
 	constexpr int32 CLOTHING_PANEL_WIDTH = PANEL_WIDTH; // The clothing panel on the left is as wide as the property panel on the right
@@ -1158,6 +1180,16 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			SetButtonColour(p, EGRSchemeColourSurface::BUTTON_EDGE_TOP_LEFT, BUTTON_EDGE_TOP_LEFT, BUTTON_EDGE_TOP_LEFT_HOVERED, BUTTON_EDGE_TOP_LEFT_PRESSED, BUTTON_EDGE_TOP_LEFT_PRESSED_HOVERED);
 			SetButtonColour(p, EGRSchemeColourSurface::BUTTON_EDGE_BOTTOM_RIGHT, BUTTON_EDGE_BOTTOM_RIGHT, BUTTON_EDGE_BOTTOM_RIGHT_HOVERED, BUTTON_EDGE_BOTTOM_RIGHT_PRESSED, BUTTON_EDGE_BOTTOM_RIGHT_PRESSED_HOVERED);
 			SetColour(p, EGRSchemeColourSurface::BUTTON_SHADOW, TRANSPARENT_COLOUR);
+			SetColour(p, EGRSchemeColourSurface::SCROLLER_BAR_BACKGROUND, SCROLLER_TRACK_COLOUR, SCROLLER_TRACK_COLOUR_HOVERED);
+			SetColour(p, EGRSchemeColourSurface::SCROLLER_BAR_TOP_LEFT, SCROLLER_TRACK_EDGE_TL, SCROLLER_TRACK_EDGE_TL_HOVERED);
+			SetColour(p, EGRSchemeColourSurface::SCROLLER_BAR_BOTTOM_RIGHT, SCROLLER_TRACK_EDGE_BR, SCROLLER_TRACK_EDGE_BR_HOVERED);
+			SetButtonColour(p, EGRSchemeColourSurface::SCROLLER_SLIDER_BACKGROUND, SCROLLER_THUMB_COLOUR, SCROLLER_THUMB_COLOUR_HOVERED, SCROLLER_THUMB_COLOUR_PRESSED, SCROLLER_THUMB_COLOUR_PRESSED_HOVERED);
+			SetButtonColour(p, EGRSchemeColourSurface::SCROLLER_SLIDER_TOP_LEFT, SCROLLER_THUMB_EDGE_TL, SCROLLER_THUMB_EDGE_TL_HOVERED, SCROLLER_THUMB_EDGE_TL_HOVERED, SCROLLER_THUMB_EDGE_TL_HOVERED);
+			SetButtonColour(p, EGRSchemeColourSurface::SCROLLER_SLIDER_BOTTOM_RIGHT, SCROLLER_THUMB_EDGE_BR, SCROLLER_THUMB_EDGE_BR_HOVERED, SCROLLER_THUMB_EDGE_BR_HOVERED, SCROLLER_THUMB_EDGE_BR_HOVERED);
+			SetButtonColour(p, EGRSchemeColourSurface::SCROLLER_BUTTON_BACKGROUND, SCROLLER_BTN_COLOUR, SCROLLER_BTN_COLOUR_HOVERED, SCROLLER_BTN_COLOUR_PRESSED, SCROLLER_BTN_COLOUR_PRESSED);
+			SetColour(p, EGRSchemeColourSurface::SCROLLER_BUTTON_TOP_LEFT, SCROLLER_BTN_EDGE_TL, SCROLLER_THUMB_EDGE_TL_HOVERED);
+			SetColour(p, EGRSchemeColourSurface::SCROLLER_BUTTON_BOTTOM_RIGHT, SCROLLER_BTN_EDGE_BR, SCROLLER_BTN_EDGE_BR);
+			SetColour(p, EGRSchemeColourSurface::SCROLLER_TRIANGLE_NORMAL, SCROLLER_ARROW_COLOUR, SCROLLER_ARROW_COLOUR_HOVERED);
 		}
 
 		IGRWidgetText& AddText(IGRWidget& parent, cstr text, GRFontId font, int32 indent)
@@ -2082,6 +2114,11 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				AddApparelProfileRow("  Panel quads", S::GenTrousersTriangulate, true);
 				AddApparelProfileRow("  Orient panels", S::GenTrousersOrient, true);
 				AddApparelProfileRow("  Drape setup", S::GenTrousersDrapeSetup, true);
+				AddApparelProfileRow("    Weld and grid", S::GenTrousersDrapeWeldGrid, true);
+				AddApparelProfileRow("    SDF build (GPU)", S::GenTrousersDrapeSdfGpu, true);
+				AddApparelProfileRow("    SDF build (CPU)", S::GenTrousersDrapeSdfCpu, true);
+				AddApparelProfileRow("    SDF upload", S::GenTrousersDrapeSdfUpload, true);
+				AddApparelProfileRow("    Links, project-out", S::GenTrousersDrapeOther, true);
 				AddApparelProfileRow("  Settle (GPU)", S::GenTrousersSettleGpu, true);
 				AddApparelProfileRow("  Settle (CPU)", S::GenTrousersSettleCpu, true);
 				AddApparelProfileRow("  Settle readback", S::GenTrousersSettleReadback, true);
@@ -2095,6 +2132,11 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				AddApparelProfileRow("  Collider, weights", S::GenShirtCollider, true);
 				AddApparelProfileRow("  Draft pattern", S::GenShirtDraft, true);
 				AddApparelProfileRow("  Drape setup", S::GenShirtDrapeSetup, true);
+				AddApparelProfileRow("    Weld and grid", S::GenShirtDrapeWeldGrid, true);
+				AddApparelProfileRow("    SDF build (GPU)", S::GenShirtDrapeSdfGpu, true);
+				AddApparelProfileRow("    SDF build (CPU)", S::GenShirtDrapeSdfCpu, true);
+				AddApparelProfileRow("    SDF upload", S::GenShirtDrapeSdfUpload, true);
+				AddApparelProfileRow("    Snap, project-out", S::GenShirtDrapeOther, true);
 				AddApparelProfileRow("  Settle (GPU)", S::GenShirtSettleGpu, true);
 				AddApparelProfileRow("  Settle (CPU)", S::GenShirtSettleCpu, true);
 				AddApparelProfileRow("  Settle readback", S::GenShirtSettleReadback, true);

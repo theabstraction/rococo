@@ -232,7 +232,7 @@ namespace ANON
 
 		void RenderScrollerSlider(IGRRenderContext& g, const GuiRect& rect)
 		{
-			GRWidgetRenderState rs(g.IsHovered(panel), IsPointInRect(g.CursorHoverPoint(), rect), panel.HasFocus());
+			GRWidgetRenderState rs(isDragging, IsPointInRect(g.CursorHoverPoint(), rect), panel.HasFocus());
 
 			RGBAb backColour = panel.GetColour(EGRSchemeColourSurface::SCROLLER_SLIDER_BACKGROUND, rs);
 			g.DrawRect(rect, backColour);
@@ -294,9 +294,11 @@ namespace ANON
 
 		void OnCursorLeave() override
 		{
-			clickTarget = EClick::None;
-			clickPosition = -1;
-			isDragging = false;
+			if (!isDragging)
+			{
+				clickTarget = EClick::None;
+				clickPosition = -1;
+			}
 		}
 
 		EGREventRouting OnKeyEvent(GRKeyEvent& keyEvent) override

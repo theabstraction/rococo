@@ -1059,6 +1059,7 @@ namespace
 		int32 sdfNz = 0;
 		int32 sdfStrideY = 0;
 		int32 sdfStrideZ = 0;
+		bool hasSdfMeta = false;
 		bool hasSdf = false;
 
 		float Reach(const PhysicsParticle& p) const
@@ -1245,10 +1246,11 @@ namespace
 			sdfNz = 0;
 			sdfStrideY = 0;
 			sdfStrideZ = 0;
+			hasSdfMeta = false;
 			hasSdf = false;
 		}
 
-		void BuildSdf(float meanEdge)
+		void ComputeSdfMeta(float meanEdge)
 		{
 			ClearSdf();
 			if (triangles.empty()) return;
@@ -1306,7 +1308,20 @@ namespace
 			sdfNz = nz;
 			sdfStrideY = nx;
 			sdfStrideZ = nx * ny;
+			hasSdfMeta = true;
+		}
 
+		void BuildSdf() override
+		{
+			if (hasSdf || !hasSdfMeta || triangles.empty()) return;
+
+			const MeshTriangle* tris = triangles.data();
+			int32 triCount = (int32)triangles.size();
+			float step = sdfStep;
+			float band = sdfBand;
+			int32 nx = sdfNx;
+			int32 ny = sdfNy;
+			int32 nz = sdfNz;
 			size_t voxelCount = (size_t)sdfStrideZ * (size_t)nz;
 			std::vector<float> bestDistSq(voxelCount, band * band);
 			std::vector<int32> bestTri(voxelCount, -1);
@@ -1554,6 +1569,7 @@ namespace
 			view.origin = sdfOrigin;
 			view.step = sdfStep;
 			view.invStep = sdfInvStep;
+			view.band = sdfBand;
 			view.validLimit = sdfValidLimit;
 			view.maxQuery = sdfMaxQuery;
 			view.clearance = settings.clearance;
@@ -1562,6 +1578,48 @@ namespace
 			view.ny = sdfNy;
 			view.nz = sdfNz;
 			return true;
+		}
+
+		bool GetSdfMeta(OUT ParticleMeshSdfView& meta) const override
+		{
+			meta = ParticleMeshSdfView();
+			if (!hasSdfMeta || sdfNx < 2 || sdfNy < 2 || sdfNz < 2) return false;
+			meta.voxels = hasSdf && !sdf.empty() ? sdf.data() : nullptr;
+			meta.origin = sdfOrigin;
+			meta.step = sdfStep;
+			meta.invStep = sdfInvStep;
+			meta.band = sdfBand;
+			meta.validLimit = sdfValidLimit;
+			meta.maxQuery = sdfMaxQuery;
+			meta.clearance = settings.clearance;
+			meta.insideDepth = settings.insideDepth;
+			meta.nx = sdfNx;
+			meta.ny = sdfNy;
+			meta.nz = sdfNz;
+			return true;
+		}
+
+		int32 CopySdfTriangles(OUT ParticleMeshSdfTriangle* dst, int32 maxCount) const override
+		{
+			int32 triCount = (int32)triangles.size();
+			if (!dst || maxCount <= 0) return triCount;
+			int32 count = min(triCount, maxCount);
+			const MeshTriangle* src = triangles.data();
+			const Vec3* cNorms = cornerNormals.data();
+			for (int32 i = 0; i < count; i++)
+			{
+				const MeshTriangle& tri = src[i];
+				ParticleMeshSdfTriangle& out = dst[i];
+				out.a = tri.a; out.radius = tri.radius;
+				out.b = tri.b; out.pad0 = 0.0f;
+				out.c = tri.c; out.pad1 = 0.0f;
+				out.faceNormal = tri.normal; out.pad2 = 0.0f;
+				out.centre = tri.centre; out.pad3 = 0.0f;
+				out.n0 = cNorms[tri.corners[0]]; out.pad4 = 0.0f;
+				out.n1 = cNorms[tri.corners[1]]; out.pad5 = 0.0f;
+				out.n2 = cNorms[tri.corners[2]]; out.pad6 = 0.0f;
+			}
+			return count;
 		}
 
 		void SetMesh(const Vec3* vertices, int32 vertexCount, const IndexTriangle* source, int32 triangleCount, const ParticleMeshSettings& s) override
@@ -1595,45 +1653,68 @@ namespace
 			}
 			bool flip = volume < 0;
 
-			// Welded corners
+			// Welded corners using a flat open-addressed power-of-2 hash table (avoids std::unordered_map node allocations in Debug)
 			std::vector<int32> welded((size_t)vertexCount, -1);
-			std::unordered_map<uint64, int32> weldMap;
+			int32* weldedPtr = welded.data();
+			struct WeldSlot { uint64 key; int32 id; };
+			size_t weldCap = 16;
+			while (weldCap < (size_t)vertexCount * 2) weldCap <<= 1;
+			std::vector<WeldSlot> weldTable(weldCap, WeldSlot{ 0, -1 });
+			WeldSlot* weldSlots = weldTable.data();
+			uint64 weldMask = (uint64)(weldCap - 1);
+			int32 weldedCount = 0;
 			float weld = settings.weldDistance > 0 ? settings.weldDistance : 1.0e-4f;
 			float inverseWeld = 1.0f / weld;
 			auto weldOf = [&](int32 v) -> int32
 			{
-				if (welded[v] >= 0) return welded[v];
-				Vec3 p = vertices[v];
+				if (weldedPtr[v] >= 0) return weldedPtr[v];
+				const Vec3& p = vertices[v];
 				uint64 key = CellKey((int32)floorf(p.x * inverseWeld + 0.5f), (int32)floorf(p.y * inverseWeld + 0.5f), (int32)floorf(p.z * inverseWeld + 0.5f));
-				auto it = weldMap.find(key);
+				uint64 slot = HashKey(key) & weldMask;
 				int32 id = 0;
-				if (it != weldMap.end())
+				for (;;)
 				{
-					id = it->second;
+					WeldSlot& entry = weldSlots[slot];
+					if (entry.id < 0)
+					{
+						id = weldedCount++;
+						entry.key = key;
+						entry.id = id;
+						break;
+					}
+					if (entry.key == key)
+					{
+						id = entry.id;
+						break;
+					}
+					slot = (slot + 1) & weldMask;
 				}
-				else
-				{
-					id = (int32)weldMap.size();
-					weldMap[key] = id;
-				}
-				welded[v] = id;
+				weldedPtr[v] = id;
 				return id;
 			};
 
-			triangles.reserve(valid.size());
-			for (auto& t : valid)
+			const IndexTriangle* validPtr = valid.data();
+			int32 validCount = (int32)valid.size();
+			triangles.reserve((size_t)validCount);
+			float cullMinX = settings.cullMin.x - settings.cullMargin;
+			float cullMinY = settings.cullMin.y - settings.cullMargin;
+			float cullMinZ = settings.cullMin.z - settings.cullMargin;
+			float cullMaxX = settings.cullMax.x + settings.cullMargin;
+			float cullMaxY = settings.cullMax.y + settings.cullMargin;
+			float cullMaxZ = settings.cullMax.z + settings.cullMargin;
+			for (int32 vi = 0; vi < validCount; vi++)
 			{
-				Vec3 a = vertices[t.a];
-				Vec3 b = flip ? vertices[t.c] : vertices[t.b];
-				Vec3 c = flip ? vertices[t.b] : vertices[t.c];
+				const IndexTriangle& t = validPtr[vi];
+				int32 ib = flip ? t.c : t.b;
+				int32 ic = flip ? t.b : t.c;
+				const Vec3& a = vertices[t.a];
+				const Vec3& b = vertices[ib];
+				const Vec3& c = vertices[ic];
 				if (settings.isCulled)
 				{
-					float m = settings.cullMargin;
-					Vec3 lo{ min(a.x, min(b.x, c.x)), min(a.y, min(b.y, c.y)), min(a.z, min(b.z, c.z)) };
-					Vec3 hi{ max(a.x, max(b.x, c.x)), max(a.y, max(b.y, c.y)), max(a.z, max(b.z, c.z)) };
-					if (hi.x < settings.cullMin.x - m || lo.x > settings.cullMax.x + m) continue;
-					if (hi.y < settings.cullMin.y - m || lo.y > settings.cullMax.y + m) continue;
-					if (hi.z < settings.cullMin.z - m || lo.z > settings.cullMax.z + m) continue;
+					if (max(a.x, max(b.x, c.x)) < cullMinX || min(a.x, min(b.x, c.x)) > cullMaxX) continue;
+					if (max(a.y, max(b.y, c.y)) < cullMinY || min(a.y, min(b.y, c.y)) > cullMaxY) continue;
+					if (max(a.z, max(b.z, c.z)) < cullMinZ || min(a.z, min(b.z, c.z)) > cullMaxZ) continue;
 				}
 
 				MeshTriangle tri;
@@ -1644,24 +1725,31 @@ namespace
 				tri.centre = (a + b + c) * (1.0f / 3.0f);
 				tri.radius = sqrtf(max(LengthSq(a - tri.centre), max(LengthSq(b - tri.centre), LengthSq(c - tri.centre))));
 				tri.corners[0] = weldOf(t.a);
-				tri.corners[1] = weldOf(flip ? t.c : t.b);
-				tri.corners[2] = weldOf(flip ? t.b : t.c);
+				tri.corners[1] = weldOf(ib);
+				tri.corners[2] = weldOf(ic);
 				triangles.push_back(tri);
 			}
 
 			// The normal of each corner, the area weighted mean of those of its triangles
-			cornerNormals.assign(weldMap.size(), Vec3{ 0, 0, 0 });
-			for (auto& tri : triangles)
+			cornerNormals.assign((size_t)weldedCount, Vec3{ 0, 0, 0 });
+			Vec3* normPtr = cornerNormals.data();
+			const MeshTriangle* triPtr = triangles.data();
+			int32 keptCount = (int32)triangles.size();
+			for (int32 ti = 0; ti < keptCount; ti++)
 			{
+				const MeshTriangle& tri = triPtr[ti];
 				Vec3 areaNormal = Cross(tri.b - tri.a, tri.c - tri.a);
-				for (int32 k = 0; k < 3; k++) cornerNormals[tri.corners[k]] = cornerNormals[tri.corners[k]] + areaNormal;
+				normPtr[tri.corners[0]] = normPtr[tri.corners[0]] + areaNormal;
+				normPtr[tri.corners[1]] = normPtr[tri.corners[1]] + areaNormal;
+				normPtr[tri.corners[2]] = normPtr[tri.corners[2]] + areaNormal;
 			}
-			for (auto& n : cornerNormals) n = NormalizeOr(n, Vec3{ 0, 0, 1 }, 1.0e-12f);
+			for (int32 ni = 0; ni < weldedCount; ni++) normPtr[ni] = NormalizeOr(normPtr[ni], Vec3{ 0, 0, 1 }, 1.0e-12f);
 
-			stamps.assign(triangles.size(), 0);
+			stamps.assign((size_t)keptCount, 0);
 			stamp = 0;
 			float meanEdge = BuildGrid(settings.cellSize);
-			BuildSdf(meanEdge);
+			ComputeSdfMeta(meanEdge);
+			if (settings.buildSdf) BuildSdf();
 		}
 
 		void GetStats(ParticleMeshStats& stats) const override

@@ -1825,6 +1825,7 @@ namespace Rococo
 			Vec3 cullMin{ 0, 0, 0 };
 			Vec3 cullMax{ 0, 0, 0 };
 			float cullMargin = 0.1f;
+			bool buildSdf = true;         // If false, only the SDF grid metadata and collider triangles are prepared (e.g. for a GPU SDF build)
 		};
 
 		struct ParticleMeshStats
@@ -1844,6 +1845,7 @@ namespace Rococo
 			Vec3 origin{ 0, 0, 0 };
 			float step = 0.0f;
 			float invStep = 0.0f;
+			float band = 0.0f;
 			float validLimit = 0.0f;
 			float maxQuery = 0.0f;
 			float clearance = 0.0f;
@@ -1852,6 +1854,20 @@ namespace Rococo
 			int32 ny = 0;
 			int32 nz = 0;
 		};
+
+		// One kept collider triangle with pre-resolved welded corner normals, 16-byte aligned (128 bytes) for GPU SDF rasterization
+		struct ParticleMeshSdfTriangle
+		{
+			Vec3 a; float radius;
+			Vec3 b; float pad0;
+			Vec3 c; float pad1;
+			Vec3 faceNormal; float pad2;
+			Vec3 centre; float pad3;
+			Vec3 n0; float pad4;
+			Vec3 n1; float pad5;
+			Vec3 n2; float pad6;
+		};
+		static_assert(sizeof(ParticleMeshSdfTriangle) == 128, "ParticleMeshSdfTriangle must match SdfColliderTri in HLSL");
 
 		enum { PARTICLE_MESH_CANDIDATES = 4 };
 
@@ -1889,6 +1905,15 @@ namespace Rococo
 
 			// Returns true and fills view if the collider has a populated narrow-band 3D SDF
 			[[nodiscard]] virtual bool GetSdfView(OUT ParticleMeshSdfView& view) const = 0;
+
+			// Returns true and fills meta (voxels = nullptr) if the collider has valid SDF grid parameters, even when buildSdf was false
+			[[nodiscard]] virtual bool GetSdfMeta(OUT ParticleMeshSdfView& meta) const = 0;
+
+			// Builds the CPU narrow-band 3D SDF on demand if SetMesh was called with buildSdf = false
+			virtual void BuildSdf() = 0;
+
+			// Copies the kept collider triangles with welded corner normals for GPU SDF building. Pass dst = nullptr to query the count
+			[[nodiscard]] virtual int32 CopySdfTriangles(OUT ParticleMeshSdfTriangle* dst, int32 maxCount) const = 0;
 		};
 
 		ROCOCO_INTERFACE IParticleMeshColliderSupervisor : IParticleMeshCollider

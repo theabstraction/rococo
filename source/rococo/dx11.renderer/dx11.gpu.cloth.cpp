@@ -276,7 +276,25 @@ namespace
 		AutoRelease<ID3D11ComputeShader> dampApply;
 		AutoRelease<ID3D11ComputeShader> normalsTri;
 		AutoRelease<ID3D11ComputeShader> normalsVert;
+		AutoRelease<ID3D11ComputeShader> sdfSplat;
+		AutoRelease<ID3D11ComputeShader> sdfFinalize;
+		bool hasSdfBuild = false;
 	};
+
+	struct alignas(16) GPUClothSdfBuildCB
+	{
+		Vec3 sdfOrigin;
+		float sdfStep;
+		float sdfInvStep;
+		float sdfBand;
+		uint32 sdfNx;
+		uint32 sdfNy;
+		uint32 sdfNz;
+		uint32 triangleCount;
+		float sdfUnpopulated;
+		float pad0;
+	};
+	static_assert(sizeof(GPUClothSdfBuildCB) == 48, "GPUClothSdfBuildCB must match SdfBuildCB in HLSL");
 
 	class DX11GPUClothInstance final : public IGPUClothInstance
 	{
@@ -343,6 +361,10 @@ namespace
 
 		AutoRelease<ID3D11Texture3D> sdfTex;
 		AutoRelease<ID3D11ShaderResourceView> sdfSrv;
+		AutoRelease<ID3D11UnorderedAccessView> sdfUav;
+		AutoRelease<ID3D11Buffer> cbSdfBuild;
+		ClothBuffer sdfTriangles;
+		ClothBuffer sdfPacked;
 
 		ClothStagingBuffer particlesStaging;
 		ClothStagingBuffer normalsStaging;
@@ -579,6 +601,7 @@ namespace
 
 		void UploadSdf(const ParticleMeshSdfView* sdf) override
 		{
+			sdfUav = nullptr;
 			sdfSrv = nullptr;
 			sdfTex = nullptr;
 			hasSdf = false;
@@ -625,6 +648,133 @@ namespace
 			sdfDimY = sdf->ny;
 			sdfDimZ = sdf->nz;
 			hasSdf = true;
+		}
+
+		bool CanBuildSdf() const override
+		{
+			return shaders.hasSdfBuild;
+		}
+
+		bool BuildSdf(const ParticleMeshSdfView& meta, const ParticleMeshSdfTriangle* triSrc, int32 triCount) override
+		{
+			if (!shaders.hasSdfBuild || !triSrc || triCount <= 0 || meta.nx < 2 || meta.ny < 2 || meta.nz < 2 || meta.step <= 0.0f || meta.band <= 0.0f)
+			{
+				return false;
+			}
+
+			const uint32 voxelCount = (uint32)meta.nx * (uint32)meta.ny * (uint32)meta.nz;
+			if (voxelCount == 0) return false;
+
+			if (cbSdfBuild == nullptr)
+			{
+				D3D11_BUFFER_DESC cbDesc;
+				ZeroMemory(&cbDesc, sizeof cbDesc);
+				cbDesc.ByteWidth = sizeof(GPUClothSdfBuildCB);
+				cbDesc.Usage = D3D11_USAGE_DYNAMIC;
+				cbDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+				cbDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+				VALIDATEDX11(device.CreateBuffer(&cbDesc, nullptr, &cbSdfBuild));
+				DX11::NameDX11Object(cbSdfBuild, "GPU cloth SDF build CB");
+			}
+
+			// Reuse the 3D texture if its dimensions and UAV already match
+			if (!sdfTex || !sdfUav || !sdfSrv || sdfDimX != meta.nx || sdfDimY != meta.ny || sdfDimZ != meta.nz)
+			{
+				sdfUav = nullptr;
+				sdfSrv = nullptr;
+				sdfTex = nullptr;
+
+				D3D11_TEXTURE3D_DESC texDesc;
+				ZeroMemory(&texDesc, sizeof texDesc);
+				texDesc.Width = (UINT)meta.nx;
+				texDesc.Height = (UINT)meta.ny;
+				texDesc.Depth = (UINT)meta.nz;
+				texDesc.MipLevels = 1;
+				texDesc.Format = DXGI_FORMAT_R32_FLOAT;
+				texDesc.Usage = D3D11_USAGE_DEFAULT;
+				texDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+				VALIDATEDX11(device.CreateTexture3D(&texDesc, nullptr, &sdfTex));
+				DX11::NameDX11Object(sdfTex, "GPU cloth collider SDF (GPU built)");
+
+				D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc;
+				ZeroMemory(&srvDesc, sizeof srvDesc);
+				srvDesc.Format = DXGI_FORMAT_R32_FLOAT;
+				srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE3D;
+				srvDesc.Texture3D.MostDetailedMip = 0;
+				srvDesc.Texture3D.MipLevels = 1;
+				VALIDATEDX11(device.CreateShaderResourceView(sdfTex, &srvDesc, &sdfSrv));
+				DX11::NameDX11Object(sdfSrv, "GPU cloth collider SDF srv");
+
+				D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc;
+				ZeroMemory(&uavDesc, sizeof uavDesc);
+				uavDesc.Format = DXGI_FORMAT_R32_FLOAT;
+				uavDesc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE3D;
+				uavDesc.Texture3D.MipSlice = 0;
+				uavDesc.Texture3D.FirstWSlice = 0;
+				uavDesc.Texture3D.WSize = (UINT)meta.nz;
+				VALIDATEDX11(device.CreateUnorderedAccessView(sdfTex, &uavDesc, &sdfUav));
+				DX11::NameDX11Object(sdfUav, "GPU cloth collider SDF uav");
+			}
+
+			sdfTriangles.Ensure(device, sizeof(ParticleMeshSdfTriangle), (uint32)triCount, true, false, triSrc, "GPU cloth SDF triangles");
+			sdfPacked.Ensure(device, sizeof(uint32), voxelCount, true, true, nullptr, "GPU cloth SDF packed");
+
+			GPUClothSdfBuildCB cb;
+			cb.sdfOrigin = meta.origin;
+			cb.sdfStep = meta.step;
+			cb.sdfInvStep = meta.invStep;
+			cb.sdfBand = meta.band;
+			cb.sdfNx = (uint32)meta.nx;
+			cb.sdfNy = (uint32)meta.ny;
+			cb.sdfNz = (uint32)meta.nz;
+			cb.triangleCount = (uint32)triCount;
+			cb.sdfUnpopulated = 1.0e6f;
+			cb.pad0 = 0.0f;
+
+			D3D11_MAPPED_SUBRESOURCE mapped;
+			ZeroMemory(&mapped, sizeof mapped);
+			VALIDATEDX11(dc.Map(cbSdfBuild, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped));
+			memcpy(mapped.pData, &cb, sizeof cb);
+			dc.Unmap(cbSdfBuild, 0);
+
+			ClearComputeBindings();
+			ID3D11Buffer* cbs[1] = { cbSdfBuild };
+			dc.CSSetConstantBuffers(0, 1, cbs);
+
+			// 1. Initialize packed buffer to 0xFFFFFFFF (unpopulated)
+			UINT clearVals[4] = { 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu };
+			dc.ClearUnorderedAccessViewUint(sdfPacked.uav, clearVals);
+
+			// 2. Splat triangles into packed atomic min buffer
+			ID3D11ShaderResourceView* splatSrvs[1] = { sdfTriangles.srv };
+			ID3D11UnorderedAccessView* splatUavs[1] = { sdfPacked.uav };
+			dc.CSSetShader(shaders.sdfSplat, nullptr, 0);
+			dc.CSSetShaderResources(0, 1, splatSrvs);
+			dc.CSSetUnorderedAccessViews(0, 1, splatUavs, nullptr);
+			dc.Dispatch(((uint32)triCount + 63u) / 64u, 1, 1);
+			ClearComputeBindings();
+
+			// 3. Finalize packed (dSq, signBit) directly into Texture3D<float>
+			ID3D11ShaderResourceView* finSrvs[1] = { sdfPacked.srv };
+			ID3D11UnorderedAccessView* finUavs[1] = { sdfUav };
+			dc.CSSetConstantBuffers(0, 1, cbs);
+			dc.CSSetShader(shaders.sdfFinalize, nullptr, 0);
+			dc.CSSetShaderResources(0, 1, finSrvs);
+			dc.CSSetUnorderedAccessViews(0, 1, finUavs, nullptr);
+			dc.Dispatch(((uint32)meta.nx + 7u) / 8u, ((uint32)meta.ny + 3u) / 4u, ((uint32)meta.nz + 3u) / 4u);
+			ClearComputeBindings();
+
+			sdfOrigin = meta.origin;
+			sdfInvStep = meta.invStep;
+			sdfValidLimit = meta.validLimit;
+			sdfMaxQuery = meta.maxQuery;
+			sdfClearance = meta.clearance;
+			sdfInsideDepth = meta.insideDepth;
+			sdfDimX = meta.nx;
+			sdfDimY = meta.ny;
+			sdfDimZ = meta.nz;
+			hasSdf = true;
+			return true;
 		}
 
 		void UploadPinTargets(const Vec3* startSrc, const Vec3* targetSrc, int32 count) override
@@ -1077,6 +1227,23 @@ namespace
 			{
 				// Compiled cloth compute shaders not yet present or device error; ClothPhysics falls back to CPU
 				isAvailable = false;
+			}
+
+			if (isAvailable)
+			{
+				try
+				{
+					LoadCS("!shaders/compiled/cloth.sdf.splat.cs", shaders.sdfSplat);
+					LoadCS("!shaders/compiled/cloth.sdf.finalize.cs", shaders.sdfFinalize);
+					shaders.hasSdfBuild = true;
+				}
+				catch (IException&)
+				{
+					// Optional GPU SDF build shaders not yet compiled; ClothPhysics falls back to CPU SDF build
+					shaders.sdfSplat = nullptr;
+					shaders.sdfFinalize = nullptr;
+					shaders.hasSdfBuild = false;
+				}
 			}
 		}
 

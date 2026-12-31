@@ -6,6 +6,7 @@
 // capsule and wind functions of Maths::Physics in rococo.maths. World space is the caller's: metres, any up
 #include <rococo.types.h>
 #include <rococo.maths.h>
+#include <rococo.time.h>
 #include <rococo.cloth.tesselator.h>
 
 #ifndef ROCOCO_TAILOR_API
@@ -419,6 +420,21 @@ namespace Rococo::Tailor
 		// When set and available, Advance and UpdateNormals run on the GPU; if unavailable or if a mesh collider lacks an SDF, the CPU solver runs automatically
 		virtual void SetGPUSolver(Graphics::IGPUClothSolver* solver) = 0;
 		[[nodiscard]] virtual bool IsUsingGPU() const = 0;
+
+		// Controls whether SetColliderMesh builds the narrow-band 3D SDF on the GPU when a GPU solver with SDF build shaders is available (default true)
+		virtual void SetUseGpuSdf(bool enabled) = 0;
+
+		struct ColliderSetupTimings
+		{
+			Time::ticks weldAndGridTicks = 0;
+			Time::ticks sdfBuildTicks = 0;
+			Time::ticks sdfUploadTicks = 0;
+			Time::ticks postMeshTicks = 0;
+			int32 keptTriangles = 0;
+			int32 sdfVoxels = 0;
+			bool sdfBuiltOnGpu = false;
+		};
+		virtual void GetLastColliderSetupTimings(OUT ColliderSetupTimings& timings) const = 0;
 	};
 
 	ROCOCO_INTERFACE IClothPhysicsSupervisor : IClothPhysics

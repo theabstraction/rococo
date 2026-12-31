@@ -63,16 +63,19 @@ namespace ANON
 				nextDomain = clientPanel.Padding().top;
 
 				int nChildren = clientPanel.EnumerateChildren(nullptr);
+				int visibleChildren = 0;
 
 				for (int i = 0; i < nChildren; i++)
 				{
 					auto* child = clientPanel.GetChild(i);
+					if (child->IsCollapsed()) continue;
 					nextDomain += child->Span().y;
+					visibleChildren++;
 				}
 
-				if (nChildren > 1)
+				if (visibleChildren > 1)
 				{
-					nextDomain += (nChildren - 1) * clientPanel.ChildPadding();
+					nextDomain += (visibleChildren - 1) * clientPanel.ChildPadding();
 				}
 
 				nextDomain += clientPanel.Padding().bottom;
@@ -146,10 +149,19 @@ namespace ANON
 
 		GRSliderSpec OnCalculateSliderRect(int32 scrollerSpan, IGRWidgetScroller&) override
 		{
-			double sliderSpanToScrollerSpan = scrollerSpan / (double)lastKnownDomainHeight;
-
 			GRSliderSpec spec;
-			spec.sliderSpanInPixels = (int) (clipArea->Panel().Span().y * sliderSpanToScrollerSpan);
+			if (lastKnownDomainHeight <= 0 || scrollerSpan <= 4)
+			{
+				spec.sliderSpanInPixels = 0;
+				return spec;
+			}
+
+			int32 visibleHeight = clipArea->Panel().Span().y > 0 ? clipArea->Panel().Span().y : panel.Span().y;
+			double sliderSpanToScrollerSpan = scrollerSpan / (double)lastKnownDomainHeight;
+			int32 maxSlider = max(1, scrollerSpan - 4);
+			int32 minSlider = min(20, maxSlider);
+			int32 rawSpan = (int32)(visibleHeight * sliderSpanToScrollerSpan);
+			spec.sliderSpanInPixels = clamp(rawSpan, minSlider, maxSlider);
 			return spec;
 		}
 

@@ -6,6 +6,7 @@
 #include <rococo.cloth.gpu.h>
 #include <rococo.maths.h>
 #include <rococo.api.h>
+#include <rococo.time.h>
 #include <vector>
 #include <float.h>
 #include <algorithm>
@@ -99,8 +100,14 @@ namespace
 		std::vector<float> tetherStiffness;
 		std::vector<float> tetherMaxDistance;
 
+		// Set false to fall back to CPU 3D SDF rasterization for every ClothPhysics instance
+		static constexpr bool USE_GPU_SDF_BUILD = true;
+
 		Graphics::IGPUClothSolver* gpuSolver = nullptr;
 		mutable AutoFree<Graphics::IGPUClothInstance> gpuInstance;
+		bool useGpuSdf = USE_GPU_SDF_BUILD;
+		bool gpuSdfBuiltOnGpu = false;
+		ColliderSetupTimings lastColliderTimings;
 		bool gpuTopologyDirty = true;
 		mutable bool gpuParticlesDirty = true;
 		bool gpuCapsulesDirty = true;
@@ -205,7 +212,14 @@ namespace
 		{
 			if (!hasMesh || !mesh) return true;
 			ParticleMeshSdfView sdf;
-			if (!mesh->GetSdfView(OUT sdf)) return false;
+			if (gpuSdfBuiltOnGpu)
+			{
+				if (!mesh->GetSdfMeta(OUT sdf)) return false;
+			}
+			else
+			{
+				if (!mesh->GetSdfView(OUT sdf)) return false;
+			}
 			float reach = sdf.clearance > 0.0f ? sdf.clearance : settings.particleRadius;
 			return max(reach, sdf.insideDepth) <= sdf.maxQuery;
 		}
@@ -1095,7 +1109,9 @@ namespace
 		{
 			SyncParticlesToCpu();
 			hasMesh = false;
+			gpuSdfBuiltOnGpu = false;
 			gpuSdfDirty = true;
+			lastColliderTimings = ColliderSetupTimings();
 			if (!mesh) mesh = CreateParticleMeshCollider();
 			if (!vertices || !meshTriangles || vertexCount <= 0 || triangleCount <= 0)
 			{
@@ -1103,8 +1119,10 @@ namespace
 				return;
 			}
 
+			Time::ticks t0 = Time::TickCount();
 			ParticleMeshSettings meshSettings;
 			meshSettings.clearance = clearance;
+			meshSettings.buildSdf = false;
 			if (!loaded.empty())
 			{
 				meshSettings.isCulled = true;
@@ -1120,9 +1138,69 @@ namespace
 			mesh->SetMesh(vertices, vertexCount, meshTriangles, triangleCount, meshSettings);
 			mesh->SetContactMargin(MESH_CONTACT_MARGIN);
 			hasMesh = !mesh->IsEmpty();
+			Time::ticks t1 = Time::TickCount();
+			lastColliderTimings.weldAndGridTicks = t1 - t0;
+
+			if (hasMesh)
+			{
+				ParticleMeshSdfView meta;
+				bool hasMeta = mesh->GetSdfMeta(OUT meta);
+				int32 keptTris = mesh->CopySdfTriangles(nullptr, 0);
+				lastColliderTimings.keptTriangles = keptTris;
+				lastColliderTimings.sdfVoxels = hasMeta ? (meta.nx * meta.ny * meta.nz) : 0;
+
+				bool builtOnGpu = false;
+				if (useGpuSdf && hasMeta && keptTris > 0 && gpuSolver && gpuSolver->IsAvailable())
+				{
+					if (!gpuInstance) gpuInstance = gpuSolver->CreateInstance();
+					float reach = meta.clearance > 0.0f ? meta.clearance : settings.particleRadius;
+					if (gpuInstance && gpuInstance->CanBuildSdf() && max(reach, meta.insideDepth) <= meta.maxQuery)
+					{
+						std::vector<ParticleMeshSdfTriangle> sdfTris((size_t)keptTris);
+						const int32 copied = mesh->CopySdfTriangles(sdfTris.data(), keptTris);
+						if (copied == keptTris && gpuInstance->BuildSdf(meta, sdfTris.data(), copied))
+						{
+							builtOnGpu = true;
+							gpuSdfBuiltOnGpu = true;
+							gpuSdfDirty = false;
+						}
+					}
+				}
+
+				if (builtOnGpu)
+				{
+					Time::ticks t2 = Time::TickCount();
+					lastColliderTimings.sdfBuildTicks = t2 - t1;
+					lastColliderTimings.sdfUploadTicks = 0;
+					lastColliderTimings.sdfBuiltOnGpu = true;
+				}
+				else
+				{
+					mesh->BuildSdf();
+					Time::ticks t2 = Time::TickCount();
+					lastColliderTimings.sdfBuildTicks = t2 - t1;
+					lastColliderTimings.sdfBuiltOnGpu = false;
+
+					if (gpuSolver && gpuSolver->IsAvailable())
+					{
+						if (!gpuInstance) gpuInstance = gpuSolver->CreateInstance();
+						ParticleMeshSdfView sdf;
+						if (gpuInstance && mesh->GetSdfView(OUT sdf))
+						{
+							gpuInstance->UploadSdf(&sdf);
+							gpuSdfDirty = false;
+						}
+					}
+					Time::ticks t2b = Time::TickCount();
+					lastColliderTimings.sdfUploadTicks = t2b - t2;
+				}
+			}
+
+			Time::ticks tPost0 = Time::TickCount();
 			if (hasMesh && !settings.skipPinnedSnap) SnapPinnedToMesh(vertices, vertexCount, meshTriangles, triangleCount, clearance);
 			if (hasMesh && !settings.skipPinnedSnap) ConformArmholesToMesh(vertices, vertexCount, meshTriangles, triangleCount, clearance);
 			ProjectOutOfMesh();
+			lastColliderTimings.postMeshTicks = Time::TickCount() - tPost0;
 			gpuParticlesDirty = true;
 			gpuNormalsValid = false;
 		}
@@ -1478,6 +1556,8 @@ namespace
 			SyncNormalsToCpu();
 			gpuInstance = nullptr;
 			gpuSolver = solver;
+			gpuSdfBuiltOnGpu = false;
+			if (hasMesh && mesh) mesh->BuildSdf();
 			gpuTopologyDirty = true;
 			gpuParticlesDirty = true;
 			gpuCapsulesDirty = true;
@@ -1486,6 +1566,16 @@ namespace
 			gpuPartitionDirty = true;
 			gpuPinTargetsDirty = hasPinTargets;
 			gpuNormalsValid = false;
+		}
+
+		void SetUseGpuSdf(bool enabled) override
+		{
+			useGpuSdf = enabled;
+		}
+
+		void GetLastColliderSetupTimings(OUT ColliderSetupTimings& timings) const override
+		{
+			timings = lastColliderTimings;
 		}
 
 		bool IsUsingGPU() const override
