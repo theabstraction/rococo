@@ -924,7 +924,8 @@ namespace Rococo::Dolls
 					float k = 1.0f + (legSize - 1.0f) * blend;
 					Vec3 scaled = radial * k;
 
-					// Inner thigh limit: the inward growth stops 4 mm short of the midline, and what it loses goes outward and to the front and back
+					// Inner thigh limit: the inward growth stops 4 mm short of the midline. The growth it loses is dropped, not moved to the front and back:
+					// moving it there pushed the buttock and the groin backwards and forwards past the thigh below, which folded the skin under the buttock and at the groin
 					if (legSize > 1.0f)
 					{
 						Vec3 inward = leftAxis * (-legSideSign[side]);
@@ -941,10 +942,7 @@ namespace Rococo::Dolls
 								float newIn = Dot(scaled, inward);
 								if (newIn > limit)
 								{
-									float excess = newIn - limit;
-									Vec3 rest = scaled - inward * newIn;
-									float restLen = Length(rest);
-									scaled = inward * limit + (restLen > 1.0e-5f ? rest * ((restLen + excess) / restLen) : rest - leftAxis * (legSideSign[side] * excess));
+									scaled = scaled - inward * (newIn - limit);
 								}
 							}
 						}
