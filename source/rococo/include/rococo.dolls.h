@@ -109,13 +109,13 @@ namespace Rococo::Dolls
 		virtual const Geometry::ISubModel& GetSubModel(int32 index) const = 0;
 	};
 
-	// Reversible bind-pose body morph: waist nip (0/10/20/30% with smooth upper/lower transition distances)
+	// Reversible bind-pose body morph: waist nip (0/4/7/10% with smooth upper/lower transition distances)
 	// and upper/lower leg lengthening (0% to 50% each), bulk (body girth in X and Y, 0.75 to 2.0), torso length (torso and arms, 0.75 to 1.25),
 	// and arm size (arm cross-section width and lower-to-upper shoulder vertical band, 0.75 to 3.0),
 	// with smooth normal recomputation and consistent bone bind translations. Bulk, torso length and arm size leave the head unscaled.
 	struct DollMorphSettings
 	{
-		int32 waistNipPercent = 0;     // 0, 10, 20, or 30 (% horizontal radius reduction at the waist line)
+		int32 waistNipPercent = 0;     // 0, 4, 7 or 10 (% horizontal radius reduction at the waist line)
 		float waistNipAbove = 0.14f;   // Metres above the waist line where the nip lerp begins (0.02 to 0.30 m)
 		float waistNipBelow = 0.12f;   // Metres below the waist line where the nip lerp begins (0.02 to 0.30 m)
 		float upperLegLengthen = 0.0f; // 0.0 to 0.50 (0% to 50% hip-to-knee lengthening)

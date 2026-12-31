@@ -313,10 +313,10 @@ namespace
 		case EAnimatrixAction::BodywearMeshTopSleeveless: return t.bodywear.swimsuitMeshTop == ESwimsuitMeshTop::Sleeveless;
 		case EAnimatrixAction::BodywearMeshTopSleeved: return t.bodywear.swimsuitMeshTop == ESwimsuitMeshTop::Sleeved;
 		case EAnimatrixAction::BodywearMeshTopUnderbust: return t.bodywear.swimsuitMeshTop == ESwimsuitMeshTop::UnderbustTurtleneck;
-		case EAnimatrixAction::ModelMorphWaistNip0: return t.modelMorph.waistNipPercent < 5;
-		case EAnimatrixAction::ModelMorphWaistNip10: return t.modelMorph.waistNipPercent >= 5 && t.modelMorph.waistNipPercent < 15;
-		case EAnimatrixAction::ModelMorphWaistNip20: return t.modelMorph.waistNipPercent >= 15 && t.modelMorph.waistNipPercent < 25;
-		case EAnimatrixAction::ModelMorphWaistNip30: return t.modelMorph.waistNipPercent >= 25;
+		case EAnimatrixAction::ModelMorphWaistNip0: return t.modelMorph.waistNipPercent < 2;
+		case EAnimatrixAction::ModelMorphWaistNip4: return t.modelMorph.waistNipPercent >= 2 && t.modelMorph.waistNipPercent < 6;
+		case EAnimatrixAction::ModelMorphWaistNip7: return t.modelMorph.waistNipPercent >= 6 && t.modelMorph.waistNipPercent < 9;
+		case EAnimatrixAction::ModelMorphWaistNip10: return t.modelMorph.waistNipPercent >= 9;
 		case EAnimatrixAction::HeadwearNone: return t.armour.headwear.type == EHeadwearType::None;
 		case EAnimatrixAction::HeadwearBowler: return t.armour.headwear.type == EHeadwearType::Bowler;
 		case EAnimatrixAction::HeadwearTopHat: return t.armour.headwear.type == EHeadwearType::TopHat;
@@ -443,9 +443,9 @@ namespace
 		case EAnimatrixAction::BodywearMeshTopSleeved:
 		case EAnimatrixAction::BodywearMeshTopUnderbust:
 		case EAnimatrixAction::ModelMorphWaistNip0:
+		case EAnimatrixAction::ModelMorphWaistNip4:
+		case EAnimatrixAction::ModelMorphWaistNip7:
 		case EAnimatrixAction::ModelMorphWaistNip10:
-		case EAnimatrixAction::ModelMorphWaistNip20:
-		case EAnimatrixAction::ModelMorphWaistNip30:
 		case EAnimatrixAction::HeadwearNone:
 		case EAnimatrixAction::HeadwearBowler:
 		case EAnimatrixAction::HeadwearTopHat:
@@ -2034,9 +2034,9 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			BeginClothingSection("Model morph", false);
 			AddComboRow("Waist nip", {
 				ButtonSpec{ "0%", EAnimatrixAction::ModelMorphWaistNip0 },
-				ButtonSpec{ "10%", EAnimatrixAction::ModelMorphWaistNip10 },
-				ButtonSpec{ "20%", EAnimatrixAction::ModelMorphWaistNip20 },
-				ButtonSpec{ "30%", EAnimatrixAction::ModelMorphWaistNip30 }
+				ButtonSpec{ "4%", EAnimatrixAction::ModelMorphWaistNip4 },
+				ButtonSpec{ "7%", EAnimatrixAction::ModelMorphWaistNip7 },
+				ButtonSpec{ "10%", EAnimatrixAction::ModelMorphWaistNip10 }
 			});
 			AddSlider("Nip above", EAnimatrixSetting::ModelMorphWaistAbove, 0.02, 0.30, 0.01, 1.0, "%.2f m");
 			AddSlider("Nip below", EAnimatrixSetting::ModelMorphWaistBelow, 0.02, 0.30, 0.01, 1.0, "%.2f m");

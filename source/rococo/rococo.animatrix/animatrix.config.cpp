@@ -789,7 +789,7 @@ namespace
 			}
 			else if (Eq(a.Name(), "ModelMorphWaistNipPercent"))
 			{
-				clothing.modelMorphWaistNipPercent = clamp(GetFloat(a), 0.0f, 30.0f);
+				clothing.modelMorphWaistNipPercent = clamp(GetFloat(a), 0.0f, 10.0f);
 				clothing.hasModelMorphWaistNipPercent = true;
 			}
 			else if (Eq(a.Name(), "ModelMorphWaistAbove"))
@@ -2610,7 +2610,7 @@ namespace Rococo::Animatrix
 		}
 		AppendNumber(b, "BodywearMeshCollarSheerness", clamp(config.clothing.bodywearMeshCollarSheerness, 0.0f, 1.0f));
 		AppendNumber(b, "BodywearMeshCollarHeightMm", clamp(config.clothing.bodywearMeshCollarHeightMm, 10.0f, 30.0f));
-		AppendNumber(b, "ModelMorphWaistNipPercent", clamp(config.clothing.modelMorphWaistNipPercent, 0.0f, 30.0f));
+		AppendNumber(b, "ModelMorphWaistNipPercent", clamp(config.clothing.modelMorphWaistNipPercent, 0.0f, 10.0f));
 		AppendNumber(b, "ModelMorphWaistAbove", clamp(config.clothing.modelMorphWaistAbove, 0.02f, 0.30f));
 		AppendNumber(b, "ModelMorphWaistBelow", clamp(config.clothing.modelMorphWaistBelow, 0.02f, 0.30f));
 		AppendNumber(b, "ModelMorphUpperLeg", clamp(config.clothing.modelMorphUpperLeg, 0.0f, 0.5f));

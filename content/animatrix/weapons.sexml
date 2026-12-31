@@ -397,11 +397,11 @@
 // Blood and cut points are drawn alpha blended, solid at the middle and soft at the edge. Sparks are added to the scene, so they glow
 (Effects
 	(Enabled true)
-	(SparkCount 14)          // Sparks at a steel on steel contact of SparkFullImpulse or more
+	(SparkCount 24)          // Sparks at a steel on steel contact of SparkFullImpulse or more
 	(SparkFullImpulse 6.0)   // N*s. A weaker contact gives fewer sparks, at least a third of SparkCount
-	(SparkSpeed 1.2)         // m/s. The fastest a spark leaves the contact
+	(SparkSpeed 1.8)         // m/s. The fastest a spark leaves the contact
 	(SparkLifetime 0.18)     // Seconds. The longest a spark lives, never more than 0.2
-	(SparkSize 0.006)
+	(SparkSize 0.014)
 	(#Vec3 SparkColour 1.0 0.82 0.45)
 	(BloodCount 14)          // Drops where an edged weapon hits flesh
 	(BloodBluntShare 0.35)   // The share of BloodCount a blunt hit gives, such as a staff, a butt strike or a crosspiece jab

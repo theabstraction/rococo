@@ -657,11 +657,11 @@ namespace Rococo::Animatrix
 	struct CombatEffectsSettings
 	{
 		bool enabled = true;              // Draws the effects at all
-		int32 sparkCount = 14;            // Sparks at a steel on steel contact of SparkFullImpulse or more
+		int32 sparkCount = 24;            // Sparks at a steel on steel contact of SparkFullImpulse or more
 		float sparkFullImpulse = 6.0f;    // N*s. A weaker contact gives proportionally fewer sparks, at least a third of SparkCount
-		float sparkSpeed = 1.2f;          // m/s. The fastest a spark leaves the contact, outwards and along the weapons
+		float sparkSpeed = 1.8f;          // m/s. The fastest a spark leaves the contact, outwards and along the weapons
 		float sparkLifetime = 0.18f;      // Seconds. The longest a spark lives. Never more than 0.2, whatever the file says
-		float sparkSize = 0.006f;         // Metres. The radius of a spark's sprite
+		float sparkSize = 0.014f;         // Metres. The radius of a spark's sprite
 		int32 bloodCount = 14;            // Drops of blood where an edged weapon hits flesh
 		float bloodBluntShare = 0.35f;    // The share of BloodCount a blunt hit gives, such as a staff, a butt strike or a crosspiece jab
 		float bloodSpeed = 1.6f;          // m/s. The fastest a drop leaves the wound
@@ -2289,9 +2289,9 @@ namespace Rococo::Animatrix
 		BodywearMeshTopSleeved,
 		BodywearMeshTopUnderbust,
 		ModelMorphWaistNip0,               // Model morph waist nip: 0% (unchanged)
+		ModelMorphWaistNip4,               // Model morph waist nip: 4%
+		ModelMorphWaistNip7,               // Model morph waist nip: 7%
 		ModelMorphWaistNip10,              // Model morph waist nip: 10%
-		ModelMorphWaistNip20,              // Model morph waist nip: 20%
-		ModelMorphWaistNip30,              // Model morph waist nip: 30%
 		BodywearLeotardSleeveSleeveless,
 		BodywearLeotardSleeveCap,
 		BodywearLeotardSleeveShort,

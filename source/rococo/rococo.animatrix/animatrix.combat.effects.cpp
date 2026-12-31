@@ -21,7 +21,7 @@ namespace Rococo::Animatrix
 		constexpr float EFFECT_FLOOR_HEIGHT = 0.002f;         // Metres. A flying drop that reaches the floor dies there
 		constexpr float SPRITE_CLIP_PER_METRE = 1.6f;         // Clip units of sprite radius per metre at one metre from the eye: about 1 / tan(half the vertical field of view)
 		constexpr float CUT_SURFACE_LIFT = 0.8f;              // Of the size of its sprite. How far a cut point is drawn off the surface, towards the eye, as a flat sprite on a slope would be half buried
-		constexpr float BLOOD_OPACITY = 5.0f;                 // Cancels the fifth of the alpha that plasma.ps gives a sprite, so blood is solid at its middle
+		constexpr float BLOOD_OPACITY = 5.0f;                 // Cancels the fifth of the alpha that plasma.ps gives a sprite, so blood and sparks are solid at the middle
 		constexpr float CUT_FADE_SECONDS = 2.0f;              // Seconds. A cut point fades out over its last seconds
 		constexpr int32 CLUSTER_POINTS = 5;                  // Points in the cluster a thrust leaves
 		constexpr float CLUSTER_RADIUS = 0.012f;             // Metres. How far the cluster spreads from the wound
@@ -401,7 +401,7 @@ namespace Rococo::Animatrix
 					}
 					v.colour = RGBAb(ToByte(colour.x), ToByte(colour.y), ToByte(colour.z), ToByte(alpha));
 					// geometry.x: the sprite radius in clip units at one metre, scaled by the shader's perspective. geometry.y: 1 for blood, drawn alpha blended. geometry.z: its opacity
-					v.geometry = Vec4{ p.size * SPRITE_CLIP_PER_METRE, blood ? 1.0f : 0.0f, blood ? BLOOD_OPACITY : 0.0f, 0.0f };
+					v.geometry = Vec4{ p.size * SPRITE_CLIP_PER_METRE, blood ? 1.0f : 0.0f, BLOOD_OPACITY, 0.0f }; // geometry.z 5 cancels the 0.2 of plasma.ps, for blood and for sparks
 					particles.AddPlasma(v);
 				}
 			}

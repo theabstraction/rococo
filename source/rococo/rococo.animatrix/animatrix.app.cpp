@@ -1273,7 +1273,7 @@ namespace
 			clothStage->SetClothGloss(config.clothing.cloth);
 
 			DollMorphSettings morph = t.modelMorph;
-			if (config.clothing.hasModelMorphWaistNipPercent) morph.waistNipPercent = clamp((int32)(config.clothing.modelMorphWaistNipPercent + 0.5f), 0, 30);
+			if (config.clothing.hasModelMorphWaistNipPercent) morph.waistNipPercent = clamp((int32)(config.clothing.modelMorphWaistNipPercent + 0.5f), 0, 10);
 			if (config.clothing.hasModelMorphWaistAbove) morph.waistNipAbove = clamp(config.clothing.modelMorphWaistAbove, 0.02f, 0.30f);
 			if (config.clothing.hasModelMorphWaistBelow) morph.waistNipBelow = clamp(config.clothing.modelMorphWaistBelow, 0.02f, 0.30f);
 			if (config.clothing.hasModelMorphUpperLeg) morph.upperLegLengthen = clamp(config.clothing.modelMorphUpperLeg, 0.0f, 0.5f);
@@ -2467,16 +2467,16 @@ namespace
 				}
 				break;
 			case EAnimatrixAction::ModelMorphWaistNip0:
+			case EAnimatrixAction::ModelMorphWaistNip4:
+			case EAnimatrixAction::ModelMorphWaistNip7:
 			case EAnimatrixAction::ModelMorphWaistNip10:
-			case EAnimatrixAction::ModelMorphWaistNip20:
-			case EAnimatrixAction::ModelMorphWaistNip30:
 				{
 					StageTelemetry t{};
 					stage->GetTelemetry(t);
 					DollMorphSettings morph = t.modelMorph;
-					morph.waistNipPercent = action == EAnimatrixAction::ModelMorphWaistNip10 ? 10
-						: action == EAnimatrixAction::ModelMorphWaistNip20 ? 20
-						: action == EAnimatrixAction::ModelMorphWaistNip30 ? 30
+					morph.waistNipPercent = action == EAnimatrixAction::ModelMorphWaistNip4 ? 4
+						: action == EAnimatrixAction::ModelMorphWaistNip7 ? 7
+						: action == EAnimatrixAction::ModelMorphWaistNip10 ? 10
 						: 0;
 					ApplyModelMorph(morph);
 				}
@@ -3244,7 +3244,7 @@ namespace
 				StageTelemetry t{};
 				stage->GetTelemetry(t);
 				DollMorphSettings morph = t.modelMorph;
-				morph.waistNipPercent = clamp(morph.waistNipPercent, 0, 30);
+				morph.waistNipPercent = clamp(morph.waistNipPercent, 0, 10);
 				morph.waistNipAbove = clamp(morph.waistNipAbove, 0.02f, 0.30f);
 				morph.waistNipBelow = clamp(morph.waistNipBelow, 0.02f, 0.30f);
 				morph.upperLegLengthen = clamp(morph.upperLegLengthen, 0.0f, 0.5f);
@@ -3520,7 +3520,7 @@ namespace
 		void ApplyModelMorph(const DollMorphSettings& morph)
 		{
 			DollMorphSettings clamped{};
-			clamped.waistNipPercent = clamp(morph.waistNipPercent, 0, 30);
+			clamped.waistNipPercent = clamp(morph.waistNipPercent, 0, 10);
 			clamped.waistNipAbove = clamp(morph.waistNipAbove, 0.02f, 0.30f);
 			clamped.waistNipBelow = clamp(morph.waistNipBelow, 0.02f, 0.30f);
 			clamped.upperLegLengthen = clamp(morph.upperLegLengthen, 0.0f, 0.5f);

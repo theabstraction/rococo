@@ -11227,31 +11227,31 @@ namespace
 			return true;
 		}
 
-		// Where a body contact meets her skin: the capsule surface point moved onto the skinned mesh if that is near, else the capsule surface itself
-		void SkinContactPoint(const BodyContactInfo& contact, OUT Vec3& surfaceWorld, OUT Vec3& normalWorld, OUT int32& bone) const
+		// True when a skin point is close enough to the blade segment to be where the blade meets her
+		static bool IsSkinNearBlade(cr_vec3 skinWorld, cr_vec3 bladeA, cr_vec3 bladeB, float bladeRadius)
 		{
-			float radius = 0.0f;
-			if (contact.capsule >= 0 && contact.capsule < capsuleCount) radius = capsules[contact.capsule].radius;
-			Vec3 capsuleSurface = contact.pointOnCapsule + contact.outwardNormal * radius;
-			surfaceWorld = capsuleSurface;
+			constexpr float CUT_SKIN_SLACK = 0.03f; // Metres. Skin further from the blade surface than this is not where the blade cuts
+			return Maths::Kinematics::GetDistanceFromPointToSegment(skinWorld, bladeA, bladeB) <= bladeRadius + CUT_SKIN_SLACK;
+		}
+
+		// Where the blade meets her skin, found from the blade point of the contact. False if no skin is near the blade, so the caller drops the point rather than putting it in the air
+		bool SkinContactPoint(const BodyContactInfo& contact, cr_vec3 bladeA, cr_vec3 bladeB, float bladeRadius, OUT Vec3& surfaceWorld, OUT Vec3& normalWorld, OUT int32& bone) const
+		{
+			surfaceWorld = contact.pointOnWeapon;
 			normalWorld = contact.outwardNormal;
 			bone = -1;
-			if (contact.capsule >= 0 && contact.capsule < capsuleCount) bone = capsuleBones[contact.capsule].from;
 
 			Vec3 skinPoint{ 0, 0, 0 };
 			Vec3 skinNormal{ 0, 0, 1 };
 			int32 skinBone = -1;
-			if (ProjectToSkin(capsuleSurface, OUT skinPoint, OUT skinNormal, OUT skinBone))
-			{
-				constexpr float MAX_SKIN_SHIFT = 0.08f; // Metres. A skin point further from the capsule surface than this is another part of her, so the capsule is kept
-				if (Length(skinPoint - capsuleSurface) <= MAX_SKIN_SHIFT)
-				{
-					surfaceWorld = skinPoint;
-					if (Dot(skinNormal, contact.outwardNormal) < 0.0f) skinNormal = skinNormal * -1.0f;
-					normalWorld = skinNormal;
-					bone = skinBone;
-				}
-			}
+			if (!ProjectToSkin(contact.pointOnWeapon, OUT skinPoint, OUT skinNormal, OUT skinBone)) return false;
+			if (!IsSkinNearBlade(skinPoint, bladeA, bladeB, bladeRadius)) return false;
+
+			surfaceWorld = skinPoint;
+			if (Dot(skinNormal, contact.outwardNormal) < 0.0f) skinNormal = skinNormal * -1.0f;
+			normalWorld = skinNormal;
+			bone = skinBone;
+			return bone >= 0;
 		}
 
 		bool BoneToLocal(int32 bone, cr_vec3 world, OUT Vec3& local) const
@@ -11272,6 +11272,45 @@ namespace
 			Matrix4x4 boneToWorld = DrawnBodyToWorld() * pose->GetBoneWorld(bone);
 			local = TransformDirection(InvertMatrix(boneToWorld), world);
 			return true;
+		}
+
+		// Sparks when the two held weapons meet while either fighter is swinging, including a swing that is not yet a live strike or has already been resolved
+		void NoteBladeMeeting()
+		{
+			if (!opponent || !opponent->hasDoll || !hasDoll) return;
+			if (isDead || opponent->isDead) return;
+			if (!isSwinging && !opponent->isSwinging) return;
+			auto* aw = HeldWeapon();
+			auto* dw = opponent->HeldWeapon();
+			if (!aw || !dw) return;
+
+			Vec3 a{ 0, 0, 0 };
+			Vec3 b{ 0, 0, 0 };
+			float r = 0.0f;
+			Vec3 da{ 0, 0, 0 };
+			Vec3 db{ 0, 0, 0 };
+			float dr = 0.0f;
+			if (!TryGetWorldRod(OUT a, OUT b, OUT r) || !opponent->TryGetWorldRod(OUT da, OUT db, OUT dr)) return;
+
+			Vec3 ptAtt{ 0, 0, 0 };
+			Vec3 ptDef{ 0, 0, 0 };
+			Maths::Kinematics::GetClosestPointsOfSegments(a, b, da, db, OUT ptAtt, OUT ptDef);
+			float weaponGap = Length(ptAtt - ptDef) - r - dr;
+			if (weaponGap > Weapons().parry.contactRadius) return;
+
+			bool already = (isSwinging && clashEffectEmitted) || (opponent->isSwinging && opponent->clashEffectEmitted);
+			if (already) return;
+			// A fighter who is not swinging keeps the latch of her last swing, which must not stop the swing of the other
+			if (!isSwinging) clashEffectEmitted = false;
+			if (!opponent->isSwinging) opponent->clashEffectEmitted = false;
+
+			Vec3 velAtt{ 0, 0, 0 };
+			Vec3 velDef{ 0, 0, 0 };
+			TryGetContactVelocity(ptAtt, OUT velAtt);
+			opponent->TryGetContactVelocity(ptDef, OUT velDef);
+			float attMass = (aw->mass > 0.0f ? aw->mass : 1.2f) + Weapons().armPhysics.handMass;
+			float defMass = (dw->mass > 0.0f ? dw->mass : 1.2f) + opponent->Weapons().armPhysics.handMass;
+			NoteWeaponClash(*opponent, ptAtt, ptDef, (attMass * defMass) / max(0.1f, attMass + defMass) * Length(velAtt - velDef));
 		}
 
 		// A held weapon of hers met the other fighter's held weapon. Sparks only if both are steel
@@ -11299,10 +11338,15 @@ namespace
 			bool blunt = weapon->material == EWeaponMaterial::Wood || isCrosspieceJab || IsButtStrikeSwing();
 			float share = blunt ? Root().config.effects.bloodBluntShare : 1.0f;
 
+			Vec3 bladeA{ 0, 0, 0 };
+			Vec3 bladeB{ 0, 0, 0 };
+			float bladeRadius = 0.0f;
+			if (!TryGetStrikingWorldRod(OUT bladeA, OUT bladeB, OUT bladeRadius)) return;
+
 			Vec3 surface{ 0, 0, 0 };
 			Vec3 normal{ 0, 0, 1 };
 			int32 bone = -1;
-			defender.SkinContactPoint(contact, OUT surface, OUT normal, OUT bone);
+			if (!defender.SkinContactPoint(contact, bladeA, bladeB, bladeRadius, OUT surface, OUT normal, OUT bone)) return; // No skin near the blade: no blood and no cut in the air
 
 			Vec3 vel{ 0, 0, 0 };
 			bool hasVel = TryGetContactVelocity(contact.pointOnWeapon, OUT vel);
@@ -11367,8 +11411,7 @@ namespace
 			Vec3 surface{ 0, 0, 0 };
 			Vec3 normal{ 0, 0, 1 };
 			int32 bone = -1;
-			defender->SkinContactPoint(contact, OUT surface, OUT normal, OUT bone);
-			if (bone < 0) return;
+			if (!defender->SkinContactPoint(contact, a, b, r, OUT surface, OUT normal, OUT bone)) return; // The blade is not on her skin this frame, so no point is laid
 
 			// Travel measured on her, in the bone of the last point, so her own movement does not add points
 			Vec3 nowInLast{ 0, 0, 0 };
@@ -11397,18 +11440,17 @@ namespace
 					Vec3 s2{ 0, 0, 0 };
 					Vec3 n2{ 0, 0, 1 };
 					int32 b2 = -1;
-					if (!defender->ProjectToSkin(worldSample, OUT s2, OUT n2, OUT b2))
+					bool onSkin = defender->ProjectToSkin(worldSample, OUT s2, OUT n2, OUT b2) && IsSkinNearBlade(s2, a, b, r);
+					if (onSkin)
 					{
-						s2 = worldSample;
-						n2 = normal;
-						b2 = bone;
-					}
-					if (Dot(n2, normal) < 0.0f) n2 = n2 * -1.0f;
-					Vec3 lp{ 0, 0, 0 };
-					Vec3 ln{ 0, 0, 1 };
-					if (defender->BoneToLocal(b2, s2, OUT lp) && defender->BoneDirectionToLocal(b2, n2, OUT ln))
-					{
-						effects->AddCutPoint(track.defender, b2, lp, ln);
+						// Dropped when no skin is here, or when the nearest skin is not where the blade is, rather than left in the air
+						if (Dot(n2, normal) < 0.0f) n2 = n2 * -1.0f;
+						Vec3 lp{ 0, 0, 0 };
+						Vec3 ln{ 0, 0, 1 };
+						if (defender->BoneToLocal(b2, s2, OUT lp) && defender->BoneDirectionToLocal(b2, n2, OUT ln))
+						{
+							effects->AddCutPoint(track.defender, b2, lp, ln);
+						}
 					}
 				}
 				lastLaid = nextAt;
@@ -11699,6 +11741,7 @@ namespace
 				opponent->pendingHitRagdoll.active = false;
 				ResolveStrike(*this, *opponent, f2Attacking);
 				ResolveStrike(*opponent, *this, f1Attacking);
+				NoteBladeMeeting();
 				if (Root().combatRules == ECombatRulesMode::Sport)
 				{
 					auto keepOutAtRest = [](WeaponStage& holder, const WeaponStage& other)

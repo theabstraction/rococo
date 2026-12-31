@@ -326,7 +326,7 @@ namespace Rococo::Animatrix
 				if (EqI(ch.FQName(), "Morph"))
 				{
 					eq.hasMorph = true;
-					eq.morphSettings.waistNipPercent = ParseIntAttr(ch, "WaistNipPct", 0);
+					eq.morphSettings.waistNipPercent = clamp(ParseIntAttr(ch, "WaistNipPct", 0), 0, 10); // Old logs above 10% become 10%
 					eq.morphSettings.waistNipAbove = ParseFloatAttr(ch, "WaistNipAbove", 0.14f);
 					eq.morphSettings.waistNipBelow = ParseFloatAttr(ch, "WaistNipBelow", 0.12f);
 					eq.morphSettings.upperLegLengthen = ParseFloatAttr(ch, "UpperLegLen", 0.0f);
