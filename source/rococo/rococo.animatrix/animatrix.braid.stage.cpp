@@ -28,7 +28,6 @@ namespace Rococo::Animatrix
 		constexpr cstr BRAID_BASE_MESH = "animatrix.braid.base";
 		constexpr cstr BRAID_TUBES_MESH = "animatrix.braid.tubes";
 
-		constexpr float PI_F = 3.14159265f;
 		constexpr float TWO_PI_F = 6.28318530f;
 
 		constexpr float FLOOR_HALF_SPAN = 1.2f;       // Metres, half-width of the dark floor grid
@@ -73,6 +72,24 @@ namespace Rococo::Animatrix
 			RGBAb(188, 158, 128, 255)
 		};
 
+		constexpr float PLAIT_DEPTH_RATIO = 0.50f;          // Front-to-back amplitude as a fraction of the width amplitude, so the braid is about twice as wide as it is deep
+		constexpr float PLAIT_RATIO_AT_ZERO = 1.80f;        // Strand width-to-thickness ratio when Tightness is 0
+		constexpr float PLAIT_RATIO_PER_TIGHTNESS = 2.00f;  // Added ratio per unit of Tightness, so the default 0.35 gives 2.5:1
+		constexpr float PLAIT_WIDE_OF_SPREAD = 0.58f;       // Wide half-axis of a strand, as a fraction of the lateral spread, so neighbouring strands meet
+		constexpr float PLAIT_CONTACT_TOLERANCE = 1.02f;    // Allowed overlap of touching strands, as a fraction of the depth gap
+		constexpr float PLAIT_MIN_THIN = 0.0004f;           // Metres, smallest thin half-axis after contact squash
+		constexpr float FISHTAIL_CROSS_POWER = 0.62f;       // Below 1, so a fishtail strand stays near its side and crosses the middle quickly
+
+		inline bool IsPlaitPattern(EBraidPattern pattern)
+		{
+			return pattern != EBraidPattern::Rope;
+		}
+
+		inline float PlaitFlattenRatio(float tightness)
+		{
+			return PLAIT_RATIO_AT_ZERO + PLAIT_RATIO_PER_TIGHTNESS * tightness;
+		}
+
 		// Evaluates the 3D centreline position of strand k (0 .. strandCount-1) at height z (0 .. totalLength)
 		inline Vec3 EvalStrandPoint(const BraidEditorSettings& s, int32 k, float z, float t)
 		{
@@ -81,8 +98,7 @@ namespace Rococo::Animatrix
 			const float phi = TWO_PI_F * z / s.crossingPitch;
 			// Narrow the lateral spread gently toward the tip so tapered tubes stay snug rather than drifting apart
 			const float spreadAtZ = s.lateralSpread * (1.0f - 0.50f * s.taper * t);
-			// Tighter braids flatten front-to-back
-			const float depthAmp = spreadAtZ * (0.55f - 0.35f * s.tightness);
+			const float depthAmp = spreadAtZ * PLAIT_DEPTH_RATIO;
 
 			float x = 0.0f;
 			float y = 0.0f;
@@ -90,36 +106,23 @@ namespace Rococo::Animatrix
 			switch (s.pattern)
 			{
 			case EBraidPattern::Plain:
-			{
-				const float theta = phi + (float)k * (TWO_PI_F * invN);
-				x = spreadAtZ * sinf(theta);
-				const float extraPhase = (N > 3 && (k & 1) == 0) ? 0.35f : 0.0f;
-				y = depthAmp * sinf(2.0f * theta + extraPhase);
-				break;
-			}
 			case EBraidPattern::Round4:
 			{
-				const bool isEven = (k & 1) == 0;
-				const int32 g = k >> 1;
-				const int32 groupCount = max(1, isEven ? ((N + 1) >> 1) : (N >> 1));
-				const float dir = isEven ? 1.0f : -1.0f;
-				const float baseAngle = ((float)g + (isEven ? 0.0f : 0.5f)) * (TWO_PI_F / (float)groupCount);
-				const float angle = dir * phi + baseAngle;
-				const float radialWave = 0.28f * (1.0f - 0.50f * s.tightness) * cosf(2.0f * phi + (float)g * PI_F);
-				const float rad = spreadAtZ * (0.85f + (isEven ? radialWave : -radialWave));
-				x = rad * cosf(angle);
-				y = rad * sinf(angle);
+				// Figure-eight in plan: x = W sin(theta) across the width, y = D sin(2 theta) front to back.
+				// Strands are one Nth of a cycle apart, so the outer strand crosses over the middle from alternating sides.
+				const float theta = phi + (float)k * (TWO_PI_F * invN);
+				x = spreadAtZ * sinf(theta);
+				y = depthAmp * sinf(2.0f * theta);
 				break;
 			}
 			case EBraidPattern::Fishtail:
 			{
-				const float side = (k & 1) == 0 ? -1.0f : 1.0f;
-				const int32 g = k >> 1;
-				const int32 halfCount = max(1, (N + 1) >> 1);
-				const float theta = phi + (float)g * (TWO_PI_F / (float)halfCount);
-				const float u = 0.5f * (1.0f + sinf(theta));
-				x = side * spreadAtZ * (1.0f - 1.35f * u);
-				y = depthAmp * cosf(theta) * side;
+				// Same figure-eight, with the lateral swing sharpened so each strand stays toward one side and crosses the middle quickly.
+				const float theta = phi + (float)k * (TWO_PI_F * invN);
+				const float sTheta = sinf(theta);
+				const float shaped = (sTheta < 0.0f ? -1.0f : 1.0f) * powf(fabsf(sTheta), FISHTAIL_CROSS_POWER);
+				x = spreadAtZ * shaped;
+				y = depthAmp * sinf(2.0f * theta);
 				break;
 			}
 			case EBraidPattern::Rope:
@@ -162,6 +165,7 @@ namespace Rococo::Animatrix
 			std::vector<Vec3> tangents;
 			std::vector<Vec3> normals;
 			std::vector<Vec3> binormals;
+			std::vector<Vec3> allCentres;
 			std::vector<ObjectVertex> prevRing;
 			std::vector<ObjectVertex> curRing;
 
@@ -363,8 +367,24 @@ namespace Rococo::Animatrix
 				}
 
 				const float invLenSegs = 1.0f / (float)lenSegs;
-				const float flatMajor = 1.0f + 0.15f * settings.tightness;
-				const float flatMinor = 1.0f - 0.25f * settings.tightness;
+				const bool plait = IsPlaitPattern(settings.pattern);
+				const float flatMajor = plait ? 1.0f : (1.0f + 0.15f * settings.tightness);
+				const float flatMinor = plait ? 1.0f : (1.0f - 0.25f * settings.tightness);
+				const float flattenRatio = PlaitFlattenRatio(settings.tightness);
+
+				if (plait)
+				{
+					allCentres.resize((size_t)N * (size_t)sampleCount);
+					Vec3* pAll = allCentres.data();
+					for (int32 strand = 0; strand < N; strand++)
+					{
+						for (int32 i = 0; i <= lenSegs; i++)
+						{
+							const float t = (float)i * invLenSegs;
+							pAll[strand * sampleCount + i] = EvalStrandPoint(settings, strand, t * settings.totalLength, t);
+						}
+					}
+				}
 
 				auto& mb = platform.graphics.meshes;
 				mb.Begin(to_fstring(BRAID_TUBES_MESH));
@@ -426,11 +446,70 @@ namespace Rococo::Animatrix
 					{
 						const float t = (float)i * invLenSegs;
 						const float rBase = max(0.0005f, settings.tubeRadius * (1.0f - settings.taper * t));
-						const float rN = rBase * flatMajor;
-						const float rB = rBase * flatMinor;
+						float rN = rBase * flatMajor;
+						float rB = rBase * flatMinor;
 						const Vec3 cPos = pCentres[i];
-						const Vec3 nVec = pNormals[i];
-						const Vec3 bVec = pBinormals[i];
+						Vec3 nVec = pNormals[i];
+						Vec3 bVec = pBinormals[i];
+
+						if (plait)
+						{
+							// Wide axis lies across the braid width, in the plane perpendicular to the transported tangent
+							const Vec3 tangent = pTangents[i];
+							Vec3 across{ 1.0f, 0.0f, 0.0f };
+							across = across - tangent * across.x;
+							if (LengthSq(across) < 1.0e-8f)
+							{
+								across = nVec;
+							}
+							Vec3 wideDir = NormalizeOr(across, nVec);
+							if (wideDir.x < 0.0f)
+							{
+								wideDir = -wideDir;
+							}
+							Vec3 thinDir = NormalizeOr(Cross(tangent, wideDir), bVec);
+							nVec = wideDir;
+							bVec = thinDir;
+
+							const float spreadAtZ = settings.lateralSpread * (1.0f - 0.50f * settings.taper * t);
+							float wide = max(rBase, spreadAtZ * PLAIT_WIDE_OF_SPREAD);
+							float thin = wide / flattenRatio;
+
+							const Vec3* pAll = allCentres.data();
+							for (int32 m = 0; m < N; m++)
+							{
+								if (m == k) continue;
+								const Vec3 delta = pAll[m * sampleCount + i] - cPos;
+								const Vec3 deltaPerp = delta - tangent * Dot(delta, tangent);
+								const float absLat = fabsf(Dot(deltaPerp, wideDir));
+								const float absDep = fabsf(Dot(deltaPerp, thinDir));
+
+								// Close a lateral gap by widening toward the neighbour
+								if (absLat > wide * 2.0f && absDep < thin * 3.0f)
+								{
+									wide = min(absLat * 0.52f, wide * 1.45f);
+								}
+							}
+							thin = wide / flattenRatio;
+
+							for (int32 m = 0; m < N; m++)
+							{
+								if (m == k) continue;
+								const Vec3 delta = pAll[m * sampleCount + i] - cPos;
+								const Vec3 deltaPerp = delta - tangent * Dot(delta, tangent);
+								const float absLat = fabsf(Dot(deltaPerp, wideDir));
+								const float absDep = fabsf(Dot(deltaPerp, thinDir));
+
+								// Where strands stack front to back, squash the thin axis so they touch instead of passing through
+								if (absLat < wide * 1.6f && absDep > 1.0e-5f && absDep < thin * 2.0f)
+								{
+									thin = max(PLAIT_MIN_THIN, min(thin, 0.5f * absDep * PLAIT_CONTACT_TOLERANCE));
+								}
+							}
+
+							rN = wide;
+							rB = thin;
+						}
 						// A tapering tube leans inward like a cone, so its outward lighting normal tilts toward the tip
 						const float taperSlope = settings.tubeRadius * (1.0f - settings.taper * t) > 0.0005f
 							? settings.tubeRadius * settings.taper / settings.totalLength : 0.0f;

@@ -2010,8 +2010,8 @@ namespace Rococo::Animatrix
 		int32 strandCount = 3;         // 2 .. 8 interwoven tubes
 		EBraidPattern pattern = EBraidPattern::Plain;
 		float crossingPitch = 0.08f;   // Metres, 0.02 .. 0.25 vertical distance per full crossing cycle
-		float lateralSpread = 0.024f;  // Metres, 0.005 .. 0.08 horizontal half-amplitude of the weave
-		float tubeRadius = 0.012f;     // Metres, 0.003 .. 0.035 base radius of each tube
+		float lateralSpread = 0.010f;  // Metres, 0.005 .. 0.08 horizontal half-amplitude of the weave
+		float tubeRadius = 0.0055f;    // Metres, 0.003 .. 0.035 wide half-axis of each plait strand, or radius of a rope strand
 		float taper = 0.35f;           // 0 .. 0.95 fraction of radius lost from base to tip
 		float tightness = 0.35f;       // 0 .. 1 flattens weave depth and tube cross-section
 		float totalLength = 0.50f;     // Metres, 0.10 .. 1.20 vertical height of the tubes
