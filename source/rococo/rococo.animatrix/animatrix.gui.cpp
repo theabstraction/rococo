@@ -2351,6 +2351,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 					combatMorphCombo[i] = &combo;
 				}
 			}
+			// The morph list may have been read before these combos were made, so fill them from it now
+			FillMorphCombos();
 			{
 				auto& valueCell = AddRow("Main hair", ERowKind::Choice);
 				combatHairRows[0] = lastRow;
