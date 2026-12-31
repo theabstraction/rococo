@@ -2021,6 +2021,8 @@ namespace Rococo::Animatrix
 		float totalLength = 0.50f;     // Metres, 0.10 .. 1.20 vertical height of the tubes
 		int32 lengthSegments = 96;     // 16 .. 240 samples along each tube
 		int32 radialSegments = 12;     // 6 .. 24 sides around each tube circumference
+		int32 fibresPerBundle = 1000;  // 50 .. 5000 fibres distributed over each bundle ellipse
+		bool showFibres = true;        // true draws GPU fibres, false keeps the flat tube debug view
 	};
 
 	struct BraidEditorTelemetry
@@ -2028,6 +2030,9 @@ namespace Rococo::Animatrix
 		BraidEditorSettings settings;
 		HairCardSettings cardSettings;
 		bool textureApplied = false;
+		bool showFibres = true;
+		int32 fibreCount = 0;
+		float fibreBuildMs = 0.0f;
 		int32 triangleCount = 0;
 		int32 vertexCount = 0;
 		float lastRebuildMs = 0.0f;
@@ -2054,6 +2059,8 @@ namespace Rococo::Animatrix
 		[[nodiscard]] virtual const HairCardSettings& CardSettings() const = 0;
 		virtual void ApplyTextureToTubes() = 0;
 		virtual void ClearTextureFromTubes() = 0;
+		virtual void SetShowFibres(bool showFibres) = 0;
+		virtual void DrawFibres() = 0;
 		[[nodiscard]] virtual ID_TEXTURE PreviewStripTexture() = 0;
 		[[nodiscard]] virtual BraidEditorTelemetry Telemetry() const = 0;
 		[[nodiscard]] virtual cstr Status() const = 0;
@@ -2550,8 +2557,8 @@ namespace Rococo::Animatrix
 		BraidPatternRound4,                  // Braid Editor: 4-strand counter-rotating round pattern
 		BraidPatternFishtail,                // Braid Editor: two-half fishtail chevron pattern
 		BraidPatternRope,                    // Braid Editor: helical rope twist pattern
-		BraidApplyTexture,                   // Braid Editor: apply the left-hand hair card strip texture to the tubes
-		BraidClearTexture,                   // Braid Editor: return the tubes to flat per-strand shading
+		BraidApplyTexture,                   // Braid Editor: View combo, Fibres
+		BraidClearTexture,                   // Braid Editor: View combo, Tubes
 		BraidViewReset                       // Braid Editor: reset the orbit camera to frame the tubes
 	};
 
@@ -2743,7 +2750,8 @@ namespace Rococo::Animatrix
 		BraidRadialSegments = 182,           // 6 to 24 sides around each tube circumference
 		ShirtBoningStiffness = 183,          // 0 to 1, solver stiffness of the ~1 cm boning band along active shirt seams
 		ShirtSeamDepth = 184,                // 0 to 0.006 m (0 to 6 mm), valley-and-puff relief along active shirt boning seams
-		Count = 185
+		BraidFibreCount = 185,               // 50 to 5000 fibres per braid bundle
+		Count = 186
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range

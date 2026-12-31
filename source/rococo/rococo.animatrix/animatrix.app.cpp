@@ -1107,6 +1107,10 @@ namespace
 				hasDrawnFaceFrame = true;
 			}
 			platform.graphics.scene.RenderObjects(rc, filter);
+			if (mode == EAnimatrixMode::BraidEditor && braidStage && braidStage->IsActive() && filter == EShadowCasterFilter::UnskinnedCastersOnly)
+			{
+				braidStage->DrawFibres();
+			}
 		}
 
 		Lights GetLights() const override
@@ -3046,8 +3050,8 @@ namespace
 			case EAnimatrixAction::BraidPatternRound4: { BraidEditorSettings bs = braidStage->Settings(); bs.pattern = EBraidPattern::Round4; braidStage->SetSettings(bs); break; }
 			case EAnimatrixAction::BraidPatternFishtail: { BraidEditorSettings bs = braidStage->Settings(); bs.pattern = EBraidPattern::Fishtail; braidStage->SetSettings(bs); break; }
 			case EAnimatrixAction::BraidPatternRope: { BraidEditorSettings bs = braidStage->Settings(); bs.pattern = EBraidPattern::Rope; braidStage->SetSettings(bs); break; }
-			case EAnimatrixAction::BraidApplyTexture: braidStage->ApplyTextureToTubes(); break;
-			case EAnimatrixAction::BraidClearTexture: braidStage->ClearTextureFromTubes(); break;
+			case EAnimatrixAction::BraidApplyTexture: braidStage->SetShowFibres(true); break;
+			case EAnimatrixAction::BraidClearTexture: braidStage->SetShowFibres(false); break;
 			case EAnimatrixAction::BraidViewReset: braidStage->ResetView(); ReleaseCameraKeys(); break;
 			case EAnimatrixAction::ModeAnalysis:
 			{
@@ -4304,6 +4308,13 @@ namespace
 			{
 				BraidEditorSettings bs = braidStage->Settings();
 				bs.radialSegments = (int32)(value + 0.5f);
+				braidStage->SetSettings(bs);
+				break;
+			}
+			case EAnimatrixSetting::BraidFibreCount:
+			{
+				BraidEditorSettings bs = braidStage->Settings();
+				bs.fibresPerBundle = (int32)(value + 0.5f);
 				braidStage->SetSettings(bs);
 				break;
 			}

@@ -304,6 +304,8 @@ namespace Rococo::DX11
 
 	IDX11GPUClothSolver* CreateGPUClothSolver(ID3D11Device& device, ID3D11DeviceContext& dc, IO::IInstallation& installation);
 
+	Rococo::Graphics::IHairFibreRenderer* CreateHairFibreRenderer(ID3D11Device& device, ID3D11DeviceContext& dc, IO::IInstallation& installation);
+
 	IDX11Gui* CreateDX11Gui(RenderBundle& bundle);
 	IDX11Pipeline* CreateDX11Pipeline(RenderBundle& bundle);
 

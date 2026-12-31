@@ -166,6 +166,12 @@ namespace Rococo::Animatrix
 			std::vector<Vec3> normals;
 			std::vector<Vec3> binormals;
 			std::vector<Vec3> allCentres;
+			std::vector<HairFibreSample> fibreSamples;
+			std::vector<HairFibreDesc> fibreDescs;
+			int32 fibreCount = 0;
+			int32 fibreSampleCount = 0;
+			int32 fibreBundleCount = 0;
+			float fibreBuildMs = 0.0f;
 			std::vector<ObjectVertex> prevRing;
 			std::vector<ObjectVertex> curRing;
 
@@ -204,6 +210,7 @@ namespace Rococo::Animatrix
 				settings.totalLength = clamp(settings.totalLength, MIN_TOTAL_LENGTH, MAX_TOTAL_LENGTH);
 				settings.lengthSegments = clamp(settings.lengthSegments, MIN_LENGTH_SEGMENTS, MAX_LENGTH_SEGMENTS);
 				settings.radialSegments = clamp(settings.radialSegments, MIN_RADIAL_SEGMENTS, MAX_RADIAL_SEGMENTS);
+				settings.fibresPerBundle = clamp(settings.fibresPerBundle, 50, 5000);
 			}
 
 			void BuildFloorMesh()
@@ -375,6 +382,14 @@ namespace Rococo::Animatrix
 				if (plait)
 				{
 					allCentres.resize((size_t)N * (size_t)sampleCount);
+				}
+
+				fibreSamples.assign((size_t)N * (size_t)sampleCount, HairFibreSample{});
+				fibreSampleCount = sampleCount;
+				fibreBundleCount = N;
+
+				if (plait)
+				{
 					Vec3* pAll = allCentres.data();
 					for (int32 strand = 0; strand < N; strand++)
 					{
@@ -510,6 +525,18 @@ namespace Rococo::Animatrix
 							rN = wide;
 							rB = thin;
 						}
+
+						{
+							HairFibreSample& fs = fibreSamples[(size_t)k * (size_t)sampleCount + (size_t)i];
+							fs.centre = cPos;
+							fs.radiusN = rN;
+							fs.normal = nVec;
+							fs.radiusB = rB;
+							fs.binormal = bVec;
+							fs.pad0 = 0.0f;
+							fs.tangent = pTangents[i];
+							fs.pad1 = 0.0f;
+						}
 						// A tapering tube leans inward like a cone, so its outward lighting normal tilts toward the tip
 						const float taperSlope = settings.tubeRadius * (1.0f - settings.taper * t) > 0.0005f
 							? settings.tubeRadius * settings.taper / settings.totalLength : 0.0f;
@@ -591,6 +618,7 @@ namespace Rococo::Animatrix
 				triangleCount = tris;
 				vertexCount = tris * 3;
 				ApplyTubeSections();
+				RebuildFibres();
 
 				if (!tubesId || !platform.world.ECS.IsActive(tubesId))
 				{
@@ -614,6 +642,83 @@ namespace Rococo::Animatrix
 				status = buf;
 			}
 
+			static float FibreHash01(uint32 x)
+			{
+				x ^= x >> 16;
+				x *= 0x7feb352du;
+				x ^= x >> 15;
+				x *= 0x846ca68bu;
+				x ^= x >> 16;
+				return (float)(x & 0x00FFFFFFu) / 16777215.0f;
+			}
+
+			void RebuildFibres()
+			{
+				const Time::ticks t0 = Time::TickCount();
+				const int32 perBundle = clamp(settings.fibresPerBundle, 50, 5000);
+				const int32 bundles = max(1, fibreBundleCount);
+				fibreCount = perBundle * bundles;
+				fibreDescs.resize((size_t)fibreCount);
+				HairFibreDesc* out = fibreDescs.data();
+
+				const float golden = 2.39996322973f;
+				int32 written = 0;
+				for (int32 bundle = 0; bundle < bundles; bundle++)
+				{
+					for (int32 i = 0; i < perBundle; i++)
+					{
+						const float radius = sqrtf(((float)i + 0.5f) / (float)perBundle);
+						const float angle = (float)i * golden + (float)bundle * 0.37f;
+						HairFibreDesc& f = out[written++];
+						f.bundle = (uint32)bundle;
+						f.offsetN = radius * cosf(angle);
+						f.offsetB = radius * sinf(angle);
+						const uint32 key = (uint32)(bundle * 10007 + i * 9176 + 17);
+						f.seed = FibreHash01(key);
+						f.variation = FibreHash01(key + 91u) * 0.45f;
+						f.shade = 0.78f + 0.28f * FibreHash01(key + 173u);
+						f.fly = FibreHash01(key + 311u);
+						f.pad = 0.0f;
+					}
+				}
+
+				UploadFibres();
+
+				const Time::ticks t1 = Time::TickCount();
+				const Time::ticks hz = Time::TickHz();
+				fibreBuildMs = hz > 0 ? (float)(t1 - t0) * 1000.0f / (float)hz : 0.0f;
+			}
+
+			static Vec4 ColourToVec4(RGBAb c)
+			{
+				return Vec4{ c.red / 255.0f, c.green / 255.0f, c.blue / 255.0f, 1.0f };
+			}
+
+			void UploadFibres()
+			{
+				IHairFibreRenderer* fibres = platform.graphics.renderer.HairFibres();
+				if (!fibres) return;
+				if (!isActive || !settings.showFibres || fibreCount <= 0 || fibreSamples.empty())
+				{
+					fibres->SetVisible(false);
+					return;
+				}
+
+				HairFibreDrawParams params{};
+				params.sampleCount = (uint32)fibreSampleCount;
+				params.lengthSegments = (uint32)max(1, fibreSampleCount - 1);
+				params.fibreCount = (uint32)fibreCount;
+				params.bundleCount = (uint32)fibreBundleCount;
+				params.ribbonHalfWidth = 0.00004f; // 0.08 mm wide ribbon
+				params.noiseMetres = 0.00025f;
+				params.twistTurns = 0.12f;
+				params.flyMetres = 0.0018f;
+				params.rootColour = ColourToVec4(cardSettings.rootColour);
+				params.tipColour = ColourToVec4(cardSettings.tipColour);
+				params.variationColour = ColourToVec4(cardSettings.variationColour);
+				fibres->Upload(fibreSamples.data(), (int32)fibreSamples.size(), fibreDescs.data(), fibreCount, params);
+			}
+
 			void RebuildSceneList()
 			{
 				if (!isActive) return;
@@ -621,7 +726,7 @@ namespace Rococo::Animatrix
 				sb.Clear();
 				if (floorId) sb.AddStatics(floorId);
 				if (baseId) sb.AddStatics(baseId);
-				if (tubesId) sb.AddDynamicObject(tubesId);
+				if (tubesId && !settings.showFibres) sb.AddDynamicObject(tubesId);
 			}
 
 			Vec3 OrbitOffset() const
@@ -762,6 +867,10 @@ namespace Rococo::Animatrix
 				Deprecate(baseId);
 				Deprecate(floorId);
 				isActive = false;
+				if (IHairFibreRenderer* fibres = platform.graphics.renderer.HairFibres())
+				{
+					fibres->SetVisible(false);
+				}
 			}
 
 			bool IsActive() const override { return isActive; }
@@ -860,6 +969,7 @@ namespace Rococo::Animatrix
 						ApplyTubeSections();
 					}
 				}
+				if (isActive) UploadFibres();
 			}
 
 			const HairCardSettings& CardSettings() const override { return cardSettings; }
@@ -885,6 +995,23 @@ namespace Rococo::Animatrix
 				status = buf;
 			}
 
+			void SetShowFibres(bool showFibres) override
+			{
+				settings.showFibres = showFibres;
+				if (!isActive) return;
+				RebuildSceneList();
+				UploadFibres();
+			}
+
+			void DrawFibres() override
+			{
+				if (!isActive || !settings.showFibres) return;
+				if (IHairFibreRenderer* fibres = platform.graphics.renderer.HairFibres())
+				{
+					fibres->Draw();
+				}
+			}
+
 			ID_TEXTURE PreviewStripTexture() override
 			{
 				if (!cardTextures) return ID_TEXTURE::Invalid();
@@ -898,6 +1025,9 @@ namespace Rococo::Animatrix
 				t.settings = settings;
 				t.cardSettings = cardSettings;
 				t.textureApplied = textureApplied;
+				t.showFibres = settings.showFibres;
+				t.fibreCount = fibreCount;
+				t.fibreBuildMs = fibreBuildMs;
 				t.triangleCount = triangleCount;
 				t.vertexCount = vertexCount;
 				t.lastRebuildMs = lastRebuildMs;

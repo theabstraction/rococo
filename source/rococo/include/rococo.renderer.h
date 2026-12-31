@@ -503,6 +503,57 @@ namespace Rococo::Graphics
 		virtual void SetEmitterSource(IGPUParticleEmitterSource* source) = 0;
 	};
 
+	// One centreline sample of a braid bundle, uploaded for the fibre vertex shader
+	struct HairFibreSample
+	{
+		Vec3 centre;
+		float radiusN;
+		Vec3 normal;
+		float radiusB;
+		Vec3 binormal;
+		float pad0;
+		Vec3 tangent;
+		float pad1;
+	};
+
+	// One fibre: bundle index, offset in the bundle ellipse, and per-fibre variation
+	struct HairFibreDesc
+	{
+		uint32 bundle;
+		float offsetN;
+		float offsetB;
+		float seed;
+		float variation;
+		float shade;
+		float fly;
+		float pad;
+	};
+
+	struct HairFibreDrawParams
+	{
+		uint32 sampleCount;
+		uint32 lengthSegments;
+		uint32 fibreCount;
+		uint32 bundleCount;
+		float ribbonHalfWidth; // Metres, half width of a camera-facing fibre ribbon
+		float noiseMetres;
+		float twistTurns;
+		float flyMetres;
+		Vec4 rootColour;
+		Vec4 tipColour;
+		Vec4 variationColour;
+	};
+
+	// Draws braid fibres expanded on the GPU from uploaded samples and fibre records
+	ROCOCO_INTERFACE IHairFibreRenderer
+	{
+		virtual ~IHairFibreRenderer() = default;
+		virtual void Upload(const HairFibreSample* samples, int32 sampleCount, const HairFibreDesc* fibres, int32 fibreCount, const HairFibreDrawParams& params) = 0;
+		virtual void SetVisible(bool isVisible) = 0;
+		virtual void Draw() = 0;
+		virtual void Free() = 0;
+	};
+
 	ROCOCO_INTERFACE IRenderer : IRendererMetrics
 	{
 		virtual IGuiResources & GuiResources() = 0;
@@ -515,6 +566,8 @@ namespace Rococo::Graphics
 		virtual IGPUParticles& GPUParticles() = 0;
 		// Optional GPU compute cloth solver for Tailor::IClothPhysics; returns null when unavailable (e.g. NullRenderer)
 		virtual IGPUClothSolver* GPUClothSolver() { return nullptr; }
+		// Optional GPU braid fibre drawer. Null when the renderer cannot draw them
+		virtual IHairFibreRenderer* HairFibres() { return nullptr; }
 		virtual size_t EnumerateScreenModes(Rococo::Function<void(const ScreenMode&)> onMode) = 0;
 		virtual void ExpandViewportToEntireSpan(Vec2i span) = 0;
 		virtual void CaptureMouse(bool enable) = 0;

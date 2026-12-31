@@ -889,6 +889,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		HString braidGeomLine;
 		IGRWidgetText* braidPerfText = nullptr;
 		HString braidPerfLine;
+		IGRWidgetText* braidFibreText = nullptr;
+		HString braidFibreLine;
 		IGRWidgetText* braidStatusText = nullptr;
 		HString braidStatusLine;
 
@@ -3456,11 +3458,12 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddSlider("Length segs", EAnimatrixSetting::BraidLengthSegments, 16.0, 240.0, 4.0, 1.0, "%.0f");
 			AddSlider("Radial segs", EAnimatrixSetting::BraidRadialSegments, 6.0, 24.0, 1.0, 1.0, "%.0f");
 
-			AddHeader("Hair texture");
-			AddButtonRow("Tubes", ERowKind::Choice, {
-				ButtonSpec{ "Apply to tubes", EAnimatrixAction::BraidApplyTexture },
-				ButtonSpec{ "Flat", EAnimatrixAction::BraidClearTexture }
+			AddHeader("Fibres");
+			AddComboRow("View", {
+				ButtonSpec{ "Tubes", EAnimatrixAction::BraidClearTexture },
+				ButtonSpec{ "Fibres", EAnimatrixAction::BraidApplyTexture }
 			});
+			AddSlider("Fibres", EAnimatrixSetting::BraidFibreCount, 50.0, 5000.0, 50.0, 1.0, "%.0f");
 
 			AddHeader("Camera");
 			AddButtonRow("View", ERowKind::Choice, {
@@ -3470,6 +3473,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddHeader("Profile");
 			braidGeomText = &AddReadOnly("Mesh");
 			braidPerfText = &AddReadOnly("Rebuild");
+			braidFibreText = &AddReadOnly("Fibres");
 			braidStatusText = &AddReadOnly("Status");
 
 			EndPage();
@@ -3487,8 +3491,12 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			if (braidGeomText) SetIfChanged(braidGeomText, braidGeomLine, geomBuf);
 
 			char perfBuf[96] = {};
-			SafeFormat(perfBuf, "%.2f ms (%s)", info.lastRebuildMs, info.textureApplied ? "hair strip" : "flat");
+			SafeFormat(perfBuf, "%.2f ms (%s)", info.lastRebuildMs, info.showFibres ? "fibres" : "tubes");
 			if (braidPerfText) SetIfChanged(braidPerfText, braidPerfLine, perfBuf);
+
+			char fibreBuf[96] = {};
+			SafeFormat(fibreBuf, "%d fibres, %.2f ms", info.fibreCount, info.fibreBuildMs);
+			if (braidFibreText) SetIfChanged(braidFibreText, braidFibreLine, fibreBuf);
 
 			if (braidStatusText) SetIfChanged(braidStatusText, braidStatusLine, info.status.c_str());
 		}
@@ -4901,6 +4909,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixSetting::BraidTotalLength: return braidShown.settings.totalLength;
 			case EAnimatrixSetting::BraidLengthSegments: return (float)braidShown.settings.lengthSegments;
 			case EAnimatrixSetting::BraidRadialSegments: return (float)braidShown.settings.radialSegments;
+			case EAnimatrixSetting::BraidFibreCount: return (float)braidShown.settings.fibresPerBundle;
 			case EAnimatrixSetting::WindSpeed: return clothShown.windSpeed;
 			case EAnimatrixSetting::WindYaw: return clothShown.windYaw.degrees;
 			case EAnimatrixSetting::Gustiness: return clothShown.gustiness;
@@ -5533,8 +5542,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixAction::BraidPatternRound4: return braidShown.settings.pattern == EBraidPattern::Round4;
 			case EAnimatrixAction::BraidPatternFishtail: return braidShown.settings.pattern == EBraidPattern::Fishtail;
 			case EAnimatrixAction::BraidPatternRope: return braidShown.settings.pattern == EBraidPattern::Rope;
-			case EAnimatrixAction::BraidApplyTexture: return braidShown.textureApplied;
-			case EAnimatrixAction::BraidClearTexture: return !braidShown.textureApplied;
+			case EAnimatrixAction::BraidApplyTexture: return braidShown.showFibres;
+			case EAnimatrixAction::BraidClearTexture: return !braidShown.showFibres;
 			case EAnimatrixAction::HairPreviewColour: return hairShown.settings.previewMap == EHairMapPreview::Colour;
 			case EAnimatrixAction::HairPreviewNormal: return hairShown.settings.previewMap == EHairMapPreview::Normal;
 			case EAnimatrixAction::HairPreviewGloss: return hairShown.settings.previewMap == EHairMapPreview::Gloss;

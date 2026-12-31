@@ -90,14 +90,11 @@ GBufferOutput main(ObjectPixelVertex p)
     // Cloth is rough: a low gloss, a little higher on the tops of the threads
     float gloss = ClothGloss(p.uv_and_gloss.z, lerp(1.0f, 0.8f + 0.4f * arch, detail), cloth.gloss);
 
-    float ao = 0.6f * (1.0f - gap) * detail;
-    ApplyBoningSeamShade(albedo, ao, p.colour.a, uv * WEAVE_UV_METRES);
-
     GBufferOutput output;
     output.colour = float4(albedo, saturate(gloss));
     output.normal = float4(bumped, 0.0f); // metalness 0
     // The gaps between the threads occlude some of the ambient light
-    output.depth = float4(p.position.w, ao, 0.0f, 0.0f);
+    output.depth = float4(p.position.w, 0.6f * (1.0f - gap) * detail, 0.0f, 0.0f);
     output.position = float4(p.worldPosition.xyz, 1.0f + max(instance.emissive, 0.0f));
     return output;
 }

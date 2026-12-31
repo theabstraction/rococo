@@ -93,6 +93,7 @@ private:
 	// The GPU particle system, see dx11.gpu.particles.cpp
 	AutoFree<IDX11GPUParticles> gpuParticles;
 	AutoFree<IDX11GPUClothSolver> gpuClothSolver;
+	AutoFree<IHairFibreRenderer> hairFibres;
 
 	// Copies render targets into images for debuggers, see dx11.snapshots.cpp
 	AutoFree<IDX11SnapshotsSupervisor> snapshots;
@@ -434,6 +435,7 @@ public:
 		pipeline = CreateDX11Pipeline(bundle);
 		gpuParticles = CreateGPUParticles(device, dc, installation);
 		gpuClothSolver = CreateGPUClothSolver(device, dc, installation);
+		hairFibres = CreateHairFibreRenderer(device, dc, installation);
 		snapshots = CreateSnapshots(device, dc, *textureManager);
 		lastTick = Time::TickCount();
 	}
@@ -743,6 +745,11 @@ public:
 	IGPUClothSolver* GPUClothSolver() override
 	{
 		return gpuClothSolver;
+	}
+
+	IHairFibreRenderer* HairFibres() override
+	{
+		return hairFibres;
 	}
 
 	void RenderGPUParticles(IGBuffers* G, const Matrix4x4& worldToScreen) override

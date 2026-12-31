@@ -1,0 +1,52 @@
+// Writes braid fibres into the G-buffer as hair pixels, so the final pass lights them with the existing anisotropic hair sheen.
+// Colour comes from the hair generator root, tip and variation colours. No texture is sampled.
+
+#include "mplat.api.hlsl"
+#include "hair.api.hlsl"
+
+cbuffer HairFibreParams : register(b14)
+{
+    uint sampleCount;
+    uint lengthSegments;
+    uint fibreCount;
+    uint bundleCount;
+    float ribbonHalfWidth;
+    float noiseMetres;
+    float twistTurns;
+    float flyMetres;
+    float4 rootColour;
+    float4 tipColour;
+    float4 variationColour;
+};
+
+struct FibrePixel
+{
+    float4 position : SV_POSITION0;
+    float3 worldPosition : TEXCOORD0;
+    float3 tangent : TEXCOORD1;
+    float3 normal : TEXCOORD2;
+    float along : TEXCOORD3;
+    nointerpolation float variation : TEXCOORD4;
+    nointerpolation float shade : TEXCOORD5;
+};
+
+GBufferOutput main(FibrePixel p)
+{
+    float3 along = lerp(rootColour.rgb, tipColour.rgb, saturate(p.along));
+    float3 colour = lerp(along, variationColour.rgb, saturate(p.variation)) * p.shade;
+
+    float3 N = p.normal;
+    float3 toEye = global.eye.xyz - p.worldPosition;
+    if (dot(N, toEye) < 0.0f) N = -N;
+    N = normalize(N);
+
+    float3 T = p.tangent - N * dot(p.tangent, N);
+    T = dot(T, T) > 1.0e-8f ? normalize(T) : normalize(p.tangent);
+
+    GBufferOutput output;
+    output.colour = float4(colour, 0.35f);
+    output.normal = float4(N, 0.0f);
+    output.depth = float4(p.position.w, EncodeHairTangent(T), 0.0f, 0.0f);
+    output.position = float4(p.worldPosition, 1.0f);
+    return output;
+}

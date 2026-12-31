@@ -256,6 +256,7 @@
     <ClCompile Include="..\..\source\rococo\dx11.renderer\dx11.factory.cpp" />
     <ClCompile Include="..\..\source\rococo\dx11.renderer\dx11.gpu.cloth.cpp" />
     <ClCompile Include="..\..\source\rococo\dx11.renderer\dx11.gpu.particles.cpp" />
+    <ClCompile Include="..\..\source\rococo\dx11.renderer\dx11.hair.fibres.cpp" />
     <ClCompile Include="..\..\source\rococo\dx11.renderer\dx11.gui.cpp" />
     <ClCompile Include="..\..\source\rococo\dx11.renderer\dx11.hqfonts.cpp" />
     <ClCompile Include="..\..\source\rococo\dx11.renderer\dx11.materials.cpp" />
