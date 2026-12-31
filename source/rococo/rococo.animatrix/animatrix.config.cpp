@@ -837,6 +837,11 @@ namespace
 				clothing.modelMorphLegSize = clamp(GetFloat(a), 0.8f, 1.5f);
 				clothing.hasModelMorphLegSize = true;
 			}
+			else if (Eq(a.Name(), "ModelMorphTShape"))
+			{
+				clothing.modelMorphTShape = clamp(GetFloat(a), 0.0f, 0.25f);
+				clothing.hasModelMorphTShape = true;
+			}
 			else if (Eq(a.Name(), "HeadwearType"))
 			{
 				cstr hw = GetString(a);
@@ -2100,6 +2105,7 @@ namespace Rococo::Animatrix
 	{ "Cut size", "The radius of a cut point sprite, in metres." },
 	{ "Cut spacing", "Metres between the points of a cut line." },
 	{ "Drip interval", "Mean seconds between drips from one cut point. 0 stops drips." },
+	{ "T shape", "Broadens the shoulders, upper chest, back and sides by 0% to +25% sideways, for a T or V shaped body. The widening is none at the waist and grows smoothly up to the shoulders, then fades out to the base of the neck. The waist and everything below it, and the neck and head, stay as they are, and the arms move out with the shoulders without getting thicker." },
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");
@@ -2637,6 +2643,7 @@ namespace Rococo::Animatrix
 		AppendNumber(b, "ModelMorphArmSize", clamp(config.clothing.modelMorphArmSize, 0.75f, 3.0f));
 		AppendNumber(b, "ModelMorphHeadSize", clamp(config.clothing.modelMorphHeadSize, 1.0f, 1.2f));
 		AppendNumber(b, "ModelMorphLegSize", clamp(config.clothing.modelMorphLegSize, 0.8f, 1.5f));
+		AppendNumber(b, "ModelMorphTShape", clamp(config.clothing.modelMorphTShape, 0.0f, 0.25f));
 		{
 			const ArmourSettings& ar = config.clothing.armour;
 			cstr hwName = "None";

@@ -125,6 +125,7 @@ namespace Rococo::Dolls
 		float armSize = 1.0f;          // 0.75 to 3.0: widens the arms perpendicular to their bones (not length), and scales the lower-to-upper shoulder band vertically upward
 		float headSize = 1.0f;         // 1.0 to 1.2: uniform scale of the head and neck about the base of the neck, blended from 1 at the neck/torso join
 		float legSize = 1.0f;          // 0.8 to 1.5: radial scale of the thigh and calf about each leg's bone axis (not length), blended into the pelvis and tapered to 1 at the ankle
+		float tShape = 0.0f;           // 0.0 to 0.25: extra sideways width at the shoulders, 0 at and below the waist, fading out above the shoulders so the neck and head keep their width
 	};
 
 	// Model-agnostic anatomical landmarks for ApplyDollMorph, taken from the doll's configuration and capsules

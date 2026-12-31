@@ -2059,6 +2059,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddSlider("Arm size", EAnimatrixSetting::ModelMorphArmSize, 0.75, 3.0, 0.01, 1.0, "x%.2f");
 			AddSlider("Head size", EAnimatrixSetting::ModelMorphHeadSize, 0.0, 20.0, 1.0, 1.0, "+%.0f%%");
 			AddSlider("Leg size", EAnimatrixSetting::ModelMorphLegSize, -20.0, 50.0, 1.0, 1.0, "%+.0f%%");
+			AddSlider("T shape", EAnimatrixSetting::ModelMorphTShape, 0.0, 25.0, 1.0, 1.0, "+%.0f%%");
 			EndClothingSection();
 
 			// FX: sparks, blood and cut lines of the combat mode. Shown only in that mode, collapsed until its header is clicked
@@ -4450,6 +4451,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixSetting::ModelMorphArmSize: return clamp(t.modelMorph.armSize, 0.75f, 3.0f);
 			case EAnimatrixSetting::ModelMorphHeadSize: return (clamp(t.modelMorph.headSize, 1.0f, 1.2f) - 1.0f) * 100.0f;
 			case EAnimatrixSetting::ModelMorphLegSize: return (clamp(t.modelMorph.legSize, 0.8f, 1.5f) - 1.0f) * 100.0f;
+			case EAnimatrixSetting::ModelMorphTShape: return clamp(t.modelMorph.tShape, 0.0f, 0.25f) * 100.0f;
 			case EAnimatrixSetting::FxMaxParticles: return (float)weaponShown.effects.maxParticles;
 			case EAnimatrixSetting::FxSparkLifetime: return weaponShown.effects.sparkLifetime;
 			case EAnimatrixSetting::FxSparkCount: return (float)weaponShown.effects.sparkCount;
@@ -4602,7 +4604,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 					row.setting == EAnimatrixSetting::ModelMorphTorsoLength ||
 					row.setting == EAnimatrixSetting::ModelMorphArmSize ||
 					row.setting == EAnimatrixSetting::ModelMorphHeadSize ||
-					row.setting == EAnimatrixSetting::ModelMorphLegSize);
+					row.setting == EAnimatrixSetting::ModelMorphLegSize ||
+					row.setting == EAnimatrixSetting::ModelMorphTShape);
 				if (isShirtGeometry && draggedSlider == i)
 				{
 					// Defer cloth re-drape until mouse release so dragging stays smooth while showing the live readout

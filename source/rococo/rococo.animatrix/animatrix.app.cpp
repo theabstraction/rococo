@@ -1283,7 +1283,8 @@ namespace
 			if (config.clothing.hasModelMorphArmSize) morph.armSize = clamp(config.clothing.modelMorphArmSize, 0.75f, 3.0f);
 			if (config.clothing.hasModelMorphHeadSize) morph.headSize = clamp(config.clothing.modelMorphHeadSize, 1.0f, 1.2f);
 			if (config.clothing.hasModelMorphLegSize) morph.legSize = clamp(config.clothing.modelMorphLegSize, 0.8f, 1.5f);
-			if (config.clothing.hasModelMorphWaistNipPercent || config.clothing.hasModelMorphWaistAbove || config.clothing.hasModelMorphWaistBelow || config.clothing.hasModelMorphUpperLeg || config.clothing.hasModelMorphLowerLeg || config.clothing.hasModelMorphBulk || config.clothing.hasModelMorphTorsoLength || config.clothing.hasModelMorphArmSize || config.clothing.hasModelMorphHeadSize || config.clothing.hasModelMorphLegSize)
+			if (config.clothing.hasModelMorphTShape) morph.tShape = clamp(config.clothing.modelMorphTShape, 0.0f, 0.25f);
+			if (config.clothing.hasModelMorphWaistNipPercent || config.clothing.hasModelMorphWaistAbove || config.clothing.hasModelMorphWaistBelow || config.clothing.hasModelMorphUpperLeg || config.clothing.hasModelMorphLowerLeg || config.clothing.hasModelMorphBulk || config.clothing.hasModelMorphTorsoLength || config.clothing.hasModelMorphArmSize || config.clothing.hasModelMorphHeadSize || config.clothing.hasModelMorphLegSize || config.clothing.hasModelMorphTShape)
 			{
 				ApplyModelMorph(morph);
 			}
@@ -3263,6 +3264,7 @@ namespace
 				morph.armSize = clamp(morph.armSize, 0.75f, 3.0f);
 				morph.headSize = clamp(morph.headSize, 1.0f, 1.2f);
 				morph.legSize = clamp(morph.legSize, 0.8f, 1.5f);
+				morph.tShape = clamp(morph.tShape, 0.0f, 0.25f);
 				weaponStage->AssignMorph(action == EAnimatrixAction::AssignMorphToOpponent, morph);
 				break;
 			}
@@ -3539,6 +3541,7 @@ namespace
 			clamped.armSize = clamp(morph.armSize, 0.75f, 3.0f);
 			clamped.headSize = clamp(morph.headSize, 1.0f, 1.2f);
 			clamped.legSize = clamp(morph.legSize, 0.8f, 1.5f);
+			clamped.tShape = clamp(morph.tShape, 0.0f, 0.25f);
 
 			stage->SetModelMorph(clamped);
 			weaponStage->OnDollMorphed();
@@ -3569,6 +3572,8 @@ namespace
 			config.clothing.hasModelMorphHeadSize = true;
 			config.clothing.modelMorphLegSize = clamped.legSize;
 			config.clothing.hasModelMorphLegSize = true;
+			config.clothing.modelMorphTShape = clamped.tShape;
+			config.clothing.hasModelMorphTShape = true;
 		}
 
 		bool hasSavedFootwearBeforeSabaton = false;
@@ -4249,6 +4254,7 @@ namespace
 			case EAnimatrixSetting::ModelMorphArmSize:
 			case EAnimatrixSetting::ModelMorphHeadSize:
 			case EAnimatrixSetting::ModelMorphLegSize:
+			case EAnimatrixSetting::ModelMorphTShape:
 			{
 				StageTelemetry t{};
 				stage->GetTelemetry(t);
@@ -4262,6 +4268,7 @@ namespace
 				else if (setting == EAnimatrixSetting::ModelMorphArmSize) morph.armSize = clamp(value, 0.75f, 3.0f);
 				else if (setting == EAnimatrixSetting::ModelMorphHeadSize) morph.headSize = clamp(1.0f + value * 0.01f, 1.0f, 1.2f);
 				else if (setting == EAnimatrixSetting::ModelMorphLegSize) morph.legSize = clamp(1.0f + value * 0.01f, 0.8f, 1.5f);
+				else if (setting == EAnimatrixSetting::ModelMorphTShape) morph.tShape = clamp(value * 0.01f, 0.0f, 0.25f);
 				ApplyModelMorph(morph);
 				break;
 			}

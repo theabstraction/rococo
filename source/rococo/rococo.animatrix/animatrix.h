@@ -647,6 +647,8 @@ namespace Rococo::Animatrix
 		float modelMorphHeadSize = 1.0f;
 		bool hasModelMorphLegSize = false;
 		float modelMorphLegSize = 1.0f;
+		bool hasModelMorphTShape = false;
+		float modelMorphTShape = 0.0f;
 		bool hasArmour = false;
 		ArmourSettings armour;
 	};
@@ -2627,7 +2629,8 @@ namespace Rococo::Animatrix
 		FxCutSize = 170,                     // Metres, the radius of a cut point sprite
 		FxCutSpacing = 171,                  // Metres between the points of a cut line
 		FxDripInterval = 172,                // Mean seconds between drips from one cut point, 0 for none
-		Count = 173
+		ModelMorphTShape = 173,              // 0 to 25, percent extra sideways width at the shoulders (tShape 0.0 to 0.25)
+		Count = 174
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range

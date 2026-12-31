@@ -472,8 +472,10 @@ namespace Rococo::Dolls
 				float legSize = clamp(morph.legSize, 0.8f, 1.5f);
 				bool doHeadSize = fabsf(headSize - 1.0f) > 1.0e-5f;
 				bool doLegSize = fabsf(legSize - 1.0f) > 1.0e-5f;
+				float tShape = clamp(morph.tShape, 0.0f, 0.25f);
+				bool doTShape = tShape > 1.0e-5f;
 
-				if (nipFrac <= 1.0e-5f && uFrac <= 1.0e-5f && lFrac <= 1.0e-5f && !doBulk && !doTorso && !doArmSize && !doHeadSize && !doLegSize)
+				if (nipFrac <= 1.0e-5f && uFrac <= 1.0e-5f && lFrac <= 1.0e-5f && !doBulk && !doTorso && !doArmSize && !doHeadSize && !doLegSize && !doTShape)
 				{
 					return;
 				}
@@ -950,6 +952,37 @@ namespace Rococo::Dolls
 					return scaled - radial;
 				};
 
+				// T shape: sideways widening about the torso axis, none at and below the waist, rising smoothly to tShape at the shoulders,
+				// and fading out again from the shoulders to the base of the neck, so the neck and head keep their width and the waist and everything below stay where they are.
+				// The arms are not widened: each arm moves sideways by as much as its shoulder does, so it stays joined to the shoulder and keeps its shape
+				float tNeckZ = (hasHead && neckBaseZ > shoulderZ + 0.02f) ? neckBaseZ : shoulderZ + 0.12f;
+				float tShoulderSpan = max(0.05f, shoulderZ - waistH);
+				auto tShapeWeight = [&](float z) -> float
+				{
+					if (z <= waistH) return 0.0f;
+					if (z < shoulderZ) return SmoothStep01((z - waistH) / tShoulderSpan);
+					return 1.0f - SmoothStep01((z - shoulderZ) / (tNeckZ - shoulderZ));
+				};
+
+				// Sideways shift of each shoulder, measured on the shoulder as the other morphs leave it
+				Vec3 tArmShift[2] = { Vec3{ 0, 0, 0 }, Vec3{ 0, 0, 0 } };
+				for (int side = 0; side < 2; side++)
+				{
+					if (!hasArm[side]) continue;
+					Vec3 movedShoulder = bodyShift(shoulderPos[side]);
+					float lat = Dot(movedShoulder - torsoAxis, leftAxis);
+					tArmShift[side] = leftAxis * (lat * tShape * tShapeWeight(shoulderPos[side].z));
+				}
+
+				// armShare is the vertex's weight on either arm, from 0 on the torso to 1 on an arm
+				auto tShapeDelta = [&](cr_vec3 q, cr_vec3 m, float armShareL, float armShareR) -> Vec3
+				{
+					float armShare = clamp(armShareL + armShareR, 0.0f, 1.0f);
+					float lat = Dot(m - torsoAxis, leftAxis);
+					Vec3 torsoDelta = leftAxis * (lat * tShape * tShapeWeight(q.z) * (1.0f - armShare));
+					return torsoDelta + tArmShift[0] * armShareL + tArmShift[1] * armShareR;
+				};
+
 				// 1. Morph vertices of every submodel
 				for (size_t s = 0; s < subModels.size(); s++)
 				{
@@ -1168,7 +1201,9 @@ namespace Rococo::Dolls
 									float other = legW[1 - side] * invW;
 									// Share of this side: its own leg weights, and for skin weighted to neither leg (pelvis, buttock, groin) the side of the midline it lies on
 									float rest = clamp(1.0f - own - other - armShare - headFrac - neckFrac, 0.0f, 1.0f);
-									float sideOfMid = sideLat >= 0.0f ? 1.0f : SmoothStep01((sideLat + 0.02f) / 0.02f);
+									// Across the midline the pelvis, groin and buttock skin is shared equally by both legs, so the two legs together move it once.
+									// Giving each leg all of it on its own side of the midline moved the groin forwards and the cleft backwards twice, which pinched a groove there
+									float sideOfMid = SmoothStep01((sideLat + 0.02f) / 0.04f);
 									float share = clamp(own + rest * sideOfMid, 0.0f, 1.0f);
 									p = p + legSizeDelta(origP, p, side, share);
 								}
@@ -1182,9 +1217,16 @@ namespace Rococo::Dolls
 								changed = true;
 							}
 
+							// T shape: widens the torso sideways from the waist up to the shoulders, and moves the arms out with the shoulders
+							if (doTShape)
+							{
+								p = p + tShapeDelta(origP, p, armFrac[0], armFrac[1]);
+								changed = true;
+							}
+
 							lod.vertices[vi].position = p;
 						}
-						if (changed && (doBulk || doTorso || doArmSize || doLegSize || doHeadSize || isBody))
+						if (changed && (doBulk || doTorso || doArmSize || doLegSize || doHeadSize || doTShape || isBody))
 						{
 							RecomputeSmoothNormals(lod, origVerts);
 						}
@@ -1193,7 +1235,7 @@ namespace Rococo::Dolls
 
 				// 2. Update bind-pose bone translations for leg lengthening (and pelvis floor lift), arm size, bulk and torso length, so the skeleton follows the skin;
 				// the waist nip alone leaves all bones untouched
-				if (doLegs || doBulk || doTorso || doArmSize || doLegSize || doHeadSize)
+				if (doLegs || doBulk || doTorso || doArmSize || doLegSize || doHeadSize || doTShape)
 				{
 					for (size_t s = 0; s < subModels.size(); s++)
 					{
@@ -1347,7 +1389,8 @@ namespace Rococo::Dolls
 									if (!hasLeg[side]) continue;
 									bool own = smHipMask[side][i];
 									bool otherLeg = smHipMask[1 - side][i];
-									float share = own ? 1.0f : ((otherLeg || armSide >= 0 || smHeadMask[i] || smNeckMask[i]) ? 0.0f : (Dot(origOrig[i] - torsoAxis, leftAxis) * legSideSign[side] >= 0.0f ? 1.0f : 0.0f));
+									float boneSideLat = Dot(origOrig[i] - torsoAxis, leftAxis) * legSideSign[side];
+									float share = own ? 1.0f : ((otherLeg || armSide >= 0 || smHeadMask[i] || smNeckMask[i]) ? 0.0f : SmoothStep01((boneSideLat + 0.02f) / 0.04f));
 									moved = moved + legSizeDelta(origOrig[i], moved, side, share);
 								}
 							}
@@ -1355,6 +1398,13 @@ namespace Rococo::Dolls
 							if (doHeadSize)
 							{
 								moved = headSizePoint(origOrig[i], moved);
+							}
+
+							// T shape: arm bones move out with their shoulder, the other bones move sideways as the skin at their height does
+							if (doTShape)
+							{
+								if (armSide >= 0) moved = moved + tArmShift[armSide];
+								else moved = moved + tShapeDelta(origOrig[i], moved, 0.0f, 0.0f);
 							}
 
 							Vec3 newOrigin = moved;

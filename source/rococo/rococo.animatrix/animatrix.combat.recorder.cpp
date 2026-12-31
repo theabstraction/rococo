@@ -279,6 +279,7 @@ namespace Rococo::Animatrix
 				AppendFloatAttr(b, "ArmSize", eq.morphSettings.armSize);
 				AppendFloatAttr(b, "HeadSize", eq.morphSettings.headSize);
 				AppendFloatAttr(b, "LegSize", eq.morphSettings.legSize);
+				AppendFloatAttr(b, "TShape", eq.morphSettings.tShape);
 				b.CloseDirective();
 			}
 
@@ -336,6 +337,7 @@ namespace Rococo::Animatrix
 					eq.morphSettings.armSize = ParseFloatAttr(ch, "ArmSize", 1.0f);
 					eq.morphSettings.headSize = ParseFloatAttr(ch, "HeadSize", 1.0f);
 					eq.morphSettings.legSize = ParseFloatAttr(ch, "LegSize", 1.0f);
+					eq.morphSettings.tShape = ParseFloatAttr(ch, "TShape", 0.0f);
 				}
 			}
 		}
