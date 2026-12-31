@@ -222,6 +222,8 @@ namespace
 	{
 		// Set to false to fall back to CPU Phong tessellation (UpdateDynamicPositionsAndNormals) for comparison
 		static constexpr bool USE_GPU_PHONG_TESSELLATION = true;
+		// Set to false to fall back to CPU cloth physics for the 45-frame drape settle during Build
+		static constexpr bool USE_GPU_DRAPE_SETTLE = true;
 
 		Platform& platform;
 		Components::ROID entityId;
@@ -292,7 +294,10 @@ namespace
 		}
 
 	public:
-		DressedSkinnedShirt(Platform& _platform) : platform(_platform) {}
+		DressedSkinnedShirt(Platform& _platform) : platform(_platform)
+		{
+			if (geometry) geometry->SetGPUSolver(USE_GPU_DRAPE_SETTLE ? platform.graphics.renderer.GPUClothSolver() : nullptr);
+		}
 
 		bool IsCreated() const override { return hasMesh && (bool)entityId && geometry && geometry->IsBuilt(); }
 		Components::ROID EntityId() const override { return IsCreated() ? entityId : Components::ROID(); }
@@ -486,6 +491,9 @@ namespace
 
 	class DressedTrousers final : public IDressedTrousers
 	{
+		// Set to false to fall back to CPU cloth physics for the 45-frame drape settle during Build
+		static constexpr bool USE_GPU_DRAPE_SETTLE = true;
+
 		Platform& platform;
 		Components::ROID entityId;
 		ID_SYS_MESH meshId;
@@ -531,7 +539,10 @@ namespace
 		}
 
 	public:
-		DressedTrousers(Platform& _platform) : platform(_platform) {}
+		DressedTrousers(Platform& _platform) : platform(_platform)
+		{
+			if (geometry) geometry->SetGPUSolver(USE_GPU_DRAPE_SETTLE ? platform.graphics.renderer.GPUClothSolver() : nullptr);
+		}
 
 		bool IsCreated() const override { return entityId && hasMesh && geometry && geometry->IsBuilt(); }
 		Components::ROID EntityId() const override { return IsCreated() ? entityId : Components::ROID(); }

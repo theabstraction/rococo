@@ -387,6 +387,9 @@ namespace Rococo::Apparel
 			ROID bonesId;
 			bool hasBonesMesh = false;
 
+			// Set to false to fall back to CPU cloth physics for the 45-frame drape settle during Build
+			static constexpr bool USE_GPU_DRAPE_SETTLE = true;
+
 			AutoFree<ISkinnedShirtGeometry> shirtGeometry = CreateSkinnedShirtGeometry();
 			AutoFree<ISkinnedTrousersGeometry> trousersGeometry = CreateSkinnedTrousersGeometry();
 			AutoFree<IOutfitLayering> outfitLayering = CreateOutfitLayering();
@@ -1467,6 +1470,9 @@ namespace Rococo::Apparel
 				{
 					layerModes[i] = EShoeLayerRenderMode::Opaque;
 				}
+				auto* gpuCloth = USE_GPU_DRAPE_SETTLE ? platform.graphics.renderer.GPUClothSolver() : nullptr;
+				if (shirtGeometry) shirtGeometry->SetGPUSolver(gpuCloth);
+				if (trousersGeometry) trousersGeometry->SetGPUSolver(gpuCloth);
 				if (KindIncludesTights(kind) || KindIncludesBodywear(kind))
 				{
 					HString covName = MeshName("body.covered");

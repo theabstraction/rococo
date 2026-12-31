@@ -240,6 +240,7 @@ namespace Rococo::Apparel
 		static constexpr int32 SETTLE_FRAMES = 45;
 
 		bool isBuilt = false;
+		Graphics::IGPUClothSolver* gpuSolver = nullptr;
 
 		std::vector<Vec3> bindPositions;
 		std::vector<Vec3> baseSettledPositions;             // Faired settled particles before boning ridges and waistband flare
@@ -1625,6 +1626,7 @@ namespace Rococo::Apparel
 					buildLinks(bendKeys, bendLinks);
 
 					AutoFree<Tailor::IClothPhysicsSupervisor> settlePhysics = Tailor::CreateClothPhysics();
+					settlePhysics->SetGPUSolver(gpuSolver);
 					settlePhysics->LoadMesh(
 						bindPositions.data(), pinnedFlags.data(), particleCount,
 						orientedTris.data(), nTris,
@@ -1656,13 +1658,16 @@ namespace Rococo::Apparel
 					settlePhysics->SetColliderMesh(colliderVerts.data(), (int32)colliderVerts.size(), colliderTris.data(), (int32)colliderTris.size(), TROUSER_MESH_CLEARANCE);
 
 					trousersPhase.Next(EApparelProfileSlot::GenTrousersDrapeSetup);
+					const bool usedGpuSettle = settlePhysics->IsUsingGPU();
 					for (int32 frame = 0; frame < SETTLE_FRAMES; frame++)
 					{
 						settlePhysics->Advance(physSettings.stepSeconds);
 					}
 
-					trousersPhase.Next(EApparelProfileSlot::GenTrousersDrapeSettle);
-					AddApparelProfileCount(EApparelProfileSlot::GenTrousersDrapeSettle, SETTLE_FRAMES);
+					EApparelProfileSlot settleSlot = usedGpuSettle ? EApparelProfileSlot::GenTrousersSettleGpu : EApparelProfileSlot::GenTrousersSettleCpu;
+					trousersPhase.Next(settleSlot);
+					AddApparelProfileCount(settleSlot, SETTLE_FRAMES);
+
 					const int32 settledCount = settlePhysics->ParticleCount();
 					const auto* settledParticles = settlePhysics->Particles();
 					if (settledParticles && settledCount == particleCount)
@@ -1672,6 +1677,8 @@ namespace Rococo::Apparel
 							bindPositions[(size_t)pi] = settledParticles[pi].position;
 						}
 					}
+					trousersPhase.Next(EApparelProfileSlot::GenTrousersSettleReadback);
+					AddApparelProfileCount(EApparelProfileSlot::GenTrousersSettleReadback, particleCount);
 
 					// 6c. Volume-preserving Taubin fairing of the settled cloth below the waistband: removes 1-3 mm
 					// facet dimples and buckling ripples from the LOD 1 collider without shrinking the drape,
@@ -2051,6 +2058,8 @@ namespace Rococo::Apparel
 			UNUSED(dollModel);
 			Pose(pose);
 		}
+
+		void SetGPUSolver(Graphics::IGPUClothSolver* solver) override { gpuSolver = solver; }
 
 		// Kept for the renderer interface. The settled trousers have no live simulation for wind to move
 		void SetWind(const Maths::Physics::GustingWind& wind, bool isOn) override

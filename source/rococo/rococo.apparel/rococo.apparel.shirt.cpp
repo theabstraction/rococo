@@ -108,6 +108,7 @@ namespace Rococo::Apparel
 		std::vector<int32> normalGroupParticle;
 		int32 normalGroupCount = 0;
 		bool gpuPhongEnabled = true;
+		Graphics::IGPUClothSolver* gpuSolver = nullptr;
 		std::vector<ShirtPhongSample> phongSamples;
 		std::vector<ShirtPhongControlPoint> phongControlPoints;
 		std::vector<Vec3> bonedPosScratch;
@@ -2022,7 +2023,10 @@ namespace Rococo::Apparel
 					}
 				}
 
+				shirtPhase.Next(EApparelProfileSlot::GenShirtDraft);
+
 				AutoFree<Tailor::IClothPhysicsSupervisor> physics(Tailor::CreateClothPhysics());
+				physics->SetGPUSolver(gpuSolver);
 				physics->LoadFromTesselator(tess);
 
 				Tailor::ClothPhysicsSettings physSettings;
@@ -2043,11 +2047,19 @@ namespace Rococo::Apparel
 				physics->SetColliders(colliders, colliderCount);
 				physics->SetColliderMesh(colliderVerts.data(), (int32)colliderVerts.size(), colliderTris.data(), (int32)colliderTris.size(), SHIRT_MESH_CLEARANCE);
 
+				shirtPhase.Next(EApparelProfileSlot::GenShirtDrapeSetup);
+				AddApparelProfileCount(EApparelProfileSlot::GenShirtDrapeSetup, (int32)colliderTris.size());
+
+				const bool usedGpuSettle = physics->IsUsingGPU();
 				for (int32 frame = 0; frame < SETTLE_FRAMES; frame++)
 				{
 					physics->Advance(physSettings.stepSeconds);
 				}
 				physics->UpdateNormals();
+
+				EApparelProfileSlot settleSlot = usedGpuSettle ? EApparelProfileSlot::GenShirtSettleGpu : EApparelProfileSlot::GenShirtSettleCpu;
+				shirtPhase.Next(settleSlot);
+				AddApparelProfileCount(settleSlot, SETTLE_FRAMES);
 
 				int32 nParticles = physics->ParticleCount();
 				int32 nTris = physics->TriangleCount();
@@ -2063,9 +2075,8 @@ namespace Rococo::Apparel
 					bindNormals[(size_t)i] = norms[i];
 				}
 
-
-				shirtPhase.Next(EApparelProfileSlot::GenShirtDraftSettle);
-				AddApparelProfileCount(EApparelProfileSlot::GenShirtDraftSettle, SETTLE_FRAMES);
+				shirtPhase.Next(EApparelProfileSlot::GenShirtSettleReadback);
+				AddApparelProfileCount(EApparelProfileSlot::GenShirtSettleReadback, nParticles);
 				AddApparelProfileCount(EApparelProfileSlot::GenShirt, nParticles);
 				// Transfer skinning weights from body + skin appendages onto settled shirt particles
 				std::vector<Tailor::GarmentSkinWeights> rawWeights((size_t)nParticles);
@@ -2438,6 +2449,8 @@ namespace Rococo::Apparel
 
 		bool DrawMeshNeedsUpload() const override { return drawMeshNeedsUpload; }
 		void DrawMeshUploaded() override { drawMeshNeedsUpload = false; }
+
+		void SetGPUSolver(Graphics::IGPUClothSolver* solver) override { gpuSolver = solver; }
 
 		void SetGpuPhongEnabled(bool enabled) override
 		{

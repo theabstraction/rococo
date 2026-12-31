@@ -576,6 +576,8 @@ namespace Rococo::Apparel
 		[[nodiscard]] virtual bool DrawMeshNeedsUpload() const = 0;
 		// Tells the shirt that the renderer has uploaded the current draw mesh
 		virtual void DrawMeshUploaded() = 0;
+		// Optional GPU compute solver (e.g. from IRenderer::GPUClothSolver()) used for the drape settle during Build. Pass null for CPU fallback
+		virtual void SetGPUSolver(Graphics::IGPUClothSolver* solver) = 0;
 		// Selects GPU Phong tessellation (default true) or CPU fallback tessellation (false)
 		virtual void SetGpuPhongEnabled(bool enabled) = 0;
 		[[nodiscard]] virtual bool IsGpuPhongEnabled() const = 0;
@@ -632,6 +634,8 @@ namespace Rococo::Apparel
 		[[nodiscard]] virtual const Vec3* BindPositions(OUT int32& count) const = 0;
 		// Per-triangle colour overrides (front-face draw triangle indices). Null or count <= 0 clears overrides
 		virtual void SetPaintedTriangles(const TriangleColourOverride* overrides, int32 count) = 0;
+		// Optional GPU compute solver (e.g. from IRenderer::GPUClothSolver()) used for the drape settle during Build. Pass null for CPU fallback
+		virtual void SetGPUSolver(Graphics::IGPUClothSolver* solver) = 0;
 		// Updates the trouser seam and pocket boning options live without rebuilding the cloth settle
 		virtual void SetBoningOptions(bool seams, bool pockets) = 0;
 		virtual void Clear() = 0;
@@ -1133,8 +1137,10 @@ namespace Rococo::Apparel
 		GenTrousersParticles,    // Particle indices, panels, transition smoothing, pockets
 		GenTrousersTriangulate,  // Emitting the panel quads
 		GenTrousersOrient,       // Orienting each panel outward
-		GenTrousersDrapeSetup,   // Links, physics and colliders of the settle
-		GenTrousersDrapeSettle,  // The settle frames of cloth physics
+		GenTrousersDrapeSetup,   // Links, physics, colliders and 3D SDF build
+		GenTrousersSettleGpu,    // The settle frames on GPU compute
+		GenTrousersSettleCpu,    // The settle frames on CPU fallback
+		GenTrousersSettleReadback, // Reading settled particles back from GPU (or copying on CPU)
 		GenTrousersFairing,      // Taubin fairing and mirror symmetry
 		GenTrousersUVs,          // Pattern UVs from the settled cloth
 		GenTrousersDrawCorners,  // Draw corners, normals, boning and waistband flare
@@ -1144,7 +1150,11 @@ namespace Rococo::Apparel
 
 		GenShirt,                // Skinned shirt geometry Build, end to end
 		GenShirtCollider,
-		GenShirtDraftSettle,     // Drafting and settling the shirt
+		GenShirtDraft,           // Drafting the shirt pattern and UVs
+		GenShirtDrapeSetup,      // Loading physics, colliders, 3D SDF build, pin snap and armhole conform
+		GenShirtSettleGpu,       // The settle frames and normals on GPU compute
+		GenShirtSettleCpu,       // The settle frames and normals on CPU fallback
+		GenShirtSettleReadback,  // Reading settled particles and normals back from GPU (or copying on CPU)
 		GenShirtSkinWeights,
 		GenShirtFinish,          // Collar, palette, corner tables, edges, leg colliders
 		GenShirtDrawArrays,      // Subdivision plan, Phong samples and draw arrays
@@ -1174,9 +1184,9 @@ namespace Rococo::Apparel
 
 		BodywearBuildMesh,
 
-		GenFirst = GenStudio,    // Slots from here on are generation slots: their last run is kept
+		Count,
 
-		Count
+		GenFirst = GenStudio     // Slots from GenStudio up to Count are generation slots: their last run is kept. Declared after Count, which would otherwise follow on from GenStudio
 	};
 
 	// One row per slot. Per-frame slots give the smoothed milliseconds of a frame; generation slots give the last build

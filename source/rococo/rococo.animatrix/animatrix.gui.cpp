@@ -2082,7 +2082,9 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				AddApparelProfileRow("  Panel quads", S::GenTrousersTriangulate, true);
 				AddApparelProfileRow("  Orient panels", S::GenTrousersOrient, true);
 				AddApparelProfileRow("  Drape setup", S::GenTrousersDrapeSetup, true);
-				AddApparelProfileRow("  Drape settle", S::GenTrousersDrapeSettle, true);
+				AddApparelProfileRow("  Settle (GPU)", S::GenTrousersSettleGpu, true);
+				AddApparelProfileRow("  Settle (CPU)", S::GenTrousersSettleCpu, true);
+				AddApparelProfileRow("  Settle readback", S::GenTrousersSettleReadback, true);
 				AddApparelProfileRow("  Fairing, symmetry", S::GenTrousersFairing, true);
 				AddApparelProfileRow("  Pattern UVs", S::GenTrousersUVs, true);
 				AddApparelProfileRow("  Corners, normals", S::GenTrousersDrawCorners, true);
@@ -2091,7 +2093,11 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				AddApparelProfileRow("  Draw arrays", S::GenTrousersDrawArrays, true);
 				AddApparelProfileRow("Shirt build", S::GenShirt, true);
 				AddApparelProfileRow("  Collider, weights", S::GenShirtCollider, true);
-				AddApparelProfileRow("  Draft and settle", S::GenShirtDraftSettle, true);
+				AddApparelProfileRow("  Draft pattern", S::GenShirtDraft, true);
+				AddApparelProfileRow("  Drape setup", S::GenShirtDrapeSetup, true);
+				AddApparelProfileRow("  Settle (GPU)", S::GenShirtSettleGpu, true);
+				AddApparelProfileRow("  Settle (CPU)", S::GenShirtSettleCpu, true);
+				AddApparelProfileRow("  Settle readback", S::GenShirtSettleReadback, true);
 				AddApparelProfileRow("  Skin weights", S::GenShirtSkinWeights, true);
 				AddApparelProfileRow("  Collar to edges", S::GenShirtFinish, true);
 				AddApparelProfileRow("  Draw arrays", S::GenShirtDrawArrays, true);
