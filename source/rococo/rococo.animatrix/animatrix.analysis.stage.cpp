@@ -518,7 +518,27 @@ namespace Rococo::Animatrix
 						char cloneName[96] = {};
 						SafeFormat(cloneName, "animatrix.analysis.morph.%d", idx);
 						modelId = dollsSup.CloneUnmorphedDoll(sharedId, to_fstring(cloneName));
+						// A clone is mapped with its skin unfolded, while the shared model has the helper bone weights of the doll file folded.
+						// The tights and the bodywear fold those weights themselves and number their palette by the folded bones, and they are drawn
+						// with the body's palette, so the clone is folded the same way before any body is bound to it, as the live opponent clones are.
+						// Folding reads the doll's own vertices, so folding a clone that was folded before gives the same skin
+						for (int32 i = 0; i < doll.skinFoldCount; i++)
+						{
+							auto& fold = doll.skinFolds[i];
+							dolls.FoldSkinWeights(modelId, to_fstring(fold.subModel), to_fstring(fold.helperBones));
+						}
+
+						// The morph needs the doll's landmarks, as the live stage gives them: without the leg chains the legs are not lengthened,
+						// and without the forward axis the sideways changes go the wrong way
 						Dolls::DollMorphLandmarks landmarks{};
+						landmarks.bodySubModel = to_fstring(doll.body);
+						landmarks.modelForward = doll.modelForward;
+						landmarks.pelvisBone = to_fstring(doll.pelvis);
+						landmarks.leftLeg = to_fstring(doll.leftLeg);
+						landmarks.rightLeg = to_fstring(doll.rightLeg);
+						landmarks.leftArm = to_fstring(doll.leftArm);
+						landmarks.rightArm = to_fstring(doll.rightArm);
+						landmarks.headChain = doll.gaze.isDefined ? doll.gaze.headChain.c_str() : "";
 						dollsSup.ApplyDollMorph(modelId, landmarks, eq.morphSettings);
 					}
 					rf.boundModelId = modelId;
@@ -541,7 +561,8 @@ namespace Rococo::Animatrix
 						for (int32 lb = 0; lb < log.header.boneCount; ++lb)
 						{
 							int32 db = FindBoneByName(bones, log.header.boneNames[lb]);
-							if (db < 0 && lb < (int32)bones.nElements) db = lb;
+							// A log bone whose name the doll does not have is left unmapped, so no doll bone takes another bone's pose; a log without names is matched by index
+							if (db < 0 && !log.header.boneNames[lb][0] && lb < (int32)bones.nElements) db = lb;
 							rf.logBoneToDollBone[(size_t)lb] = db;
 						}
 						// Find head bone
