@@ -254,6 +254,7 @@
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.hair.braid.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.hair.cards.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.hair.partings.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.braid.stage.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.hair.stage.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.hair.styles.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.main.win32.cpp" />

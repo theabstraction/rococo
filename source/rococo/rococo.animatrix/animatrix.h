@@ -288,7 +288,8 @@ namespace Rococo::Animatrix
 		BodywearDesign = 13, // The Bodywear Design mode: tight-fitting bodywear overlaying the body mesh (e.g. V cut briefs)
 		KeyFramePose = 14,  // The Key Frames pose editor: nude figure, bone group isolation, constrained bone posing and SEXML pose saving
 		HairEditor = 15,    // The Hair Editor: the head alone, bald, framed by the camera
-		Analysis = 16       // Combat Analysis: replays saved combat SEXML logs frame by frame with slow motion and loop saving
+		Analysis = 16,      // Combat Analysis: replays saved combat SEXML logs frame by frame with slow motion and loop saving
+		BraidEditor = 17    // Braid Editor: vertical interwoven tubes with interweave controls and hair strip texturing
 	};
 
 	// The apparel style settings and enums now live in rococo.apparel (rococo.apparel.h), which drafts, fits and skins the shoes, shirts and trousers.
@@ -329,7 +330,8 @@ namespace Rococo::Animatrix
 		BodywearDesign = 9, // Bodywear Design: tight-fitting bodywear debugger and mesh painter
 		KeyFramePose = 10,  // Key Frames: nude pose editor with bone group isolation and user-pose.sexml saving
 		HairEditor = 11,    // Hair Editor: the character's head alone, bald, the hair model not shown
-		Analysis = 12       // Combat Analysis: replays saved combat SEXML logs frame by frame
+		Analysis = 12,      // Combat Analysis: replays saved combat SEXML logs frame by frame
+		BraidEditor = 13    // Braid Editor: interwoven vertical tubes rising from a base, with the hair card texture generator on the left
 	};
 
 	// The parameters of the walk, the run and the sprint that are best judged by eye, each a field of IK::WalkSettings that the panel gives a slider on the tab of GetWalkTuning(...).tab.
@@ -1988,6 +1990,68 @@ namespace Rococo::Animatrix
 
 	[[nodiscard]] IHairStage* CreateHairStage(Platform& platform);
 
+	enum class EBraidPattern : int32
+	{
+		Plain = 0,    // Classic over-under flat/3-strand braid (generalises to N strands)
+		Round4 = 1,   // Counter-rotating round braid (classic at 4 strands, works for any N)
+		Fishtail = 2, // Two-half alternating chevron fishtail weave
+		Rope = 3      // Helical twisted rope of N strands
+	};
+
+	struct BraidEditorSettings
+	{
+		int32 strandCount = 3;         // 2 .. 8 interwoven tubes
+		EBraidPattern pattern = EBraidPattern::Plain;
+		float crossingPitch = 0.08f;   // Metres, 0.02 .. 0.25 vertical distance per full crossing cycle
+		float lateralSpread = 0.024f;  // Metres, 0.005 .. 0.08 horizontal half-amplitude of the weave
+		float tubeRadius = 0.012f;     // Metres, 0.003 .. 0.035 base radius of each tube
+		float taper = 0.35f;           // 0 .. 0.95 fraction of radius lost from base to tip
+		float tightness = 0.35f;       // 0 .. 1 flattens weave depth and tube cross-section
+		float totalLength = 0.50f;     // Metres, 0.10 .. 1.20 vertical height of the tubes
+		int32 lengthSegments = 96;     // 16 .. 240 samples along each tube
+		int32 radialSegments = 12;     // 6 .. 24 sides around each tube circumference
+	};
+
+	struct BraidEditorTelemetry
+	{
+		BraidEditorSettings settings;
+		HairCardSettings cardSettings;
+		bool textureApplied = false;
+		int32 triangleCount = 0;
+		int32 vertexCount = 0;
+		float lastRebuildMs = 0.0f;
+		HString status;
+	};
+
+	// The Braid Editor mode: a standalone scene showing vertical interwoven tubes rising from a base,
+	// with orbit camera, right-hand interweave controls and the left-hand hair card texture generator
+	ROCOCO_INTERFACE IBraidStage
+	{
+		virtual void Build(const AnimatrixConfig& config) = 0;
+		virtual void Activate() = 0;
+		virtual void Deactivate() = 0;
+		[[nodiscard]] virtual bool IsActive() const = 0;
+		virtual void Update(Seconds dt) = 0;
+		virtual void DragView(int32 dx, int32 dy) = 0;
+		virtual void MoveView(float forward, float right, float up, float speed, Seconds dt) = 0;
+		virtual void RotateViewBy(Degrees yaw) = 0;
+		virtual void ZoomBy(int32 clicks) = 0;
+		virtual void ResetView() = 0;
+		virtual void SetSettings(const BraidEditorSettings& settings) = 0;
+		[[nodiscard]] virtual const BraidEditorSettings& Settings() const = 0;
+		virtual void SetCardSettings(const HairCardSettings& settings) = 0;
+		[[nodiscard]] virtual const HairCardSettings& CardSettings() const = 0;
+		virtual void ApplyTextureToTubes() = 0;
+		virtual void ClearTextureFromTubes() = 0;
+		[[nodiscard]] virtual ID_TEXTURE PreviewStripTexture() = 0;
+		[[nodiscard]] virtual BraidEditorTelemetry Telemetry() const = 0;
+		[[nodiscard]] virtual cstr Status() const = 0;
+		virtual void Free() = 0;
+	};
+
+	[[nodiscard]] IBraidStage* CreateBraidStage(Platform& platform);
+
+
 	// ---- The boxer's footwork, the attack dummy and the fighter AI: Rococo::Dolls::Weapons, rococo.dolls.weapons.footwork.cpp and rococo.dolls.weapons.dummy.cpp ----
 
 	using Dolls::Weapons::FootworkPose;
@@ -2467,7 +2531,15 @@ namespace Rococo::Animatrix
 		MainRandomTights,                    // Combat: random colour, sheen and gloss for her tights
 		MainRandomLeotard,                   // Combat: random material and style for her leotard
 		OpponentRandomTights,                // Combat: random colour, sheen and gloss for the opponent's tights
-		OpponentRandomLeotard                // Combat: random material and style for the opponent's leotard
+		OpponentRandomLeotard,               // Combat: random material and style for the opponent's leotard
+		ModeBraidEditor,                     // Switch to the Braid Editor mode
+		BraidPatternPlain,                   // Braid Editor: plain 3-strand over-under pattern
+		BraidPatternRound4,                  // Braid Editor: 4-strand counter-rotating round pattern
+		BraidPatternFishtail,                // Braid Editor: two-half fishtail chevron pattern
+		BraidPatternRope,                    // Braid Editor: helical rope twist pattern
+		BraidApplyTexture,                   // Braid Editor: apply the left-hand hair card strip texture to the tubes
+		BraidClearTexture,                   // Braid Editor: return the tubes to flat per-strand shading
+		BraidViewReset                       // Braid Editor: reset the orbit camera to frame the tubes
 	};
 
 	// The values the panel's sliders set
@@ -2647,7 +2719,16 @@ namespace Rococo::Animatrix
 		FxCutSpacing = 171,                  // Metres between the points of a cut line
 		FxDripInterval = 172,                // Mean seconds between drips from one cut point, 0 for none
 		ModelMorphTShape = 173,              // 0 to 25, percent extra sideways width at the shoulders (tShape 0.0 to 0.25)
-		Count = 174
+		BraidStrandCount = 174,              // 2 to 8 interwoven tubes in the Braid Editor
+		BraidCrossingPitch = 175,            // 0.02 to 0.25 m vertical distance per crossing cycle
+		BraidLateralSpread = 176,            // 0.005 to 0.08 m horizontal half-amplitude of the weave
+		BraidTubeRadius = 177,               // 0.003 to 0.035 m base radius of each tube
+		BraidTaper = 178,                    // 0 to 0.95 fraction of tube radius lost toward the tip
+		BraidTightness = 179,                // 0 to 1 flattens weave depth and tube cross-section
+		BraidTotalLength = 180,              // 0.10 to 1.20 m vertical height of the braid
+		BraidLengthSegments = 181,           // 16 to 240 vertical samples along each tube
+		BraidRadialSegments = 182,           // 6 to 24 sides around each tube circumference
+		Count = 183
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range
@@ -2787,6 +2868,7 @@ namespace Rococo::Animatrix
 		virtual void UpdateHairPage(const HairCardTelemetry& info) = 0;
 		virtual void SetSavedCombatLogNames(const cstr* names, int32 count, int32 selectedIndex) = 0;
 		virtual void UpdateAnalysisPage(const AnalysisTelemetry& info) = 0;
+		virtual void UpdateBraidPage(const BraidEditorTelemetry& info) = 0;
 		[[nodiscard]] virtual GuiRect HairStripPreviewRect() const = 0;
 		[[nodiscard]] virtual GuiRect HairBraidPreviewRect() const = 0;
 		[[nodiscard]] virtual GuiRect HairViewRect(Vec2i span) const = 0;

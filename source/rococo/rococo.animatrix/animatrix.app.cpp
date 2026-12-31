@@ -144,6 +144,7 @@ namespace
 		AutoFree<IGarmentStage> garmentStages[(int32)Apparel::EGarmentStudioKind::Count]; // Shirt, Trousers, Shirt & Trousers, and Tights debugging stages
 		AutoFree<IPoseStage> poseStage;      // The scene of the Key Frames pose editor mode
 		AutoFree<IHairStage> hairStage;
+		AutoFree<IBraidStage> braidStage;
 		AutoFree<IAnalysisStage> analysisStage;
 		std::vector<HString> savedCombatLogs;
 		int32 selectedCombatLogIdx = -1;
@@ -498,6 +499,7 @@ namespace
 			garmentStages[(int32)Apparel::EGarmentStudioKind::Bodywear] = CreateGarmentStage(platform, Apparel::EGarmentStudioKind::Bodywear);
 			poseStage = CreatePoseStage(platform);
 			hairStage = CreateHairStage(platform);
+			braidStage = CreateBraidStage(platform);
 			analysisStage = CreateAnalysisStage(platform);
 			gui = CreateAnimatrixGui(platform, *this);
 
@@ -1065,7 +1067,7 @@ namespace
 						IAnimatrixGui& target;
 						~Registration() { target.SetHairPreviewRenderer(nullptr); }
 					} registration{ *gui };
-					gui->SetHairPreviewRenderer(mode == EAnimatrixMode::HairEditor ? &callback : nullptr);
+					gui->SetHairPreviewRenderer((mode == EAnimatrixMode::HairEditor || mode == EAnimatrixMode::BraidEditor) ? &callback : nullptr);
 					platform.graphics.GR_Custodian.Render(g, platform.graphics.GR);
 				}
 				gui->DrawLockedClothing(g); // Over GR: the clothing rows the design screen on show locks are dimmed
@@ -1338,6 +1340,8 @@ namespace
 			if (mode == EAnimatrixMode::KeyFramePose) poseStage->Activate();
 			hairStage->Build(config);
 			if (mode == EAnimatrixMode::HairEditor) hairStage->Activate();
+			braidStage->Build(config);
+			if (mode == EAnimatrixMode::BraidEditor) braidStage->Activate();
 			analysisStage->Build(config);
 			if (mode == EAnimatrixMode::Analysis) analysisStage->Activate();
 			RefreshSavedHairLists();
@@ -1832,7 +1836,7 @@ namespace
 			DrawRectangle(g, pad, RGBAb(128, 128, 128, 255), RGBAb(128, 128, 128, 255));
 			DrawBorderAround(g, pad, { 1, 1 }, RGBAb(64, 70, 82, 255), RGBAb(64, 70, 82, 255));
 
-			ID_TEXTURE tex = hairStage->PreviewStripTexture();
+			ID_TEXTURE tex = (mode == EAnimatrixMode::BraidEditor && braidStage) ? braidStage->PreviewStripTexture() : hairStage->PreviewStripTexture();
 			if (!tex) return;
 
 			// Fit the 256 x 2048 (1:8) strip inside the preview box while preserving aspect ratio
@@ -2073,6 +2077,10 @@ namespace
 				SyncHairViewRect();
 				hairStage->Update(dt);
 			}
+			else if (mode == EAnimatrixMode::BraidEditor)
+			{
+				braidStage->Update(dt);
+			}
 			else if (mode == EAnimatrixMode::Analysis)
 			{
 				analysisStage->Update(dt);
@@ -2160,6 +2168,17 @@ namespace
 					hairStage->MoveView(forward, right, up, speed, Seconds{ realSeconds });
 				}
 			}
+			else if (mode == EAnimatrixMode::BraidEditor)
+			{
+				float forward = (freeForwardKey ? 1.0f : 0.0f) - (freeBackKey ? 1.0f : 0.0f);
+				float right = (freeRightKey ? 1.0f : 0.0f) - (freeLeftKey ? 1.0f : 0.0f);
+				float up = (freeUpKey ? 1.0f : 0.0f) - (freeDownKey ? 1.0f : 0.0f);
+				if (forward != 0 || right != 0 || up != 0)
+				{
+					float speed = 0.60f * (isShiftHeld ? FREE_CAMERA_FAST_MULTIPLIER : 1.0f);
+					braidStage->MoveView(forward, right, up, speed, Seconds{ realSeconds });
+				}
+			}
 			else if (mode == EAnimatrixMode::Analysis)
 			{
 				float forward = (freeForwardKey ? 1.0f : 0.0f) - (freeBackKey ? 1.0f : 0.0f);
@@ -2182,6 +2201,7 @@ namespace
 				else if (auto* gs = ActiveGarmentStage()) gs->RotateViewBy(turn);
 				else if (mode == EAnimatrixMode::KeyFramePose) poseStage->RotateViewBy(turn);
 				else if (mode == EAnimatrixMode::HairEditor) hairStage->RotateViewBy(turn);
+				else if (mode == EAnimatrixMode::BraidEditor) braidStage->RotateViewBy(turn);
 				else if (mode == EAnimatrixMode::Analysis) analysisStage->RotateViewBy(turn);
 				else stage->RotateViewBy(turn);
 			}
@@ -2229,6 +2249,7 @@ namespace
 			poseStage->GetTelemetry(pt);
 			gui->UpdatePosePage(pt);
 			gui->UpdateHairPage(hairStage->Telemetry());
+			gui->UpdateBraidPage(braidStage->Telemetry());
 			{
 				AnalysisTelemetry at;
 				analysisStage->GetTelemetry(OUT at);
@@ -3007,6 +3028,14 @@ namespace
 			case EAnimatrixAction::ModeBodywearDesign: SetMode(EAnimatrixMode::BodywearDesign); break;
 			case EAnimatrixAction::ModeKeyFramePose: SetMode(EAnimatrixMode::KeyFramePose); break;
 			case EAnimatrixAction::ModeHairEditor: SetMode(EAnimatrixMode::HairEditor); break;
+			case EAnimatrixAction::ModeBraidEditor: SetMode(EAnimatrixMode::BraidEditor); break;
+			case EAnimatrixAction::BraidPatternPlain: { BraidEditorSettings bs = braidStage->Settings(); bs.pattern = EBraidPattern::Plain; braidStage->SetSettings(bs); break; }
+			case EAnimatrixAction::BraidPatternRound4: { BraidEditorSettings bs = braidStage->Settings(); bs.pattern = EBraidPattern::Round4; braidStage->SetSettings(bs); break; }
+			case EAnimatrixAction::BraidPatternFishtail: { BraidEditorSettings bs = braidStage->Settings(); bs.pattern = EBraidPattern::Fishtail; braidStage->SetSettings(bs); break; }
+			case EAnimatrixAction::BraidPatternRope: { BraidEditorSettings bs = braidStage->Settings(); bs.pattern = EBraidPattern::Rope; braidStage->SetSettings(bs); break; }
+			case EAnimatrixAction::BraidApplyTexture: braidStage->ApplyTextureToTubes(); break;
+			case EAnimatrixAction::BraidClearTexture: braidStage->ClearTextureFromTubes(); break;
+			case EAnimatrixAction::BraidViewReset: braidStage->ResetView(); ReleaseCameraKeys(); break;
 			case EAnimatrixAction::ModeAnalysis:
 			{
 				RefreshSavedCombatLogs();
@@ -3194,6 +3223,7 @@ namespace
 					action == EAnimatrixAction::HairPreviewTangent ? EHairMapPreview::Tangent :
 					EHairMapPreview::Colour;
 				hairStage->SetCardSettings(hs);
+				braidStage->SetCardSettings(hs);
 				break;
 			}
 			case EAnimatrixAction::PoseGroupFullBody: poseStage->SetBoneGroup(EPoseBoneGroup::FullBody); break;
@@ -4019,6 +4049,7 @@ namespace
 				else if (part == 26) hs.tipColour = rgb;
 				else if (part == 27) hs.variationColour = rgb;
 				hairStage->SetCardSettings(hs);
+				braidStage->SetCardSettings(hs);
 				return;
 			}
 			if (part >= 19 && part <= 24)
@@ -4158,6 +4189,7 @@ namespace
 				HairCardSettings hs = hairStage->CardSettings();
 				hs.strandCount = (int32)(value + 0.5f);
 				hairStage->SetCardSettings(hs);
+				braidStage->SetCardSettings(hs);
 				break;
 			}
 			case EAnimatrixSetting::HairLength:
@@ -4165,6 +4197,7 @@ namespace
 				HairCardSettings hs = hairStage->CardSettings();
 				hs.hairLength = value;
 				hairStage->SetCardSettings(hs);
+				braidStage->SetCardSettings(hs);
 				break;
 			}
 			case EAnimatrixSetting::HairTangleChance:
@@ -4172,6 +4205,7 @@ namespace
 				HairCardSettings hs = hairStage->CardSettings();
 				hs.tangleChance = value;
 				hairStage->SetCardSettings(hs);
+				braidStage->SetCardSettings(hs);
 				break;
 			}
 			case EAnimatrixSetting::HairTangleAmount:
@@ -4179,6 +4213,7 @@ namespace
 				HairCardSettings hs = hairStage->CardSettings();
 				hs.tangleAmount = value;
 				hairStage->SetCardSettings(hs);
+				braidStage->SetCardSettings(hs);
 				break;
 			}
 			case EAnimatrixSetting::HairSeed:
@@ -4186,6 +4221,70 @@ namespace
 				HairCardSettings hs = hairStage->CardSettings();
 				hs.seed = (int32)(value + 0.5f);
 				hairStage->SetCardSettings(hs);
+				braidStage->SetCardSettings(hs);
+				break;
+			}
+			case EAnimatrixSetting::BraidStrandCount:
+			{
+				BraidEditorSettings bs = braidStage->Settings();
+				bs.strandCount = (int32)(value + 0.5f);
+				braidStage->SetSettings(bs);
+				break;
+			}
+			case EAnimatrixSetting::BraidCrossingPitch:
+			{
+				BraidEditorSettings bs = braidStage->Settings();
+				bs.crossingPitch = value;
+				braidStage->SetSettings(bs);
+				break;
+			}
+			case EAnimatrixSetting::BraidLateralSpread:
+			{
+				BraidEditorSettings bs = braidStage->Settings();
+				bs.lateralSpread = value;
+				braidStage->SetSettings(bs);
+				break;
+			}
+			case EAnimatrixSetting::BraidTubeRadius:
+			{
+				BraidEditorSettings bs = braidStage->Settings();
+				bs.tubeRadius = value;
+				braidStage->SetSettings(bs);
+				break;
+			}
+			case EAnimatrixSetting::BraidTaper:
+			{
+				BraidEditorSettings bs = braidStage->Settings();
+				bs.taper = value;
+				braidStage->SetSettings(bs);
+				break;
+			}
+			case EAnimatrixSetting::BraidTightness:
+			{
+				BraidEditorSettings bs = braidStage->Settings();
+				bs.tightness = value;
+				braidStage->SetSettings(bs);
+				break;
+			}
+			case EAnimatrixSetting::BraidTotalLength:
+			{
+				BraidEditorSettings bs = braidStage->Settings();
+				bs.totalLength = value;
+				braidStage->SetSettings(bs);
+				break;
+			}
+			case EAnimatrixSetting::BraidLengthSegments:
+			{
+				BraidEditorSettings bs = braidStage->Settings();
+				bs.lengthSegments = (int32)(value + 0.5f);
+				braidStage->SetSettings(bs);
+				break;
+			}
+			case EAnimatrixSetting::BraidRadialSegments:
+			{
+				BraidEditorSettings bs = braidStage->Settings();
+				bs.radialSegments = (int32)(value + 0.5f);
+				braidStage->SetSettings(bs);
 				break;
 			}
 			case EAnimatrixSetting::HairCardLength:
@@ -4748,6 +4847,8 @@ namespace
 			if (mode == EAnimatrixMode::KeyFramePose) poseStage->Activate();
 			hairStage->Build(config);
 			if (mode == EAnimatrixMode::HairEditor) hairStage->Activate();
+			braidStage->Build(config);
+			if (mode == EAnimatrixMode::BraidEditor) braidStage->Activate();
 			analysisStage->Build(config);
 			if (mode == EAnimatrixMode::Analysis) analysisStage->Activate();
 			// List the saved hair styles, buns, morphs and combat logs, so their combos are filled from the start rather than only after a reload
@@ -4850,7 +4951,7 @@ namespace
 			if (IsGarmentMode(oldMode) && oldMode != mode)
 			{
 				garmentStages[GarmentKindIndex(oldMode)]->Deactivate();
-				if (!IsGarmentMode(mode) && mode != EAnimatrixMode::ShoeDesign && mode != EAnimatrixMode::Cloth && mode != EAnimatrixMode::Weapons && mode != EAnimatrixMode::KeyFramePose && mode != EAnimatrixMode::HairEditor && mode != EAnimatrixMode::Analysis)
+				if (!IsGarmentMode(mode) && mode != EAnimatrixMode::ShoeDesign && mode != EAnimatrixMode::Cloth && mode != EAnimatrixMode::Weapons && mode != EAnimatrixMode::KeyFramePose && mode != EAnimatrixMode::HairEditor && mode != EAnimatrixMode::Analysis && mode != EAnimatrixMode::BraidEditor)
 				{
 					stage->ActivateScene();
 				}
@@ -4859,7 +4960,7 @@ namespace
 			if (oldMode == EAnimatrixMode::KeyFramePose && mode != EAnimatrixMode::KeyFramePose)
 			{
 				poseStage->Deactivate();
-				if (!IsGarmentMode(mode) && mode != EAnimatrixMode::ShoeDesign && mode != EAnimatrixMode::Cloth && mode != EAnimatrixMode::Weapons && mode != EAnimatrixMode::HairEditor && mode != EAnimatrixMode::Analysis)
+				if (!IsGarmentMode(mode) && mode != EAnimatrixMode::ShoeDesign && mode != EAnimatrixMode::Cloth && mode != EAnimatrixMode::Weapons && mode != EAnimatrixMode::HairEditor && mode != EAnimatrixMode::Analysis && mode != EAnimatrixMode::BraidEditor)
 				{
 					stage->ActivateScene();
 				}
@@ -4914,7 +5015,7 @@ namespace
 				hairStage->ExportCurrentHair(OUT hairNow);
 				stage->ApplyHairEditorSnapshot(hairNow);
 				hairStage->Deactivate();
-				if (!IsGarmentMode(mode) && mode != EAnimatrixMode::ShoeDesign && mode != EAnimatrixMode::Cloth && mode != EAnimatrixMode::Weapons && mode != EAnimatrixMode::KeyFramePose && mode != EAnimatrixMode::Analysis)
+				if (!IsGarmentMode(mode) && mode != EAnimatrixMode::ShoeDesign && mode != EAnimatrixMode::Cloth && mode != EAnimatrixMode::Weapons && mode != EAnimatrixMode::KeyFramePose && mode != EAnimatrixMode::Analysis && mode != EAnimatrixMode::BraidEditor)
 				{
 					stage->ActivateScene();
 				}
@@ -4936,7 +5037,7 @@ namespace
 			if (oldMode == EAnimatrixMode::Analysis && mode != EAnimatrixMode::Analysis)
 			{
 				analysisStage->Deactivate();
-				if (!IsGarmentMode(mode) && mode != EAnimatrixMode::ShoeDesign && mode != EAnimatrixMode::Cloth && mode != EAnimatrixMode::Weapons && mode != EAnimatrixMode::KeyFramePose && mode != EAnimatrixMode::HairEditor)
+				if (!IsGarmentMode(mode) && mode != EAnimatrixMode::ShoeDesign && mode != EAnimatrixMode::Cloth && mode != EAnimatrixMode::Weapons && mode != EAnimatrixMode::KeyFramePose && mode != EAnimatrixMode::HairEditor && mode != EAnimatrixMode::BraidEditor)
 				{
 					stage->ActivateScene();
 				}
@@ -4953,6 +5054,20 @@ namespace
 					analysisStage->LoadLog(savedCombatLogs[(size_t)selectedCombatLogIdx].c_str(), OUT st, sizeof(st));
 					if (st[0]) SetStatus(st);
 				}
+			}
+			if (oldMode == EAnimatrixMode::BraidEditor && mode != EAnimatrixMode::BraidEditor)
+			{
+				braidStage->Deactivate();
+				if (!IsGarmentMode(mode) && mode != EAnimatrixMode::ShoeDesign && mode != EAnimatrixMode::Cloth && mode != EAnimatrixMode::Weapons && mode != EAnimatrixMode::KeyFramePose && mode != EAnimatrixMode::HairEditor && mode != EAnimatrixMode::Analysis)
+				{
+					stage->ActivateScene();
+				}
+			}
+
+			if (mode == EAnimatrixMode::BraidEditor && oldMode != EAnimatrixMode::BraidEditor)
+			{
+				braidStage->SetCardSettings(hairStage->CardSettings());
+				braidStage->Activate();
 			}
 			UpdateHighlight();
 		}
@@ -5657,6 +5772,20 @@ namespace
 				}
 				return;
 			}
+			else if (mode == EAnimatrixMode::BraidEditor)
+			{
+				switch (key.VKey)
+				{
+				case KEY_R: action = EAnimatrixAction::BraidViewReset; break;
+				case KEY_F5: action = EAnimatrixAction::ReloadConfig; break;
+				case KEY_TAB: action = EAnimatrixAction::TogglePanel; break;
+				default: break;
+				}
+				if (action != EAnimatrixAction::None && !key.IsUp() && (key.Flags & 0x4000) == 0)
+				{
+					Execute(action);
+				}
+			}
 			else if (mode == EAnimatrixMode::Analysis)
 			{
 				// The Analysis mode has none of the walk's shortcuts. The steps repeat while held
@@ -5902,6 +6031,7 @@ namespace
 				else if (auto* gs = ActiveGarmentStage()) gs->DragView(me.dx, me.dy);
 				else if (mode == EAnimatrixMode::KeyFramePose) poseStage->DragView(me.dx, me.dy);
 				else if (mode == EAnimatrixMode::HairEditor) hairStage->DragView(me.dx, me.dy);
+				else if (mode == EAnimatrixMode::BraidEditor) braidStage->DragView(me.dx, me.dy);
 				else if (mode == EAnimatrixMode::Analysis) analysisStage->DragView(me.dx, me.dy);
 				else stage->DragView(me.dx, me.dy);
 			}
@@ -5920,6 +6050,7 @@ namespace
 					if (hairStage->HasSelectedCard()) hairStage->RotateSelectedCardBy(clicks);
 					else hairStage->ZoomBy(clicks);
 				}
+				else if (mode == EAnimatrixMode::BraidEditor) braidStage->ZoomBy(clicks);
 				else if (mode == EAnimatrixMode::Analysis) analysisStage->ZoomBy(clicks);
 				else stage->ZoomBy(clicks);
 			}

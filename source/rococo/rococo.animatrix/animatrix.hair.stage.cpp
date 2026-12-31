@@ -1056,284 +1056,17 @@ namespace Rococo::Animatrix
 			}
 
 
-			// Groups the LOD 0 triangles of a hair appendage into UV islands: triangles are joined when they share an edge whose two ends match in position and UV.
-			// Each island is one card of the atlas. Its UVs are then stretched onto the full 0..1 strip, keeping the authored direction, so low V stays the root.
-			// Every other island has U mirrored, which cuts repetition when many cards share one atlas region. Only this stage's copy of the corners is changed.
-			void RemapHairCardIslands(const Geometry::ILod& lod, cstr subName, Apparel::CoveredBodyCorner* corners, int32 cornerCount)
-			{
-				int32 triangleCount = 0;
-				for (int32 s = 0; s < lod.GetSectionCount(); s++)
-				{
-					triangleCount += (int32)lod.GetSection(s).GetTriangleArray().nElements;
-				}
-				if (triangleCount <= 0 || cornerCount < 3 * triangleCount) return;
-
-				bool anyHairSection = false;
-				for (int32 s = 0; s < lod.GetSectionCount(); s++)
-				{
-					if (SectionIsHair(subName, s)) anyHairSection = true;
-				}
-
-				auto vertices = lod.GetVertexArray();
-
-				struct CornerKey
-				{
-					int32 px = 0;
-					int32 py = 0;
-					int32 pz = 0;
-					int32 u = 0;
-					int32 v = 0;
-				};
-				struct EdgeRef
-				{
-					CornerKey a;
-					CornerKey b;
-					int32 triangle = 0;
-				};
-
-				auto quantize = [](float value, float scale) -> int32
-				{
-					return (int32)floorf(value * scale + 0.5f);
-				};
-				auto keyOf = [&](int32 index) -> CornerKey
-				{
-					CornerKey key;
-					if (index < 0 || (size_t)index >= vertices.nElements) return key;
-					const auto& src = vertices.data[index];
-					key.px = quantize(src.position.x, 100000.0f);
-					key.py = quantize(src.position.y, 100000.0f);
-					key.pz = quantize(src.position.z, 100000.0f);
-					key.u = quantize(src.uv.x, 100000.0f);
-					key.v = quantize(src.uv.y, 100000.0f);
-					return key;
-				};
-				auto lessKey = [](const CornerKey& a, const CornerKey& b) -> bool
-				{
-					if (a.px != b.px) return a.px < b.px;
-					if (a.py != b.py) return a.py < b.py;
-					if (a.pz != b.pz) return a.pz < b.pz;
-					if (a.u != b.u) return a.u < b.u;
-					return a.v < b.v;
-				};
-				auto sameKey = [](const CornerKey& a, const CornerKey& b) -> bool
-				{
-					return a.px == b.px && a.py == b.py && a.pz == b.pz && a.u == b.u && a.v == b.v;
-				};
-
-				std::vector<uint8> remapTriangle((size_t)triangleCount, 0);
-				std::vector<int32> parent((size_t)triangleCount, 0);
-				for (int32 t = 0; t < triangleCount; t++) parent[(size_t)t] = t;
-
-				auto findRoot = [&](int32 x) -> int32
-				{
-					while (parent[(size_t)x] != x)
-					{
-						parent[(size_t)x] = parent[(size_t)parent[(size_t)x]];
-						x = parent[(size_t)x];
-					}
-					return x;
-				};
-
-				std::vector<EdgeRef> edges;
-				edges.reserve((size_t)triangleCount * 3);
-				int32 triangleIndex = 0;
-				for (int32 s = 0; s < lod.GetSectionCount(); s++)
-				{
-					bool remap = !anyHairSection || SectionIsHair(subName, s);
-					auto triangles = lod.GetSection(s).GetTriangleArray();
-					for (size_t i = 0; i < triangles.nElements; i++, triangleIndex++)
-					{
-						if (!remap) continue;
-						remapTriangle[(size_t)triangleIndex] = 1;
-						Geometry::Triangle tri = triangles.data[i];
-						int32 idx[3] = { tri.A, tri.B, tri.C };
-						for (int32 k = 0; k < 3; k++)
-						{
-							EdgeRef edge;
-							edge.a = keyOf(idx[k]);
-							edge.b = keyOf(idx[(k + 1) % 3]);
-							if (lessKey(edge.b, edge.a)) std::swap(edge.a, edge.b);
-							edge.triangle = triangleIndex;
-							edges.push_back(edge);
-						}
-					}
-				}
-
-				std::sort(edges.begin(), edges.end(), [&](const EdgeRef& lhs, const EdgeRef& rhs)
-				{
-					if (!sameKey(lhs.a, rhs.a)) return lessKey(lhs.a, rhs.a);
-					if (!sameKey(lhs.b, rhs.b)) return lessKey(lhs.b, rhs.b);
-					return lhs.triangle < rhs.triangle;
-				});
-
-				for (size_t i = 1; i < edges.size(); i++)
-				{
-					if (sameKey(edges[i].a, edges[i - 1].a) && sameKey(edges[i].b, edges[i - 1].b))
-					{
-						int32 ra = findRoot(edges[i].triangle);
-						int32 rb = findRoot(edges[i - 1].triangle);
-						if (ra != rb) parent[(size_t)ra] = rb;
-					}
-				}
-
-				std::vector<int32> islandOf((size_t)triangleCount, -1);
-				std::vector<int32> islandRoot;
-				for (int32 t = 0; t < triangleCount; t++)
-				{
-					if (!remapTriangle[(size_t)t]) continue;
-					int32 root = findRoot(t);
-					int32 island = -1;
-					for (size_t k = 0; k < islandRoot.size(); k++)
-					{
-						if (islandRoot[k] == root) { island = (int32)k; break; }
-					}
-					if (island < 0)
-					{
-						island = (int32)islandRoot.size();
-						islandRoot.push_back(root);
-					}
-					islandOf[(size_t)t] = island;
-				}
-
-				int32 islandCount = (int32)islandRoot.size();
-				if (islandCount <= 0) return;
-
-				std::vector<float> uMin((size_t)islandCount, 0.0f);
-				std::vector<float> uMax((size_t)islandCount, 0.0f);
-				std::vector<float> vMin((size_t)islandCount, 0.0f);
-				std::vector<float> vMax((size_t)islandCount, 0.0f);
-				std::vector<uint8> seen((size_t)islandCount, 0);
-				for (int32 t = 0; t < triangleCount; t++)
-				{
-					int32 island = islandOf[(size_t)t];
-					if (island < 0) continue;
-					for (int32 k = 0; k < 3; k++)
-					{
-						Vec2 uv = corners[3 * t + k].uv;
-						if (!seen[(size_t)island])
-						{
-							uMin[(size_t)island] = uMax[(size_t)island] = uv.x;
-							vMin[(size_t)island] = vMax[(size_t)island] = uv.y;
-							seen[(size_t)island] = 1;
-						}
-						else
-						{
-							uMin[(size_t)island] = min(uMin[(size_t)island], uv.x);
-							uMax[(size_t)island] = max(uMax[(size_t)island], uv.x);
-							vMin[(size_t)island] = min(vMin[(size_t)island], uv.y);
-							vMax[(size_t)island] = max(vMax[(size_t)island], uv.y);
-						}
-					}
-				}
-
-				for (int32 t = 0; t < triangleCount; t++)
-				{
-					int32 island = islandOf[(size_t)t];
-					if (island < 0) continue;
-					float du = uMax[(size_t)island] - uMin[(size_t)island];
-					float dv = vMax[(size_t)island] - vMin[(size_t)island];
-					bool mirror = (island & 1) != 0;
-					for (int32 k = 0; k < 3; k++)
-					{
-						Vec2& uv = corners[3 * t + k].uv;
-						float u = du > 1.0e-6f ? (uv.x - uMin[(size_t)island]) / du : 0.5f;
-						float v = dv > 1.0e-6f ? (uv.y - vMin[(size_t)island]) / dv : 0.5f;
-						u = clamp(u, 0.0f, 1.0f);
-						v = clamp(v, 0.0f, 1.0f);
-						if (mirror) u = 1.0f - u;
-						uv.x = u;
-						uv.y = v;
-					}
-				}
-			}
-
-			// Builds a stage-owned skinned mesh for a hair appendage with the generated hair card textures attached
+			// Builds a stage-owned skinned mesh for a hair appendage with the generated hair card textures attached.
+			// The mesh, the UV remap and the sections are made by BuildAppliedHairCardMesh, which the locomotion stage shares
 			bool BuildAppliedHairMesh(int32 hairSlot, int32 appIndex)
 			{
-				if (appIndex < 0 || appIndex >= appendageCount) return false;
-				ROID srcEntity = appendageIds[appIndex];
-				cstr subName = config.doll.appendages[appIndex].c_str();
-
-				auto skeleton = API::ForISkeletonComponent::Get(srcEntity);
-				auto* subModel = skeleton ? skeleton->DollSubModel() : nullptr;
-				if (!subModel || subModel->GetLODCount() <= 0) return false;
-
-				const Geometry::ILod& lod = subModel->Lod(0);
-				int32 triangleCount = 0;
-				int32 cornerCapacity = 0;
-				for (int32 s = 0; s < lod.GetSectionCount(); s++)
-				{
-					int32 n = (int32)lod.GetSection(s).GetTriangleArray().nElements;
-					triangleCount += n;
-					cornerCapacity += 3 * n;
-				}
-				if (triangleCount <= 0) return false;
-
-				std::vector<uint8> covered((size_t)triangleCount, 0);
-				std::vector<Apparel::CoveredBodyCorner> corners((size_t)cornerCapacity);
-				int32 cornerCount = Apparel::BuildCoveredBodySkin(*subModel, FoldHelpersOf(subName), subName, Graphics::BoneMatrices::BONE_MATRIX_CAPACITY, covered.data(), triangleCount, corners.data(), cornerCapacity);
-				RemapHairCardIslands(lod, subName, corners.data(), cornerCount);
-
-				char meshName[96];
+				if (appIndex < 0 || appIndex >= appendageCount || !cardTextures) return false;
+				char meshName[96] = {};
 				SafeFormat(meshName, "animatrix.hair.cards.%d", hairSlot);
-
-				auto& mb = platform.graphics.meshes;
-				mb.Begin(to_fstring(meshName));
-				for (int32 i = 0; i + 2 < cornerCount; i += 3)
+				ROID id{};
+				if (!BuildAppliedHairCardMesh(platform, config.doll, appendageIds[appIndex], config.doll.appendages[appIndex].c_str(), dollModelId, dollModelMatrix, *cardTextures, meshName, OUT id))
 				{
-					ObjectVertex v[3];
-					Graphics::BoneWeights w[3];
-					for (int32 k = 0; k < 3; k++)
-					{
-						const Apparel::CoveredBodyCorner& c = corners[(size_t)(i + k)];
-						v[k] = ObjectVertex{};
-						v[k].position = c.position;
-						v[k].normal = c.normal;
-						v[k].uv = c.uv;
-						v[k].material = MaterialVertexData::Untextured(c.colour, c.gloss);
-						for (int32 b = 0; b < Apparel::CoveredBodyBoneWeights::MAX_BONES_PER_VERTEX; b++)
-						{
-							w[k].index[b] = c.boneWeights.index[b];
-							w[k].weight[b] = c.boneWeights.weight[b];
-						}
-					}
-					mb.AddTriangle(v[0], v[1], v[2]);
-					mb.AddBoneWeights(w[0], w[1], w[2]);
-				}
-				mb.End(false, false);
-				mb.SetShadowCasting(to_fstring(meshName), true);
-				mb.SetSpecialAmbientShader(to_fstring(meshName), "!shaders/compiled/skinned_2bone.ambient.vs"_fstring, "!shaders/compiled/g.object.ps"_fstring, false);
-				mb.SetSpecialSpotlightShader(to_fstring(meshName), "!shaders/compiled/skinned_2bone.vs"_fstring, "!shaders/compiled/object.ps"_fstring, false);
-
-				ID_SYS_MESH meshId;
-				AABB bounds;
-				if (!mb.TryGetByName(meshName, OUT meshId, OUT bounds)) return false;
-
-				int32 sectionCount = lod.GetSectionCount();
-				std::vector<RAL::RALMeshSection> sections((size_t)sectionCount);
-				for (int32 s = 0; s < sectionCount; s++)
-				{
-					RAL::RALMeshSection& section = sections[(size_t)s];
-					Texturing::SectionVertexRange range = Texturing::GetSectionVertexRange(lod, s);
-					section.firstVertex = (uint32)range.firstVertex;
-					section.vertexCount = (uint32)range.vertexCount;
-					section.isHidden = SectionIsHiddenInConfig(subName, s);
-					section.colour = cardTextures->ColourTexture();
-					section.hairPalette = cardTextures->PaletteTexture();
-					section.normal = cardTextures->NormalTexture();
-					section.srmf = cardTextures->SrmfTexture();
-					section.hairTangent = cardTextures->TangentTexture();
-					section.isAlphaClipped = true;
-					section.isTwoSided = true;
-					section.psAmbientShader = platform.graphics.renderer.Shaders().CreatePixelShader("!shaders/compiled/doll.g.cns.clip.hair.scales.ps");
-				}
-				platform.graphics.renderer.Meshes().SetMeshSections(meshId, sections.data(), (uint32)sections.size());
-
-				ROID id = CreateBodyEntity(meshName);
-				platform.world.dollHouse.BindSkinnedBody(id, dollModelId, to_fstring(subName));
-				if (auto body = API::ForIBodyComponent::Get(id))
-				{
-					body->SetMesh(meshId);
+					return false;
 				}
 				appliedHairIds[appliedHairCount++] = id;
 				return true;
@@ -2795,6 +2528,13 @@ namespace Rococo::Animatrix
 				// Show hair displays the doll's own hair, or that hair with the generated strip applied. That is the current hair
 				if (showHair)
 				{
+					if (isApplied && appliedHairCount > 0)
+					{
+						// The applied copy is the doll's own hair cards with the generated strip, so carry the strip settings with it
+						snapshot.kind = EHairEditorCarry::Applied;
+						snapshot.appliedSettings = cardSettings;
+						return;
+					}
 					snapshot.kind = EHairEditorCarry::Original;
 					return;
 				}

@@ -759,7 +759,7 @@ namespace Rococo::Animatrix
 					if (rf.armour)
 					{
 						if (rf.armour->EntityId()) sb.AddDynamicObject(rf.armour->EntityId());
-						if (rf.armour->MailEntityId()) sb.AddStatics(rf.armour->MailEntityId());
+						if (rf.armour->MailEntityId()) sb.AddDynamicObject(rf.armour->MailEntityId());
 					}
 					if (rf.weaponId) sb.AddDynamicObject(rf.weaponId);
 				}

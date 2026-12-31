@@ -146,6 +146,9 @@ namespace
 		ROID customHairEntityId;
 		bool customHairActive = false;
 		uint32 customHairDollGeneration = 0;
+		ROID appliedHairIds[MAX_DOLL_APPENDAGES];
+		HString appliedHairMeshNames[MAX_DOLL_APPENDAGES];
+		int32 appliedHairCount = 0;
 		bool hasDoll = false;
 		HString dollError;
 
@@ -1298,6 +1301,7 @@ namespace
 				platform.graphics.scene.AdvanceAnimations(Seconds{ 0.0f });
 			}
 			ReleaseCustomHair();
+			ReleaseAppliedHair();
 			if (bodyId) platform.world.ECS.Deprecate(bodyId);
 			for (int32 i = 0; i < appendageEntityCount; i++)
 			{
@@ -1814,12 +1818,16 @@ namespace
 				sb.AddDynamicObject(bodyId);
 				for (int32 i = 0; i < appendageEntityCount; i++)
 				{
-					if (customHairActive && appendageIsHair[i]) continue;
+					if ((customHairActive || appliedHairCount > 0) && appendageIsHair[i]) continue;
 					sb.AddDynamicObject(appendageIds[i]);
 				}
 				if (customHairActive && customHairEntityId)
 				{
 					sb.AddDynamicObject(customHairEntityId);
+				}
+				for (int32 i = 0; i < appliedHairCount; i++)
+				{
+					if (appliedHairIds[i]) sb.AddDynamicObject(appliedHairIds[i]);
 				}
 				// The garments the doll dresser shows: the shirt, the trousers and the soles
 				if (dresserBodyGiven)
@@ -1856,7 +1864,7 @@ namespace
 					if (armour->EntityId()) sb.AddDynamicObject(armour->EntityId());
 					if (armour->MailEntityId())
 					{
-						sb.AddStatics(armour->MailEntityId());
+						sb.AddDynamicObject(armour->MailEntityId());
 					}
 				}
 			}
@@ -2511,6 +2519,8 @@ namespace
 				UpdateDresser();
 			}
 			isBoneMeshStale = true;
+			// The morph changed the bind-pose hair cards, so the applied copy is built again from them
+			if (editorHair.kind == EHairEditorCarry::Applied) RebuildAppliedHair();
 			RebuildSceneList();
 		}
 
@@ -2887,6 +2897,58 @@ namespace
 			customHairActive = false;
 		}
 
+		void ReleaseAppliedHair()
+		{
+			for (int32 i = 0; i < appliedHairCount; i++)
+			{
+				if (appliedHairIds[i] && platform.world.ECS.IsActive(appliedHairIds[i]))
+				{
+					platform.world.ECS.Deprecate(appliedHairIds[i]);
+				}
+				appliedHairIds[i] = ROID();
+				if (appliedHairMeshNames[i].length() > 0)
+				{
+					platform.graphics.meshes.Delete(to_fstring(appliedHairMeshNames[i]));
+					appliedHairMeshNames[i] = "";
+				}
+			}
+			appliedHairCount = 0;
+		}
+
+		// Rebuilds the doll's own hair cards with the generated strip the hair editor applied, from this doll's current skin
+		void RebuildAppliedHair()
+		{
+			ReleaseAppliedHair();
+			ReleaseCustomHair();
+			customHairDollGeneration = dollGeneration;
+			if (!hasDoll || editorHair.kind != EHairEditorCarry::Applied) return;
+			if (!hairStyleTexCache) hairStyleTexCache = CreateHairStyleTextureCache(platform);
+			IHairCardTextures& textures = hairStyleTexCache->GetOrCreate(editorHair.appliedSettings);
+			textures.EnsureGenerated(editorHair.appliedSettings);
+
+			int32 hairIndices[MAX_DOLL_APPENDAGES] = {};
+			int32 hairCount = CollectAppliedHairAppendages(config.doll, OUT hairIndices, MAX_DOLL_APPENDAGES);
+			auto body = API::ForIBodyComponent::Get(bodyId);
+			Matrix4x4 model = body ? body->Model() : Matrix4x4::Identity();
+			for (int32 h = 0; h < hairCount; h++)
+			{
+				int32 appIndex = hairIndices[h];
+				if (appIndex < 0 || appIndex >= appendageEntityCount) continue;
+				char meshName[96] = {};
+				SafeFormat(meshName, "animatrix.stage.applied.hair.%d", h);
+				ROID id{};
+				if (!BuildAppliedHairCardMesh(platform, config.doll, appendageIds[appIndex], appendageSubModels[appIndex].c_str(), dollModelId, model, textures, meshName, OUT id))
+				{
+					platform.graphics.meshes.Delete(to_fstring(meshName));
+					continue;
+				}
+				platform.world.dollHouse.FollowIK(id, bodyId);
+				appliedHairIds[appliedHairCount] = id;
+				appliedHairMeshNames[appliedHairCount] = meshName;
+				appliedHairCount++;
+			}
+		}
+
 		void CollectHeadLocalPoints(OUT std::vector<Vec3>& outPts) const
 		{
 			outPts.clear();
@@ -2966,8 +3028,23 @@ namespace
 		{
 			if (editorHair.kind != EHairEditorCarry::None && customHairDollGeneration != dollGeneration && hasDoll)
 			{
-				RebuildCustomHair();
+				if (editorHair.kind == EHairEditorCarry::Applied) RebuildAppliedHair();
+				else RebuildCustomHair();
 				RebuildSceneList();
+			}
+			if (appliedHairCount > 0)
+			{
+				// Applied hair is skinned like the doll's own hair, so it takes the body's model matrix when the doll is moved or turned
+				auto appliedBody = API::ForIBodyComponent::Get(bodyId);
+				if (appliedBody)
+				{
+					Matrix4x4 model = appliedBody->Model();
+					for (int32 i = 0; i < appliedHairCount; i++)
+					{
+						auto hairBody = API::ForIBodyComponent::Get(appliedHairIds[i]);
+						if (hairBody) hairBody->SetModelMatrix(model);
+					}
+				}
 			}
 			if (!customHairActive || !customHairEntityId) return;
 			int32 headBone = FindHeadBone();
@@ -2985,10 +3062,16 @@ namespace
 			if (snapshot.kind == EHairEditorCarry::Original)
 			{
 				ReleaseCustomHair();
+				ReleaseAppliedHair();
 				customHairDollGeneration = dollGeneration;
+			}
+			else if (snapshot.kind == EHairEditorCarry::Applied)
+			{
+				RebuildAppliedHair();
 			}
 			else
 			{
+				ReleaseAppliedHair();
 				RebuildCustomHair();
 			}
 			RebuildSceneList();

@@ -2637,7 +2637,7 @@ namespace
 					if (armour->EntityId()) sb.AddDynamicObject(armour->EntityId());
 					if (armour->MailEntityId())
 					{
-						sb.AddStatics(armour->MailEntityId());
+						sb.AddDynamicObject(armour->MailEntityId());
 					}
 				}
 			}

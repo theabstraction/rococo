@@ -97,7 +97,7 @@ namespace
 	constexpr int32 TELEMETRY_LINES = 10;
 	constexpr int32 MAX_BUTTONS = 480;
 	constexpr int32 MAX_SLIDERS = 512;   // Sliders of every panel and page together, the left panel and the hair panels included
-	constexpr int32 TAB_COUNT = 17;         // EPanelTab: Stage..ShoeDesign + ShirtDesign, TrousersDesign, OutfitDesign, TightsDesign, BodywearDesign, KeyFramePose
+	constexpr int32 TAB_COUNT = 18;         // EPanelTab: Stage..Analysis + BraidEditor
 	constexpr int32 TOOLBAR_HEIGHT = 40;    // The toolbar at the top left: File, then the tools of the modes, with 32 x 32 icons
 	constexpr int32 TOOL_WIDTH = 40;
 	constexpr int32 FILE_BUTTON_WIDTH = 56;
@@ -117,7 +117,7 @@ namespace
 	constexpr cstr BARBER_ICON = "!textures/toolbars/barber.tif"; // The Hair Editor: a barber pole
 	constexpr cstr CAMERA_ICON = "!textures/toolbars/camera.tif"; // Combat recorder snapshot
 	constexpr cstr ANALYSIS_ICON = "!textures/toolbars/analysis.tif"; // Combat Analysis mode
-	constexpr int32 MODE_TOOL_COUNT = 13;   // Locomotion, Face, Weapons, Cloth, ShoeDesign, ShirtDesign, TrousersDesign, OutfitDesign, TightsDesign, BodywearDesign and KeyFramePose
+	constexpr int32 MODE_TOOL_COUNT = 14;   // Locomotion .. Analysis + BraidEditor
 	constexpr int32 TAB_STRIP_HEIGHT = 22;
 	constexpr int32 ALWAYS_ON_PAGE = -1;    // A row above the tabs, on show whatever the tab
 	constexpr cstr CLOTHING_SECTION_META = "ClothingSection";
@@ -660,7 +660,14 @@ namespace
 		case EAnimatrixAction::ToggleGarmentSeams:
 		case EAnimatrixAction::ModeKeyFramePose:
 		case EAnimatrixAction::ModeHairEditor:
+		case EAnimatrixAction::ModeBraidEditor:
 		case EAnimatrixAction::ModeAnalysis:
+		case EAnimatrixAction::BraidPatternPlain:
+		case EAnimatrixAction::BraidPatternRound4:
+		case EAnimatrixAction::BraidPatternFishtail:
+		case EAnimatrixAction::BraidPatternRope:
+		case EAnimatrixAction::BraidApplyTexture:
+		case EAnimatrixAction::BraidClearTexture:
 		case EAnimatrixAction::CombatRecordToggle:
 		case EAnimatrixAction::CombatRecordExpandToggle:
 		case EAnimatrixAction::AnalysisPlayPause:
@@ -871,6 +878,13 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		SliderRow* analysisLoopEndSlider = nullptr;
 		int32 analysisSliderMaxFrame = 1;
 		AnalysisTelemetry analysisShown = {};
+		BraidEditorTelemetry braidShown = {};
+		IGRWidgetText* braidGeomText = nullptr;
+		HString braidGeomLine;
+		IGRWidgetText* braidPerfText = nullptr;
+		HString braidPerfLine;
+		IGRWidgetText* braidStatusText = nullptr;
+		HString braidStatusLine;
 
 		// The Cloth page, and what the cloth stage last showed
 		enum { CLOTH_LINES = 9 };
@@ -1608,8 +1622,9 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				}
 			}
 			const bool inHair = (mode == EAnimatrixMode::HairEditor);
+			const bool inBraid = (mode == EAnimatrixMode::BraidEditor);
 			const bool showBraidPanel = inHair && activeHairSubTab == 1;
-			if (hairCardPanel) hairCardPanel->Panel().SetCollapsed(!inHair || showBraidPanel);
+			if (hairCardPanel) hairCardPanel->Panel().SetCollapsed(!(inHair || inBraid) || showBraidPanel);
 			if (hairBraidPanel) hairBraidPanel->Panel().SetCollapsed(!showBraidPanel);
 		}
 
@@ -1898,6 +1913,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			BuildGarmentDesignPage(EPanelTab::BodywearDesign, Apparel::EGarmentStudioKind::Bodywear);
 			BuildKeyFramePosePage();
 			BuildHairEditorPage();
+			BuildBraidEditorPage();
 			BuildAnalysisPage();
 
 			// Every page is as tall as the tallest, so the status below them stays put as the tabs change
@@ -3399,6 +3415,67 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			hairBraidPanel->Panel().SetCollapsed(true);
 		}
 
+
+		void BuildBraidEditorPage()
+		{
+			BeginPage(EPanelTab::BraidEditor);
+
+			AddHeader("Interweave");
+			AddComboRow("Pattern", {
+				ButtonSpec{ "Plain 3-strand", EAnimatrixAction::BraidPatternPlain },
+				ButtonSpec{ "4-strand round", EAnimatrixAction::BraidPatternRound4 },
+				ButtonSpec{ "Fishtail", EAnimatrixAction::BraidPatternFishtail },
+				ButtonSpec{ "Rope twist", EAnimatrixAction::BraidPatternRope }
+			});
+			AddSlider("Strands", EAnimatrixSetting::BraidStrandCount, 2.0, 8.0, 1.0, 1.0, "%.0f");
+			AddSlider("Crossing pitch", EAnimatrixSetting::BraidCrossingPitch, 2.0, 25.0, 0.5, 0.01, "%.1f cm");
+			AddSlider("Lateral spread", EAnimatrixSetting::BraidLateralSpread, 0.5, 8.0, 0.1, 0.01, "%.1f cm");
+			AddSlider("Tube radius", EAnimatrixSetting::BraidTubeRadius, 0.3, 3.5, 0.05, 0.01, "%.2f cm");
+			AddSlider("Taper", EAnimatrixSetting::BraidTaper, 0.0, 0.95, 0.01, 1.0, "%.2f");
+			AddSlider("Tightness", EAnimatrixSetting::BraidTightness, 0.0, 1.0, 0.01, 1.0, "%.2f");
+			AddSlider("Total length", EAnimatrixSetting::BraidTotalLength, 10.0, 120.0, 1.0, 0.01, "%.0f cm");
+
+			AddHeader("Resolution");
+			AddSlider("Length segs", EAnimatrixSetting::BraidLengthSegments, 16.0, 240.0, 4.0, 1.0, "%.0f");
+			AddSlider("Radial segs", EAnimatrixSetting::BraidRadialSegments, 6.0, 24.0, 1.0, 1.0, "%.0f");
+
+			AddHeader("Hair texture");
+			AddButtonRow("Tubes", ERowKind::Choice, {
+				ButtonSpec{ "Apply to tubes", EAnimatrixAction::BraidApplyTexture },
+				ButtonSpec{ "Flat", EAnimatrixAction::BraidClearTexture }
+			});
+
+			AddHeader("Camera");
+			AddButtonRow("View", ERowKind::Choice, {
+				ButtonSpec{ "Reset view", EAnimatrixAction::BraidViewReset }
+			});
+
+			AddHeader("Profile");
+			braidGeomText = &AddReadOnly("Mesh");
+			braidPerfText = &AddReadOnly("Rebuild");
+			braidStatusText = &AddReadOnly("Status");
+
+			EndPage();
+		}
+
+		void UpdateBraidPage(const BraidEditorTelemetry& info) override
+		{
+			braidShown = info;
+			if (mode == EAnimatrixMode::BraidEditor)
+			{
+				hairShown.settings = info.cardSettings;
+			}
+			char geomBuf[96] = {};
+			SafeFormat(geomBuf, "%d tris, %d verts", info.triangleCount, info.vertexCount);
+			if (braidGeomText) SetIfChanged(braidGeomText, braidGeomLine, geomBuf);
+
+			char perfBuf[96] = {};
+			SafeFormat(perfBuf, "%.2f ms (%s)", info.lastRebuildMs, info.textureApplied ? "hair strip" : "flat");
+			if (braidPerfText) SetIfChanged(braidPerfText, braidPerfLine, perfBuf);
+
+			if (braidStatusText) SetIfChanged(braidStatusText, braidStatusLine, info.status.c_str());
+		}
+
 		void BuildAnalysisPage()
 		{
 			BeginPage(EPanelTab::Analysis);
@@ -4193,6 +4270,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			keyFrames.SetImagePath(KEYFRAME_ICON);
 			auto& hairEditor = AddButton(toolbar->Widget(), ButtonSpec{ "Hair Editor", EAnimatrixAction::ModeHairEditor }, TOOL_WIDTH);
 			hairEditor.SetImagePath(BARBER_ICON);
+			auto& braidEditor = AddButton(toolbar->Widget(), ButtonSpec{ "Braid Editor", EAnimatrixAction::ModeBraidEditor }, TOOL_WIDTH);
+			braidEditor.SetImagePath(BARBER_ICON);
 			auto& analysisBtn = AddButton(toolbar->Widget(), ButtonSpec{ "Analysis", EAnimatrixAction::ModeAnalysis }, TOOL_WIDTH);
 			analysisBtn.SetImagePath(ANALYSIS_ICON);
 
@@ -4246,6 +4325,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixMode::ShoeDesign: return g == EClothingGroup::Shoes;
 			case EAnimatrixMode::KeyFramePose: return false;
 			case EAnimatrixMode::HairEditor: return false;
+			case EAnimatrixMode::BraidEditor: return false;
 			case EAnimatrixMode::Analysis: return false;
 			default: return true;
 			}
@@ -4305,10 +4385,11 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				mode == EAnimatrixMode::BodywearDesign ? EPanelTab::BodywearDesign :
 				mode == EAnimatrixMode::KeyFramePose ? EPanelTab::KeyFramePose :
 				mode == EAnimatrixMode::HairEditor ? EPanelTab::HairEditor :
+				mode == EAnimatrixMode::BraidEditor ? EPanelTab::BraidEditor :
 				mode == EAnimatrixMode::Analysis ? EPanelTab::Analysis :
 				EPanelTab::Stage);
 			if (panel && mode != EAnimatrixMode::Locomotion) panel->Panel().SetCollapsed(false);
-			if (clothingPanel) clothingPanel->Panel().SetCollapsed(mode == EAnimatrixMode::HairEditor || mode == EAnimatrixMode::Analysis);
+			if (clothingPanel) clothingPanel->Panel().SetCollapsed(mode == EAnimatrixMode::HairEditor || mode == EAnimatrixMode::BraidEditor || mode == EAnimatrixMode::Analysis);
 			ApplyFxSectionVisibility();
 			ApplyMorphComboVisibility();
 			ApplyHairSubTabVisibility();
@@ -4379,6 +4460,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixAction::ModeBodywearDesign: return OUTFIT_ICON;
 			case EAnimatrixAction::ModeKeyFramePose: return KEYFRAME_ICON;
 			case EAnimatrixAction::ModeHairEditor: return BARBER_ICON;
+			case EAnimatrixAction::ModeBraidEditor: return BARBER_ICON;
 			case EAnimatrixAction::ModeAnalysis: return ANALYSIS_ICON;
 			default: return nullptr;
 			}
@@ -4793,6 +4875,15 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixSetting::AnalysisSpeed: return analysisShown.playbackSpeed;
 			case EAnimatrixSetting::AnalysisLoopStart: return (float)analysisShown.loopStartPos;
 			case EAnimatrixSetting::AnalysisLoopEnd: return (float)analysisShown.loopEndPos;
+			case EAnimatrixSetting::BraidStrandCount: return (float)braidShown.settings.strandCount;
+			case EAnimatrixSetting::BraidCrossingPitch: return braidShown.settings.crossingPitch;
+			case EAnimatrixSetting::BraidLateralSpread: return braidShown.settings.lateralSpread;
+			case EAnimatrixSetting::BraidTubeRadius: return braidShown.settings.tubeRadius;
+			case EAnimatrixSetting::BraidTaper: return braidShown.settings.taper;
+			case EAnimatrixSetting::BraidTightness: return braidShown.settings.tightness;
+			case EAnimatrixSetting::BraidTotalLength: return braidShown.settings.totalLength;
+			case EAnimatrixSetting::BraidLengthSegments: return (float)braidShown.settings.lengthSegments;
+			case EAnimatrixSetting::BraidRadialSegments: return (float)braidShown.settings.radialSegments;
 			case EAnimatrixSetting::WindSpeed: return clothShown.windSpeed;
 			case EAnimatrixSetting::WindYaw: return clothShown.windYaw.degrees;
 			case EAnimatrixSetting::Gustiness: return clothShown.gustiness;
@@ -5108,7 +5199,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				{
 					buttons[i]->SetPressedNoCallback(buttonTab == (int32)selectedTab);
 				}
-				else if (buttonActions[i] == EAnimatrixAction::ModeLocomotion || buttonActions[i] == EAnimatrixAction::ModeFace || buttonActions[i] == EAnimatrixAction::ModeWeapons || buttonActions[i] == EAnimatrixAction::ModeCloth || buttonActions[i] == EAnimatrixAction::ModeShoeDesign || buttonActions[i] == EAnimatrixAction::ModeShirtDesign || buttonActions[i] == EAnimatrixAction::ModeTrousersDesign || buttonActions[i] == EAnimatrixAction::ModeOutfitDesign || buttonActions[i] == EAnimatrixAction::ModeTightsDesign || buttonActions[i] == EAnimatrixAction::ModeBodywearDesign || buttonActions[i] == EAnimatrixAction::ModeKeyFramePose || buttonActions[i] == EAnimatrixAction::ModeHairEditor || buttonActions[i] == EAnimatrixAction::ModeAnalysis)
+				else if (buttonActions[i] == EAnimatrixAction::ModeLocomotion || buttonActions[i] == EAnimatrixAction::ModeFace || buttonActions[i] == EAnimatrixAction::ModeWeapons || buttonActions[i] == EAnimatrixAction::ModeCloth || buttonActions[i] == EAnimatrixAction::ModeShoeDesign || buttonActions[i] == EAnimatrixAction::ModeShirtDesign || buttonActions[i] == EAnimatrixAction::ModeTrousersDesign || buttonActions[i] == EAnimatrixAction::ModeOutfitDesign || buttonActions[i] == EAnimatrixAction::ModeTightsDesign || buttonActions[i] == EAnimatrixAction::ModeBodywearDesign || buttonActions[i] == EAnimatrixAction::ModeKeyFramePose || buttonActions[i] == EAnimatrixAction::ModeHairEditor || buttonActions[i] == EAnimatrixAction::ModeBraidEditor || buttonActions[i] == EAnimatrixAction::ModeAnalysis)
 				{
 					EAnimatrixMode buttonMode =
 						buttonActions[i] == EAnimatrixAction::ModeFace ? EAnimatrixMode::Face :
@@ -5122,6 +5213,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 						buttonActions[i] == EAnimatrixAction::ModeBodywearDesign ? EAnimatrixMode::BodywearDesign :
 						buttonActions[i] == EAnimatrixAction::ModeKeyFramePose ? EAnimatrixMode::KeyFramePose :
 						buttonActions[i] == EAnimatrixAction::ModeHairEditor ? EAnimatrixMode::HairEditor :
+						buttonActions[i] == EAnimatrixAction::ModeBraidEditor ? EAnimatrixMode::BraidEditor :
 						buttonActions[i] == EAnimatrixAction::ModeAnalysis ? EAnimatrixMode::Analysis :
 						EAnimatrixMode::Locomotion;
 					buttons[i]->SetPressedNoCallback(buttonMode == mode);
@@ -5418,6 +5510,12 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixAction::CombatRecordExpandToggle: return isRecordBufferExpanded;
 			case EAnimatrixAction::AnalysisPlayPause: return analysisShown.isPlaying;
 			case EAnimatrixAction::AnalysisToggleLoop: return analysisShown.isLooping;
+			case EAnimatrixAction::BraidPatternPlain: return braidShown.settings.pattern == EBraidPattern::Plain;
+			case EAnimatrixAction::BraidPatternRound4: return braidShown.settings.pattern == EBraidPattern::Round4;
+			case EAnimatrixAction::BraidPatternFishtail: return braidShown.settings.pattern == EBraidPattern::Fishtail;
+			case EAnimatrixAction::BraidPatternRope: return braidShown.settings.pattern == EBraidPattern::Rope;
+			case EAnimatrixAction::BraidApplyTexture: return braidShown.textureApplied;
+			case EAnimatrixAction::BraidClearTexture: return !braidShown.textureApplied;
 			case EAnimatrixAction::HairPreviewColour: return hairShown.settings.previewMap == EHairMapPreview::Colour;
 			case EAnimatrixAction::HairPreviewNormal: return hairShown.settings.previewMap == EHairMapPreview::Normal;
 			case EAnimatrixAction::HairPreviewGloss: return hairShown.settings.previewMap == EHairMapPreview::Gloss;

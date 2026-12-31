@@ -1,0 +1,834 @@
+// Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
+// Braid Editor stage for rococo.animatrix: a standalone 3D display of interwoven vertical tubes rising from a base,
+// with an orbit camera, right-hand interweave controls, and the left-hand hair card texture generator applied to the tubes.
+
+#include "animatrix.h"
+#include "animatrix.impl.h"
+#include <rococo.maths.h>
+#include <rococo.mplat.h>
+#include <rococo.renderer.h>
+#include <rococo.renderer.textures.h>
+#include <rococo.strings.h>
+#include <rococo.time.h>
+#include <components/rococo.components.body.h>
+#include <RAL/RAL.h>
+#include <math.h>
+#include <vector>
+
+using namespace Rococo;
+using namespace Rococo::Components;
+using namespace Rococo::Graphics;
+using namespace Rococo::Strings;
+
+namespace Rococo::Animatrix
+{
+	namespace
+	{
+		constexpr cstr BRAID_FLOOR_MESH = "animatrix.braid.floor";
+		constexpr cstr BRAID_BASE_MESH = "animatrix.braid.base";
+		constexpr cstr BRAID_TUBES_MESH = "animatrix.braid.tubes";
+
+		constexpr float PI_F = 3.14159265f;
+		constexpr float TWO_PI_F = 6.28318530f;
+
+		constexpr float FLOOR_HALF_SPAN = 1.2f;       // Metres, half-width of the dark floor grid
+		constexpr int32 FLOOR_CELLS = 12;             // Grid squares across the floor
+		constexpr float BASE_HEIGHT = 0.012f;         // Metres, thickness of the circular pedestal under the tubes
+		constexpr int32 BASE_SEGMENTS = 32;           // Sides around the circular pedestal
+
+		constexpr float DRAG_DEGREES_PER_PIXEL = 0.35f;
+		constexpr float MIN_PITCH_DEG = -80.0f;
+		constexpr float MAX_PITCH_DEG = 80.0f;
+		constexpr float MIN_VIEW_DISTANCE = 0.15f;    // Metres, closest orbit distance
+		constexpr float MAX_VIEW_DISTANCE = 4.0f;     // Metres, farthest orbit distance
+		constexpr float CAMERA_NEAR_PLANE = 0.02f;
+		constexpr float CAMERA_FAR_PLANE = 50.0f;
+
+		constexpr int32 MIN_STRAND_COUNT = 2;
+		constexpr int32 MAX_STRAND_COUNT = 8;
+		constexpr int32 MIN_LENGTH_SEGMENTS = 16;
+		constexpr int32 MAX_LENGTH_SEGMENTS = 240;
+		constexpr int32 MIN_RADIAL_SEGMENTS = 6;
+		constexpr int32 MAX_RADIAL_SEGMENTS = 24;
+
+		constexpr float MIN_CROSSING_PITCH = 0.02f;   // Metres per full interweave cycle
+		constexpr float MAX_CROSSING_PITCH = 0.25f;
+		constexpr float MIN_LATERAL_SPREAD = 0.005f;  // Metres, horizontal half-amplitude
+		constexpr float MAX_LATERAL_SPREAD = 0.080f;
+		constexpr float MIN_TUBE_RADIUS = 0.003f;     // Metres
+		constexpr float MAX_TUBE_RADIUS = 0.035f;
+		constexpr float MIN_TOTAL_LENGTH = 0.10f;     // Metres
+		constexpr float MAX_TOTAL_LENGTH = 1.20f;
+
+		// Distinct muted strand colours for flat-shaded interweave inspection before applying a hair strip texture
+		const RGBAb STRAND_PALETTE[MAX_STRAND_COUNT] =
+		{
+			RGBAb(196, 146, 98, 255),
+			RGBAb(152, 110, 74, 255),
+			RGBAb(224, 184, 134, 255),
+			RGBAb(126, 92, 64, 255),
+			RGBAb(176, 138, 108, 255),
+			RGBAb(210, 162, 112, 255),
+			RGBAb(140, 118, 96, 255),
+			RGBAb(188, 158, 128, 255)
+		};
+
+		// Evaluates the 3D centreline position of strand k (0 .. strandCount-1) at height z (0 .. totalLength)
+		inline Vec3 EvalStrandPoint(const BraidEditorSettings& s, int32 k, float z, float t)
+		{
+			const int32 N = s.strandCount;
+			const float invN = 1.0f / (float)N;
+			const float phi = TWO_PI_F * z / s.crossingPitch;
+			// Narrow the lateral spread gently toward the tip so tapered tubes stay snug rather than drifting apart
+			const float spreadAtZ = s.lateralSpread * (1.0f - 0.50f * s.taper * t);
+			// Tighter braids flatten front-to-back
+			const float depthAmp = spreadAtZ * (0.55f - 0.35f * s.tightness);
+
+			float x = 0.0f;
+			float y = 0.0f;
+
+			switch (s.pattern)
+			{
+			case EBraidPattern::Plain:
+			{
+				const float theta = phi + (float)k * (TWO_PI_F * invN);
+				x = spreadAtZ * sinf(theta);
+				const float extraPhase = (N > 3 && (k & 1) == 0) ? 0.35f : 0.0f;
+				y = depthAmp * sinf(2.0f * theta + extraPhase);
+				break;
+			}
+			case EBraidPattern::Round4:
+			{
+				const bool isEven = (k & 1) == 0;
+				const int32 g = k >> 1;
+				const int32 groupCount = max(1, isEven ? ((N + 1) >> 1) : (N >> 1));
+				const float dir = isEven ? 1.0f : -1.0f;
+				const float baseAngle = ((float)g + (isEven ? 0.0f : 0.5f)) * (TWO_PI_F / (float)groupCount);
+				const float angle = dir * phi + baseAngle;
+				const float radialWave = 0.28f * (1.0f - 0.50f * s.tightness) * cosf(2.0f * phi + (float)g * PI_F);
+				const float rad = spreadAtZ * (0.85f + (isEven ? radialWave : -radialWave));
+				x = rad * cosf(angle);
+				y = rad * sinf(angle);
+				break;
+			}
+			case EBraidPattern::Fishtail:
+			{
+				const float side = (k & 1) == 0 ? -1.0f : 1.0f;
+				const int32 g = k >> 1;
+				const int32 halfCount = max(1, (N + 1) >> 1);
+				const float theta = phi + (float)g * (TWO_PI_F / (float)halfCount);
+				const float u = 0.5f * (1.0f + sinf(theta));
+				x = side * spreadAtZ * (1.0f - 1.35f * u);
+				y = depthAmp * cosf(theta) * side;
+				break;
+			}
+			case EBraidPattern::Rope:
+			default:
+			{
+				const float angle = phi + (float)k * (TWO_PI_F * invN);
+				const float rad = spreadAtZ * (1.0f - 0.35f * s.tightness);
+				x = rad * cosf(angle);
+				y = rad * sinf(angle);
+				break;
+			}
+			}
+
+			return Vec3{ x, y, z };
+		}
+
+		class BraidStage final : public IBraidStage
+		{
+			Platform& platform;
+			AnimatrixConfig config;
+			bool isActive = false;
+
+			ROID floorId{};
+			ROID baseId{};
+			ROID tubesId{};
+
+			BraidEditorSettings settings{};
+			HairCardSettings cardSettings{};
+			AutoFree<IHairCardTextures> cardTextures;
+			bool textureApplied = false;
+
+			// Orbit camera state
+			Vec3 focusPoint{ 0.0f, 0.0f, 0.25f };
+			Degrees viewYaw{ -35.0f };
+			Degrees viewPitch{ 12.0f };
+			float viewDistance = 0.72f;
+
+			// Reusable scratch buffers so Debug rebuilds avoid repeated heap churn
+			std::vector<Vec3> centres;
+			std::vector<Vec3> tangents;
+			std::vector<Vec3> normals;
+			std::vector<Vec3> binormals;
+			std::vector<ObjectVertex> prevRing;
+			std::vector<ObjectVertex> curRing;
+
+			int32 triangleCount = 0;
+			int32 vertexCount = 0;
+			float lastRebuildMs = 0.0f;
+			HString status{ "Ready" };
+
+			void Deprecate(ROID& id)
+			{
+				if (id && platform.world.ECS.IsActive(id))
+				{
+					platform.world.ECS.Deprecate(id);
+				}
+				id = ROID();
+			}
+
+			ROID CreateBodyEntity(cstr meshName)
+			{
+				ROID id = platform.world.ECS.NewROID();
+				auto body = API::ForIBodyComponent::Add(id);
+				body->SetModelMatrix(Matrix4x4::Identity());
+				body->SetScale(Vec3{ 1.0f, 1.0f, 1.0f });
+				body->SetMeshByName(to_fstring(meshName));
+				return id;
+			}
+
+			void ClampSettings()
+			{
+				settings.strandCount = clamp(settings.strandCount, MIN_STRAND_COUNT, MAX_STRAND_COUNT);
+				settings.crossingPitch = clamp(settings.crossingPitch, MIN_CROSSING_PITCH, MAX_CROSSING_PITCH);
+				settings.lateralSpread = clamp(settings.lateralSpread, MIN_LATERAL_SPREAD, MAX_LATERAL_SPREAD);
+				settings.tubeRadius = clamp(settings.tubeRadius, MIN_TUBE_RADIUS, MAX_TUBE_RADIUS);
+				settings.taper = clamp(settings.taper, 0.0f, 0.95f);
+				settings.tightness = clamp(settings.tightness, 0.0f, 1.0f);
+				settings.totalLength = clamp(settings.totalLength, MIN_TOTAL_LENGTH, MAX_TOTAL_LENGTH);
+				settings.lengthSegments = clamp(settings.lengthSegments, MIN_LENGTH_SEGMENTS, MAX_LENGTH_SEGMENTS);
+				settings.radialSegments = clamp(settings.radialSegments, MIN_RADIAL_SEGMENTS, MAX_RADIAL_SEGMENTS);
+			}
+
+			void BuildFloorMesh()
+			{
+				auto& mb = platform.graphics.meshes;
+				mb.Begin(to_fstring(BRAID_FLOOR_MESH));
+
+				const float step = (2.0f * FLOOR_HALF_SPAN) / (float)FLOOR_CELLS;
+				for (int32 ix = 0; ix < FLOOR_CELLS; ix++)
+				{
+					for (int32 iy = 0; iy < FLOOR_CELLS; iy++)
+					{
+						const float x0 = -FLOOR_HALF_SPAN + (float)ix * step;
+						const float y0 = -FLOOR_HALF_SPAN + (float)iy * step;
+						const float x1 = x0 + step;
+						const float y1 = y0 + step;
+						const bool light = ((ix + iy) & 1) == 0;
+						const RGBAb col = light ? RGBAb(42, 46, 54, 255) : RGBAb(32, 36, 42, 255);
+						const MaterialVertexData mat = MaterialVertexData::Untextured(col, 0.08f);
+						auto mk = [&](float x, float y)
+						{
+							ObjectVertex v{};
+							v.position = Vec3{ x, y, -BASE_HEIGHT };
+							v.normal = Vec3{ 0.0f, 0.0f, 1.0f };
+							v.uv = Vec2{ 0.0f, 0.0f };
+							v.material = mat;
+							return v;
+						};
+						ObjectVertex a = mk(x0, y0);
+						ObjectVertex b = mk(x1, y0);
+						ObjectVertex c = mk(x1, y1);
+						ObjectVertex d = mk(x0, y1);
+						mb.AddTriangle(a, b, c);
+						mb.AddTriangle(a, c, d);
+					}
+				}
+				mb.End(false, false);
+				mb.SetShadowCasting(to_fstring(BRAID_FLOOR_MESH), false);
+			}
+
+			void BuildBaseMesh()
+			{
+				auto& mb = platform.graphics.meshes;
+				mb.Begin(to_fstring(BRAID_BASE_MESH));
+
+				const float radius = max(0.05f, settings.lateralSpread + settings.tubeRadius * 2.2f);
+				const MaterialVertexData topMat = MaterialVertexData::Untextured(RGBAb(64, 70, 82, 255), 0.18f);
+				const MaterialVertexData sideMat = MaterialVertexData::Untextured(RGBAb(50, 56, 66, 255), 0.15f);
+
+				ObjectVertex centre{};
+				centre.position = Vec3{ 0.0f, 0.0f, 0.0f };
+				centre.normal = Vec3{ 0.0f, 0.0f, 1.0f };
+				centre.uv = Vec2{ 0.5f, 0.5f };
+				centre.material = topMat;
+
+				for (int32 i = 0; i < BASE_SEGMENTS; i++)
+				{
+					const float a0 = TWO_PI_F * (float)i / (float)BASE_SEGMENTS;
+					const float a1 = TWO_PI_F * (float)(i + 1) / (float)BASE_SEGMENTS;
+					const float c0 = cosf(a0), s0 = sinf(a0);
+					const float c1 = cosf(a1), s1 = sinf(a1);
+
+					ObjectVertex t0{};
+					t0.position = Vec3{ radius * c0, radius * s0, 0.0f };
+					t0.normal = Vec3{ 0.0f, 0.0f, 1.0f };
+					t0.material = topMat;
+
+					ObjectVertex t1{};
+					t1.position = Vec3{ radius * c1, radius * s1, 0.0f };
+					t1.normal = Vec3{ 0.0f, 0.0f, 1.0f };
+					t1.material = topMat;
+					mb.AddTriangle(centre, t0, t1);
+
+					ObjectVertex st0{};
+					st0.position = Vec3{ radius * c0, radius * s0, 0.0f };
+					st0.normal = Vec3{ c0, s0, 0.0f };
+					st0.material = sideMat;
+
+					ObjectVertex st1{};
+					st1.position = Vec3{ radius * c1, radius * s1, 0.0f };
+					st1.normal = Vec3{ c1, s1, 0.0f };
+					st1.material = sideMat;
+
+					ObjectVertex sb0 = st0;
+					sb0.position.z = -BASE_HEIGHT;
+
+					ObjectVertex sb1 = st1;
+					sb1.position.z = -BASE_HEIGHT;
+
+					mb.AddTriangle(sb0, sb1, st1);
+					mb.AddTriangle(sb0, st1, st0);
+				}
+
+				mb.End(false, false);
+				mb.SetShadowCasting(to_fstring(BRAID_BASE_MESH), false);
+			}
+
+			void ApplyTubeSections()
+			{
+				ID_SYS_MESH meshId{};
+				AABB bounds{};
+				if (!platform.graphics.meshes.TryGetByName(BRAID_TUBES_MESH, OUT meshId, OUT bounds)) return;
+				if (vertexCount <= 0) return;
+
+				if (textureApplied && cardTextures)
+				{
+					cardTextures->EnsureGenerated(cardSettings);
+					RAL::RALMeshSection section{};
+					section.firstVertex = 0;
+					section.vertexCount = (uint32)vertexCount;
+					section.colour = cardTextures->ColourTexture();
+					section.hairPalette = cardTextures->PaletteTexture();
+					section.normal = cardTextures->NormalTexture();
+					section.srmf = cardTextures->SrmfTexture();
+					section.hairTangent = cardTextures->TangentTexture();
+					section.psAmbientShader = platform.graphics.renderer.Shaders().CreatePixelShader("!shaders/compiled/doll.g.cns.clip.hair.scales.ps");
+					section.isTwoSided = true;
+					section.isAlphaClipped = true;
+					section.isHidden = false;
+					platform.graphics.renderer.Meshes().SetMeshSections(meshId, &section, 1);
+				}
+				else
+				{
+					platform.graphics.renderer.Meshes().SetMeshSections(meshId, nullptr, 0);
+				}
+			}
+
+			void RebuildTubesMesh()
+			{
+				const Time::ticks t0 = Time::TickCount();
+
+				const int32 N = settings.strandCount;
+				const int32 lenSegs = settings.lengthSegments;
+				const int32 radSegs = settings.radialSegments;
+				const int32 ringStride = radSegs + 1;
+				const int32 sampleCount = lenSegs + 1;
+
+				centres.resize((size_t)sampleCount);
+				tangents.resize((size_t)sampleCount);
+				normals.resize((size_t)sampleCount);
+				binormals.resize((size_t)sampleCount);
+				prevRing.resize((size_t)ringStride);
+				curRing.resize((size_t)ringStride);
+
+				Vec3* pCentres = centres.data();
+				Vec3* pTangents = tangents.data();
+				Vec3* pNormals = normals.data();
+				Vec3* pBinormals = binormals.data();
+				ObjectVertex* pPrev = prevRing.data();
+				ObjectVertex* pCur = curRing.data();
+
+				// Precompute unit circle for the radial cross-section once per rebuild
+				float ringCos[MAX_RADIAL_SEGMENTS + 1] = {};
+				float ringSin[MAX_RADIAL_SEGMENTS + 1] = {};
+				const float invRadSegs = 1.0f / (float)radSegs;
+				for (int32 j = 0; j <= radSegs; j++)
+				{
+					const float a = TWO_PI_F * (float)j * invRadSegs;
+					ringCos[j] = cosf(a);
+					ringSin[j] = sinf(a);
+				}
+
+				const float invLenSegs = 1.0f / (float)lenSegs;
+				const float flatMajor = 1.0f + 0.15f * settings.tightness;
+				const float flatMinor = 1.0f - 0.25f * settings.tightness;
+
+				auto& mb = platform.graphics.meshes;
+				mb.Begin(to_fstring(BRAID_TUBES_MESH));
+
+				int32 tris = 0;
+				for (int32 k = 0; k < N; k++)
+				{
+					const RGBAb strandCol = STRAND_PALETTE[k % MAX_STRAND_COUNT];
+					const MaterialVertexData mat = MaterialVertexData::Untextured(strandCol, 0.25f);
+
+					// 1. Sample centreline points
+					for (int32 i = 0; i <= lenSegs; i++)
+					{
+						const float t = (float)i * invLenSegs;
+						const float z = t * settings.totalLength;
+						pCentres[i] = EvalStrandPoint(settings, k, z, t);
+					}
+
+					// 2. Unit tangents by central differences (one-sided at ends)
+					for (int32 i = 0; i <= lenSegs; i++)
+					{
+						const Vec3 d = (i == 0)
+							? (pCentres[1] - pCentres[0])
+							: (i == lenSegs ? (pCentres[lenSegs] - pCentres[lenSegs - 1]) : (pCentres[i + 1] - pCentres[i - 1]));
+						pTangents[i] = NormalizeOr(d, Vec3{ 0.0f, 0.0f, 1.0f });
+					}
+
+					// 3. Parallel-transport sweep frames (minimal rotation along the curve, no twist flips)
+					{
+						const Vec3 tStart = pTangents[0];
+						Vec3 ref{ 1.0f, 0.0f, 0.0f };
+						if (fabsf(Dot(tStart, ref)) > 0.9f) ref = Vec3{ 0.0f, 1.0f, 0.0f };
+						Vec3 n0 = NormalizeOr(ref - tStart * Dot(ref, tStart), Vec3{ 1.0f, 0.0f, 0.0f });
+						pNormals[0] = n0;
+						pBinormals[0] = NormalizeOr(Cross(tStart, n0), Vec3{ 0.0f, 1.0f, 0.0f });
+					}
+
+					for (int32 i = 1; i <= lenSegs; i++)
+					{
+						const Vec3 tPrev = pTangents[i - 1];
+						const Vec3 tCur = pTangents[i];
+						Vec3 nCur = pNormals[i - 1];
+						const Vec3 axis = Cross(tPrev, tCur);
+						const float sinA = Length(axis);
+						if (sinA > 1.0e-6f)
+						{
+							const Vec3 axisUnit = axis * (1.0f / sinA);
+							const float cosA = clamp(Dot(tPrev, tCur), -1.0f, 1.0f);
+							nCur = nCur * cosA + Cross(axisUnit, nCur) * sinA + axisUnit * (Dot(axisUnit, nCur) * (1.0f - cosA));
+						}
+						nCur = NormalizeOr(nCur - tCur * Dot(nCur, tCur), pNormals[i - 1]);
+						pNormals[i] = nCur;
+						pBinormals[i] = NormalizeOr(Cross(tCur, nCur), pBinormals[i - 1]);
+					}
+
+					// 4. Emit swept rings and side quads
+					for (int32 i = 0; i <= lenSegs; i++)
+					{
+						const float t = (float)i * invLenSegs;
+						const float rBase = max(0.0005f, settings.tubeRadius * (1.0f - settings.taper * t));
+						const float rN = rBase * flatMajor;
+						const float rB = rBase * flatMinor;
+						const Vec3 cPos = pCentres[i];
+						const Vec3 nVec = pNormals[i];
+						const Vec3 bVec = pBinormals[i];
+
+						for (int32 j = 0; j <= radSegs; j++)
+						{
+							const float cs = ringCos[j];
+							const float sn = ringSin[j];
+							const Vec3 offset = nVec * (rN * cs) + bVec * (rB * sn);
+							const Vec3 outNormal = NormalizeOr(nVec * (cs / max(1.0e-4f, rN)) + bVec * (sn / max(1.0e-4f, rB)), nVec);
+
+							ObjectVertex& v = pCur[j];
+							v = ObjectVertex{};
+							v.position = cPos + offset;
+							v.normal = outNormal;
+							v.uv = Vec2{ (float)j * invRadSegs, t };
+							v.material = mat;
+						}
+
+						if (i == 0)
+						{
+							// Bottom cap facing downward (-T[0])
+							ObjectVertex capCentre{};
+							capCentre.position = cPos;
+							capCentre.normal = -pTangents[0];
+							capCentre.uv = Vec2{ 0.5f, 0.0f };
+							capCentre.material = mat;
+							for (int32 j = 0; j < radSegs; j++)
+							{
+								ObjectVertex a = pCur[j];
+								ObjectVertex b = pCur[j + 1];
+								a.normal = capCentre.normal;
+								b.normal = capCentre.normal;
+								mb.AddTriangle(capCentre, b, a);
+								tris++;
+							}
+						}
+						else
+						{
+							for (int32 j = 0; j < radSegs; j++)
+							{
+								const ObjectVertex& a = pPrev[j];
+								const ObjectVertex& b = pPrev[j + 1];
+								const ObjectVertex& d = pCur[j];
+								const ObjectVertex& e = pCur[j + 1];
+								mb.AddTriangle(a, b, e);
+								mb.AddTriangle(a, e, d);
+								tris += 2;
+							}
+						}
+
+						if (i == lenSegs)
+						{
+							// Top cap facing upward (+T[lenSegs])
+							ObjectVertex capCentre{};
+							capCentre.position = cPos;
+							capCentre.normal = pTangents[lenSegs];
+							capCentre.uv = Vec2{ 0.5f, 1.0f };
+							capCentre.material = mat;
+							for (int32 j = 0; j < radSegs; j++)
+							{
+								ObjectVertex a = pCur[j];
+								ObjectVertex b = pCur[j + 1];
+								a.normal = capCentre.normal;
+								b.normal = capCentre.normal;
+								mb.AddTriangle(capCentre, a, b);
+								tris++;
+							}
+						}
+
+						std::swap(pPrev, pCur);
+					}
+				}
+
+				mb.End(false, false);
+				mb.SetShadowCasting(to_fstring(BRAID_TUBES_MESH), true);
+
+				triangleCount = tris;
+				vertexCount = tris * 3;
+				ApplyTubeSections();
+
+				if (!tubesId || !platform.world.ECS.IsActive(tubesId))
+				{
+					tubesId = CreateBodyEntity(BRAID_TUBES_MESH);
+				}
+				else if (auto body = API::ForIBodyComponent::Get(tubesId))
+				{
+					body->SetMeshByName(to_fstring(BRAID_TUBES_MESH));
+				}
+
+				const Time::ticks t1 = Time::TickCount();
+				const Time::ticks hz = Time::TickHz();
+				lastRebuildMs = hz > 0 ? (float)(t1 - t0) * 1000.0f / (float)hz : 0.0f;
+
+				char buf[160] = {};
+				SafeFormat(buf, "%d strands, %d tris (%.2f ms)%s",
+					settings.strandCount,
+					triangleCount,
+					lastRebuildMs,
+					textureApplied ? " | hair strip applied" : " | flat");
+				status = buf;
+			}
+
+			void RebuildSceneList()
+			{
+				if (!isActive) return;
+				auto& sb = platform.graphics.scene.Builder();
+				sb.Clear();
+				if (floorId) sb.AddStatics(floorId);
+				if (baseId) sb.AddStatics(baseId);
+				if (tubesId) sb.AddDynamicObject(tubesId);
+			}
+
+			Vec3 OrbitOffset() const
+			{
+				const Radians y = viewYaw.ToRadians();
+				const Radians p = viewPitch.ToRadians();
+				const float cp = Cos(p);
+				return Vec3{ viewDistance * cp * Cos(y), viewDistance * cp * Sin(y), viewDistance * Sin(p) };
+			}
+
+			void UpdateCamera()
+			{
+				const Vec3 eye = focusPoint + OrbitOffset();
+				const Vec3 forward = NormalizeOr(focusPoint - eye, Vec3{ 1.0f, 0.0f, 0.0f });
+				const Vec3 right = NormalizeOr(Cross(forward, Vec3{ 0.0f, 0.0f, 1.0f }), Vec3{ 0.0f, -1.0f, 0.0f });
+				const Vec3 up = Cross(right, forward);
+				const Vec3 back = -forward;
+
+				Matrix4x4 rotation = Matrix4x4::Identity();
+				rotation.row0 = Vec4{ right.x, up.x, back.x, 0.0f };
+				rotation.row1 = Vec4{ right.y, up.y, back.y, 0.0f };
+				rotation.row2 = Vec4{ right.z, up.z, back.z, 0.0f };
+
+				Quat q{};
+				Matrix4x4::GetRotationQuat(rotation, q);
+
+				auto& camera = platform.graphics.camera;
+				camera.SetRHProjection(config.stage.cameraFov, CAMERA_NEAR_PLANE, CAMERA_FAR_PLANE);
+				camera.SetPosition(eye);
+				camera.SetOrientation(q);
+			}
+
+			Vec3 PlaceLight(cr_vec3 centre, Degrees azimuth, Degrees elevation, float radius) const
+			{
+				const Radians a = azimuth.ToRadians();
+				const Radians e = elevation.ToRadians();
+				return centre + Vec3{ radius * Cos(e) * Cos(a), radius * Cos(e) * Sin(a), radius * Sin(e) };
+			}
+
+			void SetLights()
+			{
+				auto& sb = platform.graphics.scene.Builder();
+				sb.ClearLights();
+				sb.SetClearColour(0.05f, 0.06f, 0.08f, 1.0f);
+
+				const auto& li = config.lighting;
+				const Vec3 centre{ 0.0f, 0.0f, 0.5f * settings.totalLength };
+
+				LightSpec key{};
+				key.position = PlaceLight(centre, li.keyAzimuth, li.keyElevation, 3.0f);
+				key.direction = NormalizeOr(centre - key.position, Vec3{ 0.0f, 0.0f, -1.0f });
+				key.fov = 45_degrees;
+				key.diffuse = RGBA(li.keyIntensity, li.keyIntensity * 0.95f, li.keyIntensity * 0.88f, 1.0f);
+				key.ambience = RGBA(0.18f, 0.19f, 0.21f, 1.0f);
+				key.cutoffAngle = 42_degrees;
+				key.cutoffPower = 8.0f;
+				key.attenuation = -0.4f;
+				key.nearPlane = Metres{ 0.3f };
+				key.farPlane = Metres{ 12.0f };
+				key.fogConstant = -0.02f;
+				key.shadowFudge = 1.0f;
+
+				const bool isKeyOn = li.keyIntensity > 0.0f;
+				sb.SetLight(key, 0);
+				sb.SetLightPriority(0, 100);
+				sb.SetLightShadows(0, isKeyOn);
+				sb.SetLightEnabled(0, isKeyOn);
+
+				auto spot = [&](int32 slot, Degrees az, Degrees el, float dist, RGBA tint, float intensity, int32 priority)
+				{
+					SpotlightSpec spec{};
+					spec.position = PlaceLight(centre, az, el, dist);
+					spec.direction = centre - spec.position;
+					spec.colour = tint;
+					spec.intensity = intensity;
+					spec.range = 10.0f;
+					spec.attenuation = 0.02f;
+					spec.innerAngle = 32_degrees;
+					spec.outerAngle = 58_degrees;
+					spec.priority = priority;
+					spec.castsShadows = false;
+					sb.SetSpotlight(spec, slot);
+					sb.SetLightEnabled(slot, intensity > 0.0f);
+				};
+
+				spot(1, Degrees{ -(li.keyAzimuth.degrees + 20.0f) }, 16_degrees, 3.0f, RGBA(0.75f, 0.84f, 1.0f, 1.0f), max(li.fillIntensity, 0.8f), 50);
+				spot(2, Degrees{ -145.0f }, 30_degrees, 3.0f, RGBA(1.0f, 0.96f, 0.92f, 1.0f), max(li.rimIntensity, 0.7f), 40);
+			}
+
+		public:
+			explicit BraidStage(Platform& _platform)
+				: platform(_platform)
+				, cardTextures(CreateHairCardTextures(_platform))
+			{
+			}
+
+			~BraidStage()
+			{
+				if (isActive) Deactivate();
+				if (cardTextures) cardTextures->ReleaseGpu();
+			}
+
+			void Build(const AnimatrixConfig& newConfig) override
+			{
+				const bool wasActive = isActive;
+				if (wasActive) Deactivate();
+				config = newConfig;
+				if (wasActive) Activate();
+			}
+
+			void Activate() override
+			{
+				isActive = true;
+				Deprecate(floorId);
+				Deprecate(baseId);
+				Deprecate(tubesId);
+
+				ClampSettings();
+				if (cardTextures) cardTextures->EnsureGenerated(cardSettings);
+
+				BuildFloorMesh();
+				floorId = CreateBodyEntity(BRAID_FLOOR_MESH);
+
+				BuildBaseMesh();
+				baseId = CreateBodyEntity(BRAID_BASE_MESH);
+
+				RebuildTubesMesh();
+				ResetView();
+				RebuildSceneList();
+				SetLights();
+				UpdateCamera();
+			}
+
+			void Deactivate() override
+			{
+				if (!isActive) return;
+				Deprecate(tubesId);
+				Deprecate(baseId);
+				Deprecate(floorId);
+				isActive = false;
+			}
+
+			bool IsActive() const override { return isActive; }
+
+			void Update(Seconds dt) override
+			{
+				UNUSED(dt);
+				if (!isActive) return;
+				UpdateCamera();
+			}
+
+			void DragView(int32 dx, int32 dy) override
+			{
+				if (!isActive) return;
+				viewYaw = Maths::WrapToFullTurn(Degrees{ viewYaw.degrees - dx * DRAG_DEGREES_PER_PIXEL });
+				viewPitch = Degrees{ clamp(viewPitch.degrees + dy * DRAG_DEGREES_PER_PIXEL, MIN_PITCH_DEG, MAX_PITCH_DEG) };
+				UpdateCamera();
+			}
+
+			void MoveView(float forward, float right, float up, float speed, Seconds dt) override
+			{
+				if (!isActive) return;
+				const float step = speed * (float)dt;
+				if (step <= 0.0f) return;
+				const Vec3 eye = focusPoint + OrbitOffset();
+				const Vec3 fwd = NormalizeOr(focusPoint - eye, Vec3{ 1.0f, 0.0f, 0.0f });
+				const Vec3 rgt = NormalizeOr(Cross(fwd, Vec3{ 0.0f, 0.0f, 1.0f }), Vec3{ 0.0f, -1.0f, 0.0f });
+				focusPoint = focusPoint + fwd * (forward * step) + rgt * (right * step) + Vec3{ 0.0f, 0.0f, up * step };
+				UpdateCamera();
+			}
+
+			void RotateViewBy(Degrees yaw) override
+			{
+				if (!isActive) return;
+				viewYaw = Maths::WrapToFullTurn(Degrees{ viewYaw.degrees + yaw.degrees });
+				UpdateCamera();
+			}
+
+			void ZoomBy(int32 clicks) override
+			{
+				if (!isActive || clicks == 0) return;
+				viewDistance = clamp(viewDistance * powf(0.90f, (float)clicks), MIN_VIEW_DISTANCE, MAX_VIEW_DISTANCE);
+				UpdateCamera();
+			}
+
+			void ResetView() override
+			{
+				focusPoint = Vec3{ 0.0f, 0.0f, 0.5f * settings.totalLength };
+				viewYaw = Degrees{ -35.0f };
+				viewPitch = Degrees{ 12.0f };
+				viewDistance = clamp(max(0.45f, settings.totalLength * 1.45f), MIN_VIEW_DISTANCE, MAX_VIEW_DISTANCE);
+				if (isActive) UpdateCamera();
+			}
+
+			void SetSettings(const BraidEditorSettings& newSettings) override
+			{
+				const float oldLength = settings.totalLength;
+				const float oldSpread = settings.lateralSpread;
+				const float oldRadius = settings.tubeRadius;
+				settings = newSettings;
+				ClampSettings();
+				if (!isActive) return;
+				if (fabsf(settings.lateralSpread - oldSpread) > 1.0e-5f || fabsf(settings.tubeRadius - oldRadius) > 1.0e-5f)
+				{
+					BuildBaseMesh();
+					if (auto body = API::ForIBodyComponent::Get(baseId))
+					{
+						body->SetMeshByName(to_fstring(BRAID_BASE_MESH));
+					}
+				}
+				if (fabsf(settings.totalLength - oldLength) > 1.0e-5f)
+				{
+					focusPoint.z = 0.5f * settings.totalLength;
+					SetLights();
+				}
+				RebuildTubesMesh();
+				RebuildSceneList();
+				UpdateCamera();
+			}
+
+			const BraidEditorSettings& Settings() const override { return settings; }
+
+			void SetCardSettings(const HairCardSettings& newCardSettings) override
+			{
+				cardSettings = newCardSettings;
+				cardSettings.strandCount = clamp(cardSettings.strandCount, 20, 256);
+				cardSettings.hairLength = clamp(cardSettings.hairLength, 0.1f, 1.0f);
+				cardSettings.tangleChance = clamp(cardSettings.tangleChance, 0.0f, 1.0f);
+				cardSettings.tangleAmount = clamp(cardSettings.tangleAmount, 0.0f, 1.0f);
+				cardSettings.seed = clamp(cardSettings.seed, 1, 999);
+				if (isActive && cardTextures)
+				{
+					cardTextures->EnsureGenerated(cardSettings);
+					if (textureApplied)
+					{
+						ApplyTubeSections();
+					}
+				}
+			}
+
+			const HairCardSettings& CardSettings() const override { return cardSettings; }
+
+			void ApplyTextureToTubes() override
+			{
+				textureApplied = true;
+				if (!isActive) return;
+				if (cardTextures) cardTextures->EnsureGenerated(cardSettings);
+				ApplyTubeSections();
+				char buf[160] = {};
+				SafeFormat(buf, "%d strands, %d tris (%.2f ms) | hair strip applied", settings.strandCount, triangleCount, lastRebuildMs);
+				status = buf;
+			}
+
+			void ClearTextureFromTubes() override
+			{
+				textureApplied = false;
+				if (!isActive) return;
+				ApplyTubeSections();
+				char buf[160] = {};
+				SafeFormat(buf, "%d strands, %d tris (%.2f ms) | flat", settings.strandCount, triangleCount, lastRebuildMs);
+				status = buf;
+			}
+
+			ID_TEXTURE PreviewStripTexture() override
+			{
+				if (!cardTextures) return ID_TEXTURE::Invalid();
+				cardTextures->EnsureGenerated(cardSettings);
+				return cardTextures->PreviewTexture(cardSettings.previewMap);
+			}
+
+			BraidEditorTelemetry Telemetry() const override
+			{
+				BraidEditorTelemetry t{};
+				t.settings = settings;
+				t.cardSettings = cardSettings;
+				t.textureApplied = textureApplied;
+				t.triangleCount = triangleCount;
+				t.vertexCount = vertexCount;
+				t.lastRebuildMs = lastRebuildMs;
+				t.status = status;
+				return t;
+			}
+
+			cstr Status() const override { return status.c_str(); }
+
+			void Free() override { delete this; }
+		};
+	}
+
+	IBraidStage* CreateBraidStage(Platform& platform)
+	{
+		return new BraidStage(platform);
+	}
+}

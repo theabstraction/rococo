@@ -433,7 +433,8 @@ namespace Rococo::Animatrix
 		None = 0,
 		Editable = 1,   // Unsaved or loaded cards, partings and buns, in head-bone space
 		Baked = 2,      // A baked model being viewed, named by bakedFile
-		Original = 3    // The doll's own hair, shown by Show hair
+		Original = 3,   // The doll's own hair, shown by Show hair without the generated strip
+		Applied = 4     // The doll's own hair with the generated strip applied by Apply to hair cards
 	};
 
 	struct HairEditorSnapshot
@@ -441,6 +442,7 @@ namespace Rococo::Animatrix
 		EHairEditorCarry kind = EHairEditorCarry::None;
 		HairStyleEditableData editable;
 		HString bakedFile;
+		HairCardSettings appliedSettings; // Strip settings of Applied hair
 	};
 
 	struct SavedHairStyleEntry
@@ -551,6 +553,11 @@ namespace Rococo::Animatrix
 	void AppendHairStyleSections(Platform& platform, IHairCardTextures& textures, IHairBraidTextures& braids, uint32 vertexCount, const std::vector<HairBunVertexRange>& bunRanges, OUT std::vector<RAL::RALMeshSection>& outSections);
 	bool BuildHairStyleMeshForHead(Platform& platform, IHairStyleTextureCache& texCache, cstr fileName, cstr meshName, const std::vector<Vec3>& fighterHeadLocalPoints, const HairMirrorPlane& mirrorPlane, OUT Components::ROID& ioEntityId, OUT char* errBuf, size_t errCap);
 	bool BuildHairStyleMeshFromEditable(Platform& platform, IHairStyleTextureCache& texCache, const HairStyleEditableData& data, cstr meshName, const std::vector<Vec3>& fighterHeadLocalPoints, const HairMirrorPlane& mirrorPlane, OUT Components::ROID& ioEntityId, OUT char* errBuf, size_t errCap);
+	// Builds a skinned copy of one hair appendage with the generated 256x2048 strip: its UVs remapped onto that strip, the strip maps and the hair shader.
+	// srcEntity is the appendage whose current skinned sub model is copied. model is the new entity's model matrix. The entity is returned in ioEntityId
+	bool BuildAppliedHairCardMesh(Platform& platform, const DollSettings& doll, Components::ROID srcEntity, cstr subName, Dolls::IdDollModel dollModelId, cr_m4x4 model, IHairCardTextures& textures, cstr meshName, OUT Components::ROID& ioEntityId);
+	// The appendages the hair editor applies the generated strip to, as indices into doll.appendages. Returns the count written, at most capacity
+	int32 CollectAppliedHairAppendages(const DollSettings& doll, OUT int32* outIndices, int32 capacity);
 
 	// Shared ping-path access for hairstyle and bun resources.
 	struct HairSEXMLResource
