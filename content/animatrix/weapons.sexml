@@ -400,7 +400,7 @@
 	(SparkCount 24)          // Sparks at a steel on steel contact of SparkFullImpulse or more
 	(SparkFullImpulse 6.0)   // N*s. A weaker contact gives fewer sparks, at least a third of SparkCount
 	(SparkSpeed 1.8)         // m/s. The fastest a spark leaves the contact
-	(SparkLifetime 0.18)     // Seconds. The longest a spark lives, never more than 0.2
+	(SparkLifetime 0.2)      // Seconds. The longest a spark lives, 0.2 to 0.6
 	(SparkSize 0.014)
 	(#Vec3 SparkColour 1.0 0.82 0.45)
 	(BloodCount 14)          // Drops where an edged weapon hits flesh
@@ -417,5 +417,5 @@
 	(DripLifetime 0.7)
 	(SparkBrightness 1.0)    // Multiplies the spark colour, 0 to 2. 1 is the colour as given
 	(BloodBrightness 1.0)    // Multiplies the blood colour, and the opacity of blood and cut points, 0 to 2. 1 is as given
-	(MaxParticles 1024)      // The most points live at once, 64 to 1024. The newest replace the oldest
+	(MaxParticles 1024)      // The most points live at once, 1024 to 65536. The newest replace the oldest
 )

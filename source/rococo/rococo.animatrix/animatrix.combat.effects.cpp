@@ -1,6 +1,6 @@
 // Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
 // Combat effects for Animatrix: sparks where steel weapons meet, blood spatter where a held weapon hits flesh, and bleeding cut lines on the fighter cut.
-// All points live in one fixed circular buffer of COMBAT_EFFECT_CAPACITY points, shared by both fighters, simulated on the CPU once a frame and drawn through the
+// All points live in one circular buffer sized to MaxParticles, shared by both fighters, simulated on the CPU once a frame and drawn through the
 // renderer's plasma particles (particle.vs, plasma.gs, plasma.ps). Sparks are added to the scene with the plasma blend. Blood and cut points are marked in
 // geometry.y, and the renderer draws those with alpha blending so they stay dark red. No GPU compute particles and no new shader.
 
@@ -13,7 +13,8 @@ namespace Rococo::Animatrix
 {
 	namespace
 	{
-		constexpr float SPARK_MAX_LIFETIME_SECONDS = 0.2f;    // Sparks die out within 200 ms, as asked
+		constexpr float SPARK_MIN_LIFETIME_SECONDS = 0.2f;    // The shortest time the longest-lived spark of a burst lives
+		constexpr float SPARK_MAX_LIFETIME_SECONDS = 0.6f;    // The longest a spark lives, as asked
 		constexpr float SPARK_MIN_SHARE = 0.3333f;            // The share of SparkCount a contact of no impulse still gives
 		constexpr float EFFECT_GRAVITY = 9.81f;               // m/s^2, +z up
 		constexpr float BLOOD_DRAG_PER_SECOND = 2.5f;         // Blood drops slow in the air, a share of their speed lost per second
@@ -85,27 +86,69 @@ namespace Rococo::Animatrix
 
 		class CombatEffects final : public ICombatEffects
 		{
+			static constexpr int32 BONE_CACHE_SIZE = 512; // Direct-mapped cache: a cut point's bone is looked up once a frame for all the points on it
+
+			struct BoneCacheEntry
+			{
+				Matrix4x4 boneToWorld = Matrix4x4::Identity();
+				uint32 generation = 0;
+				int32 fighter = -1;
+				int32 bone = -1;
+				bool valid = false;
+			};
+
 			CombatEffectsSettings settings;
-			EffectPoint points[COMBAT_EFFECT_CAPACITY];
-			int32 nextSlot = 0;       // Where the next point goes
+			std::vector<EffectPoint> points = std::vector<EffectPoint>((size_t)COMBAT_EFFECT_MIN_CAPACITY); // Grows or shrinks only when MaxParticles changes
+			std::vector<BoneCacheEntry> boneCache = std::vector<BoneCacheEntry>((size_t)BONE_CACHE_SIZE);
+			uint32 boneCacheGeneration = 0;
+			int32 nextSlot = 0;       // Where the next point goes. When the ring has filled, this is also the oldest point
+			int32 usedSlots = 0;      // Slots written since the ring was last cleared or resized, up to the size of the ring
 			uint32 serial = 0;        // Counts events, to seed each differently
 
 			CombatEffectEvent pending[MAX_PENDING_EVENTS];
 			int32 pendingCount = 0;
 
-			int32 LiveLimit() const
-			{
-				return clamp(settings.maxParticles, 64, COMBAT_EFFECT_CAPACITY);
-			}
-
 			EffectPoint& Alloc()
 			{
-				int32 limit = LiveLimit();
-				if (nextSlot >= limit) nextSlot = 0;
-				EffectPoint& p = points[nextSlot];
-				nextSlot = (nextSlot + 1) % limit;
+				int32 limit = (int32)points.size();
+				EffectPoint& p = points[(size_t)nextSlot];
+				nextSlot = nextSlot + 1 == limit ? 0 : nextSlot + 1;
+				if (usedSlots < limit) usedSlots++;
 				p = EffectPoint();
 				return p;
+			}
+
+			// Makes the ring the new size and keeps the newest live points, oldest first
+			void ResizeRing(int32 size)
+			{
+				int32 oldSize = (int32)points.size();
+				int32 start = usedSlots == oldSize ? nextSlot : 0;
+				int32 live = 0;
+				for (int32 k = 0; k < usedSlots; k++)
+				{
+					int32 i = start + k;
+					if (i >= oldSize) i -= oldSize;
+					if (points[(size_t)i].kind != EEffectKind::Dead) live++;
+				}
+				int32 skip = max(0, live - size);
+				std::vector<EffectPoint> resized((size_t)size);
+				int32 kept = 0;
+				for (int32 k = 0; k < usedSlots; k++)
+				{
+					int32 i = start + k;
+					if (i >= oldSize) i -= oldSize;
+					const EffectPoint& p = points[(size_t)i];
+					if (p.kind == EEffectKind::Dead) continue;
+					if (skip > 0)
+					{
+						skip--;
+						continue;
+					}
+					resized[(size_t)kept++] = p;
+				}
+				points.swap(resized);
+				usedSlots = kept;
+				nextSlot = kept == size ? 0 : kept;
 			}
 
 			void Keep(ECombatEffectEvent type, int32 fighter, int32 bone, uint32 seed, float strength, cr_vec3 position, cr_vec3 direction)
@@ -128,7 +171,7 @@ namespace Rococo::Animatrix
 				rng.Seed(seed);
 				float share = clamp(impulseJ / max(0.1f, settings.sparkFullImpulse), SPARK_MIN_SHARE, 1.0f);
 				int32 count = clamp((int32)(settings.sparkCount * share + 0.5f), 1, 64);
-				float life = clamp(settings.sparkLifetime, 0.02f, SPARK_MAX_LIFETIME_SECONDS);
+				float life = clamp(settings.sparkLifetime, SPARK_MIN_LIFETIME_SECONDS, SPARK_MAX_LIFETIME_SECONDS);
 				for (int32 i = 0; i < count; i++)
 				{
 					EffectPoint& p = Alloc();
@@ -224,8 +267,9 @@ namespace Rococo::Animatrix
 
 			void ClearPoints()
 			{
-				for (int32 i = 0; i < COMBAT_EFFECT_CAPACITY; i++) points[i] = EffectPoint();
+				for (int32 i = 0; i < usedSlots; i++) points[(size_t)i] = EffectPoint();
 				nextSlot = 0;
+				usedSlots = 0;
 			}
 
 			uint32 NextSeed()
@@ -238,13 +282,11 @@ namespace Rococo::Animatrix
 			void SetSettings(const CombatEffectsSettings& s) override
 			{
 				settings = s;
-				settings.sparkLifetime = clamp(settings.sparkLifetime, 0.02f, SPARK_MAX_LIFETIME_SECONDS);
-				settings.maxParticles = clamp(settings.maxParticles, 64, COMBAT_EFFECT_CAPACITY);
+				settings.sparkLifetime = clamp(settings.sparkLifetime, SPARK_MIN_LIFETIME_SECONDS, SPARK_MAX_LIFETIME_SECONDS);
+				settings.maxParticles = clamp(settings.maxParticles, COMBAT_EFFECT_MIN_CAPACITY, COMBAT_EFFECT_MAX_CAPACITY);
 				settings.sparkBrightness = clamp(settings.sparkBrightness, 0.0f, 2.0f);
 				settings.bloodBrightness = clamp(settings.bloodBrightness, 0.0f, 2.0f);
-				// Points past a smaller limit are dropped, so the newest that fit stay
-				for (int32 i = settings.maxParticles; i < COMBAT_EFFECT_CAPACITY; i++) points[i].kind = EEffectKind::Dead;
-				if (nextSlot >= settings.maxParticles) nextSlot = 0;
+				if ((int32)points.size() != settings.maxParticles) ResizeRing(settings.maxParticles);
 			}
 
 			void Clear() override
@@ -325,9 +367,9 @@ namespace Rococo::Animatrix
 				uint32 dripSeed[MAX_DRIPS_PER_FRAME];
 				int32 dripCount = 0;
 
-				for (int32 i = 0; i < COMBAT_EFFECT_CAPACITY; i++)
+				for (int32 i = 0; i < usedSlots; i++)
 				{
-					EffectPoint& p = points[i];
+					EffectPoint& p = points[(size_t)i];
 					if (p.kind == EEffectKind::Dead) continue;
 					p.age += dt;
 					if (p.age >= p.lifetime)
@@ -377,10 +419,11 @@ namespace Rococo::Animatrix
 			{
 				particles.ClearPlasma();
 				if (!settings.enabled) return;
+				boneCacheGeneration++;
 
-				for (int32 i = 0; i < COMBAT_EFFECT_CAPACITY; i++)
+				for (int32 i = 0; i < usedSlots; i++)
 				{
-					const EffectPoint& p = points[i];
+					const EffectPoint& p = points[(size_t)i];
 					if (p.kind == EEffectKind::Dead) continue;
 
 					float baseSize = p.kind == EEffectKind::Spark ? settings.sparkSize : (p.kind == EEffectKind::Cut ? settings.cutSize : settings.bloodSize);
@@ -390,9 +433,19 @@ namespace Rococo::Animatrix
 					float fade = 1.0f;
 					if (p.kind == EEffectKind::Cut)
 					{
-						Matrix4x4 boneToWorld = Matrix4x4::Identity();
-						if (p.bone < 0 || !bones.TryGetBoneToWorld(p.fighter, p.bone, OUT boneToWorld)) continue;
-						world = TransformPosition(boneToWorld, p.position);
+						if (p.bone < 0) continue;
+						uint32 hash = (uint32)p.bone * 2654435761u + (uint32)p.fighter;
+						BoneCacheEntry& cached = boneCache[(size_t)((hash ^ (hash >> 15)) & (uint32)(BONE_CACHE_SIZE - 1))];
+						if (cached.generation != boneCacheGeneration || cached.fighter != p.fighter || cached.bone != p.bone)
+						{
+							cached.generation = boneCacheGeneration;
+							cached.fighter = p.fighter;
+							cached.bone = p.bone;
+							cached.boneToWorld = Matrix4x4::Identity();
+							cached.valid = bones.TryGetBoneToWorld(p.fighter, p.bone, OUT cached.boneToWorld);
+						}
+						if (!cached.valid) continue;
+						world = TransformPosition(cached.boneToWorld, p.position);
 						// Lift it a little towards the eye, so it sits on the visible surface rather than in it
 						Vec3 toEye = eye - world;
 						float len = Length(toEye);
@@ -433,7 +486,9 @@ namespace Rococo::Animatrix
 			{
 				int32 n = min(pendingCount, capacity);
 				for (int32 i = 0; i < n; i++) outEvents[i] = pending[i];
-				pendingCount = 0;
+				// Keep what did not fit, for the recorder to take next
+				for (int32 i = n; i < pendingCount; i++) pending[i - n] = pending[i];
+				pendingCount -= n;
 				return n;
 			}
 

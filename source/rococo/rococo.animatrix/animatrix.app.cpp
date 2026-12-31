@@ -4106,8 +4106,8 @@ namespace
 				CombatEffectsSettings fx = weaponStage->CombatEffects();
 				switch (setting)
 				{
-				case EAnimatrixSetting::FxMaxParticles: fx.maxParticles = clamp((int32)roundf(value), 64, 1024); break;
-				case EAnimatrixSetting::FxSparkLifetime: fx.sparkLifetime = clamp(value, 0.02f, 0.2f); break;
+				case EAnimatrixSetting::FxMaxParticles: fx.maxParticles = clamp((int32)roundf(value), 1024, 65536); break;
+				case EAnimatrixSetting::FxSparkLifetime: fx.sparkLifetime = clamp(value, 0.2f, 0.6f); break;
 				case EAnimatrixSetting::FxSparkCount: fx.sparkCount = clamp((int32)roundf(value), 1, 64); break;
 				case EAnimatrixSetting::FxSparkSize: fx.sparkSize = clamp(value, 0.002f, 0.040f); break;
 				case EAnimatrixSetting::FxSparkBrightness: fx.sparkBrightness = clamp(value, 0.0f, 2.0f); break;

@@ -12140,6 +12140,7 @@ namespace
 			if (opponent && opponent->bubbleFlash > 0.0f) opponent->bubbleFlash = max(0.0f, opponent->bubbleFlash - realDt * 1.8f);
 			if (!isKeyframeMode && simDt > 0.0f)
 			{
+				if (!host && combatEffects) combatEffects->SetSettings(config.effects); // So the points made this frame already use the FX settings, MaxParticles included
 				if (dummy)
 				{
 					dummy->Advance(simDt);
@@ -14169,8 +14170,12 @@ namespace
 			if (combatEffects)
 			{
 				CombatEffectEvent events[256];
-				int32 n = combatEffects->TakeNewEvents(events, 256);
-				if (n > 0) combatRecorder->RecordEffectEvents(events, n);
+				for (;;)
+				{
+					int32 n = combatEffects->TakeNewEvents(events, 256);
+					if (n > 0) combatRecorder->RecordEffectEvents(events, n);
+					if (n < 256) break;
+				}
 			}
 		}
 

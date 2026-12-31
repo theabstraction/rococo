@@ -601,7 +601,8 @@ namespace Rococo::Animatrix
 	constexpr int32 COMBAT_LOG_MAX_FIGHTERS = 2;
 	// ---- Combat effects, see animatrix.combat.effects.cpp ----
 
-	constexpr int32 COMBAT_EFFECT_CAPACITY = 1024; // Points in the circular buffer of combat effects, shared by both fighters. The newest overwrite the oldest
+	constexpr int32 COMBAT_EFFECT_MIN_CAPACITY = 1024;   // The smallest circular buffer of combat effects, shared by both fighters
+	constexpr int32 COMBAT_EFFECT_MAX_CAPACITY = 65536;  // The largest circular buffer of combat effects. The newest overwrite the oldest at whatever size is chosen
 
 	// One recorded combat effect, written to the combat log as (E ...) in (Effects ...), so playback shows the effects of the fight as it was fought
 	enum class ECombatEffectEvent : int32

@@ -73,7 +73,7 @@ namespace
 	constexpr int32 STATUS_LINE_CHARS = 52;
 	constexpr int32 TELEMETRY_LINES = 10;
 	constexpr int32 MAX_BUTTONS = 480;
-	constexpr int32 MAX_SLIDERS = 220;
+	constexpr int32 MAX_SLIDERS = 512;   // Sliders of every panel and page together, the left panel and the hair panels included
 	constexpr int32 TAB_COUNT = 17;         // EPanelTab: Stage..ShoeDesign + ShirtDesign, TrousersDesign, OutfitDesign, TightsDesign, BodywearDesign, KeyFramePose
 	constexpr int32 TOOLBAR_HEIGHT = 40;    // The toolbar at the top left: File, then the tools of the modes, with 32 x 32 icons
 	constexpr int32 TOOL_WIDTH = 40;
@@ -1596,7 +1596,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			auto& valueCell = AddRow(name, ERowKind::Scalar, &rowDivision);
 			if (sliderCount >= MAX_SLIDERS)
 			{
-				return nullptr;
+				Throw(0, "Animatrix: no room for the slider %s. Raise MAX_SLIDERS", name);
 			}
 
 			auto& row = sliders[sliderCount++];
@@ -2069,8 +2069,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				fxHeaderRow = clothingSections[fxSectionIndex].headerButton->Panel().Parent();
 			}
 			AddComboRow("Effects", { ButtonSpec{ "Off", EAnimatrixAction::FxEnabledOff }, ButtonSpec{ "On", EAnimatrixAction::FxEnabledOn } });
-			AddSlider("Max particles", EAnimatrixSetting::FxMaxParticles, 64.0, 1024.0, 16.0, 1.0, "%.0f");
-			AddSlider("Spark life", EAnimatrixSetting::FxSparkLifetime, 0.02, 0.20, 0.01, 1.0, "%.2f s");
+			AddSlider("Max particles", EAnimatrixSetting::FxMaxParticles, 1024.0, 65536.0, 1024.0, 1.0, "%.0f");
+			AddSlider("Spark life", EAnimatrixSetting::FxSparkLifetime, 0.20, 0.60, 0.01, 1.0, "%.2f s");
 			AddSlider("Spark count", EAnimatrixSetting::FxSparkCount, 1.0, 64.0, 1.0, 1.0, "%.0f");
 			AddSlider("Spark size", EAnimatrixSetting::FxSparkSize, 0.002, 0.040, 0.001, 1.0, "%.3f m");
 			AddSlider("Spark bright", EAnimatrixSetting::FxSparkBrightness, 0.0, 2.0, 0.05, 1.0, "x%.2f");

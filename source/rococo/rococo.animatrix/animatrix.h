@@ -660,7 +660,7 @@ namespace Rococo::Animatrix
 		int32 sparkCount = 24;            // Sparks at a steel on steel contact of SparkFullImpulse or more
 		float sparkFullImpulse = 6.0f;    // N*s. A weaker contact gives proportionally fewer sparks, at least a third of SparkCount
 		float sparkSpeed = 1.8f;          // m/s. The fastest a spark leaves the contact, outwards and along the weapons
-		float sparkLifetime = 0.18f;      // Seconds. The longest a spark lives. Never more than 0.2, whatever the file says
+		float sparkLifetime = 0.2f;       // Seconds. The longest a spark lives, 0.2 to 0.6
 		float sparkSize = 0.014f;         // Metres. The radius of a spark's sprite
 		int32 bloodCount = 14;            // Drops of blood where an edged weapon hits flesh
 		float bloodBluntShare = 0.35f;    // The share of BloodCount a blunt hit gives, such as a staff, a butt strike or a crosspiece jab
@@ -677,7 +677,7 @@ namespace Rococo::Animatrix
 		Vec3 sparkColour{ 1.0f, 0.82f, 0.45f };   // Linear RGB of sparks, drawn additively so they glow
 		float sparkBrightness = 1.0f;     // Multiplies the spark colour. 1 is the colour as given
 		float bloodBrightness = 1.0f;     // Multiplies the blood colour, and the opacity of blood and cut points. 1 is as given
-		int32 maxParticles = 1024;         // The most points live at once, 64 to 1024. The buffer holds 1024, and the newest replace the oldest
+		int32 maxParticles = 1024;         // The most points live at once, 1024 to 65536. The buffer grows to this, and the newest replace the oldest
 	};
 
 	struct AnimatrixConfig
@@ -2613,8 +2613,8 @@ namespace Rococo::Animatrix
 		HairTailRootRadius = 156,            // 0.005 to 0.050 m radius of the ponytail at the scalp
 		HairTailTipRadius = 157,             // 0.002 to 0.040 m radius of the ponytail at the tip
 		HairTailCurve = 158,                 // 0 to 1 how sharply the ponytail turns down
-		FxMaxParticles = 159,                // 64 to 1024 points of sparks, blood and cut lines live at once
-		FxSparkLifetime = 160,               // 0.02 to 0.2 seconds
+		FxMaxParticles = 159,                // 1024 to 65536 points of sparks, blood and cut lines live at once
+		FxSparkLifetime = 160,               // 0.2 to 0.6 seconds
 		FxSparkCount = 161,                  // 1 to 64 sparks at a steel on steel contact
 		FxSparkSize = 162,                   // Metres, the radius of a spark sprite
 		FxSparkBrightness = 163,             // 0 to 2, multiplies the spark colour
