@@ -507,12 +507,21 @@ namespace Rococo::Animatrix
 
 			void PlaceSprites(const ISubModel& body, const DollSettings& doll, const ArmourSettings& settings, const MailFootwearClip& footwearClip, const MailArmourOccluders* armourOccluders)
 			{
+				Apparel::ApparelProfilePhase mailPhase;
 				verts.clear();
 				indices.clear();
-				if (body.GetLODCount() <= 0) return;
+				if (body.GetLODCount() <= 0)
+				{
+					mailPhase.Next(Apparel::EApparelProfileSlot::GenMailPrepare);
+					return;
+				}
 				const ILod& lod = body.Lod(0);
 				auto bodyVerts = lod.GetVertexArray();
-				if (bodyVerts.nElements == 0) return;
+				if (bodyVerts.nElements == 0)
+				{
+					mailPhase.Next(Apparel::EApparelProfileSlot::GenMailPrepare);
+					return;
+				}
 
 				bool isScale = settings.mailType == ArmourSettings::EMailType::Scale;
 				float size = clamp(settings.mailSize, 0.006f, 0.040f);
@@ -638,6 +647,8 @@ namespace Rococo::Animatrix
 					}
 				}
 				
+				mailPhase.Next(Apparel::EApparelProfileSlot::GenMailPrepare);
+				Apparel::AddApparelProfileCount(Apparel::EApparelProfileSlot::GenMailPrepare, (int32)bodyVerts.nElements);
 				// Worn plate armour that hides mail under it
 				MailOccluderIndex occluders;
 				std::vector<int32> occluderStamp;
@@ -659,7 +670,10 @@ namespace Rococo::Animatrix
 					return ((int64)(x & 0x1FFFFF)) | ((int64)(y & 0x1FFFFF) << 21) | ((int64)(z & 0x1FFFFF) << 42);
 				};
 
+				mailPhase.Next(Apparel::EApparelProfileSlot::GenMailOccluders);
+				Apparel::AddApparelProfileCount(Apparel::EApparelProfileSlot::GenMailOccluders, (int32)(occluders.tri.size() / 3));
 				int32 spriteCount = 0;
+				int32 sampleCount = 0;
 				for (int32 s = 0; s < lod.GetSectionCount() && spriteCount < MAIL_MAX_SPRITES; s++)
 				{
 					auto tris = lod.GetSection(s).GetTriangleArray();
@@ -690,6 +704,7 @@ namespace Rococo::Animatrix
 								float wc = (float)j / (float)div;
 								float wa = 1.0f - wb - wc;
 								Vec3 p = va.position * wa + vb.position * wb + vc.position * wc;
+								sampleCount++;
 								SkinWeights4 w = BlendWeights(vw[(size_t)t.A], vw[(size_t)t.B], vw[(size_t)t.C], wa, wb, wc);
 								if (footwearClip.clipWellington && !legBoneSide.empty())
 								{
@@ -791,6 +806,8 @@ namespace Rococo::Animatrix
 						}
 					}
 				}
+				mailPhase.Next(Apparel::EApparelProfileSlot::GenMailPlace);
+				Apparel::AddApparelProfileCount(Apparel::EApparelProfileSlot::GenMailPlace, sampleCount);
 			}
 
 			void Upload(Components::ROID bodyId, const ArmourSettings& settings)
@@ -800,7 +817,9 @@ namespace Rococo::Animatrix
 					Destroy();
 					return;
 				}
+				Apparel::ApparelProfilePhase mailPhase;
 				EnsureTextures();
+				mailPhase.Next(Apparel::EApparelProfileSlot::GenMailTextures);
 
 				Strings::Format(meshName, "%s.mail", ownerName.c_str());
 				auto& mb = platform.graphics.meshes;
@@ -831,6 +850,7 @@ namespace Rococo::Animatrix
 				hasMesh = mb.TryGetByName(meshName.c_str(), meshId, bounds);
 				if (!hasMesh)
 				{
+					mailPhase.Next(Apparel::EApparelProfileSlot::GenMailMesh);
 					Destroy();
 					return;
 				}
@@ -847,6 +867,8 @@ namespace Rococo::Animatrix
 				}
 				FollowDollModel(bodyId, entityId);
 
+				mailPhase.Next(Apparel::EApparelProfileSlot::GenMailMesh);
+				Apparel::AddApparelProfileCount(Apparel::EApparelProfileSlot::GenMailMesh, (int32)indices.size());
 				usedBones.clear();
 				int32 maxBone = 0;
 				for (const MailVertex& v : verts)
@@ -870,6 +892,8 @@ namespace Rococo::Animatrix
 				skinMatrices.resize(usedBones.size());
 				posedPos.assign(indices.size(), Vec3{ 0, 0, 0 });
 				posedNrm.assign(indices.size(), Vec3{ 0, 0, 1 });
+				mailPhase.Next(Apparel::EApparelProfileSlot::GenMailBuffers);
+				Apparel::AddApparelProfileCount(Apparel::EApparelProfileSlot::GenMailBuffers, (int32)usedBones.size());
 			}
 
 		public:
@@ -914,11 +938,18 @@ namespace Rococo::Animatrix
 					Destroy();
 					return;
 				}
+				Apparel::ApparelGenerationRunScope mailRun;
+				Apparel::ApparelProfileScope mailBuildScope(Apparel::EApparelProfileSlot::GenMail);
 				try
 				{
 					PlaceSprites(*bodySubModel, doll, settings, footwearClip, armourOccluders);
+					Apparel::AddApparelProfileCount(Apparel::EApparelProfileSlot::GenMail, (int32)(indices.size() / 6)); // Rings or scales
 					Upload(bodyId, settings);
-					if (EntityId()) Update(bodyId);
+					if (EntityId())
+					{
+						Apparel::ApparelProfileScope firstPoseScope(Apparel::EApparelProfileSlot::GenMailFirstPose);
+						PoseMail(bodyId, true);
+					}
 				}
 				catch (IException&)
 				{
@@ -929,8 +960,18 @@ namespace Rococo::Animatrix
 			void Update(Components::ROID bodyId) override
 			{
 				if (!EntityId() || !bodyId) return;
+				Apparel::ApparelProfileScope mailScope(Apparel::EApparelProfileSlot::Mail);
+				Apparel::AddApparelProfileCount(Apparel::EApparelProfileSlot::Mail, (int32)(indices.size() / 6)); // Rings or scales
+				PoseMail(bodyId, false);
+			}
+
+			void PoseMail(Components::ROID bodyId, bool isFirstPose)
+			{
+				if (!EntityId() || !bodyId) return;
+				Apparel::ApparelProfilePhase mailPhase;
 				BindTextures();
 				FollowDollModel(bodyId, entityId);
+				if (!isFirstPose) mailPhase.Next(Apparel::EApparelProfileSlot::MailPlacement);
 
 				auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
 				auto* pose = skeleton ? skeleton->DollPose() : nullptr;
@@ -943,6 +984,7 @@ namespace Rococo::Animatrix
 					skinMatrices[i] = (b >= 0 && b < boneCount) ? pose->GetSkinMatrix(b) : Matrix4x4::Identity();
 				}
 
+				if (!isFirstPose) mailPhase.Next(Apparel::EApparelProfileSlot::MailBones);
 				constexpr float INV_W = 1.0f / 65535.0f;
 				std::vector<Vec3> sp(verts.size());
 				std::vector<Vec3> sn(verts.size());
@@ -968,15 +1010,18 @@ namespace Rococo::Animatrix
 					sp[vi] = p;
 					sn[vi] = MailNormalize(n, v.nrm);
 				}
+				if (!isFirstPose) mailPhase.Next(Apparel::EApparelProfileSlot::MailSkin);
 				for (size_t k = 0; k < indices.size(); k++)
 				{
 					posedPos[k] = sp[(size_t)indices[k]];
 					posedNrm[k] = sn[(size_t)indices[k]];
 				}
+				if (!isFirstPose) mailPhase.Next(Apparel::EApparelProfileSlot::MailCorners);
 				if (!posedPos.empty())
 				{
 					platform.graphics.renderer.Meshes().UpdateDynamicPositionsAndNormals(meshId, posedPos.data(), posedNrm.data(), (uint32)posedPos.size());
 				}
+				if (!isFirstPose) mailPhase.Next(Apparel::EApparelProfileSlot::MailUpload);
 			}
 		};
 	}

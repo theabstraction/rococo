@@ -1109,7 +1109,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 
 		enum { CLOTHING_COLOUR_COUNT = 28 }; // 0..18 clothing, 19 headwear, 20 headwear trim, 21 armour metal, 22 armour straps, 23 shield face, 24 mail, 25 hair root, 26 hair tip, 27 hair variation
 		// The Profiling section of the left apparel panel: total solve, then each clothing item, then its sub-steps
-		enum { MAX_APPAREL_PROFILE_ROWS = 128 };
+		enum { MAX_APPAREL_PROFILE_ROWS = 256 };
 		struct ApparelProfileRow
 		{
 			Apparel::EApparelProfileSlot slot = Apparel::EApparelProfileSlot::Count; // Count for the total solve row
@@ -2066,6 +2066,12 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				AddApparelProfileRow("  Generate (last)", S::BodywearGenerate, true);
 				AddApparelProfileRow("    Shape build", S::BodywearBuildShape, true);
 				AddApparelProfileRow("    Mesh build", S::BodywearBuildMesh, true);
+				AddApparelProfileRow("Chainmail", S::Mail, false);
+				AddApparelProfileRow("  Textures and placement", S::MailPlacement, false);
+				AddApparelProfileRow("  Bone matrices", S::MailBones, false);
+				AddApparelProfileRow("  Pose and skin", S::MailSkin, false);
+				AddApparelProfileRow("  Triangle corners", S::MailCorners, false);
+				AddApparelProfileRow("  Mesh upload", S::MailUpload, false);
 			}
 			EndClothingSection();
 
@@ -2168,6 +2174,14 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				AddApparelProfileRow("  Pelvis and V-cut", S::GenBodywearShape, true);
 				AddApparelProfileRow("  Clip triangles", S::GenBodywearClip, true);
 				AddApparelProfileRow("  Overlay and trims", S::GenBodywearOverlay, true);
+				AddApparelProfileRow("Chainmail build", S::GenMail, true);
+				AddApparelProfileRow("  Body weights, regions", S::GenMailPrepare, true);
+				AddApparelProfileRow("  Armour occluders", S::GenMailOccluders, true);
+				AddApparelProfileRow("  Place rings and scales", S::GenMailPlace, true);
+				AddApparelProfileRow("  Sprite textures", S::GenMailTextures, true);
+				AddApparelProfileRow("  Mesh build", S::GenMailMesh, true);
+				AddApparelProfileRow("  Bones and buffers", S::GenMailBuffers, true);
+				AddApparelProfileRow("  First pose and upload", S::GenMailFirstPose, true);
 			}
 			EndClothingSection();
 			EndClothingGroup();
@@ -2911,7 +2925,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				if (ms >= 1000.0f) SafeFormat(line, "%.2f s", 0.001f * ms);
 				else SafeFormat(line, "%.2f ms", ms);
 				cstr shown = line;
-				if (row.isLastBuild && (calls > 1 || count > 0))
+				if ((row.isLastBuild || row.slot == Apparel::EApparelProfileSlot::Mail) && (calls > 1 || count > 0))
 				{
 					// x is how many times the step ran in the last run, n the work it counted, such as settle frames
 					if (calls > 1 && count > 0) SafeFormat(withCounts, "%s  x%d  n%d", line, calls, count);

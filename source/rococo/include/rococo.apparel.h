@@ -1113,6 +1113,13 @@ namespace Rococo::Apparel
 		BodywearGenerate,
 		BodywearBuildShape,
 
+		Mail,                    // Chainmail and scale mail, per frame
+		MailPlacement,           // Binding the sprite textures and following the doll's model matrix
+		MailBones,               // Reading the skin matrices of the bones the mail uses
+		MailSkin,                // CPU skinning of the sprite vertices and normals
+		MailCorners,             // Expanding the skinned vertices into triangle corners
+		MailUpload,              // UpdateDynamicPositionsAndNormals
+
 		// ---- Generation, last run: kept until the next run, wherever in the frame or between frames the build happens ----
 		GenStudio,               // Garment design studios (shirt, trousers, outfit, tights, bodywear): the whole RebuildIfDirty
 		GenStudioDoll,           // Building the studio's doll
@@ -1199,6 +1206,15 @@ namespace Rococo::Apparel
 		GenBodywearOverlay,      // Nude overlay, trims and appendages
 
 		BodywearBuildMesh,
+
+		GenMail,                 // Chainmail or scale mail build, end to end, with the armour triangles under which it is hidden
+		GenMailPrepare,          // Body skin weights, footwear clip and bone regions
+		GenMailOccluders,        // Gathering worn armour triangles and building their spatial hash
+		GenMailPlace,            // Sampling the body surface, spacing, armour hiding and writing sprite quads
+		GenMailTextures,         // Making the sprite texture array once, or reusing the cached one
+		GenMailMesh,             // Renderer mesh and its entity
+		GenMailBuffers,          // Compact bone palette and posed corner buffers
+		GenMailFirstPose,        // The first skin and upload, at the end of the build
 
 		Count,
 
