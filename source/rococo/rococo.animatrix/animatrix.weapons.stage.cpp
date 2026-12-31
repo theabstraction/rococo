@@ -317,7 +317,7 @@ namespace
 		float gripHalfWidth = 0;         // Half the knuckle span measured along the grip's axis: the hand's grip point is this far along it from gripOrigin, under the middle of the hand
 	};
 
-	class WeaponStage final : public IWeaponStage
+	class WeaponStage final : public IWeaponStage, public ICombatEffectBones
 	{
 		Platform& platform;
 		AnimatrixConfig config;
@@ -555,6 +555,8 @@ namespace
 		Combat::CombatScore score;
 		bool isGuardActive = false;      // She holds a guard and has settled into it: not swinging, not on her way into a guard, not parrying, her weapon at the guard
 		bool isStrikeResolved = false;   // The swing under way was parried or has hit, so it scores no more
+		bool clashEffectEmitted = false; // The swing under way has already made its sparks
+		bool fleshEffectEmitted = false; // The swing under way has already made its blood, so a sport contact that scores nothing does not make it every frame
 		bool isRiposte = false;          // The attack under way is a riposte
 		bool hasParryLine = false;
 		Vec3 parryLineA{ 0, 0, 0 };      // The striking weapon she parries, butt to point, her facing space, as last seen
@@ -968,6 +970,10 @@ namespace
 
 		// Rolling combat recorder (host stage only): single contiguous ring buffer, zero per-frame heap allocation
 		AutoFree<ICombatRecorder> combatRecorder;
+
+		// Combat effects (host stage only): one circular buffer of points for sparks, blood and cut lines of both fighters
+		AutoFree<ICombatEffects> combatEffects;
+		CombatCutTrack cutTracks[COMBAT_LOG_MAX_FIGHTERS]; // The cut each fighter's blade is making, by attacker: 0 main, 1 opponent
 		int32 recordBufferMB = 16;
 		CombatBonePose recordScratchBones[COMBAT_LOG_MAX_FIGHTERS][COMBAT_LOG_MAX_BONES] = {};
 
@@ -1017,6 +1023,7 @@ namespace
 			targetView = Combat::CreateTargetBodyView();
 			if (!host)
 			{
+				combatEffects = CreateCombatEffects();
 				// Only the player fighter wears clothes. Her doll dresser component is added to her body entity when she is made
 				shirt = CreateSkinnedShirtDebug("animatrix.weapons");
 				trousers = CreateSkinnedTrousersDebug("animatrix.weapons");
@@ -5407,6 +5414,8 @@ namespace
 			defenceCommand = Combat::DefenceCommand();
 			isGuardActive = false;
 			isStrikeResolved = false;
+			fleshEffectEmitted = false;
+			clashEffectEmitted = false;
 			hasParryLine = false;
 			isParryPoseApplied = false;
 			strafeState = StrafeState();
@@ -8352,6 +8361,7 @@ namespace
 		// Back to life where she started, in the stance of her guard, her weapon in her hands, her footwork, exchange and defence afresh
 		void Revive()
 		{
+			ClearCombatEffects();
 			isDead = false;
 			ClearPhysicalCombatState();
 			if (ragdoll) ragdoll->Stop();
@@ -11011,6 +11021,7 @@ namespace
 			Vec3 pointOnWeapon{ 0, 0, 0 };
 			Vec3 pointOnCapsule{ 0, 0, 0 };
 			Vec3 outwardNormal{ 1, 0, 0 };
+			int32 capsule = -1; // The body capsule touched, an index into her capsules, or -1
 		};
 
 		// Detailed contact between a world weapon segment a-b (radius) and her body capsules
@@ -11032,6 +11043,7 @@ namespace
 				{
 					best.gap = gap;
 					best.part = c.part;
+					best.capsule = i;
 					best.pointOnWeapon = onW;
 					best.pointOnCapsule = onC;
 					if (!TryNormalize(diff, OUT best.outwardNormal, 1.0e-5f))
@@ -11063,6 +11075,354 @@ namespace
 				}
 			}
 			return false;
+		}
+
+	public:
+		bool TryGetBoneToWorld(int32 fighterIndex, int32 bone, OUT Matrix4x4& boneToWorld) const override
+		{
+			const WeaponStage* who = fighterIndex == 0 ? this : (const WeaponStage*)opponent;
+			if (host || !who || !who->hasDoll) return false;
+			auto skel = API::ForISkeletonComponent::Get(who->bodyId);
+			auto* pose = skel ? skel->DollPose() : nullptr;
+			if (!pose || bone < 0 || bone >= pose->BoneCount()) return false;
+			boneToWorld = who->DrawnBodyToWorld() * pose->GetBoneWorld(bone);
+			return true;
+		}
+
+	private:
+		void SubmitCombatEffects()
+		{
+			if (host || !combatEffects) return;
+			combatEffects->SetSettings(config.effects);
+			Vec3 eye{ 0, 0, 0 };
+			Matrix4x4 worldToScreen, world, proj;
+			Vec4 eye4{ 0, 0, 0, 0 }, viewDir{ 0, 0, 0, 0 };
+			platform.graphics.scene.GetCamera(OUT worldToScreen, OUT world, OUT proj, OUT eye4, OUT viewDir);
+			eye = Vec3{ eye4.x, eye4.y, eye4.z };
+			combatEffects->Submit(platform.graphics.renderer.Particles(), *this, eye);
+		}
+
+		void ClearCombatEffects()
+		{
+			auto& root = Root();
+			root.cutTracks[0] = CombatCutTrack();
+			root.cutTracks[1] = CombatCutTrack();
+			if (root.combatEffects) root.combatEffects->AddClear();
+		}
+
+	public:
+		// ---- Combat effects: sparks, blood and cut lines. Only the host stage owns them; the opponent's calls go to its host ----
+
+		ICombatEffects* Effects()
+		{
+			return Root().combatEffects;
+		}
+
+		int32 FighterIndex() const
+		{
+			return host ? 1 : 0;
+		}
+
+		Matrix4x4 DrawnBodyToWorld() const
+		{
+			if (auto body = API::ForIBodyComponent::Get(bodyId)) return body->Model();
+			return posedBodyToWorld;
+		}
+
+		// Her body mesh in its pose, in model space, skinned on the CPU at most once a frame and only in a frame that needs it. The arrays keep their size, so only the first use allocates
+		mutable std::vector<Vec3> posedSkin;
+		mutable std::vector<Matrix4x4> posedSkinMatrices;
+		mutable bool isPosedSkinCurrent = false;
+
+		void PoseSkin(Skinning::ISkeletonPose& pose, const Geometry::Vertex* vertices, size_t vertexCount) const
+		{
+			if (isPosedSkinCurrent && posedSkin.size() == vertexCount) return;
+			int32 boneCount = pose.BoneCount();
+			posedSkinMatrices.resize((size_t)max(boneCount, 1));
+			for (int32 b = 0; b < boneCount; b++) posedSkinMatrices[(size_t)b] = pose.GetSkinMatrix(b);
+			posedSkin.resize(vertexCount);
+			for (size_t i = 0; i < vertexCount; i++)
+			{
+				const auto& v = vertices[i];
+				Vec3 sum{ 0, 0, 0 };
+				float weightSum = 0.0f;
+				for (int32 j = 0; j < Geometry::Vertex::MAX_INFLUENCES; j++)
+				{
+					int32 b = v.influences[j].boneId;
+					if (v.influences[j].weight <= 0 || b < 0 || b >= boneCount) continue;
+					float w = (float)v.influences[j].weight;
+					sum += TransformPosition(posedSkinMatrices[(size_t)b], v.position) * w;
+					weightSum += w;
+				}
+				posedSkin[i] = weightSum > 0.0f ? sum * (1.0f / weightSum) : v.position;
+			}
+			isPosedSkinCurrent = true;
+		}
+
+		// The point of her skin nearest a world point, with the bone that moves it most. False if she has no mesh or none of it is near
+		bool ProjectToSkin(cr_vec3 world, OUT Vec3& surfaceWorld, OUT Vec3& normalWorld, OUT int32& bone) const
+		{
+			constexpr float SEARCH_RADIUS = 0.10f;    // Metres. Skin further off than this is not looked for
+			constexpr float LONGEST_EDGE = 0.06f;     // Metres. A triangle whose first corner is further than this plus the best so far cannot be nearer
+			auto skel = API::ForISkeletonComponent::Get(bodyId);
+			auto* pose = skel ? skel->DollPose() : nullptr;
+			auto* subModel = skel ? skel->DollSubModel() : nullptr;
+			if (!pose || !subModel || subModel->GetLODCount() <= 0) return false;
+			const auto& lod = subModel->Lod(0);
+			auto verts = lod.GetVertexArray();
+			if (verts.nElements == 0) return false;
+			PoseSkin(*pose, verts.data, verts.nElements);
+
+			Matrix4x4 bodyToWorld = DrawnBodyToWorld();
+			Vec3 target = TransformPosition(InvertMatrix(bodyToWorld), world);
+
+			float best = SEARCH_RADIUS;
+			float rejectSq = (best + LONGEST_EDGE) * (best + LONGEST_EDGE);
+			bool found = false;
+			Vec3 bestPoint{ 0, 0, 0 };
+			Vec3 bestNormal{ 0, 0, 1 };
+			int32 bestVertex = -1;
+			int32 vertexCount = (int32)verts.nElements;
+
+			for (int32 s = 0; s < lod.GetSectionCount(); s++)
+			{
+				auto tris = lod.GetSection(s).GetTriangleArray();
+				for (size_t ti = 0; ti < tris.nElements; ti++)
+				{
+					const auto& t = tris.data[ti];
+					if (t.A < 0 || t.B < 0 || t.C < 0 || t.A >= vertexCount || t.B >= vertexCount || t.C >= vertexCount) continue;
+					const Vec3& a = posedSkin[(size_t)t.A];
+					if (LengthSq(a - target) > rejectSq) continue;
+					const Vec3& b = posedSkin[(size_t)t.B];
+					const Vec3& c = posedSkin[(size_t)t.C];
+					Vec3 weights{ 0, 0, 0 };
+					Vec3 q = Maths::Physics::GetClosestPointOnTriangle(target, a, b, c, OUT weights);
+					float d = Length(q - target);
+					if (d >= best) continue;
+					best = d;
+					rejectSq = (best + LONGEST_EDGE) * (best + LONGEST_EDGE);
+					bestPoint = q;
+					bestNormal = Cross(b - a, c - a);
+					bestVertex = weights.x >= weights.y && weights.x >= weights.z ? t.A : (weights.y >= weights.z ? t.B : t.C);
+					found = true;
+				}
+			}
+			if (!found) return false;
+
+			int32 heaviestBone = -1;
+			int32 heaviest = 0;
+			const auto& nearest = verts.data[bestVertex];
+			for (int32 j = 0; j < Geometry::Vertex::MAX_INFLUENCES; j++)
+			{
+				if (nearest.influences[j].weight > heaviest)
+				{
+					heaviest = nearest.influences[j].weight;
+					heaviestBone = nearest.influences[j].boneId;
+				}
+			}
+			if (heaviestBone < 0) return false;
+			surfaceWorld = TransformPosition(bodyToWorld, bestPoint);
+			normalWorld = NormalizeOr(TransformDirection(bodyToWorld, bestNormal), Vec3{ 0, 0, 1 }); // Either way round: the caller turns it outwards
+			bone = heaviestBone;
+			return true;
+		}
+
+		// Where a body contact meets her skin: the capsule surface point moved onto the skinned mesh if that is near, else the capsule surface itself
+		void SkinContactPoint(const BodyContactInfo& contact, OUT Vec3& surfaceWorld, OUT Vec3& normalWorld, OUT int32& bone) const
+		{
+			float radius = 0.0f;
+			if (contact.capsule >= 0 && contact.capsule < capsuleCount) radius = capsules[contact.capsule].radius;
+			Vec3 capsuleSurface = contact.pointOnCapsule + contact.outwardNormal * radius;
+			surfaceWorld = capsuleSurface;
+			normalWorld = contact.outwardNormal;
+			bone = -1;
+			if (contact.capsule >= 0 && contact.capsule < capsuleCount) bone = capsuleBones[contact.capsule].from;
+
+			Vec3 skinPoint{ 0, 0, 0 };
+			Vec3 skinNormal{ 0, 0, 1 };
+			int32 skinBone = -1;
+			if (ProjectToSkin(capsuleSurface, OUT skinPoint, OUT skinNormal, OUT skinBone))
+			{
+				constexpr float MAX_SKIN_SHIFT = 0.08f; // Metres. A skin point further from the capsule surface than this is another part of her, so the capsule is kept
+				if (Length(skinPoint - capsuleSurface) <= MAX_SKIN_SHIFT)
+				{
+					surfaceWorld = skinPoint;
+					if (Dot(skinNormal, contact.outwardNormal) < 0.0f) skinNormal = skinNormal * -1.0f;
+					normalWorld = skinNormal;
+					bone = skinBone;
+				}
+			}
+		}
+
+		bool BoneToLocal(int32 bone, cr_vec3 world, OUT Vec3& local) const
+		{
+			auto skel = API::ForISkeletonComponent::Get(bodyId);
+			auto* pose = skel ? skel->DollPose() : nullptr;
+			if (!pose || bone < 0 || bone >= pose->BoneCount()) return false;
+			Matrix4x4 boneToWorld = DrawnBodyToWorld() * pose->GetBoneWorld(bone);
+			local = TransformPosition(InvertMatrix(boneToWorld), world);
+			return true;
+		}
+
+		bool BoneDirectionToLocal(int32 bone, cr_vec3 world, OUT Vec3& local) const
+		{
+			auto skel = API::ForISkeletonComponent::Get(bodyId);
+			auto* pose = skel ? skel->DollPose() : nullptr;
+			if (!pose || bone < 0 || bone >= pose->BoneCount()) return false;
+			Matrix4x4 boneToWorld = DrawnBodyToWorld() * pose->GetBoneWorld(bone);
+			local = TransformDirection(InvertMatrix(boneToWorld), world);
+			return true;
+		}
+
+		// A held weapon of hers met the other fighter's held weapon. Sparks only if both are steel
+		void NoteWeaponClash(WeaponStage& defender, cr_vec3 ptAtt, cr_vec3 ptDef, float impulseJ)
+		{
+			auto* effects = Effects();
+			auto* aw = HeldWeapon();
+			auto* dw = defender.HeldWeapon();
+			if (!effects || !aw || !dw || clashEffectEmitted) return;
+			clashEffectEmitted = true;
+			defender.clashEffectEmitted = true; // When both are striking it is one meeting of blades, so one burst
+			if (aw->material == EWeaponMaterial::Wood || dw->material == EWeaponMaterial::Wood) return;
+			effects->AddSparks((ptAtt + ptDef) * 0.5f, impulseJ);
+		}
+
+		// Her held weapon hit the defender's flesh
+		void NoteFleshHit(WeaponStage& defender, const BodyContactInfo& contact)
+		{
+			auto* effects = Effects();
+			auto* weapon = HeldWeapon();
+			if (!effects || !weapon) return; // No blood from unarmed blows, and the dummy is never passed here
+			if (fleshEffectEmitted) return;
+			fleshEffectEmitted = true;
+
+			bool blunt = weapon->material == EWeaponMaterial::Wood || isCrosspieceJab || IsButtStrikeSwing();
+			float share = blunt ? Root().config.effects.bloodBluntShare : 1.0f;
+
+			Vec3 surface{ 0, 0, 0 };
+			Vec3 normal{ 0, 0, 1 };
+			int32 bone = -1;
+			defender.SkinContactPoint(contact, OUT surface, OUT normal, OUT bone);
+
+			Vec3 vel{ 0, 0, 0 };
+			bool hasVel = TryGetContactVelocity(contact.pointOnWeapon, OUT vel);
+			Vec3 bladeDir = hasVel ? NormalizeOr(vel, normal) : normal;
+			Vec3 spray = NormalizeOr(normal * 0.7f + bladeDir * 0.5f, normal);
+			effects->AddBlood(surface, spray, share);
+
+			// Combat rules: an edged blade that stays in her leaves a cut line, followed from here
+			CombatCutTrack& track = Root().cutTracks[FighterIndex()];
+			track = CombatCutTrack();
+			if (Root().combatRules != ECombatRulesMode::Combat || blunt || bone < 0) return;
+
+			Vec3 local{ 0, 0, 0 };
+			Vec3 localNormal{ 0, 0, 1 };
+			if (!defender.BoneToLocal(bone, surface, OUT local) || !defender.BoneDirectionToLocal(bone, normal, OUT localNormal)) return;
+
+			auto* sw = Swing();
+			bool thrust = sw && sw->kind == Dolls::Combat::EAttackKind::Thrust;
+			if (thrust)
+			{
+				effects->AddCluster(defender.FighterIndex(), bone, local, localNormal);
+				return; // A thrust leaves a cluster, not a line
+			}
+			effects->AddCutPoint(defender.FighterIndex(), bone, local, localNormal);
+			track.active = true;
+			track.defender = defender.FighterIndex();
+			track.bone = bone;
+			track.lastLocal = local;
+			track.sinceSample = 0.0f;
+		}
+
+		// Follows the cut this fighter's blade is making, after strikes are resolved: new points every CutSpacing metres along her, while the blade is still in her
+		void UpdateCutTrack()
+		{
+			auto& root = Root();
+			CombatCutTrack& track = root.cutTracks[FighterIndex()];
+			if (!track.active) return;
+			ICombatEffects* effects = root.combatEffects;
+			WeaponStage* defender = track.defender == 0 ? static_cast<WeaponStage*>(&root) : (WeaponStage*)root.opponent;
+			if (!effects || !defender || !HeldWeapon() || isDead || defender->isDead || !isSwinging)
+			{
+				track.active = false;
+				return;
+			}
+
+			Vec3 a{ 0, 0, 0 };
+			Vec3 b{ 0, 0, 0 };
+			float r = 0.0f;
+			if (!TryGetWorldRod(OUT a, OUT b, OUT r))
+			{
+				track.active = false;
+				return;
+			}
+			BodyContactInfo contact = defender->FindBodyContact(a, b, r);
+			constexpr float CUT_CONTACT_SLACK = 0.01f; // Metres. The blade still cuts while it is this close to her, or inside her
+			if (contact.gap > CUT_CONTACT_SLACK)
+			{
+				track.active = false;
+				return;
+			}
+
+			Vec3 surface{ 0, 0, 0 };
+			Vec3 normal{ 0, 0, 1 };
+			int32 bone = -1;
+			defender->SkinContactPoint(contact, OUT surface, OUT normal, OUT bone);
+			if (bone < 0) return;
+
+			// Travel measured on her, in the bone of the last point, so her own movement does not add points
+			Vec3 nowInLast{ 0, 0, 0 };
+			if (!defender->BoneToLocal(track.bone, surface, OUT nowInLast))
+			{
+				track.active = false;
+				return;
+			}
+			Vec3 from = track.lastLocal;
+			float moved = Length(nowInLast - from);
+			float spacing = max(0.003f, root.config.effects.cutSpacing);
+			if (moved < 1.0e-5f) return;
+
+			float nextAt = spacing - track.sinceSample; // Distance along this step to the next point
+			float lastLaid = -1.0f;
+			while (nextAt <= moved)
+			{
+				float f = clamp(nextAt / moved, 0.0f, 1.0f);
+				// Interpolate in the last bone's space, then take it to the world through that bone, and onto her skin there
+				Vec3 localSample = from + (nowInLast - from) * f;
+				auto skel = API::ForISkeletonComponent::Get(defender->bodyId);
+				auto* pose = skel ? skel->DollPose() : nullptr;
+				if (pose && track.bone >= 0 && track.bone < pose->BoneCount())
+				{
+					Vec3 worldSample = TransformPosition(defender->DrawnBodyToWorld() * pose->GetBoneWorld(track.bone), localSample);
+					Vec3 s2{ 0, 0, 0 };
+					Vec3 n2{ 0, 0, 1 };
+					int32 b2 = -1;
+					if (!defender->ProjectToSkin(worldSample, OUT s2, OUT n2, OUT b2))
+					{
+						s2 = worldSample;
+						n2 = normal;
+						b2 = bone;
+					}
+					if (Dot(n2, normal) < 0.0f) n2 = n2 * -1.0f;
+					Vec3 lp{ 0, 0, 0 };
+					Vec3 ln{ 0, 0, 1 };
+					if (defender->BoneToLocal(b2, s2, OUT lp) && defender->BoneDirectionToLocal(b2, n2, OUT ln))
+					{
+						effects->AddCutPoint(track.defender, b2, lp, ln);
+					}
+				}
+				lastLaid = nextAt;
+				nextAt += spacing;
+			}
+			if (lastLaid >= 0.0f) track.sinceSample = moved - lastLaid;
+			else track.sinceSample += moved;
+
+			Vec3 localNow{ 0, 0, 0 };
+			if (defender->BoneToLocal(bone, surface, OUT localNow))
+			{
+				track.bone = bone;
+				track.lastLocal = localNow;
+			}
 		}
 
 		// One fighter's strike against the other this frame: what the defender sees coming, for her parry next frame, then whether her parry meets it (Parried) or it connects with her body (Hit)
@@ -11128,6 +11488,16 @@ namespace
 				Vec3 ptDef{ 0, 0, 0 };
 				Maths::Kinematics::GetClosestPointsOfSegments(a, b, da, db, OUT ptAtt, OUT ptDef);
 				float weaponGap = Length(ptAtt - ptDef) - r - dr;
+				if (weaponGap <= attacker.Weapons().parry.contactRadius && !attacker.clashEffectEmitted)
+				{
+					// Every swing that meets a weapon makes its sparks once, whether or not she was parrying, by the speed at which the two meet
+					Vec3 velAtt{ 0, 0, 0 };
+					Vec3 velDef{ 0, 0, 0 };
+					attacker.TryGetContactVelocity(ptAtt, OUT velAtt);
+					defender.TryGetContactVelocity(ptDef, OUT velDef);
+					float defMass = (defender.HeldWeapon()->mass > 0.0f ? defender.HeldWeapon()->mass : 1.2f) + defender.Weapons().armPhysics.handMass;
+					attacker.NoteWeaponClash(defender, ptAtt, ptDef, (attMass * defMass) / max(0.1f, attMass + defMass) * Length(velAtt - velDef));
+				}
 				if (weaponGap <= attacker.Weapons().parry.contactRadius && !defender.reactiveDefence.contactImpulseApplied)
 				{
 					Vec3 velAtt{ 0, 0, 0 };
@@ -11205,6 +11575,7 @@ namespace
 						if (!isVulnerable)
 						{
 							// Non-vulnerable contact (e.g. forearm): still prevent penetration, do not score a vulnerable-area hit
+							attacker.NoteFleshHit(defender, bodyContact);
 							return;
 						}
 						attacker.isStrikeResolved = true;
@@ -11230,6 +11601,7 @@ namespace
 							defender.isInCounterAttackWindow = true;
 							defender.counterAttackWindowRemaining = COUNTER_ATTACK_WINDOW_SECONDS;
 						}
+						attacker.NoteFleshHit(defender, bodyContact);
 						SafeFormat(root.lastEvent, "%s hit %s (Sport): %s%s%s%s", attacker.FighterName(), defender.FighterName(), BodyPartName(part), hasFailedParry ? ", parry failed" : "", attacker.isRiposte ? ", riposte" : "", wasCounterAttack ? ", counterattack" : "");
 					}
 					else
@@ -11275,6 +11647,7 @@ namespace
 						defender.pendingHitRagdoll.impulseMagnitude = impulseMag;
 						defender.pendingHitRagdoll.hitPart = part;
 
+						attacker.NoteFleshHit(defender, bodyContact);
 						SafeFormat(root.lastEvent, "%s hit %s (Combat, %.1f m/s): %s%s%s%s", attacker.FighterName(), defender.FighterName(), impactSpeed, BodyPartName(part), attacker.isCrosspieceJab ? ", crosspiece" : "", hasFailedParry ? ", parry failed" : "", attacker.isRiposte ? ", riposte" : "", wasCounterAttack ? ", counterattack" : "");
 					}
 				}
@@ -11523,6 +11896,8 @@ namespace
 			isGuardTransition = false;
 			isParryPoseApplied = false;
 			isStrikeResolved = false;
+			fleshEffectEmitted = false;
+			clashEffectEmitted = false;
 			isGuardActive = false;
 			hasSwingFrom = hasFrom;
 			jabPrepSeconds = 0.0f;
@@ -11617,6 +11992,7 @@ namespace
 		{
 			DestroyEntities();
 			isActive = true;
+			if (!host) ClearCombatEffects(); // A new scene or a reset fight starts without the cuts of the last
 			error = "";
 
 			auto& ws = Weapons();
@@ -11696,6 +12072,7 @@ namespace
 		{
 			DestroyEntities();
 			isActive = false;
+			if (!host) platform.graphics.renderer.Particles().ClearPlasma();
 			isKeyframeMode = false;
 			keyframeIndex = 0;
 			keyframeCount = 0;
@@ -11710,6 +12087,8 @@ namespace
 		void Update(Seconds dt) override
 		{
 			if (!isActive) return;
+			isPosedSkinCurrent = false;
+			if (opponent) opponent->isPosedSkinCurrent = false;
 			float realDt = clamp((float)dt, 0.0f, 0.1f);
 			float simDt = realDt * clamp(timeScale, 0.0f, 1.0f);
 			RestoreCollapsedHead();
@@ -11727,6 +12106,13 @@ namespace
 				StepFighter(simDt);
 				if (opponent) opponent->StepFighter(simDt);
 				ResolveStrikes();
+				if (!host && opponent && opponent->hasDoll)
+				{
+					UpdateCutTrack();
+					opponent->UpdateCutTrack();
+				}
+				if (!host && combatEffects) combatEffects->Advance(simDt, *this);
+				if (!host && combatEffects && !(combatRecorder && combatRecorder->IsRecording())) combatEffects->DiscardNewEvents();
 				if (!host && combatRecorder && combatRecorder->IsRecording())
 				{
 					CaptureRecordedFrame(simDt);
@@ -11734,6 +12120,7 @@ namespace
 			}
 			UpdateCamera(realDt);
 			UpdateLights();
+			SubmitCombatEffects();
 		}
 
 		// Her weapon, or the opponent's: the new weapon's guards and swings, its attack under way and its parry dropped, and its guard taken at once
@@ -11745,6 +12132,8 @@ namespace
 			isGuardActive = false;
 			isParryPoseApplied = false;
 			isStrikeResolved = false;
+			fleshEffectEmitted = false;
+			clashEffectEmitted = false;
 			isGuardTransition = false;
 			isCrosspieceJab = false;
 			tooCloseSeconds = 0.0f;
@@ -12790,6 +13179,8 @@ namespace
 			swingSeconds = 0;
 			isSwinging = true;
 			isStrikeResolved = false;
+			fleshEffectEmitted = false;
+			clashEffectEmitted = false;
 			isGuardActive = false;
 			isParryPoseApplied = false; // The swing starts from where the parry left the weapon
 
@@ -13732,6 +14123,12 @@ namespace
 			}
 
 			combatRecorder->RecordFrame(simDt, fCount, ff, bonePtrs, eq);
+			if (combatEffects)
+			{
+				CombatEffectEvent events[256];
+				int32 n = combatEffects->TakeNewEvents(events, 256);
+				if (n > 0) combatRecorder->RecordEffectEvents(events, n);
+			}
 		}
 
 		void SetRecordBufferMB(int32 megabytes) override

@@ -463,6 +463,7 @@ namespace Rococo::Animatrix
 			int32 equipEventCount = 0;
 
 			uint8* frameRegion = nullptr;
+			std::vector<CombatEffectEvent> effectEvents; // Combat effect events of the frames held, in frame order
 			size_t slotStride = 0;
 			int32 maxFrames = 0;
 			int32 frameCount = 0;
@@ -536,6 +537,7 @@ namespace Rococo::Animatrix
 
 				equipEvents = reinterpret_cast<CombatEquipChangeEvent*>(buffer);
 				equipEventCount = 0;
+				effectEvents.clear();
 				frameRegion = buffer + equipBytes;
 				slotStride = stride;
 				maxFrames = (int32)((bytes - equipBytes) / stride);
@@ -649,6 +651,32 @@ namespace Rococo::Animatrix
 				heldSeconds += (double)safeDt;
 			}
 
+			void RecordEffectEvents(const CombatEffectEvent* events, int32 count) override
+			{
+				if (!isRecording || totalFramesCaptured == 0 || !events) return;
+				constexpr size_t MAX_RECORDED_EFFECT_EVENTS = 65536; // Older events are dropped past this, far more than a fight makes
+				uint64 frameIndex = totalFramesCaptured - 1;
+				for (int32 i = 0; i < count; i++)
+				{
+					CombatEffectEvent e = events[i];
+					e.frameIndex = frameIndex;
+					effectEvents.push_back(e);
+				}
+				if (effectEvents.size() > MAX_RECORDED_EFFECT_EVENTS)
+				{
+					effectEvents.erase(effectEvents.begin(), effectEvents.begin() + (effectEvents.size() - MAX_RECORDED_EFFECT_EVENTS));
+				}
+				// Drop events of frames the ring has overwritten
+				if (frameCount > 0)
+				{
+					int32 startSlot = (totalFramesCaptured > (uint64)maxFrames) ? (int32)(totalFramesCaptured % (uint64)maxFrames) : 0;
+					uint64 oldest = SlotHeader(startSlot)->frameIndex;
+					size_t drop = 0;
+					while (drop < effectEvents.size() && effectEvents[drop].frameIndex < oldest) drop++;
+					if (drop > 0) effectEvents.erase(effectEvents.begin(), effectEvents.begin() + drop);
+				}
+			}
+
 			bool SnapshotToSEXML(Platform& platform, OUT char* outSavedFileName, size_t outFileNameCapacity, OUT char* outStatus, size_t outStatusCapacity) override
 			{
 				if (!isRecording || !buffer)
@@ -740,7 +768,9 @@ namespace Rococo::Animatrix
 					frameCount,
 					OUT sexmlText,
 					outStatus,
-					outStatusCapacity))
+					outStatusCapacity,
+					effectEvents.empty() ? nullptr : effectEvents.data(),
+					(int32)effectEvents.size()))
 				{
 					return false;
 				}
@@ -795,7 +825,9 @@ namespace Rococo::Animatrix
 		int32 frameCount,
 		OUT std::vector<char>& outText,
 		OUT char* outStatus,
-		size_t outStatusCapacity)
+		size_t outStatusCapacity,
+		const CombatEffectEvent* effectEvents,
+		int32 effectEventCount)
 	{
 		outText.clear();
 		if (frameCount <= 0 || !frames || !fighterFrames)
@@ -873,6 +905,27 @@ namespace Rococo::Animatrix
 					b.AddDirective("Change");
 					AppendUInt64Attr(b, "Frame", equipChanges[i].frameIndex);
 					WriteEquipmentDirective(b, equipChanges[i].fighterIndex, equipChanges[i].equip);
+					b.CloseDirective();
+				}
+				b.CloseDirective();
+			}
+
+			// Combat effects, only when there are any, so a log without them is as before
+			if (effectEvents && effectEventCount > 0)
+			{
+				b.AddDirective("Effects");
+				for (int32 i = 0; i < effectEventCount; ++i)
+				{
+					const auto& e = effectEvents[i];
+					b.AddDirective("E");
+					AppendUInt64Attr(b, "F", e.frameIndex);
+					b.AddAtomicAttribute("K", e.type);
+					if (e.fighter != 0) b.AddAtomicAttribute("Who", e.fighter);
+					if (e.bone >= 0) b.AddAtomicAttribute("Bone", e.bone);
+					AppendUInt64Attr(b, "Seed", e.seed);
+					AppendFloatAttr(b, "S", e.strength);
+					FormatVec3Attr(b, "P", e.position);
+					FormatVec3Attr(b, "D", e.direction);
 					b.CloseDirective();
 				}
 				b.CloseDirective();
@@ -1194,6 +1247,24 @@ namespace Rococo::Animatrix
 										outLog.equipChanges.push_back(ev);
 									}
 								}
+							}
+						}
+						else if (EqI(fq, "Effects"))
+						{
+							for (size_t ei = 0; ei < sec.NumberOfChildren(); ++ei)
+							{
+								auto& edir = sec.GetChild(ei);
+								if (!EqI(edir.FQName(), "E")) continue;
+								CombatEffectEvent ev;
+								ev.frameIndex = ParseUInt64Attr(edir, "F", 0);
+								ev.type = ParseIntAttr(edir, "K", 0);
+								ev.fighter = clamp(ParseIntAttr(edir, "Who", 0), 0, COMBAT_LOG_MAX_FIGHTERS - 1);
+								ev.bone = ParseIntAttr(edir, "Bone", -1);
+								ev.seed = (uint32)ParseUInt64Attr(edir, "Seed", 0);
+								ev.strength = ParseFloatAttr(edir, "S", 0.0f);
+								ev.position = ParseVec3Attr(edir, "P");
+								ev.direction = ParseVec3Attr(edir, "D");
+								outLog.effectEvents.push_back(ev);
 							}
 						}
 						else if (EqI(fq, "Frames"))
@@ -1550,6 +1621,26 @@ namespace Rococo::Animatrix
 			}
 		}
 
+		// Effect events inside the clip, and those before it back to the last clear, so cuts already on her at the clip start are still shown
+		std::vector<CombatEffectEvent> clipEffects;
+		{
+			size_t first = 0;
+			for (size_t i = 0; i < log.effectEvents.size(); ++i)
+			{
+				if (log.effectEvents[i].frameIndex > startFrameIdx) break;
+				if (log.effectEvents[i].type == (int32)ECombatEffectEvent::Clear) first = i;
+			}
+			for (size_t i = first; i < log.effectEvents.size(); ++i)
+			{
+				if (log.effectEvents[i].frameIndex > endFrameIdx) break;
+				// Sparks and drops from before the clip have died, and would otherwise all burst out on its first frame
+				const int32 type = log.effectEvents[i].type;
+				const bool isFlying = type == (int32)ECombatEffectEvent::Sparks || type == (int32)ECombatEffectEvent::Blood;
+				if (isFlying && log.effectEvents[i].frameIndex < startFrameIdx) continue;
+				clipEffects.push_back(log.effectEvents[i]);
+			}
+		}
+
 		int32 nBones = clamp(log.header.boneCount, 0, COMBAT_LOG_MAX_BONES);
 		const CombatBonePose* boneSlice = (nBones > 0 && !log.bonePoses.empty())
 			? log.bonePoses.data() + (size_t)s * COMBAT_LOG_MAX_FIGHTERS * (size_t)nBones
@@ -1566,7 +1657,9 @@ namespace Rococo::Animatrix
 			clipCount,
 			OUT sexmlText,
 			outStatus,
-			outStatusCapacity))
+			outStatusCapacity,
+			clipEffects.empty() ? nullptr : clipEffects.data(),
+			(int32)clipEffects.size()))
 		{
 			return false;
 		}

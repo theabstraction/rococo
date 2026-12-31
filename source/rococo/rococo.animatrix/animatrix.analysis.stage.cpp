@@ -313,7 +313,7 @@ namespace Rococo::Animatrix
 			float builtGripSlide = 0.0f;
 		};
 
-		class AnalysisStage final : public IAnalysisStage
+		class AnalysisStage final : public IAnalysisStage, public ICombatEffectBones
 		{
 			Platform& platform;
 			AnimatrixConfig config;
@@ -335,6 +335,12 @@ namespace Rococo::Animatrix
 			float subFrameT = 0.0f; // 0..1 interpolation between currentPos and currentPos+1 while playing
 			int32 loopStartPos = 0;
 			int32 loopEndPos = 0;
+
+			// Combat effects replayed from the log's recorded events
+			AutoFree<ICombatEffects> combatEffects;
+			int32 effectsPos = -1;          // The frame position the effects have been played up to, -1 for none
+			size_t effectsNextEvent = 0;    // The next recorded event not yet played
+			float effectsAppliedDt = 0.0f;  // Seconds of the current frame's interval already simulated
 
 			// Orbit / free camera (orientation changed purely by right-mouse drag)
 			Vec3 camTarget{ 0.0f, 0.0f, 1.05f };
@@ -1011,9 +1017,119 @@ namespace Rococo::Animatrix
 				if (!isActive) return;
 				isActive = false;
 				DestroyAllEntities();
+				platform.graphics.renderer.Particles().ClearPlasma();
 			}
 
 			bool IsActive() const override { return isActive; }
+
+			bool TryGetBoneToWorld(int32 fighter, int32 bone, OUT Matrix4x4& boneToWorld) const override
+			{
+				if (fighter < 0 || fighter >= COMBAT_LOG_MAX_FIGHTERS) return false;
+				const auto& rf = fighters[fighter];
+				if (!rf.hasDoll || !rf.bodyId) return false;
+				auto skel = API::ForISkeletonComponent::Get(rf.bodyId);
+				auto* pose = skel ? skel->DollPose() : nullptr;
+				auto body = API::ForIBodyComponent::Get(rf.bodyId);
+				if (!pose || !body || bone < 0 || bone >= pose->BoneCount()) return false;
+				boneToWorld = body->Model() * pose->GetBoneWorld(bone);
+				return true;
+			}
+
+			void PlayEventsUpTo(uint64 frameIndex)
+			{
+				const auto& events = log.effectEvents;
+				while (effectsNextEvent < events.size() && events[effectsNextEvent].frameIndex <= frameIndex)
+				{
+					combatEffects->PlayEvent(events[effectsNextEvent]);
+					effectsNextEvent++;
+				}
+			}
+
+			// Plays the recorded effects up to posA, then part way through the interval to the next frame. Rebuilds from the start when going back
+			void UpdateCombatEffects(int32 posA, float blend)
+			{
+				if (!combatEffects) combatEffects = CreateCombatEffects();
+				combatEffects->SetSettings(config.effects);
+				if (!isLoaded || log.frames.empty())
+				{
+					combatEffects->Clear();
+					platform.graphics.renderer.Particles().ClearPlasma();
+					return;
+				}
+
+				int32 nFrames = (int32)log.frames.size();
+				posA = clamp(posA, 0, nFrames - 1);
+				// Scrubbing back within the interval of the same frame cannot be undone, so start again from the beginning
+				int32 nextForBlend = min(posA + 1, nFrames - 1);
+				float wantNow = clamp(blend, 0.0f, 1.0f) * (nextForBlend > posA ? max(0.0f, log.frames[(size_t)nextForBlend].dt) : 0.0f);
+				bool wentBackInFrame = posA == effectsPos && wantNow + 1.0e-6f < effectsAppliedDt;
+				constexpr int32 MAX_FRAMES_STEPPED = 240; // A longer jump forward is rebuilt, as a jump back is
+				if (effectsPos < 0 || posA < effectsPos || wentBackInFrame || posA - effectsPos > MAX_FRAMES_STEPPED)
+				{
+					combatEffects->Clear();
+					effectsNextEvent = 0;
+					effectsPos = -1;
+					effectsAppliedDt = 0.0f;
+					// Only as far back as a cut lasts, and in coarse steps until the last seconds, as anything flying before then has died. So scrubbing a long log stays quick
+					constexpr float FINE_SECONDS = 1.5f;
+					constexpr float COARSE_STEP_SECONDS = 0.1f;
+					int32 startPos = posA;
+					float secondsBack = 0.0f;
+					while (startPos > 0 && secondsBack < config.effects.cutLifetime)
+					{
+						secondsBack += max(0.0f, log.frames[(size_t)startPos].dt);
+						startPos--;
+					}
+					if (startPos > 0)
+					{
+						uint64 startFrame = log.frames[(size_t)startPos].frameIndex;
+						while (effectsNextEvent < log.effectEvents.size() && log.effectEvents[effectsNextEvent].frameIndex < startFrame) effectsNextEvent++;
+					}
+					float unspent = 0.0f;
+					for (int32 i = startPos; i < posA; i++)
+					{
+						PlayEventsUpTo(log.frames[(size_t)i].frameIndex);
+						float stepDt = max(0.0f, log.frames[(size_t)i + 1].dt);
+						unspent += stepDt;
+						secondsBack -= stepDt;
+						if (secondsBack > FINE_SECONDS && unspent < COARSE_STEP_SECONDS) continue;
+						combatEffects->Advance(unspent, *this);
+						unspent = 0.0f;
+					}
+					if (unspent > 0.0f) combatEffects->Advance(unspent, *this);
+					effectsPos = posA;
+					PlayEventsUpTo(log.frames[(size_t)posA].frameIndex);
+				}
+				else
+				{
+					bool firstStep = true;
+					while (effectsPos < posA)
+					{
+						effectsPos++;
+						PlayEventsUpTo(log.frames[(size_t)effectsPos].frameIndex);
+						float dt = max(0.0f, log.frames[(size_t)effectsPos].dt);
+						float already = firstStep ? effectsAppliedDt : 0.0f; // The part of this interval already simulated while interpolating
+						firstStep = false;
+						combatEffects->Advance(max(0.0f, dt - already), *this);
+						effectsAppliedDt = 0.0f;
+					}
+					PlayEventsUpTo(log.frames[(size_t)posA].frameIndex);
+				}
+
+				int32 nextPos = min(posA + 1, nFrames - 1);
+				float interval = nextPos > posA ? max(0.0f, log.frames[(size_t)nextPos].dt) : 0.0f;
+				float want = clamp(blend, 0.0f, 1.0f) * interval;
+				if (want > effectsAppliedDt)
+				{
+					combatEffects->Advance(want - effectsAppliedDt, *this);
+					effectsAppliedDt = want;
+				}
+
+				Matrix4x4 worldToScreen, world, proj;
+				Vec4 eye4{ 0, 0, 0, 0 }, viewDir{ 0, 0, 0, 0 };
+				platform.graphics.scene.GetCamera(OUT worldToScreen, OUT world, OUT proj, OUT eye4, OUT viewDir);
+				combatEffects->Submit(platform.graphics.renderer.Particles(), *this, Vec3{ eye4.x, eye4.y, eye4.z });
+			}
 
 			void Update(Seconds dt) override
 			{
@@ -1064,6 +1180,8 @@ namespace Rococo::Animatrix
 					}
 				}
 
+				UpdateCombatEffects(currentPos, isPlaying ? subFrameT : 0.0f);
+
 				UpdateCamera();
 				UpdateLights();
 			}
@@ -1081,6 +1199,7 @@ namespace Rococo::Animatrix
 
 				log = std::move(newLog);
 				isLoaded = true;
+				effectsPos = -1;
 				CopyStr(loadedFileName, sizeof(loadedFileName), fileName ? fileName : "");
 				isPlaying = false;
 				currentPos = 0;

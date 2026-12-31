@@ -651,6 +651,32 @@ namespace Rococo::Animatrix
 		ArmourSettings armour;
 	};
 
+	// ---- Combat effects: sparks where steel weapons meet, blood where a held weapon hits flesh, and bleeding cut lines. See animatrix.combat.effects.cpp ----
+
+	// (Effects ...) of a weapons file: the combat effects. A file without it keeps these defaults
+	struct CombatEffectsSettings
+	{
+		bool enabled = true;              // Draws the effects at all
+		int32 sparkCount = 14;            // Sparks at a steel on steel contact of SparkFullImpulse or more
+		float sparkFullImpulse = 6.0f;    // N*s. A weaker contact gives proportionally fewer sparks, at least a third of SparkCount
+		float sparkSpeed = 1.2f;          // m/s. The fastest a spark leaves the contact, outwards and along the weapons
+		float sparkLifetime = 0.18f;      // Seconds. The longest a spark lives. Never more than 0.2, whatever the file says
+		float sparkSize = 0.006f;         // Metres. The radius of a spark's sprite
+		int32 bloodCount = 14;            // Drops of blood where an edged weapon hits flesh
+		float bloodBluntShare = 0.35f;    // The share of BloodCount a blunt hit gives, such as a staff, a butt strike or a crosspiece jab
+		float bloodSpeed = 1.6f;          // m/s. The fastest a drop leaves the wound
+		float bloodLifetime = 0.55f;      // Seconds. The longest a drop flies before it dies
+		float bloodSize = 0.009f;         // Metres. The radius of a drop's sprite
+		float cutSpacing = 0.012f;        // Metres. The distance between the points of a cut line, 1 to 1.5 cm
+		float cutLifetime = 20.0f;        // Seconds. How long the points of a cut stay on her
+		float cutSize = 0.006f;           // Metres. The radius of a cut point's sprite
+		float cutJitter = 0.003f;         // Metres. How far a cut point may wander from the line, across the surface
+		float dripInterval = 2.5f;        // Seconds. The mean time between drips from one cut point. 0 for no drips
+		float dripLifetime = 0.7f;        // Seconds. The longest a drip falls before it dies
+		Vec3 bloodColour{ 0.30f, 0.015f, 0.02f }; // Linear RGB of blood and cut points
+		Vec3 sparkColour{ 1.0f, 0.82f, 0.45f };   // Linear RGB of sparks, drawn additively so they glow
+	};
+
 	struct AnimatrixConfig
 	{
 		HString name;                // A title for the GUI
@@ -664,6 +690,7 @@ namespace Rococo::Animatrix
 		HString weaponsFile;         // Ping path of the weapons file of the Weapons mode, (Animatrix (WeaponsFile "<ping path>")), or blank for none
 		ClothingGlossSettings clothing; // The gloss of the clothing materials, from an optional (Clothing ...) directive. Save writes the gloss on show
 		WeaponsSettings weapons;     // From the weapons file
+		CombatEffectsSettings effects; // (Effects ...) of the weapons file: sparks, blood and cut lines
 		HString mainHairstyle;       // Optional saved hairstyle filename (.hairstyle.sexml or .hairmodel) for Combat main fighter, blank = original hair
 		HString opponentHairstyle;   // Optional saved hairstyle filename (.hairstyle.sexml or .hairmodel) for Combat opponent, blank = original hair
 	};
@@ -686,7 +713,7 @@ namespace Rococo::Animatrix
 
 	// Parses the text of a weapons file, which holds (Weapon ...), (Stance ...), (Guard ...), (Swing ... : (Key ...) ...) and (Arena ...) and nothing else. Throws with the position of an unknown directive or attribute,
 	// a value of the wrong kind, or a guard or swing that names a weapon or guard the file does not have
-	void ParseWeaponsFile(cstr name, cstr sexmlText, WeaponsSettings& weapons);
+	void ParseWeaponsFile(cstr name, cstr sexmlText, WeaponsSettings& weapons, CombatEffectsSettings* effects = nullptr);
 
 	// Loads the weapons file of config.weaponsFile into config.weapons, or empties them if it is blank
 	void ResolveWeaponsFile(IO::IInstallation& installation, AnimatrixConfig& config);

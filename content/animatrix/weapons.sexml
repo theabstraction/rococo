@@ -392,3 +392,27 @@
 	(ParriedRecoverySeconds 0.6) // The shortest time a parried attacker takes to settle into her guard
 	(GuardSettleDistance 0.08) // Her guard is active once her weapon's hold is this close to the guard's, metres
 )
+
+// Combat effects: sparks where steel weapons meet, blood where a held weapon hits flesh, and bleeding cut lines. Sizes are sprite radii in metres, times in seconds.
+// Blood and cut points are drawn alpha blended, solid at the middle and soft at the edge. Sparks are added to the scene, so they glow
+(Effects
+	(Enabled true)
+	(SparkCount 14)          // Sparks at a steel on steel contact of SparkFullImpulse or more
+	(SparkFullImpulse 6.0)   // N*s. A weaker contact gives fewer sparks, at least a third of SparkCount
+	(SparkSpeed 1.2)         // m/s. The fastest a spark leaves the contact
+	(SparkLifetime 0.18)     // Seconds. The longest a spark lives, never more than 0.2
+	(SparkSize 0.006)
+	(#Vec3 SparkColour 1.0 0.82 0.45)
+	(BloodCount 14)          // Drops where an edged weapon hits flesh
+	(BloodBluntShare 0.35)   // The share of BloodCount a blunt hit gives, such as a staff, a butt strike or a crosspiece jab
+	(BloodSpeed 1.6)
+	(BloodLifetime 0.55)
+	(BloodSize 0.009)
+	(#Vec3 BloodColour 0.30 0.015 0.02)
+	(CutSpacing 0.012)       // Metres between the points of a cut line
+	(CutLifetime 20.0)       // Seconds a cut point stays on her
+	(CutSize 0.006)
+	(CutJitter 0.003)
+	(DripInterval 2.5)       // Mean seconds between drips from one cut point, 0 for none
+	(DripLifetime 0.7)
+)

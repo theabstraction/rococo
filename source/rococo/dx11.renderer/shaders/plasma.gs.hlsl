@@ -29,6 +29,9 @@ void main (point ParticleVertex p[1], inout TriangleStream<PixelVertex> output)
 {
 	float scale = p[0].geometry.x;
 
+	// geometry.z: how many times more opaque than usual the sprite is, up to 5, which cancels the 0.2 of GetPointSpriteTexel. 0 leaves it as it was
+	p[0].colour.a *= clamp(p[0].geometry.z, 1.0f, 5.0f);
+
 	float4 pos = Project_World_To_Screen(float4(p[0].position, 1.0f));
 
 	float s = scale;

@@ -7,6 +7,7 @@
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.armour.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.chainmail.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.cloth.stage.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.combat.effects.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.combat.recorder.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.config.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.face.cpp" />

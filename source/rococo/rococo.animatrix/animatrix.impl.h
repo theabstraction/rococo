@@ -17,6 +17,8 @@
 #include <rococo.sexml.h>
 #include <rococo.strings.h>
 
+namespace Rococo::Graphics { ROCOCO_INTERFACE IParticles; } // For the combat effects, drawn as plasma particles
+
 namespace Rococo::Animatrix
 {
 	// ---- The debug draws of the garments that rococo.apparel.rendering makes for the locomotion stage ----
@@ -597,6 +599,64 @@ namespace Rococo::Animatrix
 
 	constexpr int32 COMBAT_LOG_MAX_BONES = 1024; // The most bones a doll file may have, so no doll's skeleton is cut short. Each log stores only the bones its doll has
 	constexpr int32 COMBAT_LOG_MAX_FIGHTERS = 2;
+	// ---- Combat effects, see animatrix.combat.effects.cpp ----
+
+	constexpr int32 COMBAT_EFFECT_CAPACITY = 1024; // Points in the circular buffer of combat effects, shared by both fighters. The newest overwrite the oldest
+
+	// One recorded combat effect, written to the combat log as (E ...) in (Effects ...), so playback shows the effects of the fight as it was fought
+	enum class ECombatEffectEvent : int32
+	{
+		Sparks = 0,  // Steel weapons met at position, strength the impulse in N*s
+		Blood = 1,   // A held weapon hit flesh at position, direction the spray, strength the share of BloodCount, 0 to 1
+		Cut = 2,     // A point of a cut line on fighter, bone, at position in that bone's space, direction the outward normal in bone space
+		Cluster = 3, // A thrust wound on fighter, bone, at position in bone space, direction the outward normal in bone space
+		Clear = 4    // The fight was reset, restarted or a fighter revived: every effect ends
+	};
+
+	struct CombatEffectEvent
+	{
+		uint64 frameIndex = 0;
+		int32 type = 0;       // ECombatEffectEvent
+		int32 fighter = 0;    // The fighter the cut is on, 0 main or 1 opponent
+		int32 bone = -1;      // Her bone, by its index in the doll, which is its index in the log's bones
+		uint32 seed = 0;      // Seeds the effect's own random numbers, so playback draws the same particles
+		float strength = 0.0f;
+		Vec3 position{ 0.0f, 0.0f, 0.0f };
+		Vec3 direction{ 0.0f, 0.0f, 1.0f };
+	};
+
+	// Where the bones of the fighters are drawn, for the cut points that follow them
+	ROCOCO_INTERFACE ICombatEffectBones
+	{
+		// The bone's frame in the world, as drawn: model to world times the bone's posed world matrix. False if she or the bone is missing
+		[[nodiscard]] virtual bool TryGetBoneToWorld(int32 fighter, int32 bone, OUT Matrix4x4& boneToWorld) const = 0;
+	};
+
+	// The circular buffer of combat effect points, simulated on the CPU once a frame and drawn through the renderer's plasma particles
+	ROCOCO_INTERFACE ICombatEffects
+	{
+		virtual void SetSettings(const CombatEffectsSettings& settings) = 0;
+		virtual void Clear() = 0;
+		// Plays an event into the buffer and keeps it for the recorder
+		virtual void AddSparks(cr_vec3 position, float impulseJ) = 0;
+		virtual void AddBlood(cr_vec3 position, cr_vec3 sprayDirection, float share) = 0;
+		virtual void AddCutPoint(int32 fighter, int32 bone, cr_vec3 boneLocalPosition, cr_vec3 boneLocalNormal) = 0;
+		virtual void AddCluster(int32 fighter, int32 bone, cr_vec3 boneLocalPosition, cr_vec3 boneLocalNormal) = 0;
+		virtual void AddClear() = 0;
+		// Ages the points by dt seconds, moves the flying ones, and lets cut points drip. bones gives where the cut points are drawn
+		virtual void Advance(float dt, const ICombatEffectBones& bones) = 0;
+		// Puts the live points into the renderer's plasma particles, after clearing them. Call once a frame
+		virtual void Submit(Graphics::IParticles& particles, const ICombatEffectBones& bones, cr_vec3 eye) = 0;
+		// The events since the last call, for the recorder. Returns how many were copied, at most capacity
+		virtual int32 TakeNewEvents(CombatEffectEvent* outEvents, int32 capacity) = 0;
+		virtual void DiscardNewEvents() = 0;
+		// Playback: plays a recorded event into the buffer without keeping it for recording
+		virtual void PlayEvent(const CombatEffectEvent& ev) = 0;
+		virtual void Free() = 0;
+	};
+
+	[[nodiscard]] ICombatEffects* CreateCombatEffects();
+
 	constexpr int32 COMBAT_LOG_MAX_EQUIP_EVENTS = 256;
 	constexpr size_t COMBAT_LOG_MAX_SEXML_BYTES = 256u * 1024u * 1024u; // 256 MB practical SEXML save/load cap
 
@@ -782,6 +842,7 @@ namespace Rococo::Animatrix
 		std::vector<CombatFrameHeader> frames;
 		std::vector<CombatFighterFrame> fighterFrames; // frames.size() * COMBAT_LOG_MAX_FIGHTERS
 		std::vector<CombatBonePose> bonePoses;         // frames.size() * COMBAT_LOG_MAX_FIGHTERS * header.boneCount
+		std::vector<CombatEffectEvent> effectEvents;   // Sparks, blood, cut points and clears, in frame order. Empty in logs saved before they were recorded
 	};
 
 	ROCOCO_INTERFACE ICombatRecorder
@@ -790,6 +851,8 @@ namespace Rococo::Animatrix
 		virtual void Stop() = 0;
 		[[nodiscard]] virtual bool IsRecording() const = 0;
 		virtual void RecordFrame(float dt, int32 fighterCount, const CombatFighterFrame fighters[COMBAT_LOG_MAX_FIGHTERS], const CombatBonePose* fighterBones[COMBAT_LOG_MAX_FIGHTERS], const CombatFighterEquipment currentEquip[COMBAT_LOG_MAX_FIGHTERS]) = 0;
+		// Keeps the combat effect events of the frame just recorded, stamped with its frame index
+		virtual void RecordEffectEvents(const CombatEffectEvent* events, int32 count) = 0;
 		virtual bool SnapshotToSEXML(Platform& platform, OUT char* outSavedFileName, size_t outFileNameCapacity, OUT char* outStatus, size_t outStatusCapacity) = 0;
 		[[nodiscard]] virtual int32 FrameCount() const = 0;
 		[[nodiscard]] virtual uint64 TotalFramesCaptured() const = 0;
@@ -805,6 +868,16 @@ namespace Rococo::Animatrix
 	void ListSavedCombatLogs(Platform& platform, OUT std::vector<HString>& outFileNames);
 	bool LoadCombatLogSEXML(Platform& platform, cstr fileName, OUT CombatLogData& outLog, OUT char* outStatus, size_t outStatusCapacity);
 	bool SaveCombatLogClipSEXML(Platform& platform, const CombatLogData& log, int32 startPos, int32 endPos, cstr sourceFileName, OUT char* outSavedFileName, size_t outFileNameCapacity, OUT char* outStatus, size_t outStatusCapacity);
-	bool SerializeCombatLogToSEXML(const CombatSessionHeader& header, const CombatEquipChangeEvent* equipChanges, int32 equipChangeCount, const CombatFrameHeader* frames, const CombatFighterFrame* fighterFrames, const CombatBonePose* bonePoses, int32 frameCount, OUT std::vector<char>& outText, OUT char* outStatus, size_t outStatusCapacity);
+	bool SerializeCombatLogToSEXML(const CombatSessionHeader& header, const CombatEquipChangeEvent* equipChanges, int32 equipChangeCount, const CombatFrameHeader* frames, const CombatFighterFrame* fighterFrames, const CombatBonePose* bonePoses, int32 frameCount, OUT std::vector<char>& outText, OUT char* outStatus, size_t outStatusCapacity, const CombatEffectEvent* effectEvents = nullptr, int32 effectEventCount = 0);
 	bool ParseCombatLogFromSEXML(cstr text, size_t textLength, cstr sourceLabel, OUT CombatLogData& outLog, OUT char* outStatus, size_t outStatusCapacity);
+	// A cut an edged blade is making in Combat rules, followed from its first contact while the blade stays in her
+	struct CombatCutTrack
+	{
+		bool active = false;
+		int32 defender = 0;          // The fighter cut, 0 main or 1 opponent
+		int32 bone = -1;             // The bone of the last point, for measuring travel along her as she moves
+		Vec3 lastLocal{ 0, 0, 0 };    // The last contact point, in that bone's space
+		float sinceSample = 0.0f;    // Metres travelled along her since the last point was laid
+	};
+
 }

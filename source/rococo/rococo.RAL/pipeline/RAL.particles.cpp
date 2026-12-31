@@ -18,6 +18,7 @@ struct Particles : IParticlesSupervisor
 {
 	std::vector<ParticleVertex> fog;
 	std::vector<ParticleVertex> plasma;
+	std::vector<ParticleVertex> blood; // Plasma particles marked as blood, geometry.y >= 0.5, drawn with alpha blending so they stay dark
 
 	AutoFree<IRALVertexDataBuffer> particleBuffer;
 	ID_VERTEX_SHADER idParticleVS;
@@ -65,6 +66,13 @@ struct Particles : IParticlesSupervisor
 	{
 		renderStates.UsePlasmaBlend();
 		DrawParticles(plasma.data(), plasma.size(), idPlasmaPS, idParticleVS, idPlasmaGS);
+
+		// Blood covers the scene rather than adding light to it. Its geometry.z raises its opacity in plasma.gs
+		if (!blood.empty())
+		{
+			renderStates.UseAlphaBlend();
+			DrawParticles(blood.data(), blood.size(), idPlasmaPS, idParticleVS, idPlasmaGS);
+		}
 	}
 
 	void DrawParticles(const ParticleVertex* particles, size_t nParticles, ID_PIXEL_SHADER psID, ID_VERTEX_SHADER vsID, ID_GEOMETRY_SHADER gsID) override
@@ -110,12 +118,14 @@ struct Particles : IParticlesSupervisor
 
 	void AddPlasma(const ParticleVertex& p) override
 	{
-		plasma.push_back(p);
+		if (p.geometry.y >= 0.5f) blood.push_back(p);
+		else plasma.push_back(p);
 	}
 
 	void ClearPlasma() override
 	{
 		plasma.clear();
+		blood.clear();
 	}
 
 	void ClearFog() override

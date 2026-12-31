@@ -2330,11 +2330,41 @@ namespace Rococo::Animatrix
 		ResolveWeaponsFile(installation, config);
 	}
 
-	void ParseWeaponsFile(cstr name, cstr sexmlText, WeaponsSettings& weapons)
+	// (Effects ...) of a weapons file: sparks where steel weapons meet, blood where a weapon hits flesh, and bleeding cut lines. Missing attributes keep their defaults
+	void ParseEffects(const ISEXMLDirective& d, CombatEffectsSettings& e)
+	{
+		for (size_t i = 0; i < d.NumberOfAttributes(); i++)
+		{
+			auto& a = d.GetAttributeByIndex(i);
+			cstr name = a.Name();
+			if (Eq(name, "Enabled")) e.enabled = GetBool(a);
+			else if (Eq(name, "SparkCount")) e.sparkCount = clamp(GetInt(a), 0, 64);
+			else if (Eq(name, "SparkFullImpulse")) e.sparkFullImpulse = max(0.1f, GetFloat(a));
+			else if (Eq(name, "SparkSpeed")) e.sparkSpeed = max(0.0f, GetFloat(a));
+			else if (Eq(name, "SparkLifetime")) e.sparkLifetime = clamp(GetFloat(a), 0.02f, 0.2f);
+			else if (Eq(name, "SparkSize")) e.sparkSize = clamp(GetFloat(a), 0.0005f, 0.1f);
+			else if (Eq(name, "BloodCount")) e.bloodCount = clamp(GetInt(a), 0, 64);
+			else if (Eq(name, "BloodBluntShare")) e.bloodBluntShare = clamp(GetFloat(a), 0.0f, 1.0f);
+			else if (Eq(name, "BloodSpeed")) e.bloodSpeed = max(0.0f, GetFloat(a));
+			else if (Eq(name, "BloodLifetime")) e.bloodLifetime = clamp(GetFloat(a), 0.02f, 5.0f);
+			else if (Eq(name, "BloodSize")) e.bloodSize = clamp(GetFloat(a), 0.0005f, 0.1f);
+			else if (Eq(name, "CutSpacing")) e.cutSpacing = clamp(GetFloat(a), 0.003f, 0.1f);
+			else if (Eq(name, "CutLifetime")) e.cutLifetime = clamp(GetFloat(a), 0.1f, 600.0f);
+			else if (Eq(name, "CutSize")) e.cutSize = clamp(GetFloat(a), 0.0005f, 0.1f);
+			else if (Eq(name, "CutJitter")) e.cutJitter = clamp(GetFloat(a), 0.0f, 0.05f);
+			else if (Eq(name, "DripInterval")) e.dripInterval = max(0.0f, GetFloat(a));
+			else if (Eq(name, "DripLifetime")) e.dripLifetime = clamp(GetFloat(a), 0.02f, 5.0f);
+			else if (Eq(name, "BloodColour")) e.bloodColour = GetVec3(a);
+			else if (Eq(name, "SparkColour")) e.sparkColour = GetVec3(a);
+			else ThrowUnknown(d, a);
+		}
+	}
+
+	void ParseWeaponsFile(cstr name, cstr sexmlText, WeaponsSettings& weapons, CombatEffectsSettings* effects)
 	{
 		weapons = WeaponsSettings();
 
-		OS::ParseSXMLFromString(name, sexmlText, [&weapons](const ISEXMLDirectiveList& items)
+		OS::ParseSXMLFromString(name, sexmlText, [&weapons, effects](const ISEXMLDirectiveList& items)
 			{
 				for (size_t i = 0; i < items.NumberOfDirectives(); i++)
 				{
@@ -2354,7 +2384,8 @@ namespace Rococo::Animatrix
 					else if (Eq(fqName, "Gaze")) ParseGazeSchedule(d, weapons.gaze);
 					else if (Eq(fqName, "Exchange")) ParseExchange(d, weapons.exchange);
 					else if (Eq(fqName, "Parry")) ParseParry(d, weapons.parry);
-					else ThrowSex(d.S(), "Unknown directive (%s ...) in a weapons file. Known: Weapon, Stance, Guard, Swing, Arena, Footwork, FighterAI, ArmPhysics, Balance, Dummy, Attack, Gaze, Exchange, Parry", fqName);
+					else if (Eq(fqName, "Effects")) { if (effects) ParseEffects(d, *effects); }
+					else ThrowSex(d.S(), "Unknown directive (%s ...) in a weapons file. Known: Weapon, Stance, Guard, Swing, Arena, Footwork, FighterAI, ArmPhysics, Balance, Dummy, Attack, Gaze, Exchange, Parry, Effects", fqName);
 
 					if (!Eq(fqName, "Swing") && d.NumberOfChildren() > 0)
 					{
@@ -2367,13 +2398,14 @@ namespace Rococo::Animatrix
 	void ResolveWeaponsFile(IO::IInstallation& installation, AnimatrixConfig& config)
 	{
 		config.weapons = WeaponsSettings();
+		config.effects = CombatEffectsSettings();
 		if (config.weaponsFile.length() == 0)
 		{
 			return;
 		}
 
 		HString text = LoadText(installation, config.weaponsFile.c_str());
-		ParseWeaponsFile(config.weaponsFile.c_str(), text.c_str(), config.weapons);
+		ParseWeaponsFile(config.weaponsFile.c_str(), text.c_str(), config.weapons, &config.effects);
 	}
 
 	// The (Doll ...) and (Section ...) directives, as they stand in a doll file or inline in a preset
