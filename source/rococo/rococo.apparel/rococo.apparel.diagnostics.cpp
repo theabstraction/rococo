@@ -64,8 +64,10 @@ namespace Rococo::Apparel
 			case EShirtSeamKind::Neckline: colour = COLOUR_NECKLINE; return true;
 			case EShirtSeamKind::Shoulder: colour = COLOUR_SHOULDER; return true;
 			case EShirtSeamKind::Armhole:  colour = COLOUR_ARMHOLE;  return true;
-			case EShirtSeamKind::Side:     colour = COLOUR_SIDE;     return true;
-			case EShirtSeamKind::Underarm: colour = COLOUR_UNDERARM; return true;
+			case EShirtSeamKind::Side:         colour = COLOUR_SIDE;     return true;
+			case EShirtSeamKind::Underarm:     colour = COLOUR_UNDERARM; return true;
+			case EShirtSeamKind::Princess:     colour = COLOUR_SHOULDER; return true;
+			case EShirtSeamKind::FrontOpening: colour = COLOUR_NECKLINE; return true;
 			default: return false;
 			}
 		}

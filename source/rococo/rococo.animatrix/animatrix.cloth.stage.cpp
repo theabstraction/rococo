@@ -1699,7 +1699,9 @@ namespace
 				fabsf(shirtSettings.upperArmTaper - settings.upperArmTaper) > 1.0e-4f ||
 				fabsf(shirtSettings.wristTaper - settings.wristTaper) > 1.0e-4f ||
 				fabsf(shirtSettings.cuffHeight - settings.cuffHeight) > 1.0e-4f ||
-				shirtSettings.collar != settings.collar;
+				shirtSettings.collar != settings.collar ||
+				shirtSettings.front != settings.front ||
+				(shirtSettings.boning == EShirtBoning::Princess) != (settings.boning == EShirtBoning::Princess);
 			bool wasCreated = hasShirt;
 			shirtSettings = settings;
 

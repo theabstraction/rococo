@@ -1399,6 +1399,7 @@ namespace
 			live.clothing.heelSlope = clothingTelemetry.soles.heelSlope;
 			live.clothing.wellingtonToeCap = clothingTelemetry.soles.wellingtonToeCap;
 			live.clothing.wellingtonToeCapThickness = clothingTelemetry.soles.wellingtonToeCapThickness;
+			live.clothing.shirtFront = clothingTelemetry.shirt.front;
 			live.clothing.shirtBoning = clothingTelemetry.shirt.boning;
 			live.clothing.trouserBoningSeams = clothingTelemetry.trousers.boningSeams;
 			live.clothing.trouserBoningPockets = clothingTelemetry.trousers.boningPockets;
@@ -1413,6 +1414,7 @@ namespace
 			stage->GetTelemetry(t);
 			ShirtSettings shirt = t.shirt;
 			shirt.gloss = config.clothing.shirt;
+			if (config.clothing.hasShirtFront) shirt.front = config.clothing.shirtFront;
 			if (config.clothing.hasShirtBoning) shirt.boning = config.clothing.shirtBoning;
 			stage->SetShirtSettings(shirt, false);
 			weaponStage->SetShirtSettings(shirt, false);
@@ -2559,9 +2561,11 @@ namespace
 			case EAnimatrixAction::ShirtCollarNone:   ApplyShirtCollar(EShirtCollar::None); break;
 			case EAnimatrixAction::ShirtCollarCollar: ApplyShirtCollar(EShirtCollar::Collar); break;
 			case EAnimatrixAction::ShirtCollarLapel:  ApplyShirtCollar(EShirtCollar::Lapel); break;
+			case EAnimatrixAction::ShirtFrontClosed:  ApplyShirtFront(EShirtFront::Closed); break;
+			case EAnimatrixAction::ShirtFrontOpen:    ApplyShirtFront(EShirtFront::Open); break;
 			case EAnimatrixAction::ShirtBoningNone:       ApplyShirtBoning(EShirtBoning::None); break;
 			case EAnimatrixAction::ShirtBoningSeams:      ApplyShirtBoning(EShirtBoning::Seams); break;
-			case EAnimatrixAction::ShirtBoningVertical:   ApplyShirtBoning(EShirtBoning::Vertical); break;
+			case EAnimatrixAction::ShirtBoningPrincess:   ApplyShirtBoning(EShirtBoning::Princess); break;
 			case EAnimatrixAction::ShirtBoningHorizontal: ApplyShirtBoning(EShirtBoning::Horizontal); break;
 			case EAnimatrixAction::ShirtBoningChevron:    ApplyShirtBoning(EShirtBoning::Chevron); break;
 			case EAnimatrixAction::ShirtBoningDiamond:    ApplyShirtBoning(EShirtBoning::Diamond); break;
@@ -2953,6 +2957,8 @@ namespace
 				float cuffHeight = s.cuffHeight;
 				EShirtWeave weave = s.weave;
 				EShirtCollar collar = s.collar;
+				EShirtFront front = s.front;
+				EShirtBoning boning = s.boning;
 				int32 meshExp = s.meshDensityExp;
 				ShirtSettings before = s;
 				s = ShirtSettings();
@@ -2963,6 +2969,8 @@ namespace
 				s.cuffHeight = cuffHeight;
 				s.weave = weave;
 				s.collar = collar;
+				s.front = front;
+				s.boning = boning;
 				s.meshDensityExp = meshExp;
 				s.useCustomBodyColour = before.useCustomBodyColour; s.customBodyColour = before.customBodyColour;
 				s.useCustomSleeveColour = before.useCustomSleeveColour; s.customSleeveColour = before.customSleeveColour;
@@ -3640,6 +3648,13 @@ namespace
 		{
 			ShirtSettings s = CurrentShirtSettings();
 			s.collar = collar;
+			ApplyShirtSettings(s);
+		}
+
+		void ApplyShirtFront(EShirtFront front)
+		{
+			ShirtSettings s = CurrentShirtSettings();
+			s.front = front;
 			ApplyShirtSettings(s);
 		}
 

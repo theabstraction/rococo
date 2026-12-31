@@ -11,16 +11,18 @@
 
 namespace Rococo::Apparel
 {
-	// Optional neckline trim for the tailored shirt
+	// Optional neckline trim and front closure style for the tailored shirt
 	using Tailor::EShirtCollar;
+	using Tailor::EShirtFront;
 
-	// Corset-style boning seam patterns mapped onto existing edges of the shirt mesh.
-	// Triangles sharing a boning seam do not interpolate normals across the seam, while vertices outside the seams stay smooth
+	// Corset-style boning seam patterns mapped onto edges of the shirt mesh.
+	// Triangles sharing a boning seam do not interpolate normals across the seam, while vertices outside the seams stay smooth.
+	// Princess drafts the bodice as princess-line panels so the boning follows true smooth mesh edges rather than zig-zagging across triangles
 	enum class EShirtBoning : int32
 	{
 		None = 0,       // Standard smooth shading across all shirt edges
 		Seams = 1,      // Existing garment seams (side, shoulder, armhole)
-		Vertical = 2,   // Side seams plus symmetric vertical corset channels (centre and princess lines)
+		Princess = 2,   // Side seams plus true princess-line panel seams from mid-armhole over bust/back to hem
 		Horizontal = 3, // Side seams plus horizontal hooped boning lines along mesh rows
 		Chevron = 4,    // Side seams plus symmetric V-shaped diagonal boning along +/-60 deg mesh lines
 		Diamond = 5,    // Side seams plus full +/-60 deg diamond lattice boning
@@ -42,6 +44,7 @@ namespace Rococo::Apparel
 		EGarmentColour cuffColour = EGarmentColour::MatchBodice; // Of the cuffs: MatchBodice matches the sleeve
 		EShirtWeave weave = EShirtWeave::Plain;
 		EShirtCollar collar = EShirtCollar::None;
+		EShirtFront front = EShirtFront::Closed;
 		int32 meshDensityExp = 0;       // 0..6: targets ~10,000 * 2^n subdivided fabric mesh points (10k..640k)
 		// Colours chosen with the colour picker. Each is used while its flag is set, otherwise the preset colour above is used
 		bool useCustomBodyColour = false;

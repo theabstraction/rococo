@@ -301,6 +301,7 @@ namespace Rococo::Animatrix
 	using Apparel::EGarmentColour;
 	using Apparel::EShirtWeave;
 	using Apparel::EShirtCollar;
+	using Apparel::EShirtFront;
 	using Apparel::EShirtBoning;
 	using Apparel::ShirtSettings;
 	using Apparel::ETrousersLength;
@@ -588,6 +589,8 @@ namespace Rococo::Animatrix
 		bool wellingtonToeCap = false;
 		bool hasWellingtonToeCapThickness = false; // True if (Clothing ...) gave WellingtonToeCapThickness
 		float wellingtonToeCapThickness = 0.002f;
+		bool hasShirtFront = false;    // True if (Clothing ...) gave ShirtFront
+		EShirtFront shirtFront = EShirtFront::Closed;
 		bool hasShirtBoning = false;   // True if (Clothing ...) gave ShirtBoning
 		EShirtBoning shirtBoning = EShirtBoning::None;
 		bool hasTrouserBoningSeams = false;
@@ -2250,6 +2253,8 @@ namespace Rococo::Animatrix
 		ShirtCollarNone,      // Optional shirt neckline collar / lapel
 		ShirtCollarCollar,
 		ShirtCollarLapel,
+		ShirtFrontClosed,     // Shirt front closure: Closed continuous front or Open two-panel front
+		ShirtFrontOpen,
 		ShirtMesh10k,         // Fabric mesh density targets: 10,000 * 2^n for n = 0..6
 		ShirtMesh20k,
 		ShirtMesh40k,
@@ -2342,7 +2347,7 @@ namespace Rococo::Animatrix
 		GarmentLayerCycleTrousers,
 		ShirtBoningNone,
 		ShirtBoningSeams,
-		ShirtBoningVertical,
+		ShirtBoningPrincess,
 		ShirtBoningHorizontal,
 		ShirtBoningChevron,
 		ShirtBoningDiamond,

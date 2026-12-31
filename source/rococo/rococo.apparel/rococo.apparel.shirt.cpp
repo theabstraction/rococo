@@ -517,12 +517,19 @@ namespace Rococo::Apparel
 				boningEdgeKeys.push_back(MakeUndirectedEdgeKey(a, b));
 			};
 
-			// 1. Garment seams
+			// 1. Garment seams (including true princess-line panel seams when boningPattern == Princess)
 			for (const auto& se : seamEdges)
 			{
 				if (boningPattern == EShirtBoning::Seams)
 				{
 					if (se.kind == Tailor::EShirtSeamKind::Side || se.kind == Tailor::EShirtSeamKind::Shoulder || se.kind == Tailor::EShirtSeamKind::Armhole)
+					{
+						addBoningEdge(se.a, se.b);
+					}
+				}
+				else if (boningPattern == EShirtBoning::Princess)
+				{
+					if (se.kind == Tailor::EShirtSeamKind::Side || se.kind == Tailor::EShirtSeamKind::Princess)
 					{
 						addBoningEdge(se.a, se.b);
 					}
@@ -536,8 +543,8 @@ namespace Rococo::Apparel
 				}
 			}
 
-			// 2. Interior bodice mesh lines (Front and Back panels)
-			if (boningPattern != EShirtBoning::Seams && baseUVs.size() == 3 * nBaseTris && trianglePanels.size() == nBaseTris)
+			// 2. Interior bodice mesh lines (Horizontal, Chevron, Diamond follow straight equilateral-lattice edges)
+			if (boningPattern != EShirtBoning::Seams && boningPattern != EShirtBoning::Princess && baseUVs.size() == 3 * nBaseTris && trianglePanels.size() == nBaseTris)
 			{
 				struct PanelEdgeInfo
 				{
@@ -601,7 +608,6 @@ namespace Rococo::Apparel
 					}
 					float rowStep = spacing * 0.8660254f;
 					float centreX = 0.5f * (minX + maxX);
-					float halfWidth = 0.5f * (maxX - minX);
 					constexpr float INV_SQRT3 = 0.57735027f;
 
 					float yRef = maxY;
@@ -673,28 +679,7 @@ namespace Rococo::Apparel
 								}
 							}
 						}
-						else if (boningPattern == EShirtBoning::Vertical)
-						{
-							if (absDy > 0.5f * rowStep)
-							{
-								static const int32 colOffsets[5] = { 0, -3, 3, -6, 6 };
-								for (int32 ci = 0; ci < 5; ci++)
-								{
-									int32 m = colOffsets[ci];
-									if (fabsf((float)m) * spacing > halfWidth - 1.1f * spacing) continue;
-									float xEven = centreX + (float)m * spacing;
-									float xOdd = xEven + (m < 0 ? -0.5f : 0.5f) * spacing;
-									float tol = 0.25f * spacing;
-									bool matchAB = fabsf(e.pa.x - xEven) < tol && fabsf(e.pb.x - xOdd) < tol;
-									bool matchBA = fabsf(e.pb.x - xEven) < tol && fabsf(e.pa.x - xOdd) < tol;
-									if (matchAB || matchBA)
-									{
-										addBoningEdge(e.a, e.b);
-										break;
-									}
-								}
-							}
-						}
+
 					}
 				}
 			}
@@ -2010,6 +1995,8 @@ namespace Rococo::Apparel
 				style.wristTaper = shirtSettings.wristTaper;
 				style.cuffHeight = shirtSettings.cuffHeight;
 				style.collarStyle = shirtSettings.collar;
+				style.princessSeams = shirtSettings.boning == EShirtBoning::Princess;
+				style.frontStyle = shirtSettings.front;
 				cuffHeight = shirtSettings.cuffHeight;
 				tailor->DraftShirt(measurements, style, tess);
 
@@ -2195,26 +2182,13 @@ namespace Rococo::Apparel
 					trianglePanels.push_back(tessTriPanels[(size_t)ti]);
 				}
 				// A collar or lapel is worn over the bodice: lift any of its particles that settled into or behind the front or back bodice to 4 mm outside it
-				if ((int32)trianglePanels.size() == nTris)
+				if ((int32)trianglePanels.size() == nTris && shirtSettings.collar != EShirtCollar::None)
 				{
-					int32 frontPanel = -1;
-					int32 backPanel = -1;
-					int32 collarPanel = -1;
-					for (int32 p = 0; p < tess.PanelCount(); p++)
-					{
-						cstr pName = tess.PanelName(Graphics::ID_CLOTH_PANEL(p));
-						if (Strings::EqI(pName, "Front Bodice")) frontPanel = p;
-						else if (Strings::EqI(pName, "Back Bodice")) backPanel = p;
-						else if (Strings::EqI(pName, "Collar")) collarPanel = p;
-					}
-					if (frontPanel >= 0 && collarPanel >= 0)
-					{
-						Tailor::LiftCollarInFrontOfBodice(bindPositions.data(), nParticles, physTris, nTris, trianglePanels.data(), frontPanel, collarPanel, bindBody.forward, 0.004f, 0.030f);
-					}
-					if (backPanel >= 0 && collarPanel >= 0)
-					{
-						Tailor::LiftCollarInFrontOfBodice(bindPositions.data(), nParticles, physTris, nTris, trianglePanels.data(), backPanel, collarPanel, -bindBody.forward, 0.004f, 0.030f);
-					}
+					int32 frontLogical = (int32)Tailor::EShirtPanel::Front;
+					int32 backLogical = (int32)Tailor::EShirtPanel::Back;
+					int32 collarLogical = (int32)Tailor::EShirtPanel::Collar;
+					Tailor::LiftCollarInFrontOfBodice(bindPositions.data(), nParticles, physTris, nTris, trianglePanels.data(), frontLogical, collarLogical, bindBody.forward, 0.004f, 0.030f);
+					Tailor::LiftCollarInFrontOfBodice(bindPositions.data(), nParticles, physTris, nTris, trianglePanels.data(), backLogical, collarLogical, -bindBody.forward, 0.004f, 0.030f);
 				}
 
 				// Compact used bone indices into a small palette for fast per-frame LBS
@@ -2660,7 +2634,7 @@ namespace Rococo::Apparel
 		switch (boning)
 		{
 		case EShirtBoning::Seams:      return "Seams";
-		case EShirtBoning::Vertical:   return "Vertical";
+		case EShirtBoning::Princess:   return "Princess";
 		case EShirtBoning::Horizontal: return "Horizontal";
 		case EShirtBoning::Chevron:    return "Chevron";
 		case EShirtBoning::Diamond:    return "Diamond";

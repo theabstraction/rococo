@@ -81,6 +81,13 @@ namespace Rococo::Tailor
 		Lapel = 2
 	};
 
+	// Whether the front bodice is a continuous closed panel or split down the centre into two open panels
+	enum class EShirtFront : int32
+	{
+		Closed = 0,
+		Open = 1
+	};
+
 	// The cut of a T-shirt with drop shoulders: front and back bodices and two sleeves
 	struct ShirtStyle
 	{
@@ -104,6 +111,8 @@ namespace Rococo::Tailor
 		float cuffHeight = 0.025f;            // Metres of the turned cuff band at the end of each sleeve, down the arm from the sleeve's end. 0 for no cuffs
 		float cuffTurnIn = 0.006f;            // Metres the turned-in hem lip at the mouth of the cuff folds inward, toward the arm
 		EShirtCollar collarStyle = EShirtCollar::None; // None, folded shirt Collar, or notched collar and Lapel
+		bool princessSeams = false;                    // When true, front and back bodices are drafted as princess-line panels sewn along smooth curves from mid-armhole to hem
+		EShirtFront frontStyle = EShirtFront::Closed;  // Closed continuous front, or Open split down centre-front into left and right panels
 	};
 
 
@@ -457,7 +466,9 @@ namespace Rococo::Tailor
 		Side = 3,
 		Underarm = 4,
 		Hem = 5,
-		Cuff = 6
+		Cuff = 6,
+		Princess = 7,
+		FrontOpening = 8
 	};
 
 	// One edge along a named shirt seam or open boundary, in particle indices of the tesselator/cloth

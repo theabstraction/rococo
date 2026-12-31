@@ -22,6 +22,7 @@ namespace
 	constexpr int32 ARMHOLE_POINTS = 15; // Of the polyline of each armhole of a bodice, from the underarm to the shoulder's outer end
 	constexpr int32 CAP_POINTS = 16;    // Of the polyline of each half of a sleeve cap, from the underarm to the crown
 	constexpr int32 SLEEVE_SIDE_POINTS = 9; // Of the polyline of each underarm seam of a sleeve, from the cuff to the cap
+	constexpr int32 PRINCESS_POINTS = 12;   // Of the polyline of each princess seam, from the hem to mid-armhole
 
 	float HeightOf(const TailorMeasurements& m, cr_vec3 p)
 	{
@@ -77,6 +78,13 @@ namespace
 		float frontNeckDepth = 0.08f;
 		float backNeckDepth = 0.045f;
 		float collarHalfLen = 0.0f;
+		bool isOpenFront = false;
+		float openFrontX = 0.0f;
+		ID_CLOTH_PANEL frontPanels[4];
+		int32 frontPanelCount = 0;
+		ID_CLOTH_PANEL backPanels[3];
+		int32 backPanelCount = 0;
+		ID_CLOTH_PANEL sleevePanels[2];
 
 		enum { ARC_SAMPLES = 128 };
 		float arcs[ARC_SAMPLES + 1] = { 0 }; // The arc length of the ellipse from its front, at angles 0 to pi/2
@@ -141,7 +149,21 @@ namespace
 
 		Vec3 PlaceBodice(bool isFront, Vec2 p) const
 		{
-			float theta = AngleOfArc(p.x) + (isFront ? 0.0f : PI);
+			float px = p.x;
+			if (isFront && isOpenFront)
+			{
+				// Gently part the open front edges laterally around the torso ellipse toward the hem so the two front panels start cleanly separated and drape open without overlapping
+				float patH = max(PatternHeight(), 1.0e-4f);
+				float yFrac = clamp(p.y / patH, 0.0f, 1.0f);
+				float hT = clamp((0.88f - yFrac) / 0.88f, 0.0f, 1.0f);
+				float heightWeight = hT * hT * (3.0f - 2.0f * hT);
+				float frontWeight = clamp(1.0f - fabsf(px) / max(quarter * 0.75f, 1.0e-4f), 0.0f, 1.0f);
+				frontWeight *= frontWeight;
+				float sideSign = px >= 0.0f ? 1.0f : -1.0f;
+				constexpr float OPEN_DRAPE_SHIFT = 0.032f; // Metres of lateral parting at the hem along the front opening
+				px += sideSign * OPEN_DRAPE_SHIFT * heightWeight * frontWeight;
+			}
+			float theta = AngleOfArc(px) + (isFront ? 0.0f : PI);
 			float h = 0;
 			float fold = 1.0f;
 			if (p.y <= straightLength)
@@ -313,7 +335,8 @@ namespace
 			{
 				// Front collar is sewn directly to the front neckline from shoulder-neck corner (s == 0) to centre-front (s == 1)
 				float frontU = 0.5f * s;
-				float xFront = sideSign * neckHalfWidth * cosf(PI * frontU);
+				float xStart = isOpenFront ? openFrontX : 0.0f;
+				float xFront = sideSign * (xStart + (neckHalfWidth - xStart) * cosf(PI * frontU));
 				float yFront = patH - frontNeckDepth * 0.5f * (1.0f - cosf(2.0f * PI * frontU));
 				Vec3 base = PlaceBodice(true, Vec2{ xFront, yFront });
 				Vec3 horiz = Horizontal(m, base - m.torsoAxis);
@@ -383,25 +406,17 @@ namespace
 		Vec3 PlacePatternPoint(ID_CLOTH_PANEL panel, Vec2 p) const override
 		{
 			if (panel == collarPanel) return PlaceCollar(p);
-			// The lip panels come after the cuffs, so their indices are not EShirtPanel values
-			if (lipPanels[0] && panel == lipPanels[0]) return PlaceCuff(0, p);
-			if (lipPanels[1] && panel == lipPanels[1]) return PlaceCuff(1, p);
-			switch ((EShirtPanel)panel.value)
+			for (int32 i = 0; i < frontPanelCount; i++)
 			{
-			case EShirtPanel::Front:
-				return PlaceBodice(true, p);
-			case EShirtPanel::Back:
-				return PlaceBodice(false, p);
-			case EShirtPanel::LeftSleeve:
-				return PlaceSleeve(0, p);
-			case EShirtPanel::RightSleeve:
-				return PlaceSleeve(1, p);
-			default:
-				break;
+				if (panel == frontPanels[i]) return PlaceBodice(true, p);
 			}
-			// Cuff bands and lips by panel id, since the panels are interleaved: left band, left lip, right band, right lip
+			for (int32 i = 0; i < backPanelCount; i++)
+			{
+				if (panel == backPanels[i]) return PlaceBodice(false, p);
+			}
 			for (int32 i = 0; i < 2; i++)
 			{
+				if (sleevePanels[i] && panel == sleevePanels[i]) return PlaceSleeve(i, p);
 				if (cuffPanels[i] && panel == cuffPanels[i]) return PlaceCuff(i, p);
 				if (lipPanels[i] && panel == lipPanels[i]) return PlaceCuff(i, p);
 			}
@@ -502,8 +517,219 @@ namespace
 			return id;
 		}
 
-		// A set-in sleeve, a tube cut open along its underside: the cuff, an underarm side, the two curved halves of the cap (bell-shaped raised cosine, hollow at the underarm and convex at the crown), and the other underarm side
-		ID_CLOTH_PANEL AddSleeve(IClothTesselator& tess, cstr name, int32 cuffSegments, int32 underarmSegments, int32 capSegments)
+		// Helper: add a symmetric princess-line centre panel (Closed front or Back): hem, +x princess, +x upper armhole, +x shoulder, neckline, -x shoulder, -x upper armhole, -x princess
+		ID_CLOTH_PANEL AddPrincessCentreBodice(
+			IClothTesselator& tess, cstr name, float neckDepth, float neckHalfWidth,
+			const Vec2* princess, int32 princessCount,
+			const Vec2* armhole, int32 armholeCount, int32 midArmIdx,
+			int32 centreHemSegs, int32 princessSegs, int32 upperArmSegs, int32 shoulderSegs, int32 neckSegs,
+			int32 neckSplit = 0, int32 splitSegments = 0)
+		{
+			float top = wrap.PatternHeight();
+			ID_CLOTH_PANEL id = tess.BeginPanel(name);
+			Vec2 hem{ -princess[0].x, 0.0f };
+			tess.AddEdge(&hem, 1, centreHemSegs);
+			tess.AddEdge(princess, princessCount - 1, princessSegs);
+			tess.AddEdge(armhole + midArmIdx, armholeCount - 1 - midArmIdx, upperArmSegs);
+			Vec2 armholeTop = armhole[armholeCount - 1];
+			tess.AddEdge(&armholeTop, 1, shoulderSegs);
+
+			constexpr int32 NECK_POINTS = 16;
+			Vec2 neck[NECK_POINTS];
+			for (int32 k = 0; k < NECK_POINTS; k++)
+			{
+				float u = k / (float)NECK_POINTS;
+				neck[k] = Vec2{ neckHalfWidth * cosf(PI * u), top - neckDepth * 0.5f * (1.0f - cosf(2.0f * PI * u)) };
+			}
+			if (neckSplit == 1 && splitSegments > 0)
+			{
+				tess.AddEdge(neck, NECK_POINTS / 2, splitSegments);
+				tess.AddEdge(neck + NECK_POINTS / 2, NECK_POINTS / 2, splitSegments);
+			}
+			else if (neckSplit == 2 && splitSegments > 0)
+			{
+				float tipX = min(0.014f, 0.5f * neckHalfWidth);
+				float yRollEnd = max(0.25f * top, top - neckDepth - 0.13f);
+				Vec2 leftRoll{ neckHalfWidth, top };
+				tess.AddEdge(&leftRoll, 1, splitSegments);
+				Vec2 bridge{ tipX, yRollEnd };
+				tess.AddEdge(&bridge, 1, 1);
+				Vec2 rightRoll{ -tipX, yRollEnd };
+				tess.AddEdge(&rightRoll, 1, splitSegments);
+			}
+			else
+			{
+				tess.AddEdge(neck, NECK_POINTS, neckSegs);
+			}
+
+			Vec2 otherShoulder{ -neckHalfWidth, top };
+			tess.AddEdge(&otherShoulder, 1, shoulderSegs);
+			Vec2 otherUpperArm[ARMHOLE_POINTS];
+			int32 upperCount = armholeCount - 1 - midArmIdx;
+			for (int32 i = 0; i < upperCount; i++)
+			{
+				const Vec2& pt = armhole[armholeCount - 1 - i];
+				otherUpperArm[i] = Vec2{ -pt.x, pt.y };
+			}
+			tess.AddEdge(otherUpperArm, upperCount, upperArmSegs);
+
+			Vec2 otherPrincess[PRINCESS_POINTS];
+			for (int32 i = 0; i < princessCount - 1; i++)
+			{
+				const Vec2& pt = princess[princessCount - 1 - i];
+				otherPrincess[i] = Vec2{ -pt.x, pt.y };
+			}
+			tess.AddEdge(otherPrincess, princessCount - 1, princessSegs);
+			tess.EndPanel();
+
+			ClothPanelPlacement placement;
+			placement.wrap = EClothWrap::Custom;
+			tess.SetPlacement(id, placement);
+			return id;
+		}
+
+		// Helper: add a princess-line side panel (+x side when isPosX is true, -x mirror otherwise).
+		// +x panel edges: 0 hem, 1 side (up), 2 lower armhole (up), 3 princess (down).
+		// -x panel edges: 0 hem, 1 princess (up), 2 lower armhole (down), 3 side (down).
+		ID_CLOTH_PANEL AddPrincessSidePanel(
+			IClothTesselator& tess, cstr name, bool isPosX,
+			const Vec2* side, int32 sideCount,
+			const Vec2* armhole, int32 midArmIdx,
+			const Vec2* princess, int32 princessCount,
+			int32 sideHemSegs, int32 sideSegs, int32 lowerArmSegs, int32 princessSegs)
+		{
+			ID_CLOTH_PANEL id = tess.BeginPanel(name);
+			if (isPosX)
+			{
+				Vec2 hem{ princess[0].x, 0.0f };
+				tess.AddEdge(&hem, 1, sideHemSegs);
+				tess.AddEdge(side, sideCount - 1, sideSegs);
+				tess.AddEdge(armhole, midArmIdx, lowerArmSegs);
+				Vec2 pDown[PRINCESS_POINTS];
+				for (int32 i = 0; i < princessCount - 1; i++) pDown[i] = princess[princessCount - 1 - i];
+				tess.AddEdge(pDown, princessCount - 1, princessSegs);
+			}
+			else
+			{
+				Vec2 hem{ -side[0].x, 0.0f };
+				tess.AddEdge(&hem, 1, sideHemSegs);
+				Vec2 pUp[PRINCESS_POINTS];
+				for (int32 i = 0; i < princessCount - 1; i++) pUp[i] = Vec2{ -princess[i].x, princess[i].y };
+				tess.AddEdge(pUp, princessCount - 1, princessSegs);
+				Vec2 armDown[ARMHOLE_POINTS];
+				for (int32 i = 0; i < midArmIdx; i++)
+				{
+					const Vec2& pt = armhole[midArmIdx - i];
+					armDown[i] = Vec2{ -pt.x, pt.y };
+				}
+				tess.AddEdge(armDown, midArmIdx, lowerArmSegs);
+				Vec2 sideDown[SIDE_POINTS];
+				for (int32 i = 0; i < sideCount - 1; i++)
+				{
+					const Vec2& pt = side[sideCount - 1 - i];
+					sideDown[i] = Vec2{ -pt.x, pt.y };
+				}
+				tess.AddEdge(sideDown, sideCount - 1, sideSegs);
+			}
+			tess.EndPanel();
+
+			ClothPanelPlacement placement;
+			placement.wrap = EClothWrap::Custom;
+			tess.SetPlacement(id, placement);
+			return id;
+		}
+
+		// Helper: add one half of an Open front bodice (either full half when outerCurve==side, or centre half when outerCurve==princess).
+		// +x panel (body's left) edges: 0 hem, 1 outer (up), 2 armhole (up), 3 shoulder, 4 neckline/roll (down), 5 front opening (down).
+		// -x panel (body's right) edges: 0 hem, 1 front opening (up), 2 neckline/roll (up), 3 shoulder, 4 armhole (down), 5 outer (down).
+		ID_CLOTH_PANEL AddOpenFrontHalfPanel(
+			IClothTesselator& tess, cstr name, bool isPosX,
+			float neckDepth, float neckHalfWidth, float openX, bool isLapel,
+			const Vec2* outerCurve, int32 outerCount,
+			const Vec2* armCurve, int32 armCount,
+			int32 hemSegs, int32 outerSegs, int32 armSegs, int32 shoulderSegs, int32 neckSegs, int32 openSegs)
+		{
+			float top = wrap.PatternHeight();
+			float yRollEnd = max(0.25f * top, top - neckDepth - 0.13f);
+			float yOpenTop = isLapel ? yRollEnd : (top - neckDepth);
+			constexpr int32 HALF_NECK_POINTS = 8;
+
+			ID_CLOTH_PANEL id = tess.BeginPanel(name);
+			if (isPosX)
+			{
+				Vec2 hem{ openX, 0.0f };
+				tess.AddEdge(&hem, 1, hemSegs);
+				tess.AddEdge(outerCurve, outerCount - 1, outerSegs);
+				tess.AddEdge(armCurve, armCount - 1, armSegs);
+				Vec2 armTop = armCurve[armCount - 1];
+				tess.AddEdge(&armTop, 1, shoulderSegs);
+				if (isLapel)
+				{
+					Vec2 rollStart{ neckHalfWidth, top };
+					tess.AddEdge(&rollStart, 1, neckSegs);
+				}
+				else
+				{
+					Vec2 neckPts[HALF_NECK_POINTS];
+					for (int32 k = 0; k < HALF_NECK_POINTS; k++)
+					{
+						float u = 0.5f * (k / (float)HALF_NECK_POINTS);
+						neckPts[k] = Vec2{ openX + (neckHalfWidth - openX) * cosf(PI * u), top - neckDepth * 0.5f * (1.0f - cosf(2.0f * PI * u)) };
+					}
+					tess.AddEdge(neckPts, HALF_NECK_POINTS, neckSegs);
+				}
+				Vec2 openTop{ openX, yOpenTop };
+				tess.AddEdge(&openTop, 1, openSegs);
+			}
+			else
+			{
+				Vec2 hem{ -outerCurve[0].x, 0.0f };
+				tess.AddEdge(&hem, 1, hemSegs);
+				Vec2 openBot{ -openX, 0.0f };
+				tess.AddEdge(&openBot, 1, openSegs);
+				if (isLapel)
+				{
+					Vec2 rollStart{ -openX, yOpenTop };
+					tess.AddEdge(&rollStart, 1, neckSegs);
+				}
+				else
+				{
+					Vec2 neckPts[HALF_NECK_POINTS];
+					for (int32 k = 0; k < HALF_NECK_POINTS; k++)
+					{
+						float u = 0.5f + 0.5f * (k / (float)HALF_NECK_POINTS);
+						neckPts[k] = Vec2{ -openX + (neckHalfWidth - openX) * cosf(PI * u), top - neckDepth * 0.5f * (1.0f - cosf(2.0f * PI * u)) };
+					}
+					tess.AddEdge(neckPts, HALF_NECK_POINTS, neckSegs);
+				}
+				Vec2 otherShoulder{ -neckHalfWidth, top };
+				tess.AddEdge(&otherShoulder, 1, shoulderSegs);
+				Vec2 armDown[ARMHOLE_POINTS];
+				for (int32 i = 0; i < armCount - 1; i++)
+				{
+					const Vec2& pt = armCurve[armCount - 1 - i];
+					armDown[i] = Vec2{ -pt.x, pt.y };
+				}
+				tess.AddEdge(armDown, armCount - 1, armSegs);
+				Vec2 outerDown[PRINCESS_POINTS > SIDE_POINTS ? PRINCESS_POINTS : SIDE_POINTS];
+				for (int32 i = 0; i < outerCount - 1; i++)
+				{
+					const Vec2& pt = outerCurve[outerCount - 1 - i];
+					outerDown[i] = Vec2{ -pt.x, pt.y };
+				}
+				tess.AddEdge(outerDown, outerCount - 1, outerSegs);
+			}
+			tess.EndPanel();
+
+			ClothPanelPlacement placement;
+			placement.wrap = EClothWrap::Custom;
+			tess.SetPlacement(id, placement);
+			return id;
+		}
+
+		// A set-in sleeve, a tube cut open along its underside: the cuff, an underarm side, the two curved halves of the cap (bell-shaped raised cosine, hollow at the underarm and convex at the crown), and the other underarm side.
+		// When splitCap is true (for princess-line armhole seams), each half of the cap is split at mid-cap into lowerCapSegs and upperCapSegs (edges 2..5 instead of 2..3)
+		ID_CLOTH_PANEL AddSleeve(IClothTesselator& tess, cstr name, int32 cuffSegments, int32 underarmSegments, int32 capSegments, bool splitCap = false, int32 lowerCapSegs = 0, int32 upperCapSegs = 0)
 		{
 			float uY = wrap.underarmSleeveY;
 			float capH = wrap.capHeight;
@@ -527,7 +753,16 @@ namespace
 				float t = k / (float)CAP_POINTS;
 				capA[k] = Vec2{ halfCap * (1.0f - t), uY + 0.5f * capH * (1.0f - cosf(PI * t)) };
 			}
-			tess.AddEdge(capA, CAP_POINTS, capSegments);
+			if (splitCap)
+			{
+				constexpr int32 HALF_CAP = CAP_POINTS / 2;
+				tess.AddEdge(capA, HALF_CAP, lowerCapSegs);
+				tess.AddEdge(capA + HALF_CAP, CAP_POINTS - HALF_CAP, upperCapSegs);
+			}
+			else
+			{
+				tess.AddEdge(capA, CAP_POINTS, capSegments);
+			}
 
 			Vec2 capB[CAP_POINTS];
 			for (int32 k = 0; k < CAP_POINTS; k++)
@@ -535,7 +770,16 @@ namespace
 				float t = k / (float)CAP_POINTS;
 				capB[k] = Vec2{ -halfCap * t, uY + 0.5f * capH * (1.0f + cosf(PI * t)) };
 			}
-			tess.AddEdge(capB, CAP_POINTS, capSegments);
+			if (splitCap)
+			{
+				constexpr int32 HALF_CAP = CAP_POINTS / 2;
+				tess.AddEdge(capB, HALF_CAP, upperCapSegs);
+				tess.AddEdge(capB + HALF_CAP, CAP_POINTS - HALF_CAP, lowerCapSegs);
+			}
+			else
+			{
+				tess.AddEdge(capB, CAP_POINTS, capSegments);
+			}
 
 			Vec2 leftSide[SLEEVE_SIDE_POINTS - 1];
 			for (int32 k = 0; k < SLEEVE_SIDE_POINTS - 1; k++)
@@ -669,6 +913,11 @@ namespace
 			wrap.collarPanel = ID_CLOTH_PANEL();
 			wrap.lipPanels[0] = wrap.lipPanels[1] = ID_CLOTH_PANEL();
 			wrap.cuffPanels[0] = wrap.cuffPanels[1] = ID_CLOTH_PANEL();
+			wrap.sleevePanels[0] = wrap.sleevePanels[1] = ID_CLOTH_PANEL();
+			wrap.frontPanelCount = 0;
+			wrap.backPanelCount = 0;
+			wrap.isOpenFront = style.frontStyle == EShirtFront::Open;
+			wrap.openFrontX = 0.0f;
 			wrap.frontNeckDepth = style.frontNeckDepth;
 			wrap.backNeckDepth = style.backNeckDepth;
 			wrap.collarHalfLen = 0.0f;
@@ -1002,15 +1251,161 @@ namespace
 			// each roll edge split as the collar panel's front base edges are
 			bool splitFrontNeck = wrap.collarStyle == EShirtCollar::Collar;
 			bool isLapelFront = wrap.collarStyle == EShirtCollar::Lapel;
-			int32 halfFrontNeckSegs = splitFrontNeck ? max(2, (segments[4] + 1) / 2) : 0;
+			bool isOpenFront = wrap.isOpenFront;
+			bool isPrincess = style.princessSeams;
+			int32 halfFrontNeckSegs = max(2, (segments[4] + 1) / 2);
 			float lapelFrontRun = max(0.14f, neckHalfWidth + style.frontNeckDepth + 0.08f);
 			int32 lapelRollSegments = isLapelFront ? SegmentsFor(lapelFrontRun, 0.7f * edge, 4) : 0;
 			int32 neckSplit = splitFrontNeck ? 1 : isLapelFront ? 2 : 0;
-			ID_CLOTH_PANEL front = AddBodice(tess, "Front Bodice", style.frontNeckDepth, neckHalfWidth, side, SIDE_POINTS, armholeCurve, ARMHOLE_POINTS, segments, neckSplit, splitFrontNeck ? halfFrontNeckSegs : lapelRollSegments);
-			ID_CLOTH_PANEL back = AddBodice(tess, "Back Bodice", style.backNeckDepth, neckHalfWidth, side, SIDE_POINTS, armholeCurve, ARMHOLE_POINTS, segments);
+
+			float openTipX = min(0.014f, 0.5f * neckHalfWidth);
+			float openX = isOpenFront ? (isLapelFront ? openTipX : min(0.008f, 0.35f * neckHalfWidth)) : 0.0f;
+			wrap.openFrontX = openX;
+
+			// Princess-line curve on +x side: from hem over waist and bust/shoulder-blade smoothly into mid-armhole
+			constexpr int32 MID_ARM_IDX = ARMHOLE_POINTS / 2;
+			Vec2 princess[PRINCESS_POINTS];
+			int32 lowerArmSegs = max(2, segments[2] / 2);
+			int32 upperArmSegs = max(2, segments[2] - lowerArmSegs);
+			int32 princessSegs = 4;
+			if (isPrincess)
+			{
+				Vec2 pArm = armholeCurve[MID_ARM_IDX];
+				float yBust = underarmY > waistY ? (waistY + 0.62f * (underarmY - waistY)) : (0.70f * underarmY);
+				float minPrincessX = max(openX + 0.022f, max(0.028f, 0.42f * neckHalfWidth));
+				float xHemP = clamp(0.46f * qHem, minPrincessX, max(minPrincessX, qHem - 0.022f));
+				float xWaistP = clamp(0.42f * qWaist, minPrincessX, max(minPrincessX, qWaist - 0.022f));
+				float xBustP = clamp(0.48f * qUnderarm, minPrincessX, max(minPrincessX, qUnderarm - 0.025f));
+
+				auto outerBoundaryX = [&](float y) -> float
+				{
+					if (y <= underarmY)
+					{
+						for (int32 s = 0; s < SIDE_POINTS - 1; s++)
+						{
+							if (y <= side[s + 1].y || s == SIDE_POINTS - 2)
+							{
+								float dy = max(side[s + 1].y - side[s].y, 1.0e-5f);
+								float t = clamp((y - side[s].y) / dy, 0.0f, 1.0f);
+								return side[s].x + (side[s + 1].x - side[s].x) * t;
+							}
+						}
+						return side[SIDE_POINTS - 1].x;
+					}
+					for (int32 a = 0; a < MID_ARM_IDX; a++)
+					{
+						if (y <= armholeCurve[a + 1].y || a == MID_ARM_IDX - 1)
+						{
+							float dy = max(armholeCurve[a + 1].y - armholeCurve[a].y, 1.0e-5f);
+							float t = clamp((y - armholeCurve[a].y) / dy, 0.0f, 1.0f);
+							return armholeCurve[a].x + (armholeCurve[a + 1].x - armholeCurve[a].x) * t;
+						}
+					}
+					return pArm.x;
+				};
+
+				for (int32 k = 0; k < PRINCESS_POINTS - 1; k++)
+				{
+					float y = pArm.y * k / (float)(PRINCESS_POINTS - 1);
+					float x = xBustP;
+					if (y <= waistY && waistY > 1.0e-4f)
+					{
+						float f = clamp(y / waistY, 0.0f, 1.0f);
+						float sm = f * f * (3.0f - 2.0f * f);
+						x = xHemP + (xWaistP - xHemP) * sm;
+					}
+					else if (y <= yBust && yBust > waistY + 1.0e-4f)
+					{
+						float f = clamp((y - waistY) / (yBust - waistY), 0.0f, 1.0f);
+						float sm = f * f * (3.0f - 2.0f * f);
+						x = xWaistP + (xBustP - xWaistP) * sm;
+					}
+					else
+					{
+						float f = clamp((y - yBust) / max(pArm.y - yBust, 1.0e-4f), 0.0f, 1.0f);
+						x = xBustP + (pArm.x - xBustP) * (1.0f - cosf(0.5f * PI * f));
+					}
+					float maxX = max(minPrincessX, outerBoundaryX(y) - 0.015f);
+					princess[k] = Vec2{ clamp(x, minPrincessX, maxX), y };
+				}
+				princess[PRINCESS_POINTS - 1] = pArm;
+				princessSegs = SegmentsFor(PolylineLength(princess, PRINCESS_POINTS), edge, 4);
+			}
+
+			int32 sideHemSegs = isPrincess ? SegmentsFor(max(0.02f, side[0].x - princess[0].x), edge, 2) : 0;
+			int32 centreHalfHemSegs = isPrincess ? SegmentsFor(max(0.02f, princess[0].x - openX), edge, 2) : max(2, (segments[0] + 1) / 2);
+			int32 centreFullHemSegs = max(2, 2 * centreHalfHemSegs);
+			float yRollEnd = max(0.25f * patternHeight, patternHeight - style.frontNeckDepth - 0.13f);
+			float openTopY = isLapelFront ? yRollEnd : (patternHeight - style.frontNeckDepth);
+			int32 frontOpenSegs = isOpenFront ? SegmentsFor(max(0.05f, openTopY), edge, 4) : 0;
+
+			ID_CLOTH_PANEL frontCentre;
+			ID_CLOTH_PANEL frontLeftCentre;
+			ID_CLOTH_PANEL frontRightCentre;
+			ID_CLOTH_PANEL frontLeftSide;
+			ID_CLOTH_PANEL frontRightSide;
+			ID_CLOTH_PANEL backCentre;
+			ID_CLOTH_PANEL backRightSide;
+			ID_CLOTH_PANEL backLeftSide;
+
+			if (!isOpenFront && !isPrincess)
+			{
+				frontCentre = AddBodice(tess, "Front Bodice", style.frontNeckDepth, neckHalfWidth, side, SIDE_POINTS, armholeCurve, ARMHOLE_POINTS, segments, neckSplit, splitFrontNeck ? halfFrontNeckSegs : lapelRollSegments);
+				backCentre = AddBodice(tess, "Back Bodice", style.backNeckDepth, neckHalfWidth, side, SIDE_POINTS, armholeCurve, ARMHOLE_POINTS, segments);
+				wrap.frontPanels[wrap.frontPanelCount++] = frontCentre;
+				wrap.backPanels[wrap.backPanelCount++] = backCentre;
+			}
+			else if (!isOpenFront && isPrincess)
+			{
+				frontCentre = AddPrincessCentreBodice(tess, "Front Centre", style.frontNeckDepth, neckHalfWidth, princess, PRINCESS_POINTS, armholeCurve, ARMHOLE_POINTS, MID_ARM_IDX, centreFullHemSegs, princessSegs, upperArmSegs, segments[3], segments[4], neckSplit, splitFrontNeck ? halfFrontNeckSegs : lapelRollSegments);
+				frontLeftSide = AddPrincessSidePanel(tess, "Front Left Side", true, side, SIDE_POINTS, armholeCurve, MID_ARM_IDX, princess, PRINCESS_POINTS, sideHemSegs, segments[1], lowerArmSegs, princessSegs);
+				frontRightSide = AddPrincessSidePanel(tess, "Front Right Side", false, side, SIDE_POINTS, armholeCurve, MID_ARM_IDX, princess, PRINCESS_POINTS, sideHemSegs, segments[1], lowerArmSegs, princessSegs);
+				wrap.frontPanels[wrap.frontPanelCount++] = frontCentre;
+				wrap.frontPanels[wrap.frontPanelCount++] = frontLeftSide;
+				wrap.frontPanels[wrap.frontPanelCount++] = frontRightSide;
+
+				backCentre = AddPrincessCentreBodice(tess, "Back Centre", style.backNeckDepth, neckHalfWidth, princess, PRINCESS_POINTS, armholeCurve, ARMHOLE_POINTS, MID_ARM_IDX, centreFullHemSegs, princessSegs, upperArmSegs, segments[3], segments[4]);
+				backRightSide = AddPrincessSidePanel(tess, "Back Right Side", true, side, SIDE_POINTS, armholeCurve, MID_ARM_IDX, princess, PRINCESS_POINTS, sideHemSegs, segments[1], lowerArmSegs, princessSegs);
+				backLeftSide = AddPrincessSidePanel(tess, "Back Left Side", false, side, SIDE_POINTS, armholeCurve, MID_ARM_IDX, princess, PRINCESS_POINTS, sideHemSegs, segments[1], lowerArmSegs, princessSegs);
+				wrap.backPanels[wrap.backPanelCount++] = backCentre;
+				wrap.backPanels[wrap.backPanelCount++] = backRightSide;
+				wrap.backPanels[wrap.backPanelCount++] = backLeftSide;
+			}
+			else if (isOpenFront && !isPrincess)
+			{
+				int32 openNeckSegs = isLapelFront ? lapelRollSegments : halfFrontNeckSegs;
+				frontLeftCentre = AddOpenFrontHalfPanel(tess, "Front Left Bodice", true, style.frontNeckDepth, neckHalfWidth, openX, isLapelFront, side, SIDE_POINTS, armholeCurve, ARMHOLE_POINTS, centreHalfHemSegs, segments[1], segments[2], segments[3], openNeckSegs, frontOpenSegs);
+				frontRightCentre = AddOpenFrontHalfPanel(tess, "Front Right Bodice", false, style.frontNeckDepth, neckHalfWidth, openX, isLapelFront, side, SIDE_POINTS, armholeCurve, ARMHOLE_POINTS, centreHalfHemSegs, segments[1], segments[2], segments[3], openNeckSegs, frontOpenSegs);
+				backCentre = AddBodice(tess, "Back Bodice", style.backNeckDepth, neckHalfWidth, side, SIDE_POINTS, armholeCurve, ARMHOLE_POINTS, segments);
+				wrap.frontPanels[wrap.frontPanelCount++] = frontLeftCentre;
+				wrap.frontPanels[wrap.frontPanelCount++] = frontRightCentre;
+				wrap.backPanels[wrap.backPanelCount++] = backCentre;
+			}
+			else
+			{
+				int32 openNeckSegs = isLapelFront ? lapelRollSegments : halfFrontNeckSegs;
+				frontLeftCentre = AddOpenFrontHalfPanel(tess, "Front Left Centre", true, style.frontNeckDepth, neckHalfWidth, openX, isLapelFront, princess, PRINCESS_POINTS, armholeCurve + MID_ARM_IDX, ARMHOLE_POINTS - MID_ARM_IDX, centreHalfHemSegs, princessSegs, upperArmSegs, segments[3], openNeckSegs, frontOpenSegs);
+				frontRightCentre = AddOpenFrontHalfPanel(tess, "Front Right Centre", false, style.frontNeckDepth, neckHalfWidth, openX, isLapelFront, princess, PRINCESS_POINTS, armholeCurve + MID_ARM_IDX, ARMHOLE_POINTS - MID_ARM_IDX, centreHalfHemSegs, princessSegs, upperArmSegs, segments[3], openNeckSegs, frontOpenSegs);
+				frontLeftSide = AddPrincessSidePanel(tess, "Front Left Side", true, side, SIDE_POINTS, armholeCurve, MID_ARM_IDX, princess, PRINCESS_POINTS, sideHemSegs, segments[1], lowerArmSegs, princessSegs);
+				frontRightSide = AddPrincessSidePanel(tess, "Front Right Side", false, side, SIDE_POINTS, armholeCurve, MID_ARM_IDX, princess, PRINCESS_POINTS, sideHemSegs, segments[1], lowerArmSegs, princessSegs);
+				wrap.frontPanels[wrap.frontPanelCount++] = frontLeftCentre;
+				wrap.frontPanels[wrap.frontPanelCount++] = frontRightCentre;
+				wrap.frontPanels[wrap.frontPanelCount++] = frontLeftSide;
+				wrap.frontPanels[wrap.frontPanelCount++] = frontRightSide;
+
+				backCentre = AddPrincessCentreBodice(tess, "Back Centre", style.backNeckDepth, neckHalfWidth, princess, PRINCESS_POINTS, armholeCurve, ARMHOLE_POINTS, MID_ARM_IDX, centreFullHemSegs, princessSegs, upperArmSegs, segments[3], segments[4]);
+				backRightSide = AddPrincessSidePanel(tess, "Back Right Side", true, side, SIDE_POINTS, armholeCurve, MID_ARM_IDX, princess, PRINCESS_POINTS, sideHemSegs, segments[1], lowerArmSegs, princessSegs);
+				backLeftSide = AddPrincessSidePanel(tess, "Back Left Side", false, side, SIDE_POINTS, armholeCurve, MID_ARM_IDX, princess, PRINCESS_POINTS, sideHemSegs, segments[1], lowerArmSegs, princessSegs);
+				wrap.backPanels[wrap.backPanelCount++] = backCentre;
+				wrap.backPanels[wrap.backPanelCount++] = backRightSide;
+				wrap.backPanels[wrap.backPanelCount++] = backLeftSide;
+			}
+
 			ID_CLOTH_PANEL sleeves[2];
-			sleeves[0] = AddSleeve(tess, "Left Sleeve", cuffSegments, underarmSegments, segments[2]);
-			sleeves[1] = AddSleeve(tess, "Right Sleeve", cuffSegments, underarmSegments, segments[2]);
+			sleeves[0] = AddSleeve(tess, "Left Sleeve", cuffSegments, underarmSegments, segments[2], isPrincess, lowerArmSegs, upperArmSegs);
+			sleeves[1] = AddSleeve(tess, "Right Sleeve", cuffSegments, underarmSegments, segments[2], isPrincess, lowerArmSegs, upperArmSegs);
+			wrap.sleevePanels[0] = sleeves[0];
+			wrap.sleevePanels[1] = sleeves[1];
 
 			// The turned cuffs: a band sewn to the end of each sleeve, ending in a turned-in lip whose return edge is pinned, a boundary condition like the neckline
 			ID_CLOTH_PANEL cuffs[2];
@@ -1137,83 +1532,166 @@ namespace
 				tess.SetPlacement(collar, placement);
 
 				// Edge 1 runs right-shoulder to left-shoulder, the same way as back edge 4
-				tess.AddSeam(back, 4, collar, 1, false);
+				tess.AddSeam(backCentre, 4, collar, 1, false);
 				if (isLapel)
 				{
 					// Pin the lapel roll-line edges along the chest so the lapels hold cleanly without collapsing
 					tess.PinEdge(collar, 0);
 					tess.PinEdge(collar, 2);
-					// Sew the lapel to the cut front along the roll lines, so the opening, the roll line and the lapel are one joined shape.
-					// Front edge 4, the body's left roll line, runs from the left shoulder-neck corner down to the left sternum tip, as collar edge 2 does;
-					// front edge 6, the body's right roll line, runs from the right sternum tip up to the right shoulder-neck corner, as collar edge 0 does
-					tess.AddSeam(front, 4, collar, 2, false);
-					tess.AddSeam(front, 6, collar, 0, false);
+					if (isOpenFront)
+					{
+						tess.AddSeam(frontLeftCentre, 4, collar, 2, false);
+						tess.AddSeam(frontRightCentre, 2, collar, 0, false);
+					}
+					else
+					{
+						tess.AddSeam(frontCentre, 4, collar, 2, false);
+						tess.AddSeam(frontCentre, 6, collar, 0, false);
+					}
 				}
 				else
 				{
-					// Sew the collar continuously onto both halves of the front neckline:
-					// Front edge 4 runs left-shoulder to centre-front (same as collar edge 2);
-					// Front edge 5 runs centre-front to right-shoulder (same as collar edge 0).
-					tess.AddSeam(front, 4, collar, 2, false);
-					tess.AddSeam(front, 5, collar, 0, false);
+					if (isOpenFront)
+					{
+						tess.AddSeam(frontLeftCentre, 4, collar, 2, false);
+						tess.AddSeam(frontRightCentre, 2, collar, 0, false);
+					}
+					else
+					{
+						tess.AddSeam(frontCentre, 4, collar, 2, false);
+						tess.AddSeam(frontCentre, 5, collar, 0, false);
+					}
 				}
 			}
 
-			// The edges of a bodice: 0 hem, 1 side and 2 armhole of the right of the pattern, 3 shoulder, 4 neckline, 5 shoulder, 6 armhole and 7 side of the left. Seen from outside, the right
-			// of the front is the body's left, the right of the back the body's right
-			// A shirt collar front has its neckline split into two edges, so its later edges are numbered one higher; a lapel front has its neckline split into three, so two higher
 			int32 frontNeckExtra = splitFrontNeck ? 1 : isLapelFront ? 2 : 0;
-			int32 frontLeftShoulder = 5 + frontNeckExtra;
-			int32 frontLeftSide = 7 + frontNeckExtra;
-			tess.AddSeam(front, 1, back, 7, true); // Side seams
-			tess.AddSeam(front, frontLeftSide, back, 1, true);
-			tess.AddSeam(front, 3, back, 5, true); // Shoulder seams
-			tess.AddSeam(front, frontLeftShoulder, back, 3, true);
+			int32 frontLeftShoulderEdge = 5 + frontNeckExtra;
+			int32 frontLeftSideEdge = 7 + frontNeckExtra;
+
+			// Princess seams (joining centre panels to their side panels)
+			if (isPrincess)
+			{
+				if (isOpenFront)
+				{
+					tess.AddSeam(frontLeftCentre, 1, frontLeftSide, 3, true);
+					tess.AddSeam(frontRightCentre, 5, frontRightSide, 1, true);
+				}
+				else
+				{
+					tess.AddSeam(frontCentre, 1, frontLeftSide, 3, true);
+					tess.AddSeam(frontCentre, frontLeftSideEdge, frontRightSide, 1, true);
+				}
+				tess.AddSeam(backCentre, 1, backRightSide, 3, true);
+				tess.AddSeam(backCentre, 7, backLeftSide, 1, true);
+			}
+
+			// Side seams (front to back)
+			if (isPrincess)
+			{
+				tess.AddSeam(frontLeftSide, 1, backLeftSide, 3, true);
+				tess.AddSeam(frontRightSide, 3, backRightSide, 1, true);
+			}
+			else if (isOpenFront)
+			{
+				tess.AddSeam(frontLeftCentre, 1, backCentre, 7, true);
+				tess.AddSeam(frontRightCentre, 5, backCentre, 1, true);
+			}
+			else
+			{
+				tess.AddSeam(frontCentre, 1, backCentre, 7, true);
+				tess.AddSeam(frontCentre, frontLeftSideEdge, backCentre, 1, true);
+			}
+
+			// Shoulder seams (front to back)
+			if (isOpenFront)
+			{
+				tess.AddSeam(frontLeftCentre, 3, backCentre, 5, true);
+				tess.AddSeam(frontRightCentre, 3, backCentre, 3, true);
+			}
+			else
+			{
+				tess.AddSeam(frontCentre, 3, backCentre, 5, true);
+				tess.AddSeam(frontCentre, frontLeftShoulderEdge, backCentre, 3, true);
+			}
 
 			// The neckline and the shoulder seams are a boundary condition of the shirt: conformed to the body collider surface,
-			// they hug the shoulders and collarbone without puffing into peaks or fluttering
-			// A loose shirt (negative fit) keeps them free, so that its wide neckline can drape: pinned and snapped onto the
-			// body, the loose neckline is pulled in against the neck and the surplus cloth rolls into a band across the upper chest
+			// they hug the shoulders and collarbone without puffing into peaks or fluttering.
+			// When Open, the front opening edges stay unpinned so the two front panels drape freely.
 			if (fit >= 0.0f)
 			{
-				if (isLapelFront)
+				if (isOpenFront)
 				{
-					// The roll lines are held with the lapel sewn to them, and so is the bridge at the bottom of the V
-					tess.PinEdge(front, 4);
-					tess.PinEdge(front, 5);
-					tess.PinEdge(front, 6);
+					tess.PinEdge(frontLeftCentre, 4);
+					tess.PinEdge(frontRightCentre, 2);
+					tess.PinEdge(frontLeftCentre, 3);
+					tess.PinEdge(frontRightCentre, 3);
 				}
 				else
 				{
-					tess.PinEdge(front, 4);
-					if (splitFrontNeck) tess.PinEdge(front, 5);
+					if (isLapelFront)
+					{
+						tess.PinEdge(frontCentre, 4);
+						tess.PinEdge(frontCentre, 5);
+						tess.PinEdge(frontCentre, 6);
+					}
+					else
+					{
+						tess.PinEdge(frontCentre, 4);
+						if (splitFrontNeck) tess.PinEdge(frontCentre, 5);
+					}
+					tess.PinEdge(frontCentre, 3);
+					tess.PinEdge(frontCentre, frontLeftShoulderEdge);
 				}
-				// The back neckline stays free. Pinned, its particles where it leaves the shoulder seams (the neck-side ends of the back)
-				// are snapped up the side of the neck by the ray from below, well above the shoulder seam and the rest of the back neckline,
-				// and the cloth beside them is pulled up into pinched peaks with stepped notches. Free, the back neckline settles onto the
-				// upper back between the pinned shoulder seams and lies smooth. The front neckline stays pinned, so the collar cannot flutter
-				tess.PinEdge(front, 3);
-				tess.PinEdge(front, frontLeftShoulder);
-				tess.PinEdge(back, 3);
-				tess.PinEdge(back, 5);
+				tess.PinEdge(backCentre, 3);
+				tess.PinEdge(backCentre, 5);
 			}
 
-			// Armholes to the halves of the caps. Cap A (edge 2) runs from the underarm to the top of the shoulder, cap B (edge 3) back down; the front armhole of the body's left runs up (edge 2),
-			// of its right down (edge 6 + fOff), and the back's the other way
+			// Armholes to the halves of the sleeve caps
 			for (int32 i = 0; i < 2; i++)
 			{
 				bool isCapAFront = Dot(w.side[i], m.forward) > 0;
-				int32 frontArmhole = i == 0 ? 2 : (6 + frontNeckExtra);
-				int32 backArmhole = i == 0 ? 6 : 2;
-				bool isFrontArmholeUp = frontArmhole == 2;
-				bool isBackArmholeUp = backArmhole == 2;
-				int32 frontCap = isCapAFront ? 2 : 3;
-				int32 backCap = isCapAFront ? 3 : 2;
-				bool isFrontCapUp = frontCap == 2;
-				bool isBackCapUp = backCap == 2;
-				tess.AddSeam(front, frontArmhole, sleeves[i], frontCap, isFrontArmholeUp != isFrontCapUp);
-				tess.AddSeam(back, backArmhole, sleeves[i], backCap, isBackArmholeUp != isBackCapUp);
-				tess.AddSeam(sleeves[i], 1, sleeves[i], 4, true); // The underarm seam closes the tube
+				if (isPrincess)
+				{
+					int32 frontLowerCap = isCapAFront ? 2 : 5;
+					int32 frontUpperCap = isCapAFront ? 3 : 4;
+					int32 backUpperCap = isCapAFront ? 4 : 3;
+					int32 backLowerCap = isCapAFront ? 5 : 2;
+					bool isFrontCapUp = isCapAFront;
+					bool isBackCapUp = !isCapAFront;
+
+					ID_CLOTH_PANEL fUpperPanel = isOpenFront ? (i == 0 ? frontLeftCentre : frontRightCentre) : frontCentre;
+					int32 fUpperEdge = isOpenFront ? (i == 0 ? 2 : 4) : (i == 0 ? 2 : (6 + frontNeckExtra));
+					ID_CLOTH_PANEL fLowerPanel = i == 0 ? frontLeftSide : frontRightSide;
+					int32 fLowerEdge = 2;
+					bool isFrontArmUp = (i == 0);
+
+					ID_CLOTH_PANEL bUpperPanel = backCentre;
+					int32 bUpperEdge = i == 0 ? 6 : 2;
+					ID_CLOTH_PANEL bLowerPanel = i == 0 ? backLeftSide : backRightSide;
+					int32 bLowerEdge = 2;
+					bool isBackArmUp = (i == 1);
+
+					tess.AddSeam(fLowerPanel, fLowerEdge, sleeves[i], frontLowerCap, isFrontArmUp != isFrontCapUp);
+					tess.AddSeam(fUpperPanel, fUpperEdge, sleeves[i], frontUpperCap, isFrontArmUp != isFrontCapUp);
+					tess.AddSeam(bUpperPanel, bUpperEdge, sleeves[i], backUpperCap, isBackArmUp != isBackCapUp);
+					tess.AddSeam(bLowerPanel, bLowerEdge, sleeves[i], backLowerCap, isBackArmUp != isBackCapUp);
+					tess.AddSeam(sleeves[i], 1, sleeves[i], 6, true);
+				}
+				else
+				{
+					ID_CLOTH_PANEL frontPanel = isOpenFront ? (i == 0 ? frontLeftCentre : frontRightCentre) : frontCentre;
+					int32 frontArmhole = isOpenFront ? (i == 0 ? 2 : 4) : (i == 0 ? 2 : (6 + frontNeckExtra));
+					int32 backArmhole = i == 0 ? 6 : 2;
+					bool isFrontArmholeUp = (i == 0);
+					bool isBackArmholeUp = (i == 1);
+					int32 frontCap = isCapAFront ? 2 : 3;
+					int32 backCap = isCapAFront ? 3 : 2;
+					bool isFrontCapUp = frontCap == 2;
+					bool isBackCapUp = backCap == 2;
+					tess.AddSeam(frontPanel, frontArmhole, sleeves[i], frontCap, isFrontArmholeUp != isFrontCapUp);
+					tess.AddSeam(backCentre, backArmhole, sleeves[i], backCap, isBackArmholeUp != isBackCapUp);
+					tess.AddSeam(sleeves[i], 1, sleeves[i], 4, true); // The underarm seam closes the tube
+				}
 			}
 
 			try

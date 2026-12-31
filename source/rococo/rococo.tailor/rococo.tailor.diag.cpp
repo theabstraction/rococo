@@ -2,6 +2,7 @@
 // Garment diagnostics for rococo.tailor: seam/panel metadata extraction from IClothTesselator and
 // spatial-grid surface evaluation (penetration, inverted/folded triangles, waist monotonicity, late-frame motion).
 #include <rococo.tailor.h>
+#include <rococo.strings.h>
 #include <vector>
 #include <algorithm>
 #include <unordered_map>
@@ -305,8 +306,10 @@ namespace Rococo::Tailor
 		case EShirtSeamKind::Armhole:  return "armhole";
 		case EShirtSeamKind::Side:     return "side";
 		case EShirtSeamKind::Underarm: return "underarm";
-		case EShirtSeamKind::Hem:      return "hem";
-		case EShirtSeamKind::Cuff:     return "cuff";
+		case EShirtSeamKind::Hem:          return "hem";
+		case EShirtSeamKind::Cuff:         return "cuff";
+		case EShirtSeamKind::Princess:     return "princess";
+		case EShirtSeamKind::FrontOpening: return "front_opening";
 		default: return "unknown";
 		}
 	}
@@ -326,80 +329,33 @@ namespace Rococo::Tailor
 		}
 	}
 
+	static int32 ClassifyShirtPanelByName(cstr pName)
+	{
+		if (pName == nullptr) return (int32)EShirtPanel::Front;
+		if (Strings::StartsWith(pName, "Front")) return (int32)EShirtPanel::Front;
+		if (Strings::StartsWith(pName, "Back")) return (int32)EShirtPanel::Back;
+		if (Strings::EqI(pName, "Left Sleeve")) return (int32)EShirtPanel::LeftSleeve;
+		if (Strings::EqI(pName, "Right Sleeve")) return (int32)EShirtPanel::RightSleeve;
+		if (Strings::EndsWithI(pName, "Left Cuff") || Strings::EndsWithI(pName, "Left Lip Cuff")) return (int32)EShirtPanel::LeftCuff;
+		if (Strings::EndsWithI(pName, "Right Cuff") || Strings::EndsWithI(pName, "Right Lip Cuff")) return (int32)EShirtPanel::RightCuff;
+		if (Strings::EqI(pName, "Collar")) return (int32)EShirtPanel::Collar;
+		return (int32)EShirtPanel::Front;
+	}
+
 	ROCOCO_TAILOR_API int32 ExtractShirtSeamEdges(
 		const Graphics::IClothTesselator& tesselator,
 		OUT ShirtSeamEdge* outEdges,
 		int32 capacity)
 	{
-		struct EdgeSpec
-		{
-			int32 panel;
-			int32 edge;
-			EShirtSeamKind kind;
-		};
-
-		// Matches ITailor::DraftShirt panel & edge numbering:
-		// Bodice (Front=0, Back=1): 0 hem, 1/7 side, 2/6 armhole, 3/5 shoulder, 4 neckline
-		// A shirt collar front has its neckline split at centre-front into two edges, 4 and 5, and its other shoulder, armhole and side are then 6, 7 and 8
-		// A lapel front is cut along the roll lines, and its neckline is three edges: 4 and 6 the roll lines, 5 the bridge at the bottom of the V;
-		// its other shoulder, armhole and side are then 7, 8 and 9
-		// Sleeves (Left=2, Right=3): 0 cuff, 1/4 underarm, 2/3 sleeve cap (armhole)
-		static const EdgeSpec specs[] =
-		{
-			{ (int32)EShirtPanel::Front, 4, EShirtSeamKind::Neckline },
-			{ (int32)EShirtPanel::Back,  4, EShirtSeamKind::Neckline },
-			{ (int32)EShirtPanel::Front, 3, EShirtSeamKind::Shoulder },
-			{ (int32)EShirtPanel::Front, 5, EShirtSeamKind::Shoulder },
-			{ (int32)EShirtPanel::Front, 2, EShirtSeamKind::Armhole },
-			{ (int32)EShirtPanel::Front, 6, EShirtSeamKind::Armhole },
-			{ (int32)EShirtPanel::Back,  2, EShirtSeamKind::Armhole },
-			{ (int32)EShirtPanel::Back,  6, EShirtSeamKind::Armhole },
-			{ (int32)EShirtPanel::Front, 1, EShirtSeamKind::Side },
-			{ (int32)EShirtPanel::Front, 7, EShirtSeamKind::Side },
-			{ (int32)EShirtPanel::LeftSleeve,  1, EShirtSeamKind::Underarm },
-			{ (int32)EShirtPanel::RightSleeve, 1, EShirtSeamKind::Underarm },
-			{ (int32)EShirtPanel::Front, 0, EShirtSeamKind::Hem },
-			{ (int32)EShirtPanel::Back,  0, EShirtSeamKind::Hem },
-			{ (int32)EShirtPanel::LeftSleeve,  0, EShirtSeamKind::Cuff },
-			{ (int32)EShirtPanel::RightSleeve, 0, EShirtSeamKind::Cuff },
-		};
-
 		int32 panelCount = tesselator.PanelCount();
 		std::vector<uint64> seen;
-		seen.reserve(256);
-
+		seen.reserve(512);
 		int32 total = 0;
-		// Edges the front neckline gained: one when a shirt collar splits it in two, two when a lapel cuts it into three, none otherwise.
-		// A lapel front has an edge 9, a shirt collar front an edge 8 but no edge 9, and an unsplit front neither
-		int32 frontNeckExtra = 0;
-		if (panelCount > (int32)EShirtPanel::Front)
-		{
-			ID_CLOTH_PANEL frontId((int32)EShirtPanel::Front);
-			if (tesselator.GetEdgeParticle(frontId, 9, 0) >= 0) frontNeckExtra = 2;
-			else if (tesselator.GetEdgeParticle(frontId, 8, 0) >= 0) frontNeckExtra = 1;
-		}
 
-		for (const auto& spec : specs)
+		auto emitEdge = [&](ID_CLOTH_PANEL pid, int32 edge, EShirtSeamKind kind, int32 logicalPanel)
 		{
-			if (spec.panel >= panelCount) continue;
-			ID_CLOTH_PANEL pid(spec.panel);
-			int32 firstEdge = spec.edge;
-			int32 lastEdge = spec.edge;
-			if (frontNeckExtra > 0 && spec.panel == (int32)EShirtPanel::Front)
-			{
-				if (spec.edge == 4)
-				{
-					lastEdge = 4 + frontNeckExtra; // Both halves of a collar neckline, or both roll lines and the bridge of a lapel
-				}
-				else if (spec.edge >= 5)
-				{
-					firstEdge = lastEdge = spec.edge + frontNeckExtra;
-				}
-			}
-			for (int32 edge = firstEdge; edge <= lastEdge; edge++)
-			{
-				int32 prev = tesselator.GetEdgeParticle(pid, edge, 0);
-				if (prev < 0) continue;
+			int32 prev = tesselator.GetEdgeParticle(pid, edge, 0);
+			if (prev < 0) return;
 			for (int32 k = 1; ; k++)
 			{
 				int32 curr = tesselator.GetEdgeParticle(pid, edge, k);
@@ -412,13 +368,90 @@ namespace Rococo::Tailor
 						seen.push_back(key);
 						if (outEdges != nullptr && total < capacity)
 						{
-							outEdges[total] = ShirtSeamEdge{ prev, curr, spec.kind, spec.panel };
+							outEdges[total] = ShirtSeamEdge{ prev, curr, kind, logicalPanel };
 						}
 						total++;
 					}
 				}
 				prev = curr;
 			}
+		};
+
+		for (int32 p = 0; p < panelCount; p++)
+		{
+			ID_CLOTH_PANEL pid(p);
+			cstr name = tesselator.PanelName(pid);
+			if (name == nullptr) continue;
+			int32 logical = ClassifyShirtPanelByName(name);
+
+			if (Strings::EqI(name, "Front Bodice") || Strings::EqI(name, "Front Centre"))
+			{
+				bool isPrincess = Strings::EqI(name, "Front Centre");
+				int32 neckExtra = 0;
+				if (tesselator.GetEdgeParticle(pid, 9, 0) >= 0) neckExtra = 2;
+				else if (tesselator.GetEdgeParticle(pid, 8, 0) >= 0) neckExtra = 1;
+				EShirtSeamKind outerKind = isPrincess ? EShirtSeamKind::Princess : EShirtSeamKind::Side;
+
+				emitEdge(pid, 0, EShirtSeamKind::Hem, logical);
+				emitEdge(pid, 1, outerKind, logical);
+				emitEdge(pid, 2, EShirtSeamKind::Armhole, logical);
+				emitEdge(pid, 3, EShirtSeamKind::Shoulder, logical);
+				for (int32 ne = 4; ne <= 4 + neckExtra; ne++) emitEdge(pid, ne, EShirtSeamKind::Neckline, logical);
+				emitEdge(pid, 5 + neckExtra, EShirtSeamKind::Shoulder, logical);
+				emitEdge(pid, 6 + neckExtra, EShirtSeamKind::Armhole, logical);
+				emitEdge(pid, 7 + neckExtra, outerKind, logical);
+			}
+			else if (Strings::EqI(name, "Back Bodice") || Strings::EqI(name, "Back Centre"))
+			{
+				bool isPrincess = Strings::EqI(name, "Back Centre");
+				EShirtSeamKind outerKind = isPrincess ? EShirtSeamKind::Princess : EShirtSeamKind::Side;
+				emitEdge(pid, 0, EShirtSeamKind::Hem, logical);
+				emitEdge(pid, 1, outerKind, logical);
+				emitEdge(pid, 2, EShirtSeamKind::Armhole, logical);
+				emitEdge(pid, 3, EShirtSeamKind::Shoulder, logical);
+				emitEdge(pid, 4, EShirtSeamKind::Neckline, logical);
+				emitEdge(pid, 5, EShirtSeamKind::Shoulder, logical);
+				emitEdge(pid, 6, EShirtSeamKind::Armhole, logical);
+				emitEdge(pid, 7, outerKind, logical);
+			}
+			else if (Strings::EqI(name, "Front Left Bodice") || Strings::EqI(name, "Front Left Centre"))
+			{
+				EShirtSeamKind outerKind = Strings::EqI(name, "Front Left Centre") ? EShirtSeamKind::Princess : EShirtSeamKind::Side;
+				emitEdge(pid, 0, EShirtSeamKind::Hem, logical);
+				emitEdge(pid, 1, outerKind, logical);
+				emitEdge(pid, 2, EShirtSeamKind::Armhole, logical);
+				emitEdge(pid, 3, EShirtSeamKind::Shoulder, logical);
+				emitEdge(pid, 4, EShirtSeamKind::Neckline, logical);
+				emitEdge(pid, 5, EShirtSeamKind::FrontOpening, logical);
+			}
+			else if (Strings::EqI(name, "Front Right Bodice") || Strings::EqI(name, "Front Right Centre"))
+			{
+				EShirtSeamKind outerKind = Strings::EqI(name, "Front Right Centre") ? EShirtSeamKind::Princess : EShirtSeamKind::Side;
+				emitEdge(pid, 0, EShirtSeamKind::Hem, logical);
+				emitEdge(pid, 1, EShirtSeamKind::FrontOpening, logical);
+				emitEdge(pid, 2, EShirtSeamKind::Neckline, logical);
+				emitEdge(pid, 3, EShirtSeamKind::Shoulder, logical);
+				emitEdge(pid, 4, EShirtSeamKind::Armhole, logical);
+				emitEdge(pid, 5, outerKind, logical);
+			}
+			else if (Strings::EqI(name, "Front Left Side") || Strings::EqI(name, "Back Right Side"))
+			{
+				emitEdge(pid, 0, EShirtSeamKind::Hem, logical);
+				emitEdge(pid, 1, EShirtSeamKind::Side, logical);
+				emitEdge(pid, 2, EShirtSeamKind::Armhole, logical);
+				emitEdge(pid, 3, EShirtSeamKind::Princess, logical);
+			}
+			else if (Strings::EqI(name, "Front Right Side") || Strings::EqI(name, "Back Left Side"))
+			{
+				emitEdge(pid, 0, EShirtSeamKind::Hem, logical);
+				emitEdge(pid, 1, EShirtSeamKind::Princess, logical);
+				emitEdge(pid, 2, EShirtSeamKind::Armhole, logical);
+				emitEdge(pid, 3, EShirtSeamKind::Side, logical);
+			}
+			else if (Strings::EqI(name, "Left Sleeve") || Strings::EqI(name, "Right Sleeve"))
+			{
+				emitEdge(pid, 0, EShirtSeamKind::Cuff, logical);
+				emitEdge(pid, 1, EShirtSeamKind::Underarm, logical);
 			}
 		}
 		return total;
@@ -431,6 +464,12 @@ namespace Rococo::Tailor
 	{
 		int32 triCount = tesselator.TriangleCount();
 		if (outTrianglePanels == nullptr || capacity <= 0) return triCount;
+		int32 panelCount = tesselator.PanelCount();
+		std::vector<int32> panelMap((size_t)max(panelCount, 1), 0);
+		for (int32 p = 0; p < panelCount; p++)
+		{
+			panelMap[(size_t)p] = ClassifyShirtPanelByName(tesselator.PanelName(ID_CLOTH_PANEL(p)));
+		}
 		int32 vertCount = tesselator.VertexCount();
 		const ClothVertex* verts = tesselator.Vertices();
 		const ClothTriangle* vtris = tesselator.VertexTriangles();
@@ -438,7 +477,8 @@ namespace Rococo::Tailor
 		for (int32 t = 0; t < n; t++)
 		{
 			int32 va = vtris[t].a;
-			outTrianglePanels[t] = (va >= 0 && va < vertCount) ? verts[va].panel.value : 0;
+			int32 rawPanel = (va >= 0 && va < vertCount) ? verts[va].panel.value : 0;
+			outTrianglePanels[t] = (rawPanel >= 0 && rawPanel < panelCount) ? panelMap[(size_t)rawPanel] : 0;
 		}
 		return n;
 	}

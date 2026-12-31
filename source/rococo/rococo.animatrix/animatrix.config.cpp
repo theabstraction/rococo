@@ -982,16 +982,24 @@ namespace
 				clothing.bodywearExtrusionMm = clamp(GetFloat(a), 0.0f, 3.0f);
 				clothing.hasBodywearExtrusionMm = true;
 			}
+			else if (Eq(a.Name(), "ShirtFront"))
+			{
+				cstr frontName = GetString(a);
+				if (Eq(frontName, "Closed")) clothing.shirtFront = Animatrix::EShirtFront::Closed;
+				else if (Eq(frontName, "Open")) clothing.shirtFront = Animatrix::EShirtFront::Open;
+				else ThrowSex(d.S(), "ShirtFront must be Closed or Open");
+				clothing.hasShirtFront = true;
+			}
 			else if (Eq(a.Name(), "ShirtBoning"))
 			{
 				cstr boningName = GetString(a);
 				if (Eq(boningName, "None")) clothing.shirtBoning = Animatrix::EShirtBoning::None;
 				else if (Eq(boningName, "Seams")) clothing.shirtBoning = Animatrix::EShirtBoning::Seams;
-				else if (Eq(boningName, "Vertical")) clothing.shirtBoning = Animatrix::EShirtBoning::Vertical;
+				else if (Eq(boningName, "Princess") || Eq(boningName, "Vertical")) clothing.shirtBoning = Animatrix::EShirtBoning::Princess;
 				else if (Eq(boningName, "Horizontal")) clothing.shirtBoning = Animatrix::EShirtBoning::Horizontal;
 				else if (Eq(boningName, "Chevron")) clothing.shirtBoning = Animatrix::EShirtBoning::Chevron;
 				else if (Eq(boningName, "Diamond")) clothing.shirtBoning = Animatrix::EShirtBoning::Diamond;
-				else ThrowSex(d.S(), "ShirtBoning must be None, Seams, Vertical, Horizontal, Chevron or Diamond");
+				else ThrowSex(d.S(), "ShirtBoning must be None, Seams, Princess, Horizontal, Chevron or Diamond");
 				clothing.hasShirtBoning = true;
 			}
 			else if (Eq(a.Name(), "TrouserBoningSeams"))
@@ -2789,6 +2797,7 @@ namespace Rococo::Animatrix
 			b.AddAtomicAttribute("BodywearLeotardNeckline", nlName);
 		}
 		AppendNumber(b, "BodywearExtrusionMm", clamp(config.clothing.bodywearExtrusionMm, 0.0f, 3.0f));
+		b.AddAtomicAttribute("ShirtFront", config.clothing.shirtFront == Animatrix::EShirtFront::Open ? "Open" : "Closed");
 		b.AddAtomicAttribute("ShirtBoning", Apparel::ShirtBoningName(config.clothing.shirtBoning));
 		b.AddAtomicAttribute("TrouserBoningSeams", config.clothing.trouserBoningSeams ? "true" : "false");
 		b.AddAtomicAttribute("TrouserBoningPockets", config.clothing.trouserBoningPockets ? "true" : "false");

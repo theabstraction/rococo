@@ -306,9 +306,11 @@ namespace
 		case EAnimatrixAction::ShirtCollarNone:   return t.shirt.collar == EShirtCollar::None;
 		case EAnimatrixAction::ShirtCollarCollar: return t.shirt.collar == EShirtCollar::Collar;
 		case EAnimatrixAction::ShirtCollarLapel:  return t.shirt.collar == EShirtCollar::Lapel;
+		case EAnimatrixAction::ShirtFrontClosed:  return t.shirt.front == EShirtFront::Closed;
+		case EAnimatrixAction::ShirtFrontOpen:    return t.shirt.front == EShirtFront::Open;
 		case EAnimatrixAction::ShirtBoningNone:       return t.shirt.boning == EShirtBoning::None;
 		case EAnimatrixAction::ShirtBoningSeams:      return t.shirt.boning == EShirtBoning::Seams;
-		case EAnimatrixAction::ShirtBoningVertical:   return t.shirt.boning == EShirtBoning::Vertical;
+		case EAnimatrixAction::ShirtBoningPrincess:   return t.shirt.boning == EShirtBoning::Princess;
 		case EAnimatrixAction::ShirtBoningHorizontal: return t.shirt.boning == EShirtBoning::Horizontal;
 		case EAnimatrixAction::ShirtBoningChevron:    return t.shirt.boning == EShirtBoning::Chevron;
 		case EAnimatrixAction::ShirtBoningDiamond:    return t.shirt.boning == EShirtBoning::Diamond;
@@ -574,9 +576,11 @@ namespace
 		case EAnimatrixAction::ShirtCollarNone:
 		case EAnimatrixAction::ShirtCollarCollar:
 		case EAnimatrixAction::ShirtCollarLapel:
+		case EAnimatrixAction::ShirtFrontClosed:
+		case EAnimatrixAction::ShirtFrontOpen:
 		case EAnimatrixAction::ShirtBoningNone:
 		case EAnimatrixAction::ShirtBoningSeams:
-		case EAnimatrixAction::ShirtBoningVertical:
+		case EAnimatrixAction::ShirtBoningPrincess:
 		case EAnimatrixAction::ShirtBoningHorizontal:
 		case EAnimatrixAction::ShirtBoningChevron:
 		case EAnimatrixAction::ShirtBoningDiamond:
@@ -1980,7 +1984,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 
 			AddComboRow("Weave", { ButtonSpec{ "Plain", EAnimatrixAction::ShirtWeavePlain }, ButtonSpec{ "Twill", EAnimatrixAction::ShirtWeaveTwill }, ButtonSpec{ "Herring", EAnimatrixAction::ShirtWeaveHerringbone }, ButtonSpec{ "Basket", EAnimatrixAction::ShirtWeaveBasket } });
 			AddComboRow("Collar", { ButtonSpec{ "None", EAnimatrixAction::ShirtCollarNone }, ButtonSpec{ "Collar", EAnimatrixAction::ShirtCollarCollar }, ButtonSpec{ "Lapel", EAnimatrixAction::ShirtCollarLapel } });
-			AddComboRow("Boning", { ButtonSpec{ "None", EAnimatrixAction::ShirtBoningNone }, ButtonSpec{ "Seams", EAnimatrixAction::ShirtBoningSeams }, ButtonSpec{ "Vert", EAnimatrixAction::ShirtBoningVertical }, ButtonSpec{ "Horiz", EAnimatrixAction::ShirtBoningHorizontal }, ButtonSpec{ "Chev", EAnimatrixAction::ShirtBoningChevron }, ButtonSpec{ "Diam", EAnimatrixAction::ShirtBoningDiamond } });
+			AddComboRow("Front", { ButtonSpec{ "Closed", EAnimatrixAction::ShirtFrontClosed }, ButtonSpec{ "Open", EAnimatrixAction::ShirtFrontOpen } });
+			AddComboRow("Boning", { ButtonSpec{ "None", EAnimatrixAction::ShirtBoningNone }, ButtonSpec{ "Seams", EAnimatrixAction::ShirtBoningSeams }, ButtonSpec{ "Princess", EAnimatrixAction::ShirtBoningPrincess }, ButtonSpec{ "Horiz", EAnimatrixAction::ShirtBoningHorizontal }, ButtonSpec{ "Chev", EAnimatrixAction::ShirtBoningChevron }, ButtonSpec{ "Diam", EAnimatrixAction::ShirtBoningDiamond } });
 			AddComboRow("Tuck", { ButtonSpec{ "Untucked", EAnimatrixAction::ShirtTuckUntucked }, ButtonSpec{ "Tucked", EAnimatrixAction::ShirtTuckTucked } });
 			AddComboRow("Mesh pts", { ButtonSpec{ "10k", EAnimatrixAction::ShirtMesh10k }, ButtonSpec{ "20k", EAnimatrixAction::ShirtMesh20k }, ButtonSpec{ "40k", EAnimatrixAction::ShirtMesh40k }, ButtonSpec{ "80k", EAnimatrixAction::ShirtMesh80k } });
 			AddComboRow("Dense", { ButtonSpec{ "160k", EAnimatrixAction::ShirtMesh160k }, ButtonSpec{ "320k", EAnimatrixAction::ShirtMesh320k }, ButtonSpec{ "640k", EAnimatrixAction::ShirtMesh640k } });
@@ -3234,11 +3239,15 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 
 			if (hasShirt)
 			{
-				AddHeader("Shirt Boning");
+				AddHeader("Shirt Cut & Boning");
+				AddComboRow("Front", {
+					ButtonSpec{ "Closed", EAnimatrixAction::ShirtFrontClosed },
+					ButtonSpec{ "Open", EAnimatrixAction::ShirtFrontOpen }
+				});
 				AddComboRow("Pattern", {
 					ButtonSpec{ "None", EAnimatrixAction::ShirtBoningNone },
 					ButtonSpec{ "Seams", EAnimatrixAction::ShirtBoningSeams },
-					ButtonSpec{ "Vert", EAnimatrixAction::ShirtBoningVertical },
+					ButtonSpec{ "Princess", EAnimatrixAction::ShirtBoningPrincess },
 					ButtonSpec{ "Horiz", EAnimatrixAction::ShirtBoningHorizontal },
 					ButtonSpec{ "Chev", EAnimatrixAction::ShirtBoningChevron },
 					ButtonSpec{ "Diam", EAnimatrixAction::ShirtBoningDiamond }

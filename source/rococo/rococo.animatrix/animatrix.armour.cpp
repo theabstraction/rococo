@@ -360,6 +360,61 @@ namespace
 				}
 			}
 
+			// A lame built from several rows of stations along the limb, so a plate can taper and swell along its length.
+			// innerPts, outerPts and normals hold rows * segs entries, row 0 at the top (proximal) rim and row rows-1 at the bottom rim.
+			// Only the two end rims are closed; the rows between are smooth stations of one plate.
+			void AddSolidLame(
+				int32 rows,
+				int32 segs,
+				const std::vector<Vec3>& innerPts,
+				const std::vector<Vec3>& outerPts,
+				const std::vector<Vec3>& normals,
+				RGBAb outerColour,
+				float gloss,
+				const SkinWeights4& w)
+			{
+				if (rows < 2 || segs < 3) return;
+				RGBAb innerColour = ScaleColour(outerColour, 0.45f);
+				RGBAb rimColour = ScaleColour(outerColour, 0.82f);
+
+				std::vector<int32> outIdx((size_t)(rows * segs), -1);
+				std::vector<int32> inIdx((size_t)(rows * segs), -1);
+				for (int32 r = 0; r < rows; r++)
+				{
+					for (int32 c = 0; c < segs; c++)
+					{
+						size_t k = (size_t)(r * segs + c);
+						outIdx[k] = AddVert(outerPts[k], normals[k], outerColour, gloss, w);
+						inIdx[k] = AddVert(innerPts[k], -normals[k], innerColour, gloss * 0.4f, w);
+					}
+				}
+
+				for (int32 r = 0; r < rows - 1; r++)
+				{
+					for (int32 c = 0; c < segs; c++)
+					{
+						int32 d = (c + 1) % segs;
+						size_t t0 = (size_t)(r * segs + c);
+						size_t t1 = (size_t)(r * segs + d);
+						size_t b1 = (size_t)((r + 1) * segs + d);
+						size_t b0 = (size_t)((r + 1) * segs + c);
+
+						// Same winding as AddSolidRing: bottom i, bottom j, top j, top i on the outside
+						AddQuad(outIdx[b0], outIdx[b1], outIdx[t1], outIdx[t0]);
+						AddQuad(inIdx[b1], inIdx[b0], inIdx[t0], inIdx[t1]);
+					}
+				}
+
+				// End rims take the outward plate normal beside them, as AddSolidRing does, so they do not flash as bright dashes
+				size_t botRow = (size_t)((rows - 1) * segs);
+				for (int32 c = 0; c < segs; c++)
+				{
+					size_t d = (size_t)((c + 1) % segs);
+					AddShadedQuad(innerPts[botRow + (size_t)c], innerPts[botRow + d], outerPts[botRow + d], outerPts[botRow + (size_t)c], normals[botRow + (size_t)c] + normals[botRow + d], rimColour, gloss * 0.85f, w);
+					AddShadedQuad(outerPts[(size_t)c], outerPts[d], innerPts[d], innerPts[(size_t)c], normals[(size_t)c] + normals[d], rimColour, gloss * 0.85f, w);
+				}
+			}
+
 			void AddThickGrid(
 				int32 rows,
 				int32 cols,
@@ -1539,8 +1594,24 @@ namespace
 			const SkinWeights4 w = MakeRigidWeight(bone);
 			const int32 nRings = clamp(ringCount, 3, 16);
 
-			std::vector<Vec3> botIn((size_t)segs), botOut((size_t)segs), botNrm((size_t)segs);
-			std::vector<Vec3> topIn((size_t)segs), topOut((size_t)segs), topNrm((size_t)segs);
+			// Stations along one lame, both rims included. Five rows let the mid-lame swell bend the surface and its normal along the limb
+			constexpr int32 LIMB_LAME_PROFILE_STATIONS = 5;
+			// Outward swell at the middle of each lame, in metres. It is zero at both rims, so the rim sizes and the overlap of neighbouring lames stay as they were
+			constexpr float LIMB_LAME_BULGE_METRES = 0.0035f;
+			constexpr int32 stations = LIMB_LAME_PROFILE_STATIONS;
+
+			// The cross-section is an ellipse, so the angle is stepped evenly and the cosine and sine are tabulated once
+			float cosTab[segs];
+			float sinTab[segs];
+			for (int32 c = 0; c < segs; c++)
+			{
+				float ang = ((float)c / (float)segs) * ARMOUR_TWO_PI;
+				cosTab[c] = cosf(ang);
+				sinTab[c] = sinf(ang);
+			}
+
+			std::vector<Vec3> lameIn((size_t)(stations * segs)), lameOut((size_t)(stations * segs)), lameNrm((size_t)(stations * segs));
+			std::vector<Vec3> radialNrm((size_t)(stations * segs));
 
 			for (int32 r = 0; r < nRings; r++)
 			{
@@ -1549,6 +1620,7 @@ namespace
 				float tTop = tStart + (tEnd - tStart) * max(0.0f, frac0 - 0.015f);
 				float tBot = tStart + (tEnd - tStart) * min(1.0f, frac1 + 0.015f);
 
+				// Two measurements per lame, as before: the stations between them follow the limb by interpolation, so the build stays cheap in Debug
 				LimbSlice sTop = MeasureLimbSlice(bodyVerts, foldTargets, bone, p0, p1, tTop, axisA, axisB, fallbackRadius);
 				LimbSlice sBot = MeasureLimbSlice(bodyVerts, foldTargets, bone, p0, p1, tBot, axisA, axisB, fallbackRadius);
 
@@ -1558,26 +1630,51 @@ namespace
 				float rABot = sBot.rA + clearance + lameFlare;
 				float rBBot = sBot.rB + clearance + lameFlare;
 
-				for (int32 c = 0; c < segs; c++)
+				for (int32 s = 0; s < stations; s++)
 				{
-					float ang = ((float)c / (float)segs) * ARMOUR_TWO_PI;
-					float ca = cosf(ang);
-					float sa = sinf(ang);
+					float u = (float)s / (float)(stations - 1);
+					// The taper follows the limb: each station interpolates the measured radius at the lame's two ends.
+					// The bulge is a half sine, zero at both rims and fullest halfway down the lame, and only ever moves the plate outward
+					float swell = LIMB_LAME_BULGE_METRES * sinf(ARMOUR_PI * u);
+					float rA = rATop + (rABot - rATop) * u + swell;
+					float rB = rBTop + (rBBot - rBTop) * u + swell;
+					Vec3 center = sTop.center + (sBot.center - sTop.center) * u;
 
-					Vec3 nTop = SafeNormalize(axisA * (ca / max(rATop, 0.01f)) + axisB * (sa / max(rBTop, 0.01f)), axisA * ca + axisB * sa);
-					Vec3 nBot = SafeNormalize(axisA * (ca / max(rABot, 0.01f)) + axisB * (sa / max(rBBot, 0.01f)), axisA * ca + axisB * sa);
-
-					Vec3 pTop = sTop.center + axisA * (rATop * ca) + axisB * (rBTop * sa);
-					Vec3 pBot = sBot.center + axisA * (rABot * ca) + axisB * (rBBot * sa);
-
-					botIn[(size_t)c] = pBot;
-					botOut[(size_t)c] = pBot + nBot * thickness;
-					botNrm[(size_t)c] = nBot;
-					topIn[(size_t)c] = pTop;
-					topOut[(size_t)c] = pTop + nTop * thickness;
-					topNrm[(size_t)c] = nTop;
+					for (int32 c = 0; c < segs; c++)
+					{
+						float ca = cosTab[c];
+						float sa = sinTab[c];
+						Vec3 radial = axisA * (ca / max(rA, 0.01f)) + axisB * (sa / max(rB, 0.01f));
+						Vec3 n = SafeNormalize(radial, axisA * ca + axisB * sa);
+						Vec3 pIn = center + axisA * (rA * ca) + axisB * (rB * sa);
+						size_t k = (size_t)(s * segs + c);
+						lameIn[k] = pIn;
+						lameOut[k] = pIn + n * thickness;
+						radialNrm[k] = n;
+					}
 				}
-				mesh.AddSolidRing(botIn, botOut, botNrm, topIn, topOut, topNrm, nullptr, colour, gloss, w);
+
+				// Shading normals from the outer surface itself: the cross product of the tangent around the limb and the tangent along it.
+				// The along-limb tangent carries the taper and bulge slope, so the normal tilts up and down the plate and the reflection curves
+				const Vec3* outPts = lameOut.data();
+				for (int32 s = 0; s < stations; s++)
+				{
+					int32 sPrev = max(s - 1, 0);
+					int32 sNext = min(s + 1, stations - 1);
+					for (int32 c = 0; c < segs; c++)
+					{
+						int32 cPrev = (c + segs - 1) % segs;
+						int32 cNext = (c + 1) % segs;
+						Vec3 around = outPts[s * segs + cNext] - outPts[s * segs + cPrev];
+						Vec3 along = outPts[sNext * segs + c] - outPts[sPrev * segs + c];
+						Vec3 radial = radialNrm[(size_t)(s * segs + c)];
+						Vec3 n = Cross(around, along);
+						if (Dot(n, radial) < 0.0f) n = -n;
+						lameNrm[(size_t)(s * segs + c)] = SafeNormalize(n, radial);
+					}
+				}
+
+				mesh.AddSolidLame(stations, segs, lameIn, lameOut, lameNrm, colour, gloss, w);
 			}
 		}
 

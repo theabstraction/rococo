@@ -502,6 +502,8 @@ namespace Rococo::Apparel
 			style.wristTaper = shirtSettings.wristTaper;
 			style.cuffHeight = shirtSettings.cuffHeight;
 			style.collarStyle = shirtSettings.collar;
+			style.princessSeams = shirtSettings.boning == EShirtBoning::Princess;
+			style.frontStyle = shirtSettings.front;
 			tailor->DraftShirt(measurements, style, tess);
 
 			const uint32 bodiceRegions = Tailor::BodyRegionMask::Torso | Tailor::BodyRegionMask::Pelvis | Tailor::BodyRegionMask::LeftLeg | Tailor::BodyRegionMask::RightLeg;
