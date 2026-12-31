@@ -4737,6 +4737,10 @@ namespace
 			if (mode == EAnimatrixMode::HairEditor) hairStage->Activate();
 			analysisStage->Build(config);
 			if (mode == EAnimatrixMode::Analysis) analysisStage->Activate();
+			// List the saved hair styles, buns, morphs and combat logs, so their combos are filled from the start rather than only after a reload
+			RefreshSavedHairLists();
+			RefreshSavedMorphs();
+			RefreshSavedCombatLogs();
 		}
 
 		// The doll was built afresh: her face is bound to its new mesh, keeping the makeover she wore, and the face view is put back if it was on
