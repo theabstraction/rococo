@@ -232,8 +232,8 @@ namespace Rococo::Animatrix
 						ObjectVertex b = mk(x1, y0);
 						ObjectVertex c = mk(x1, y1);
 						ObjectVertex d = mk(x0, y1);
-						mb.AddTriangle(a, b, c);
-						mb.AddTriangle(a, c, d);
+						mb.AddTriangle(a, c, b);
+						mb.AddTriangle(a, d, c);
 					}
 				}
 				mb.End(false, false);
@@ -271,7 +271,7 @@ namespace Rococo::Animatrix
 					t1.position = Vec3{ radius * c1, radius * s1, 0.0f };
 					t1.normal = Vec3{ 0.0f, 0.0f, 1.0f };
 					t1.material = topMat;
-					mb.AddTriangle(centre, t0, t1);
+					mb.AddTriangle(centre, t1, t0);
 
 					ObjectVertex st0{};
 					st0.position = Vec3{ radius * c0, radius * s0, 0.0f };
@@ -289,8 +289,8 @@ namespace Rococo::Animatrix
 					ObjectVertex sb1 = st1;
 					sb1.position.z = -BASE_HEIGHT;
 
-					mb.AddTriangle(sb0, sb1, st1);
-					mb.AddTriangle(sb0, st1, st0);
+					mb.AddTriangle(sb0, st1, sb1);
+					mb.AddTriangle(sb0, st0, st1);
 				}
 
 				mb.End(false, false);
@@ -420,6 +420,7 @@ namespace Rococo::Animatrix
 						pBinormals[i] = NormalizeOr(Cross(tCur, nCur), pBinormals[i - 1]);
 					}
 
+					// Rococo front faces are clockwise seen from outside: Cross(b - a, c - a) points against the outward normal.
 					// 4. Emit swept rings and side quads
 					for (int32 i = 0; i <= lenSegs; i++)
 					{
@@ -430,13 +431,17 @@ namespace Rococo::Animatrix
 						const Vec3 cPos = pCentres[i];
 						const Vec3 nVec = pNormals[i];
 						const Vec3 bVec = pBinormals[i];
+						// A tapering tube leans inward like a cone, so its outward lighting normal tilts toward the tip
+						const float taperSlope = settings.tubeRadius * (1.0f - settings.taper * t) > 0.0005f
+							? settings.tubeRadius * settings.taper / settings.totalLength : 0.0f;
 
 						for (int32 j = 0; j <= radSegs; j++)
 						{
 							const float cs = ringCos[j];
 							const float sn = ringSin[j];
 							const Vec3 offset = nVec * (rN * cs) + bVec * (rB * sn);
-							const Vec3 outNormal = NormalizeOr(nVec * (cs / max(1.0e-4f, rN)) + bVec * (sn / max(1.0e-4f, rB)), nVec);
+							const Vec3 radialGradient = nVec * (cs / max(1.0e-4f, rN)) + bVec * (sn / max(1.0e-4f, rB));
+							const Vec3 outNormal = NormalizeOr(radialGradient + pTangents[i] * (taperSlope / rBase), nVec);
 
 							ObjectVertex& v = pCur[j];
 							v = ObjectVertex{};
@@ -460,7 +465,7 @@ namespace Rococo::Animatrix
 								ObjectVertex b = pCur[j + 1];
 								a.normal = capCentre.normal;
 								b.normal = capCentre.normal;
-								mb.AddTriangle(capCentre, b, a);
+								mb.AddTriangle(capCentre, a, b);
 								tris++;
 							}
 						}
@@ -472,8 +477,8 @@ namespace Rococo::Animatrix
 								const ObjectVertex& b = pPrev[j + 1];
 								const ObjectVertex& d = pCur[j];
 								const ObjectVertex& e = pCur[j + 1];
-								mb.AddTriangle(a, b, e);
-								mb.AddTriangle(a, e, d);
+								mb.AddTriangle(a, e, b);
+								mb.AddTriangle(a, d, e);
 								tris += 2;
 							}
 						}
@@ -492,7 +497,7 @@ namespace Rococo::Animatrix
 								ObjectVertex b = pCur[j + 1];
 								a.normal = capCentre.normal;
 								b.normal = capCentre.normal;
-								mb.AddTriangle(capCentre, a, b);
+								mb.AddTriangle(capCentre, b, a);
 								tris++;
 							}
 						}

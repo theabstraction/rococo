@@ -116,6 +116,7 @@ namespace
 	constexpr cstr OUTFIT_ICON = "!textures/toolbars/outfit.tif";
 	constexpr cstr KEYFRAME_ICON = "!textures/toolbars/keyframe.tif";
 	constexpr cstr BARBER_ICON = "!textures/toolbars/barber.tif"; // The Hair Editor: a barber pole
+	constexpr cstr BRAID_ICON = "!textures/toolbars/braid.tif"; // The Braid Editor: a double helix
 	constexpr cstr CAMERA_ICON = "!textures/toolbars/camera.tif"; // Combat recorder snapshot
 	constexpr cstr ANALYSIS_ICON = "!textures/toolbars/analysis.tif"; // Combat Analysis mode
 	constexpr int32 MODE_TOOL_COUNT = 14;   // Locomotion .. Analysis + BraidEditor
@@ -1815,6 +1816,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			sprites.AddSprite(to_fstring(OUTFIT_ICON));
 			sprites.AddSprite(to_fstring(KEYFRAME_ICON));
 			sprites.AddSprite(to_fstring(BARBER_ICON));
+			sprites.AddSprite(to_fstring(BRAID_ICON));
 			sprites.AddSprite(to_fstring(CAMERA_ICON));
 			sprites.AddSprite(to_fstring(ANALYSIS_ICON));
 			sprites.LoadAllSprites();
@@ -4272,7 +4274,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			auto& hairEditor = AddButton(toolbar->Widget(), ButtonSpec{ "Hair Editor", EAnimatrixAction::ModeHairEditor }, TOOL_WIDTH);
 			hairEditor.SetImagePath(BARBER_ICON);
 			auto& braidEditor = AddButton(toolbar->Widget(), ButtonSpec{ "Braid Editor", EAnimatrixAction::ModeBraidEditor }, TOOL_WIDTH);
-			braidEditor.SetImagePath(BARBER_ICON);
+			braidEditor.SetImagePath(BRAID_ICON);
 			auto& analysisBtn = AddButton(toolbar->Widget(), ButtonSpec{ "Analysis", EAnimatrixAction::ModeAnalysis }, TOOL_WIDTH);
 			analysisBtn.SetImagePath(ANALYSIS_ICON);
 
@@ -4461,7 +4463,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixAction::ModeBodywearDesign: return OUTFIT_ICON;
 			case EAnimatrixAction::ModeKeyFramePose: return KEYFRAME_ICON;
 			case EAnimatrixAction::ModeHairEditor: return BARBER_ICON;
-			case EAnimatrixAction::ModeBraidEditor: return BARBER_ICON;
+			case EAnimatrixAction::ModeBraidEditor: return BRAID_ICON;
 			case EAnimatrixAction::ModeAnalysis: return ANALYSIS_ICON;
 			default: return nullptr;
 			}
