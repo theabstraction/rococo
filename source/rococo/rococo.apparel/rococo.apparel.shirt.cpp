@@ -748,6 +748,7 @@ namespace Rococo::Apparel
 				if (!particleOnBoningSeam[pIdx])
 				{
 					int32 gid = normalGroupCount++;
+					normalGroupParticle.push_back((int32)pIdx); // One entry per group, in group order, so the GPU Phong control points can find each group's particle
 					for (const auto& cr : fan)
 					{
 						cornerNormalGroup[3 * (size_t)cr.tri + (size_t)cr.corner] = gid;
