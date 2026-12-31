@@ -4909,6 +4909,10 @@ namespace
 			// So has the Hair Editor. Entering it shows the head afresh; leaving it gives the screen back to the track's stage, unless the new mode has a scene of its own
 			if (oldMode == EAnimatrixMode::HairEditor && mode != EAnimatrixMode::HairEditor && mode != EAnimatrixMode::Analysis)
 			{
+				// Deactivate clears the editor, so copy what it is showing now onto the locomotion doll first
+				HairEditorSnapshot hairNow{};
+				hairStage->ExportCurrentHair(OUT hairNow);
+				stage->ApplyHairEditorSnapshot(hairNow);
 				hairStage->Deactivate();
 				if (!IsGarmentMode(mode) && mode != EAnimatrixMode::ShoeDesign && mode != EAnimatrixMode::Cloth && mode != EAnimatrixMode::Weapons && mode != EAnimatrixMode::KeyFramePose && mode != EAnimatrixMode::Analysis)
 				{
@@ -4919,6 +4923,14 @@ namespace
 			if (mode == EAnimatrixMode::HairEditor && oldMode != EAnimatrixMode::HairEditor)
 			{
 				hairStage->Activate();
+			}
+
+			// Hair editor left active across Analysis: copy it when the locomotion screen is shown again
+			if (mode == EAnimatrixMode::Locomotion && oldMode != EAnimatrixMode::Locomotion && hairStage && hairStage->IsActive() && oldMode != EAnimatrixMode::HairEditor)
+			{
+				HairEditorSnapshot hairNow{};
+				hairStage->ExportCurrentHair(OUT hairNow);
+				stage->ApplyHairEditorSnapshot(hairNow);
 			}
 
 			if (oldMode == EAnimatrixMode::Analysis && mode != EAnimatrixMode::Analysis)

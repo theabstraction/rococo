@@ -1102,4 +1102,96 @@ namespace Rococo::Animatrix
 		}
 		return true;
 	}
+
+	bool BuildHairStyleMeshFromEditable(
+		Platform& platform,
+		IHairStyleTextureCache& texCache,
+		const HairStyleEditableData& data,
+		cstr meshName,
+		const std::vector<Vec3>& fighterHeadLocalPoints,
+		const HairMirrorPlane& mirrorPlane,
+		OUT ROID& ioEntityId,
+		OUT char* errBuf,
+		size_t errCap)
+	{
+		HairCardSettings cardSettings = data.cardSettings;
+		std::vector<ObjectVertex> verts;
+		std::vector<HairBunVertexRange> bunRanges;
+		SimpleHeadSurface surface;
+		surface.BuildFromHeadLocalPoints(fighterHeadLocalPoints);
+		for (size_t i = 0; i < data.partings.size(); i++)
+		{
+			const auto& part = data.partings[i];
+			for (int32 s = 0; s < 2; s++)
+			{
+				if (part.sideGenerated[s])
+				{
+					EmitHairPartingSideVertices(surface, part, (int32)i, s, part.mirrored ? &mirrorPlane : nullptr, OUT verts);
+				}
+			}
+		}
+		for (const auto& card : data.manualCards)
+		{
+			EmitManualHairCardVertices(surface, card, OUT verts);
+		}
+		for (const auto& bun : data.buns)
+		{
+			Vec3 bunAxis = HairBunSkullAxis(surface, bun.attachPos, bun.settings.ringRadius + bun.settings.tubeRadius, bun.attachNormal);
+			Vec3 bunPos = HairBunSeatedPos(surface, bun.attachPos, bunAxis, bun.settings);
+			HairBunVertexRange range{};
+			range.firstVertex = (uint32)verts.size();
+			EmitHairBunVertices(bunPos, bunAxis, bun.settings, &texCache.Braids(), OUT verts);
+			range.vertexCount = (uint32)verts.size() - range.firstVertex;
+			range.depthStrength = bun.settings.depthStrength;
+			range.shape = bun.settings.shape;
+			if (range.vertexCount > 0) bunRanges.push_back(range);
+		}
+
+		if (verts.size() < 3)
+		{
+			if (errBuf && errCap > 0) SafeFormat(errBuf, errCap, "The hair editor's current hair has no generated geometry");
+			return false;
+		}
+
+		IHairCardTextures& textures = texCache.GetOrCreate(cardSettings);
+		auto& mb = platform.graphics.meshes;
+		mb.Begin(to_fstring(meshName));
+		for (size_t i = 0; i + 2 < verts.size(); i += 3)
+		{
+			mb.AddTriangle(verts[i], verts[i + 1], verts[i + 2]);
+		}
+		mb.End(false, false);
+
+		ID_SYS_MESH meshId;
+		AABB bounds{};
+		if (!mb.TryGetByName(meshName, OUT meshId, OUT bounds))
+		{
+			if (errBuf && errCap > 0) SafeFormat(errBuf, errCap, "Could not register mesh %s", meshName);
+			return false;
+		}
+
+		mb.SetShadowCasting(to_fstring(meshName), true);
+		std::vector<RAL::RALMeshSection> sections;
+		AppendHairStyleSections(platform, textures, texCache.Braids(), (uint32)verts.size(), bunRanges, OUT sections);
+		platform.graphics.renderer.Meshes().SetMeshSections(meshId, sections.data(), (uint32)sections.size());
+		std::vector<float> boundDepths;
+		for (const auto& range : bunRanges) boundDepths.push_back(range.depthStrength);
+		texCache.Braids().SetCombinedMeshDepths(meshName, boundDepths);
+
+		if (!ioEntityId || !platform.world.ECS.IsActive(ioEntityId))
+		{
+			ioEntityId = platform.world.ECS.NewROID();
+			auto body = API::ForIBodyComponent::Add(ioEntityId);
+			body->SetMesh(meshId);
+			body->SetModelMatrix(Matrix4x4::Identity());
+			body->SetScale(Vec3{ 1.0f, 1.0f, 1.0f });
+			body->SetTransparency(0.0f);
+		}
+		else if (auto body = API::ForIBodyComponent::Get(ioEntityId))
+		{
+			body->SetMesh(meshId);
+			body->SetTransparency(0.0f);
+		}
+		return true;
+	}
 }

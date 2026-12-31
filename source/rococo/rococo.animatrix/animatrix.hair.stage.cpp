@@ -2780,6 +2780,58 @@ namespace Rococo::Animatrix
 				if (cardTextures) cardTextures->ReleaseGpu();
 			}
 
+			void ExportCurrentHair(OUT HairEditorSnapshot& snapshot) const override
+			{
+				snapshot = HairEditorSnapshot{};
+				if (!isActive || !hasDoll) return;
+
+				if (isViewingBakedModel && loadedStyleName.length() > 0)
+				{
+					snapshot.kind = EHairEditorCarry::Baked;
+					snapshot.bakedFile = loadedStyleName;
+					return;
+				}
+
+				// Show hair displays the doll's own hair, or that hair with the generated strip applied. That is the current hair
+				if (showHair)
+				{
+					snapshot.kind = EHairEditorCarry::Original;
+					return;
+				}
+
+				Matrix4x4 worldToHead = InvertMatrix(HeadBoneWorldMatrix());
+				HairStyleEditableData data{};
+				data.cardSettings = cardSettings;
+				if (partings) partings->ExportRecords(worldToHead, OUT data.partings);
+				if (buns) buns->ExportRecords(worldToHead, OUT data.buns);
+				for (const auto& card : placedCards)
+				{
+					if (!card.hasMesh) continue;
+					HairStyleManualCardRecord rec{};
+					rec.rootPos = TransformPosition(worldToHead, card.rootPos);
+					Vec3 ln = TransformDirection(worldToHead, card.rootNormal);
+					float len = Length(ln);
+					rec.rootNormal = len > 1.0e-5f ? ln * (1.0f / len) : Vec3{ 0.0f, 0.0f, 1.0f };
+					rec.length = card.length;
+					rec.tipWidth = card.tipWidth;
+					rec.lateralLevel = card.lateralLevel;
+					rec.lateralSeed = card.lateralSeed;
+					rec.curlLevel = card.curlLevel;
+					rec.curlSeed = card.curlSeed;
+					data.manualCards.push_back(rec);
+				}
+
+				bool hasGeometry = !data.manualCards.empty() || !data.buns.empty();
+				for (const auto& part : data.partings)
+				{
+					if (part.sideGenerated[0] || part.sideGenerated[1]) hasGeometry = true;
+				}
+				if (!hasGeometry) return; // Nothing built in the editor: leave the locomotion hair as it is
+
+				snapshot.kind = EHairEditorCarry::Editable;
+				snapshot.editable = std::move(data);
+			}
+
 			void Free() override
 			{
 				delete this;

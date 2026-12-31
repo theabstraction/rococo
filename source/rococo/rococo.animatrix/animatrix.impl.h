@@ -427,6 +427,22 @@ namespace Rococo::Animatrix
 		std::vector<HairStyleBunRecord> buns;
 	};
 
+	// What the hair editor is showing now, for carrying it to the locomotion doll. None means leave that doll's hair as it is
+	enum class EHairEditorCarry : int32
+	{
+		None = 0,
+		Editable = 1,   // Unsaved or loaded cards, partings and buns, in head-bone space
+		Baked = 2,      // A baked model being viewed, named by bakedFile
+		Original = 3    // The doll's own hair, shown by Show hair
+	};
+
+	struct HairEditorSnapshot
+	{
+		EHairEditorCarry kind = EHairEditorCarry::None;
+		HairStyleEditableData editable;
+		HString bakedFile;
+	};
+
 	struct SavedHairStyleEntry
 	{
 		HString fileName;
@@ -534,6 +550,7 @@ namespace Rococo::Animatrix
 	void ListSavedHairStyles(Platform& platform, OUT std::vector<SavedHairStyleEntry>& outEntries);
 	void AppendHairStyleSections(Platform& platform, IHairCardTextures& textures, IHairBraidTextures& braids, uint32 vertexCount, const std::vector<HairBunVertexRange>& bunRanges, OUT std::vector<RAL::RALMeshSection>& outSections);
 	bool BuildHairStyleMeshForHead(Platform& platform, IHairStyleTextureCache& texCache, cstr fileName, cstr meshName, const std::vector<Vec3>& fighterHeadLocalPoints, const HairMirrorPlane& mirrorPlane, OUT Components::ROID& ioEntityId, OUT char* errBuf, size_t errCap);
+	bool BuildHairStyleMeshFromEditable(Platform& platform, IHairStyleTextureCache& texCache, const HairStyleEditableData& data, cstr meshName, const std::vector<Vec3>& fighterHeadLocalPoints, const HairMirrorPlane& mirrorPlane, OUT Components::ROID& ioEntityId, OUT char* errBuf, size_t errCap);
 
 	// Shared ping-path access for hairstyle and bun resources.
 	struct HairSEXMLResource

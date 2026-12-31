@@ -139,6 +139,13 @@ namespace
 		ROID bodyId;
 		ROID appendageIds[MAX_DOLL_APPENDAGES];
 		int32 appendageEntityCount = 0;
+		bool appendageIsHair[MAX_DOLL_APPENDAGES] = {};
+		HairEditorSnapshot editorHair; // Last hair copied from the hair editor. Kept across doll rebuilds
+		AutoFree<IHairStyleTextureCache> hairStyleTexCache;
+		HString customHairMeshName;
+		ROID customHairEntityId;
+		bool customHairActive = false;
+		uint32 customHairDollGeneration = 0;
 		bool hasDoll = false;
 		HString dollError;
 
@@ -1225,7 +1232,11 @@ namespace
 		// The step is 0, so the dolls are not advanced again, and the garments are refreshed even while paused. The debug draws are then drawn for the garments as posed and lifted
 		void UpdateDresser()
 		{
-			if (!hasDoll || !dresserBodyGiven) return;
+			if (!hasDoll || !dresserBodyGiven)
+			{
+				PlaceCustomHair();
+				return;
+			}
 			dresser->SetOutfit(CurrentOutfit());
 			platform.graphics.scene.AdvanceAnimations(Seconds{ 0.0f });
 			shirt->Update(platform, bodyId, shirtSettings);
@@ -1234,6 +1245,7 @@ namespace
 			FollowDollModel(bodyId, shirt->DiagOverlayEntityId());
 			FollowDollModel(bodyId, trousers->LinkDebugEntityId());
 			if (armour) armour->Update(bodyId);
+			PlaceCustomHair();
 		}
 
 		MailFootwearClip MakeMailFootwearClip() const
@@ -1285,6 +1297,7 @@ namespace
 				dresser->SetOutfit(none);
 				platform.graphics.scene.AdvanceAnimations(Seconds{ 0.0f });
 			}
+			ReleaseCustomHair();
 			if (bodyId) platform.world.ECS.Deprecate(bodyId);
 			for (int32 i = 0; i < appendageEntityCount; i++)
 			{
@@ -1447,6 +1460,7 @@ namespace
 					ROID id = CreateBody(model, meshName);
 					appendageSubModels[appendageEntityCount] = doll.appendages[i];
 					appendageMeshNames[appendageEntityCount] = meshName;
+					appendageIsHair[appendageEntityCount] = IsAppendageHair(doll.appendages[i].c_str());
 					appendageIds[appendageEntityCount++] = id;
 					dolls.BindSkinnedBody(id, dollModelId, subModel);
 				}
@@ -1800,7 +1814,12 @@ namespace
 				sb.AddDynamicObject(bodyId);
 				for (int32 i = 0; i < appendageEntityCount; i++)
 				{
+					if (customHairActive && appendageIsHair[i]) continue;
 					sb.AddDynamicObject(appendageIds[i]);
+				}
+				if (customHairActive && customHairEntityId)
+				{
+					sb.AddDynamicObject(customHairEntityId);
 				}
 				// The garments the doll dresser shows: the shirt, the trousers and the soles
 				if (dresserBodyGiven)
@@ -2816,6 +2835,164 @@ namespace
 				}
 			}
 			return false;
+		}
+
+		bool IsAppendageHair(cstr subModel) const
+		{
+			for (int32 i = 0; i < config.doll.sectionCount; i++)
+			{
+				if (EqI(config.doll.sections[i].subModel.c_str(), subModel) && (config.doll.sections[i].hairTangent.length() > 0 || (config.doll.sections[i].alphaClip && config.doll.sections[i].twoSided)))
+				{
+					return true;
+				}
+			}
+			for (cstr p = subModel; p && *p; ++p)
+			{
+				if ((p[0] == 'h' || p[0] == 'H') && (p[1] == 'a' || p[1] == 'A') && (p[2] == 'i' || p[2] == 'I') && (p[3] == 'r' || p[3] == 'R')) return true;
+			}
+			return false;
+		}
+
+		int32 FindHeadBone() const
+		{
+			auto skel = API::ForISkeletonComponent::Get(bodyId);
+			auto* subModel = skel ? skel->DollSubModel() : nullptr;
+			if (!subModel) return -1;
+			cstr headBoneName = config.doll.gaze.headChain.c_str();
+			for (cstr c = headBoneName; *c; ++c)
+			{
+				if (*c == ' ' || *c == ',') headBoneName = c + 1;
+			}
+			if (!*headBoneName) return -1;
+			auto bones = subModel->GetBoneArray();
+			for (size_t i = 0; i < bones.nElements; i++)
+			{
+				if (EqI(bones.data[i].boneName, headBoneName)) return (int32)i;
+			}
+			return -1;
+		}
+
+		void ReleaseCustomHair()
+		{
+			if (customHairEntityId && platform.world.ECS.IsActive(customHairEntityId))
+			{
+				platform.world.ECS.Deprecate(customHairEntityId);
+			}
+			customHairEntityId = ROID();
+			if (customHairMeshName.length() > 0)
+			{
+				platform.graphics.meshes.Delete(to_fstring(customHairMeshName));
+				customHairMeshName = "";
+			}
+			customHairActive = false;
+		}
+
+		void CollectHeadLocalPoints(OUT std::vector<Vec3>& outPts) const
+		{
+			outPts.clear();
+			int32 headBone = FindHeadBone();
+			if (!hasDoll || !bodyId || headBone < 0) return;
+			ROID srcEntity = bodyId;
+			for (int32 i = 0; i < appendageEntityCount && i < config.doll.appendageCount; i++)
+			{
+				if (config.doll.face.length() > 0 && EqI(config.doll.face.c_str(), config.doll.appendages[i].c_str()))
+				{
+					srcEntity = appendageIds[i];
+					break;
+				}
+			}
+			auto skel = API::ForISkeletonComponent::Get(srcEntity);
+			if (!skel && srcEntity != bodyId) skel = API::ForISkeletonComponent::Get(bodyId);
+			auto* pose = skel ? skel->DollPose() : nullptr;
+			auto* subModel = skel ? skel->DollSubModel() : nullptr;
+			if (!pose || !subModel || subModel->GetLODCount() <= 0) return;
+			Matrix4x4 invHead = InvertMatrix(pose->GetBoneWorld(headBone));
+			auto verts = subModel->Lod(0).GetVertexArray();
+			outPts.reserve(min((size_t)2048, verts.nElements));
+			size_t step = max((size_t)1, verts.nElements / 2048);
+			for (size_t i = 0; i < verts.nElements; i += step)
+			{
+				Vec3 lp = TransformPosition(invHead, verts.data[i].position);
+				if (LengthSq(lp) < 0.09f) outPts.push_back(lp);
+			}
+		}
+
+		void RebuildCustomHair()
+		{
+			ReleaseCustomHair();
+			customHairDollGeneration = dollGeneration;
+			if (!hasDoll || editorHair.kind == EHairEditorCarry::None || editorHair.kind == EHairEditorCarry::Original) return;
+			int32 headBone = FindHeadBone();
+			if (headBone < 0) return;
+			if (!hairStyleTexCache) hairStyleTexCache = CreateHairStyleTextureCache(platform);
+			cstr mName = "animatrix.stage.hair";
+			customHairMeshName = mName;
+			std::vector<Vec3> headPts;
+			bool baked = editorHair.kind == EHairEditorCarry::Baked;
+			if (!baked) CollectHeadLocalPoints(OUT headPts);
+			HairMirrorPlane mirrorPlane;
+			if (!headPts.empty())
+			{
+				auto* pose = BodyPose();
+				if (pose)
+				{
+					Matrix4x4 invHead = InvertMatrix(pose->GetBoneWorld(headBone));
+					Vec3 modelForward = NormalizeOr(config.doll.modelForward, Vec3{ 1.0f, 0.0f, 0.0f });
+					Vec3 up = Vec3{ 0.0f, 0.0f, 1.0f };
+					Vec3 front = modelForward - up * Dot(modelForward, up);
+					Vec3 lateralModel = NormalizeOr(Cross(front, up), Vec3{ 0.0f, -1.0f, 0.0f });
+					Vec3 sum{ 0.0f, 0.0f, 0.0f };
+					for (const Vec3& p : headPts) sum = sum + p;
+					mirrorPlane.origin = sum * (1.0f / (float)headPts.size());
+					mirrorPlane.lateral = NormalizeOr(TransformDirection(invHead, lateralModel), Vec3{ 0.0f, 1.0f, 0.0f });
+					mirrorPlane.valid = true;
+				}
+			}
+			char errBuf[256] = {};
+			bool ok = false;
+			if (baked)
+			{
+				ok = BuildHairStyleMeshForHead(platform, *hairStyleTexCache, editorHair.bakedFile.c_str(), mName, headPts, mirrorPlane, OUT customHairEntityId, OUT errBuf, sizeof(errBuf));
+			}
+			else
+			{
+				ok = BuildHairStyleMeshFromEditable(platform, *hairStyleTexCache, editorHair.editable, mName, headPts, mirrorPlane, OUT customHairEntityId, OUT errBuf, sizeof(errBuf));
+			}
+			if (ok) customHairActive = true;
+			else ReleaseCustomHair();
+		}
+
+		void PlaceCustomHair()
+		{
+			if (editorHair.kind != EHairEditorCarry::None && customHairDollGeneration != dollGeneration && hasDoll)
+			{
+				RebuildCustomHair();
+				RebuildSceneList();
+			}
+			if (!customHairActive || !customHairEntityId) return;
+			int32 headBone = FindHeadBone();
+			auto* pose = BodyPose();
+			auto body = API::ForIBodyComponent::Get(bodyId);
+			auto hairBody = API::ForIBodyComponent::Get(customHairEntityId);
+			if (!pose || !body || !hairBody || headBone < 0 || headBone >= pose->BoneCount()) return;
+			hairBody->SetModelMatrix(body->Model() * pose->GetBoneWorld(headBone));
+		}
+
+		void ApplyHairEditorSnapshot(const HairEditorSnapshot& snapshot) override
+		{
+			if (snapshot.kind == EHairEditorCarry::None) return;
+			editorHair = snapshot;
+			if (snapshot.kind == EHairEditorCarry::Original)
+			{
+				ReleaseCustomHair();
+				customHairDollGeneration = dollGeneration;
+			}
+			else
+			{
+				RebuildCustomHair();
+			}
+			RebuildSceneList();
+			PlaceCustomHair();
 		}
 
 		const Dolls::Skinning::ISkeletonPose* GetBodyPose() const override

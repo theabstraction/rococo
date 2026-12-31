@@ -1500,6 +1500,12 @@ namespace Rococo::Tailor
 
 		std::vector<int32> seenStamp((size_t)bodyTriangleCount, 0);
 		int32 maxGridRadius = max(nx, max(ny, nz));
+		const int32* cellOffsetPtr = cellOffsets.data();
+		const int32* cellTriPtr = cellTris.data();
+		int32* seenPtr = seenStamp.data();
+		const Vec3* bodyVertPtr = bodyVertices;
+		const Maths::Triangulation::IndexTriangle* bodyTriPtr = bodyTriangles;
+		const uint32* bodyRegionPtr = bodyTriangleRegions;
 
 		// Outward unit normals, so a cloth vertex can prefer the body surface that faces the same way as the cloth there. Without cloth triangles, or with the weight 0, the choice is by proximity alone
 		float normalWeight = max(0.0f, settings.normalAlignmentWeight);
@@ -1574,12 +1580,12 @@ namespace Rococo::Tailor
 			// so a ribcage triangle costs at least normalAlignmentWeight more (twice that when fully opposed) and loses to the arm even when it is a little nearer
 			auto testTri = [&](int32 t)
 			{
-				if (seenStamp[(size_t)t] == stamp) return;
-				seenStamp[(size_t)t] = stamp;
-				if ((bodyTriangleRegions != nullptr) && ((bodyTriangleRegions[t] & regionMask) == 0)) return;
-				auto tri = bodyTriangles[t];
+				if (seenPtr[t] == stamp) return;
+				seenPtr[t] = stamp;
+				if ((bodyRegionPtr != nullptr) && ((bodyRegionPtr[t] & regionMask) == 0)) return;
+				auto tri = bodyTriPtr[t];
 				Vec3 bary{ 0, 0, 0 };
-				Vec3 closest = Maths::Physics::GetClosestPointOnTriangle(p, bodyVertices[tri.a], bodyVertices[tri.b], bodyVertices[tri.c], bary);
+				Vec3 closest = Maths::Physics::GetClosestPointOnTriangle(p, bodyVertPtr[tri.a], bodyVertPtr[tri.b], bodyVertPtr[tri.c], bary);
 				Vec3 d = p - closest;
 				float score = sqrtf(Dot(d, d));
 				if (score < nearestDistance)
@@ -1625,11 +1631,11 @@ namespace Rococo::Tailor
 						{
 							if (r > 0 && x > x0 && x < x1 && y > y0 && y < y1 && z > z0 && z < z1) continue;
 							int32 ci = cellIndex(x, y, z);
-							int32 begin = cellOffsets[(size_t)ci];
-							int32 end = cellOffsets[(size_t)ci + 1];
+							int32 begin = cellOffsetPtr[ci];
+							int32 end = cellOffsetPtr[ci + 1];
 							for (int32 k = begin; k < end; k++)
 							{
-								testTri(cellTris[(size_t)k]);
+								testTri(cellTriPtr[k]);
 							}
 						}
 					}
@@ -1667,11 +1673,11 @@ namespace Rococo::Tailor
 							{
 								if (r > 0 && x > x0 && x < x1 && y > y0 && y < y1 && z > z0 && z < z1) continue;
 								int32 ci = cellIndex(x, y, z);
-								int32 begin = cellOffsets[(size_t)ci];
-								int32 end = cellOffsets[(size_t)ci + 1];
+								int32 begin = cellOffsetPtr[ci];
+								int32 end = cellOffsetPtr[ci + 1];
 								for (int32 k = begin; k < end; k++)
 								{
-									testTri(cellTris[(size_t)k]);
+									testTri(cellTriPtr[k]);
 								}
 							}
 						}

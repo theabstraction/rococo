@@ -5773,6 +5773,144 @@ namespace Rococo::Apparel
 		static constexpr float COLLAR_SKIN_REACH = 0.02f;   // How far from the collar edge the upper takes on the ankle skinning, metres
 
 		// Gives every corner its skinning bones, after the winding is final. Body vertices are in the same bind model space as the bind corners
+		// A uniform grid of body vertex indices, for the 4 nearest vertices of a shoe corner. Raw pointers in the query, so Debug pays no checked indexing.
+		struct FootVertexGrid
+		{
+			Vec3 lo{ 0, 0, 0 };
+			float cell = 0.02f;
+			float invCell = 50.0f;
+			int32 nx = 1, ny = 1, nz = 1;
+			std::vector<int32> start;
+			std::vector<int32> items;
+
+			int32 CellOf(float v, float o, int32 n) const
+			{
+				return clamp((int32)floorf((v - o) * invCell), 0, n - 1);
+			}
+
+			int32 UnclampedCell(float v, float o) const
+			{
+				return (int32)floorf((v - o) * invCell);
+			}
+
+			int32 Index(int32 x, int32 y, int32 z) const { return (z * ny + y) * nx + x; }
+
+			void Build(const Vec3* positions, const int32* ids, int32 count)
+			{
+				start.clear();
+				items.clear();
+				if (!positions || !ids || count <= 0) return;
+				Vec3 bMin = positions[ids[0]];
+				Vec3 bMax = bMin;
+				for (int32 i = 1; i < count; i++)
+				{
+					Vec3 q = positions[ids[i]];
+					bMin.x = min(bMin.x, q.x); bMin.y = min(bMin.y, q.y); bMin.z = min(bMin.z, q.z);
+					bMax.x = max(bMax.x, q.x); bMax.y = max(bMax.y, q.y); bMax.z = max(bMax.z, q.z);
+				}
+				lo = bMin;
+				cell = 0.02f;
+				invCell = 1.0f / cell;
+				auto countAxis = [&](float a, float b) { int32 n = (int32)floorf((b - a) * invCell) + 1; return n < 1 ? 1 : (n > 128 ? 128 : n); };
+				nx = countAxis(bMin.x, bMax.x);
+				ny = countAxis(bMin.y, bMax.y);
+				nz = countAxis(bMin.z, bMax.z);
+				float span = max(bMax.x - bMin.x, max(bMax.y - bMin.y, bMax.z - bMin.z));
+				if (span / cell > 127.0f)
+				{
+					cell = span / 127.0f;
+					invCell = 1.0f / cell;
+					nx = countAxis(bMin.x, bMax.x);
+					ny = countAxis(bMin.y, bMax.y);
+					nz = countAxis(bMin.z, bMax.z);
+				}
+				int32 cells = nx * ny * nz;
+				start.assign((size_t)cells + 1, 0);
+				int32* startPtr = start.data();
+				for (int32 i = 0; i < count; i++)
+				{
+					Vec3 q = positions[ids[i]];
+					startPtr[Index(CellOf(q.x, lo.x, nx), CellOf(q.y, lo.y, ny), CellOf(q.z, lo.z, nz)) + 1]++;
+				}
+				for (int32 c = 0; c < cells; c++) startPtr[c + 1] += startPtr[c];
+				items.assign((size_t)startPtr[cells], 0);
+				std::vector<int32> fill(start.begin(), start.end() - 1);
+				int32* fillPtr = fill.data();
+				int32* itemPtr = items.data();
+				for (int32 i = 0; i < count; i++)
+				{
+					Vec3 q = positions[ids[i]];
+					int32 c = Index(CellOf(q.x, lo.x, nx), CellOf(q.y, lo.y, ny), CellOf(q.z, lo.z, nz));
+					itemPtr[fillPtr[c]++] = ids[i];
+				}
+			}
+
+			// The NEAREST nearest vertex indices, ordered by squared distance, then by vertex index, as a scan in increasing index order with a strict < insertion does
+			void Nearest4(cr_vec3 p, const Vec3* positions, int32 nearest, float* bestD, int32* bestV) const
+			{
+				for (int32 k = 0; k < nearest; k++) { bestD[k] = 1.0e30f; bestV[k] = -1; }
+				if (items.empty() || !positions) return;
+				const int32* startPtr = start.data();
+				const int32* itemPtr = items.data();
+				int32 cx = UnclampedCell(p.x, lo.x);
+				int32 cy = UnclampedCell(p.y, lo.y);
+				int32 cz = UnclampedCell(p.z, lo.z);
+				int32 outside = 0;
+				if (cx < 0) outside = max(outside, -cx);
+				if (cy < 0) outside = max(outside, -cy);
+				if (cz < 0) outside = max(outside, -cz);
+				if (cx >= nx) outside = max(outside, cx - nx + 1);
+				if (cy >= ny) outside = max(outside, cy - ny + 1);
+				if (cz >= nz) outside = max(outside, cz - nz + 1);
+				int32 maxRing = max(nx, max(ny, nz)) + outside + 1;
+				int32 found = 0;
+				for (int32 r = 0; r <= maxRing; r++)
+				{
+					if (found >= nearest && r > 1)
+					{
+						float minPossible = (float)(r - 1) * cell;
+						if (minPossible > 0.0f && minPossible * minPossible > bestD[nearest - 1]) break;
+					}
+					int32 x0 = cx - r, x1 = cx + r;
+					int32 y0 = cy - r, y1 = cy + r;
+					int32 z0 = cz - r, z1 = cz + r;
+					for (int32 z = z0; z <= z1; z++)
+					{
+						if (z < 0 || z >= nz) continue;
+						bool zShell = (z == z0 || z == z1);
+						for (int32 y = y0; y <= y1; y++)
+						{
+							if (y < 0 || y >= ny) continue;
+							bool yzShell = zShell || (y == y0 || y == y1);
+							for (int32 x = x0; x <= x1; x++)
+							{
+								if (x < 0 || x >= nx) continue;
+								if (!yzShell && x != x0 && x != x1) continue;
+								int32 c = Index(x, y, z);
+								for (int32 k = startPtr[c]; k < startPtr[c + 1]; k++)
+								{
+									int32 v = itemPtr[k];
+									float d = LengthSq(positions[v] - p);
+									for (int32 m = 0; m < nearest; m++)
+									{
+										bool better = d < bestD[m] || (d == bestD[m] && bestV[m] >= 0 && v < bestV[m]);
+										if (better)
+										{
+											for (int32 s = nearest - 1; s > m; s--) { bestD[s] = bestD[s - 1]; bestV[s] = bestV[s - 1]; }
+											bestD[m] = d;
+											bestV[m] = v;
+											if (found < nearest) found++;
+											break;
+										}
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		};
+
 		void ComputeCornerSkinning(const Dolls::Geometry::ISubModel& subModel)
 		{
 			size_t n = bindCorners.size();
@@ -5809,6 +5947,15 @@ namespace Rococo::Apparel
 					nearFoot[side].push_back((int32)v);
 				}
 			}
+			FootVertexGrid footGrid[2];
+			std::vector<Vec3> bodyPositions(vertices.nElements);
+			for (size_t v = 0; v < vertices.nElements; v++) bodyPositions[v] = vertices.data[v].position;
+			const Vec3* bodyPosPtr = bodyPositions.data();
+			for (int32 side = 0; side < 2; side++)
+			{
+				if (!nearFoot[side].empty()) footGrid[side].Build(bodyPosPtr, nearFoot[side].data(), (int32)nearFoot[side].size());
+			}
+
 			for (size_t c = 0; c < n; c++)
 			{
 				if (cornerUpper[c] == 0) continue;
@@ -5854,21 +6001,7 @@ namespace Rococo::Apparel
 				// The nearest body vertices of this side of the doll, within reach of this foot
 				float bestD[NEAREST] = { 1.0e30f, 1.0e30f, 1.0e30f, 1.0e30f };
 				int32 bestV[NEAREST] = { -1, -1, -1, -1 };
-				for (int32 v : nearFoot[cornerFoot[c] == 1 ? 1 : 0])
-				{
-					Vec3 q = vertices.data[v].position;
-					float d = LengthSq(q - bindCorners[c]);
-					for (int32 k = 0; k < NEAREST; k++)
-					{
-						if (d < bestD[k])
-						{
-							for (int32 m = NEAREST - 1; m > k; m--) { bestD[m] = bestD[m - 1]; bestV[m] = bestV[m - 1]; }
-							bestD[k] = d;
-							bestV[k] = v;
-							break;
-						}
-					}
-				}
+				footGrid[cornerFoot[c] == 1 ? 1 : 0].Nearest4(bindCorners[c], bodyPosPtr, NEAREST, bestD, bestV);
 				if (bestV[0] < 0) continue;
 
 				touched.clear();

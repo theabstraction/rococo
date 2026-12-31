@@ -772,6 +772,57 @@ namespace
 		}
 	};
 
+
+	// Conservative overlap tests. A cell is skipped only when the query cannot touch it, expanded by a small margin, so the triangles tested are the same as the box scan.
+	bool SegmentHitsCell(Vec3 o, Vec3 e, Vec3 cmin, Vec3 cmax)
+	{
+		const float pad = 1.0e-5f;
+		cmin = cmin - Vec3{ pad, pad, pad };
+		cmax = cmax + Vec3{ pad, pad, pad };
+		Vec3 d = e - o;
+		float t0 = 0.0f, t1 = 1.0f;
+		const float* ov = &o.x;
+		const float* dv = &d.x;
+		const float* mn = &cmin.x;
+		const float* mx = &cmax.x;
+		for (int32 a = 0; a < 3; a++)
+		{
+			if (fabsf(dv[a]) < 1.0e-12f)
+			{
+				if (ov[a] < mn[a] || ov[a] > mx[a]) return false;
+			}
+			else
+			{
+				float inv = 1.0f / dv[a];
+				float ta = (mn[a] - ov[a]) * inv;
+				float tb = (mx[a] - ov[a]) * inv;
+				if (ta > tb) { float s = ta; ta = tb; tb = s; }
+				if (ta > t0) t0 = ta;
+				if (tb < t1) t1 = tb;
+				if (t0 > t1) return false;
+			}
+		}
+		return true;
+	}
+
+	float BoxDistanceSq(Vec3 p, Vec3 cmin, Vec3 cmax)
+	{
+		float dx = p.x < cmin.x ? cmin.x - p.x : (p.x > cmax.x ? p.x - cmax.x : 0.0f);
+		float dy = p.y < cmin.y ? cmin.y - p.y : (p.y > cmax.y ? p.y - cmax.y : 0.0f);
+		float dz = p.z < cmin.z ? cmin.z - p.z : (p.z > cmax.z ? p.z - cmax.z : 0.0f);
+		return dx * dx + dy * dy + dz * dz;
+	}
+
+	Vec3 CellMin(const CoverGrid& g, int32 x, int32 y, int32 z)
+	{
+		return Vec3{ g.lo.x + (float)x * g.cell, g.lo.y + (float)y * g.cell, g.lo.z + (float)z * g.cell };
+	}
+
+	Vec3 CellMax(const CoverGrid& g, int32 x, int32 y, int32 z)
+	{
+		return Vec3{ g.lo.x + (float)(x + 1) * g.cell, g.lo.y + (float)(y + 1) * g.cell, g.lo.z + (float)(z + 1) * g.cell };
+	}
+
 	bool RayHitsTriangle(Vec3 o, Vec3 d, Vec3 a, Vec3 b, Vec3 c, float tMin, float tMax)
 	{
 		Vec3 e1 = b - a;
@@ -824,24 +875,33 @@ namespace Rococo::Tailor
 			return t.a >= 0 && t.b >= 0 && t.c >= 0 && t.a < bodyVertexCount && t.b < bodyVertexCount && t.c < bodyVertexCount;
 		};
 
-		// Open boundary: cloth edges used by one triangle only
-		std::unordered_map<uint64, int32> edgeUse;
-		edgeUse.reserve((size_t)clothTriangleCount * 3);
+				// Open boundary edges, those used by one triangle only. Sorted keys, not a hash map: the same boundary vertices, without per-edge node allocations in Debug
+		std::vector<uint64> edgeKeys;
+		edgeKeys.reserve((size_t)clothTriangleCount * 3);
 		auto key = [](int32 u, int32 v) { int32 lo = u < v ? u : v, hi = u < v ? v : u; return ((uint64)(uint32)lo << 32) | (uint64)(uint32)hi; };
 		for (int32 t = 0; t < clothTriangleCount; t++)
 		{
 			const auto& tri = clothTriangles[t];
 			if (!validCloth(tri)) continue;
-			edgeUse[key(tri.a, tri.b)]++;
-			edgeUse[key(tri.b, tri.c)]++;
-			edgeUse[key(tri.c, tri.a)]++;
+			edgeKeys.push_back(key(tri.a, tri.b));
+			edgeKeys.push_back(key(tri.b, tri.c));
+			edgeKeys.push_back(key(tri.c, tri.a));
 		}
+		std::sort(edgeKeys.begin(), edgeKeys.end());
 		std::vector<uint8> isBoundary((size_t)clothVertexCount, 0);
-		for (const auto& e : edgeUse)
+		uint8* isBoundaryPtr = isBoundary.data();
+		const uint64* edgeKeyPtr = edgeKeys.data();
+		size_t edgeKeyCount = edgeKeys.size();
+		for (size_t i = 0; i < edgeKeyCount; )
 		{
-			if (e.second != 1) continue;
-			isBoundary[(size_t)(uint32)(e.first >> 32)] = 1;
-			isBoundary[(size_t)(uint32)(e.first & 0xFFFFFFFFull)] = 1;
+			size_t j = i + 1;
+			while (j < edgeKeyCount && edgeKeyPtr[j] == edgeKeyPtr[i]) j++;
+			if (j - i == 1)
+			{
+				isBoundaryPtr[(size_t)(uint32)(edgeKeyPtr[i] >> 32)] = 1;
+				isBoundaryPtr[(size_t)(uint32)(edgeKeyPtr[i] & 0xFFFFFFFFull)] = 1;
+			}
+			i = j;
 		}
 
 		// Outward side of the body from the volume its triangles enclose
@@ -885,6 +945,15 @@ namespace Rococo::Tailor
 		if (!bnd.empty()) bndGrid.Build(gMin, gMax, 0.025f, bndBox, bndBox);
 
 		std::vector<int32> stamp((size_t)clothTriangleCount, -1);
+		const int32* clothStart = clothGrid.start.data();
+		const int32* clothItems = clothGrid.items.data();
+		const int32* clothTriIds = triIds.data();
+		const int32* bndStart = bnd.empty() ? nullptr : bndGrid.start.data();
+		const int32* bndItems = bnd.empty() ? nullptr : bndGrid.items.data();
+		const Vec3* bndPtr = bnd.data();
+		int32* stampPtr = stamp.data();
+		const Vec3* clothVerts = clothVertices;
+		const Maths::Physics::ParticleTriangle* clothTris = clothTriangles;
 
 		auto nearBoundary = [&](Vec3 p)
 		{
@@ -896,9 +965,10 @@ namespace Rococo::Tailor
 			for (int32 z = z0; z <= z1; z++) for (int32 y = y0; y <= y1; y++) for (int32 x = x0; x <= x1; x++)
 			{
 				int32 c = bndGrid.Index(x, y, z);
-				for (int32 k = bndGrid.start[(size_t)c]; k < bndGrid.start[(size_t)c + 1]; k++)
+				if (x > 0 && y > 0 && z > 0 && x < bndGrid.nx - 1 && y < bndGrid.ny - 1 && z < bndGrid.nz - 1 && BoxDistanceSq(p, CellMin(bndGrid, x, y, z), CellMax(bndGrid, x, y, z)) > (m + 1.0e-5f) * (m + 1.0e-5f)) continue;
+				for (int32 k = bndStart[c]; k < bndStart[c + 1]; k++)
 				{
-					if (LengthSq(bnd[(size_t)bndGrid.items[(size_t)k]] - p) < m * m) return true;
+					if (LengthSq(bndPtr[bndItems[k]] - p) < m * m) return true;
 				}
 			}
 			return false;
@@ -915,14 +985,15 @@ namespace Rococo::Tailor
 			for (int32 z = z0; z <= z1; z++) for (int32 y = y0; y <= y1; y++) for (int32 x = x0; x <= x1; x++)
 			{
 				int32 c = clothGrid.Index(x, y, z);
-				for (int32 k = clothGrid.start[(size_t)c]; k < clothGrid.start[(size_t)c + 1]; k++)
+				if (x > 0 && y > 0 && z > 0 && x < clothGrid.nx - 1 && y < clothGrid.ny - 1 && z < clothGrid.nz - 1 && !SegmentHitsCell(o, e, CellMin(clothGrid, x, y, z), CellMax(clothGrid, x, y, z))) continue;
+				for (int32 k = clothStart[c]; k < clothStart[c + 1]; k++)
 				{
-					int32 gi = clothGrid.items[(size_t)k];
-					int32 t = triIds[(size_t)gi];
-					if (stamp[(size_t)t] == stampId) continue;
-					stamp[(size_t)t] = stampId;
-					const auto& tri = clothTriangles[t];
-					Vec3 a = clothVertices[tri.a], b = clothVertices[tri.b], d = clothVertices[tri.c];
+					int32 gi = clothItems[k];
+					int32 t = clothTriIds[gi];
+					if (stampPtr[t] == stampId) continue;
+					stampPtr[t] = stampId;
+					const auto& tri = clothTris[t];
+					Vec3 a = clothVerts[tri.a], b = clothVerts[tri.b], d = clothVerts[tri.c];
 					Vec3 cn = Cross(b - a, d - a);
 					float len = sqrtf(LengthSq(cn));
 					if (len < 1.0e-10f) continue;
@@ -941,11 +1012,12 @@ namespace Rococo::Tailor
 			for (int32 z = z0; z <= z1; z++) for (int32 y = y0; y <= y1; y++) for (int32 x = x0; x <= x1; x++)
 			{
 				int32 c = clothGrid.Index(x, y, z);
-				for (int32 k = clothGrid.start[(size_t)c]; k < clothGrid.start[(size_t)c + 1]; k++)
+				if (x > 0 && y > 0 && z > 0 && x < clothGrid.nx - 1 && y < clothGrid.ny - 1 && z < clothGrid.nz - 1 && BoxDistanceSq(q, CellMin(clothGrid, x, y, z), CellMax(clothGrid, x, y, z)) > (NEAR_CLOTH + 1.0e-5f) * (NEAR_CLOTH + 1.0e-5f)) continue;
+				for (int32 k = clothStart[c]; k < clothStart[c + 1]; k++)
 				{
-					const auto& tri = clothTriangles[triIds[(size_t)clothGrid.items[(size_t)k]]];
+					const auto& tri = clothTris[clothTriIds[clothItems[k]]];
 					Vec3 w{ 0, 0, 0 };
-					Vec3 cp = Maths::Physics::GetClosestPointOnTriangle(q, clothVertices[tri.a], clothVertices[tri.b], clothVertices[tri.c], OUT w);
+					Vec3 cp = Maths::Physics::GetClosestPointOnTriangle(q, clothVerts[tri.a], clothVerts[tri.b], clothVerts[tri.c], OUT w);
 					if (LengthSq(cp - q) < NEAR_CLOTH * NEAR_CLOTH) return true;
 				}
 			}

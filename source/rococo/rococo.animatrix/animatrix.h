@@ -881,6 +881,8 @@ namespace Rococo::Animatrix
 		Guide = 2             // The guide of the active tuning, in cyan
 	};
 
+	struct HairEditorSnapshot;
+
 	ROCOCO_INTERFACE IStage
 	{
 		// Builds the track, its markers and steps, the lights, and loads, binds and starts the doll of the config. A doll that cannot be loaded is reported by DollError, and the stage runs without it
@@ -997,6 +999,8 @@ namespace Rococo::Animatrix
 		[[nodiscard]] virtual bool TryGetSubModelMeshName(cstr subModel, HString& meshName) const = 0;
 		// The live skeleton pose of the locomotion doll body, or nullptr if none
 		[[nodiscard]] virtual const Dolls::Skinning::ISkeletonPose* GetBodyPose() const = 0;
+		// Puts the hair editor's current hair on the locomotion doll. None leaves the hair as it is. Original restores the doll's own hair
+		virtual void ApplyHairEditorSnapshot(const HairEditorSnapshot& snapshot) = 0;
 		virtual void Free() = 0;
 	};
 
@@ -1977,6 +1981,8 @@ namespace Rococo::Animatrix
 		[[nodiscard]] virtual int32 BraidZoom() const = 0;
 		[[nodiscard]] virtual HairCardTelemetry Telemetry() const = 0;
 		[[nodiscard]] virtual cstr Status() const = 0;
+		// The hair the editor is showing now, including unsaved edits. Call before Deactivate, which clears the editor
+		virtual void ExportCurrentHair(OUT HairEditorSnapshot& snapshot) const = 0;
 		virtual void Free() = 0;
 	};
 
