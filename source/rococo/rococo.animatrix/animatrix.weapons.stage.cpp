@@ -695,6 +695,7 @@ namespace
 			Vec3 evadeDirWorld{ -1, 0, 0 };     // Fixed evade travel direction in world space
 			bool isFirstStep = false;           // The next step takes over from the pose and the weapon as they were last drawn
 			bool isWeaponTakeover = false;      // The weapon is easing from where it was drawn into the strafe's weapon path
+			bool isSportBack = false;           // The victor walking back to the safe distance while the other fighter is down
 			Matrix4x4 weaponDrawn = Matrix4x4::Identity();      // Weapon in placement space when the strafe took it over
 			Matrix4x4 weaponStartModel = Matrix4x4::Identity(); // Body in placement space on the first strafe frame, which the drawn weapon rides with
 			float weaponTakeoverStart = 0.0f;   // Seconds of the strafe elapsed on its first frame
@@ -735,6 +736,23 @@ namespace
 			float cooldown = 2.0f;
 		};
 		TauntState tauntState;
+
+		// Sportsmanship: the other fighter has been down in a ragdoll longer than RagdollSportSeconds. The victor walks back at a normal pace to a
+		// safe distance out of both fighters' reach, holds there without attacking, and makes a friendly gesture once if the other is still down.
+		// It ends when the other moves forward towards her or takes a guard stance after recovering
+		enum class ESportPhase : int32 { None, BackingOff, Holding };
+		struct SportState
+		{
+			ESportPhase phase = ESportPhase::None;
+			float downSeconds = 0.0f;        // How long the other has been down in this ragdoll, through the fall, the recovery walk and the rise
+			bool wasDown = false;            // The other was down last frame
+			Vec3 otherBaseAtDown{ 0, 0, 0 }; // Where the other stood when she went down, world, on the floor
+			bool gestured = false;           // The gesture has been made once in this episode
+			bool gestureActive = false;
+			float gestureElapsed = 0.0f;
+			float gestureWeight = 0.0f;      // 0 to 1, the gesture blended in and out
+		};
+		SportState sportState;
 
 		enum class EReactiveDefenceOption : int32
 		{
@@ -2355,9 +2373,19 @@ namespace
 			return max(Weapons().attack.minStandOff, WeaponTipAheadAtGuard() + 0.42f);
 		}
 
-		// Preferred guard/standoff distance outside weapon reach, so a fighter steps or lunges in to attack and steps back out, metres
-		float WeaponGuardStandOffDistance() const
+		// A pace of this fighter: her attacking step, StepDistance of weapons.sexml, scaled by her leg length, metres
+		float PaceLength() const
 		{
+			constexpr float FALLBACK_STEP = 0.35f; // StepDistance's default, used if the file gives none, metres
+			float step = Weapons().attack.balance.stepDistance;
+			return (step > 0.05f ? step : FALLBACK_STEP) * LegStrideScale();
+		}
+
+		// Guard distance of this fighter, paces beyond her measured standing reach, weapon or fists and kicks included, metres.
+		// The reach is to the target spot, as the withdrawal measures to the chest. Until her reach is measured, the authored guard distance
+		float WeaponGuardStandOffDistance(float paces) const
+		{
+			if (measuredReach > 0.0f) return measuredReach + max(0.0f, paces) * PaceLength();
 			auto* weapon = Weapon();
 			if (!weapon || weapon->isUnarmed) return max(1.15f, min(Weapons().exchange.standOffDistance, 1.30f));
 			return max(Weapons().exchange.standOffDistance, WeaponTipAheadAtGuard() + 0.75f);
@@ -2370,22 +2398,34 @@ namespace
 			return d;
 		}
 
+		// The nearer edge of the guard band: the longer reach of the two fighters, plus GuardPacesMin paces. She holds her guard here or further,
+		// and steps or lunges in to attack
 		float PairGuardStandOffDistance() const
 		{
-			float d = WeaponGuardStandOffDistance();
-			if (auto* other = OtherFighter()) d = max(d, other->WeaponGuardStandOffDistance());
-			// Out of measure is also beyond what either fighter can reach with her longest attack and a lunge, from her measured reach
-			d = max(d, ThreatDistance());
-			if (auto* other = OtherFighter()) d = max(d, other->ThreatDistance());
+			return PairGuardDistance(Weapons().exchange.guardPacesMin);
+		}
+
+		// The further edge of the guard band, GuardPacesMax paces beyond the longer reach. After a sequence she withdraws to it, and no retreat,
+		// making of room or evade takes her further back than it
+		float PairGuardOuterDistance() const
+		{
+			return max(PairGuardStandOffDistance(), PairGuardDistance(max(Weapons().exchange.guardPacesMin, Weapons().exchange.guardPacesMax)));
+		}
+
+		float PairGuardDistance(float paces) const
+		{
+			float d = WeaponGuardStandOffDistance(paces);
+			if (auto* other = OtherFighter()) d = max(d, other->WeaponGuardStandOffDistance(paces));
 			return d;
 		}
 
-		// How far from her base this fighter can strike with her longest attack and a lunge, with a margin, metres
-		float ThreatDistance() const
+		// True when she stands at or beyond the further edge of the guard band, so she should not go further back
+		bool IsBeyondGuardBand() const
 		{
-			if (measuredReach <= 0.0f) return 0.0f;
-			constexpr float THREAT_MARGIN = 0.25f; // Beyond the lunge's reach, so she is not hit from the stand-off, metres
-			return measuredReach + max(0.0f, Weapons().attack.balance.lungeDistance) * LegStrideScale() + THREAT_MARGIN;
+			float post = 0.0f;
+			if (!TryGetTargetPost(OUT post)) return false;
+			float baseDist = post - (footwork ? footwork->Travel() : 0.0f);
+			return baseDist >= PairGuardOuterDistance();
 		}
 
 		bool IsRestWeaponPenetratingOpponent() const
@@ -2404,8 +2444,8 @@ namespace
 			if (!exchange) return;
 			Combat::ExchangeSettings ex = Weapons().exchange;
 			ex.aggression = exchange->Aggression();
-			ex.standOffDistance = PairGuardStandOffDistance();
-			ex.withdrawDistance = max(ex.withdrawDistance, 0.55f);
+			// She withdraws to the further edge of the guard band, one to two paces out of reach, and the withdrawal may be as short as the file says
+			ex.standOffDistance = PairGuardOuterDistance();
 			exchange->SetSettings(ex);
 		}
 
@@ -2591,7 +2631,11 @@ namespace
 			}
 			if (strafeState.isActive)
 			{
-				if (strafeState.isEvade)
+				if (strafeState.isSportBack)
+				{
+					SafeFormat(out, "Sport (step back)");
+				}
+				else if (strafeState.isEvade)
 				{
 					SafeFormat(out, "%s", strafeState.isEvadeBack ? "Evade (back)" : "Evade (side)");
 				}
@@ -2624,6 +2668,11 @@ namespace
 			if (reactiveDefence.phase == EReactiveDefencePhase::Failed || reactiveDefence.failDisplayRemaining > 0.0f)
 			{
 				SafeFormat(out, "Parry failed");
+				return;
+			}
+			if (sportState.phase != ESportPhase::None)
+			{
+				SafeFormat(out, "%s", sportState.gestureActive ? "Sport (gesture)" : (sportState.phase == ESportPhase::BackingOff ? "Sport (step back)" : "Sport (hold)"));
 				return;
 			}
 			if (tauntState.isActive && tauntState.weight > 0.08f)
@@ -2753,6 +2802,7 @@ namespace
 			pendingHitRagdoll = PendingHitRagdoll();
 			strafeState = StrafeState();
 			tauntState = TauntState();
+			sportState = SportState();
 			reactiveDefence = ReactiveDefenceState();
 		}
 
@@ -2822,6 +2872,9 @@ namespace
 					return;
 				}
 			}
+			// While the victor walks back, the strafe runs instead of AdvanceFighter, so her sportsmanship is kept up to date here
+			if (strafeState.isActive && strafeState.isSportBack) AdvanceSportsmanship(dt);
+
 			bool beganStepStrafing = strafeState.isActive;
 			if (strafeState.isActive)
 			{
@@ -5352,6 +5405,8 @@ namespace
 			{
 				auto& hr = handRigs[i];
 				if (!hr.isBuilt || handBones[i] < 0) continue;
+				// The raised hand of the friendly gesture stays open
+				if (sportState.gestureWeight > 0.3f && i == (stance.lead == EWeaponHand::Left ? 0 : 1)) continue;
 				Matrix4x4 handWorld = pose.GetBoneWorld(handBones[i]);
 				Vec3 localGrip = hr.gripOrigin + hr.palmNormal * FIST_CORE_RADIUS + hr.gripDirection * hr.gripHalfWidth;
 				Vec3 gripPoint{ 0, 0, 0 };
@@ -5637,6 +5692,7 @@ namespace
 			isParryPoseApplied = false;
 			strafeState = StrafeState();
 			tauntState = TauntState();
+			sportState = SportState();
 			reactiveDefence = ReactiveDefenceState();
 			recoilLunge = recoilSlide = 0;
 			isWithdrawing = false;
@@ -6126,6 +6182,136 @@ namespace
 		}
 
 		// After a sequence: she backpedals out of measure at the exchange's speed, in retreat step-drags, until it has her at the stand off or she can go back no further
+		// True while this fighter is down from a hit: in the ragdoll, the recovery walk or the rise, and not dead
+		static bool IsDownFromHit(const WeaponStage& f)
+		{
+			return !f.isDead && (f.isHitRagdoll || f.isRagdollWalking || f.isRagdollRising);
+		}
+
+		// The safe distance the victor keeps while the other is down: out of both fighters' reach, the outer edge of the guard band,
+		// GuardPacesMax paces beyond the longer measured reach, metres from base to base
+		float SportSafeDistance() const
+		{
+			return PairGuardOuterDistance();
+		}
+
+		float FloorDistanceToOther() const
+		{
+			auto* other = OtherFighter();
+			if (!other) return -1.0f;
+			Vec3 d = other->BaseInWorld() - BaseInWorld();
+			d.z = 0.0f;
+			return Length(d);
+		}
+
+		void EndSportsmanship()
+		{
+			float downSeconds = sportState.downSeconds;
+			bool wasDown = sportState.wasDown;
+			Vec3 base = sportState.otherBaseAtDown;
+			sportState = SportState();
+			sportState.downSeconds = downSeconds;
+			sportState.wasDown = wasDown;
+			sportState.otherBaseAtDown = base;
+		}
+
+		// Runs the sportsmanship of the victor. True when it has taken this frame: she walks back, holds or gestures, and does nothing else
+		bool AdvanceSportsmanship(float dt)
+		{
+			auto* other = OtherFighter();
+			if (!other || !other->hasDoll || !IsAIOn() || (dummyMode != ESparringMode::Opponent && !host))
+			{
+				if (sportState.phase != ESportPhase::None) EndSportsmanship();
+				return false;
+			}
+			float step = max(0.0f, dt);
+			bool otherDown = IsDownFromHit(*other);
+			if (otherDown && !sportState.wasDown)
+			{
+				sportState.downSeconds = 0.0f;
+				sportState.otherBaseAtDown = other->BaseInWorld();
+			}
+			if (otherDown) sportState.downSeconds += step;
+			sportState.wasDown = otherDown;
+
+			// The gesture fades in and out over its time, and ends with the episode
+			if (sportState.gestureActive)
+			{
+				sportState.gestureElapsed += step;
+				float total = max(0.2f, Weapons().exchange.sportGestureSeconds);
+				float u = sportState.gestureElapsed / total;
+				if (u >= 1.0f)
+				{
+					sportState.gestureActive = false;
+					sportState.gestureWeight = 0.0f;
+				}
+				else
+				{
+					constexpr float GESTURE_FADE = 0.25f; // Share of the gesture spent fading in, and again fading out
+					sportState.gestureWeight = Maths::SmoothStep01(clamp(min(u, 1.0f - u) / GESTURE_FADE, 0.0f, 1.0f));
+				}
+			}
+
+			if (sportState.phase == ESportPhase::None)
+			{
+				if (!otherDown || sportState.downSeconds <= Weapons().exchange.ragdollSportSeconds) return false;
+				sportState.phase = ESportPhase::BackingOff;
+				sportState.gestured = false;
+				if (isAttacking) EndAttack();
+				isWithdrawing = false;
+				unarmedRoomProfile = -1;
+				tauntState.isActive = false;
+				tauntState.weight = 0.0f;
+			}
+
+			// The other is up again and takes her guard, or comes forward towards the victor: the fight goes on as before
+			if (!otherDown)
+			{
+				constexpr float FORWARD_METRES = 0.15f; // The other moving this far towards the victor counts as coming forward, metres
+				Vec3 toVictor = BaseInWorld() - sportState.otherBaseAtDown;
+				toVictor.z = 0.0f;
+				Vec3 moved = other->BaseInWorld() - sportState.otherBaseAtDown;
+				moved.z = 0.0f;
+				bool cameForward = Length(toVictor) > 1.0e-3f && Dot(moved, Normalize(toVictor)) >= FORWARD_METRES;
+				if (other->isDead || other->isGuardActive || cameForward)
+				{
+					bool walkingBack = strafeState.isActive && strafeState.isSportBack;
+					EndSportsmanship();
+					sportState.wasDown = false;
+					if (walkingBack) strafeState.duration = min(strafeState.duration, strafeState.elapsed); // Ends the walk back this frame
+					return false;
+				}
+			}
+
+			float distance = FloorDistanceToOther();
+			float safe = SportSafeDistance();
+			if (sportState.phase == ESportPhase::BackingOff && distance >= safe)
+			{
+				sportState.phase = ESportPhase::Holding;
+			}
+			if (sportState.phase == ESportPhase::Holding && otherDown && !sportState.gestured)
+			{
+				sportState.gestured = true;
+				sportState.gestureActive = true;
+				sportState.gestureElapsed = 0.0f;
+				sportState.gestureWeight = 0.0f;
+			}
+
+			if (isAttacking) EndAttack();
+			isWithdrawing = false;
+			if (sportState.phase == ESportPhase::BackingOff && !strafeState.isActive && !footwork->IsBusy())
+			{
+				// A long walk back at a normal pace, ended by StepStrafe once she is at the safe distance
+				constexpr float SPORT_BACK_MAX_SECONDS = 6.0f; // Longer than any walk back across the floor
+				if (BeginStrafe(1, SPORT_BACK_MAX_SECONDS, max(0.5f, Weapons().exchange.sportWalkSpeed), true, true, false))
+				{
+					strafeState.isSportBack = true;
+				}
+			}
+			footwork->Update(dt, footPose);
+			return true;
+		}
+
 		void AdvanceWithdrawal(float dt)
 		{
 			Combat::VulnerableSpot spot;
@@ -6171,6 +6357,8 @@ namespace
 				return;
 			}
 
+			if (AdvanceSportsmanship(dt)) return;
+
 			// Her opponent is dead: she attacks no more, and holds her guard where she stands
 			if (host && host->isDead)
 			{
@@ -6180,6 +6368,9 @@ namespace
 				footwork->Update(dt, footPose);
 				return;
 			}
+
+			// The guard band follows her measured reach, which changes with her morph and weapon, so the exchange's stand off is kept current
+			if (exchange) SyncExchangeStandOff();
 
 			// Intention switch clock runs in simulation time so slow motion slows AI reactions by the same factor
 			intentionClock += max(0.0f, dt);
@@ -6453,6 +6644,11 @@ namespace
 						// Hold guard measure outside weapon reach until an attack steps in
 						chosenMove = EFighterMove::Hold;
 					}
+					else if (hasPost && baseDist > PairGuardOuterDistance() && (chosenMove == EFighterMove::Retreat || chosenMove == EFighterMove::Hold))
+					{
+						// Beyond the guard band, one to two paces out of reach: she comes back in rather than backing further away or waiting there
+						chosenMove = EFighterMove::Advance;
+					}
 
 					bool switched = false;
 					switch (chosenMove)
@@ -6466,6 +6662,8 @@ namespace
 					case EFighterMove::Retreat:
 						// Between sequences she keeps her measure, and does not wander back out of it unless too close
 						if (!isTooClose && usesExchange && exchange->Phase() == Combat::EExchangePhase::Waiting && exchange->WaitRemaining() <= 0) break;
+						// Nor does she retreat past the further edge of the guard band
+						if (!isTooClose && IsBeyondGuardBand()) break;
 						if (footwork->TryStart(chosenMove)) { lastMove = chosenMove; switched = true; }
 						break;
 					case EFighterMove::SwitchFootwork:
@@ -7693,6 +7891,15 @@ namespace
 							handFingers = NormalizeOr(Lerp(handFingers, kf.handFingers[i], ku), kf.handFingers[i]);
 							handPalm = NormalizeOr(Lerp(handPalm, kf.handPalm[i], ku), kf.handPalm[i]);
 						}
+						if (sportState.gestureWeight > 1.0e-4f && i == (stance.lead == EWeaponHand::Left ? 0 : 1) && !unarmedState.isActive)
+						{
+							// Friendly gesture: the lead hand, holding nothing, raised before her chest, fingers up and palm towards the other fighter
+							float gw = sportState.gestureWeight;
+							Vec3 openHand = shoulder + forward * 0.30f + sideAxis * 0.06f + Vec3{ 0.0f, 0.0f, 0.10f };
+							handTarget = Lerp(handTarget, openHand, gw);
+							handFingers = NormalizeOr(Lerp(handFingers, Vec3{ 0.0f, 0.0f, 1.0f }, gw), handFingers);
+							handPalm = NormalizeOr(Lerp(handPalm, forward, gw), handPalm);
+						}
 						rig->Limbs().SetLimbTarget(arm, handTarget, elbowPole, 1.0f);
 						rig->Limbs().SetLimbEndOrientation(arm, handFingers, handPalm, 1.0f);
 					}
@@ -7724,6 +7931,18 @@ namespace
 								rest = Lerp(rest, open, tw);
 								armWeight = Lerp(0.6f, 1.0f, tw);
 							}
+						}
+						if (sportState.gestureWeight > 1.0e-4f && i == (stance.lead == EWeaponHand::Left ? 0 : 1))
+						{
+							// Friendly gesture: the free lead hand raised before her chest, fingers up and palm towards the other fighter.
+							// A hand on a grip or a shield is not moved, so a staff stays in both hands
+							float gw = sportState.gestureWeight;
+							Vec3 openHand = shoulder + forward * 0.30f + sideAxis * 0.06f + Vec3{ 0.0f, 0.0f, 0.10f };
+							rest = Lerp(rest, openHand, gw);
+							armWeight = Lerp(armWeight, 1.0f, gw);
+							orientWeight = max(orientWeight, gw);
+							fingersDir = NormalizeOr(Lerp(fingersDir, Vec3{ 0.0f, 0.0f, 1.0f }, gw), fingersDir);
+							palmDir = NormalizeOr(Lerp(palmDir, forward, gw), palmDir);
 						}
 						Vec3 elbowPole = (shoulder + rest) * 0.5f + sideAxis * 0.3f - forward * 0.2f;
 						rig->Limbs().SetLimbTarget(arm, rest, elbowPole, armWeight);
@@ -8403,6 +8622,23 @@ namespace
 			HandVariationSnapshot handSnap = CaptureGrippingHands(*pose, model, weapon);
 			ApplyPoseVariation(*pose);
 			if (weapon && handSnap.count > 0) AdjustWeaponFrameForVariation(*pose, model, *weapon, handSnap);
+			if (sportState.gestureWeight > 1.0e-4f)
+			{
+				// A small nod: the head dips and rises once over the gesture
+				constexpr float NOD_RADIANS = 0.22f; // About 12 degrees down at the bottom of the nod
+				float total = max(0.2f, Weapons().exchange.sportGestureSeconds);
+				float dip = 0.5f - 0.5f * cosf(2.0f * 3.14159265f * clamp(sportState.gestureElapsed / total, 0.0f, 1.0f));
+				if (headBone >= 0 && headBone < pose->BoneCount())
+				{
+					Quat cur = DisplayedLocalRotation(*pose, headBone);
+					Matrix4x4 curM = Matrix4x4::Identity();
+					Matrix4x4::FromQuat(cur, curM);
+					Matrix4x4 deltaM = PoseRotationAboutAxis(Vec3{ 0, 1, 0 }, Radians{ NOD_RADIANS * dip * sportState.gestureWeight });
+					Quat turned;
+					Matrix4x4::GetRotationQuat(curM * deltaM, turned);
+					SetDisplayedLocalRotation(*pose, headBone, turned);
+				}
+			}
 			if (tauntState.isActive && tauntState.weight > 1.0e-4f)
 			{
 				HandVariationSnapshot tauntSnap = CaptureGrippingHands(*pose, model, weapon, true);
@@ -9439,6 +9675,7 @@ namespace
 			strafeState.isEvade = isEvade;
 			strafeState.isEvadeBack = isEvadeBack;
 			strafeState.isFacingCorrection = isFacingCorrection;
+			strafeState.isSportBack = false;
 			strafeState.dirSign = dirSign >= 0 ? 1 : -1;
 			strafeState.elapsed = 0.0f;
 			strafeState.duration = max(0.25f, duration);
@@ -9829,7 +10066,11 @@ namespace
 			// A facing correction gives way to the other fighter's strike, so that her defence, which runs while she is not strafing, can parry or evade it
 			bool abortForIncoming = !strafeState.isEvade && other && other->IsStrikeComing() && (strafeState.isFacingCorrection || liveFacingErr < 1.15f);
 			bool facingDone = strafeState.isFacingCorrection && !strafeState.isEvade && strafeState.elapsed >= 0.45f && liveFacingErr < 0.14f;
-			if (abortForIncoming || facingDone || strafeState.elapsed >= strafeState.duration)
+			// A step back out of a strike stops at the further edge of the guard band, rather than carrying her well out of reach
+			bool evadeBackAtBand = strafeState.isEvade && strafeState.isEvadeBack && !strafeState.isSportBack && IsBeyondGuardBand();
+			// The victor's walk back ends at the safe distance, or when the sportsmanship is over
+			bool sportBackDone = strafeState.isSportBack && (sportState.phase != ESportPhase::BackingOff || FloorDistanceToOther() >= SportSafeDistance());
+			if (abortForIncoming || facingDone || evadeBackAtBand || sportBackDone || strafeState.elapsed >= strafeState.duration)
 			{
 				FinishStrafe(bodyToWorld, abortForIncoming);
 			}
@@ -12471,8 +12712,8 @@ namespace
 		static constexpr float PUNCH_KNUCKLE_AHEAD = 0.07f;       // From the wrist to the knuckles of the closed fist, along the forearm
 		static constexpr float PUNCH_MAX_EXTENSION = 0.985f;      // Of the arm's length: the elbow never locks straight
 		static constexpr float PUNCH_SHOULDER_AIM_DEG = 12.0f;    // The most the chest turns to bring the shoulder behind a punch aimed off the line
-		static constexpr float UNARM_MAKE_ROOM_FOR_KICK = 0.35f;   // The chance, when a punch can land but a kick is only too close, that she steps back to make room for the kick
-		static constexpr float UNARM_ROOM_MAX_SECONDS = 1.6f;     // The longest she steps back or in to make room for a chosen attack before she attacks with what she can
+		static constexpr float UNARM_MAKE_ROOM_FOR_KICK = 0.15f;   // The chance, when a punch can land but a kick is only too close, that she steps back to make room for the kick
+		static constexpr float UNARM_ROOM_MAX_SECONDS = 0.7f;     // The longest she steps back or in to make room for a chosen attack before she attacks with what she can
 		static constexpr float UNARM_ROOM_MARGIN = 0.04f;         // Room past the least distance of an attack before she stops stepping back for it
 		static constexpr float UNARM_ANGLE_MARGIN_DEG = 6.0f;     // And degrees inside its widest angle
 		static constexpr float UNARM_MAX_OFF_ANGLE_DEG = 45.0f;   // A target further off her facing than this is not attacked
@@ -12953,6 +13194,7 @@ namespace
 				if (fit == EUnarmedFit::Fits) done = true;
 				else if (unarmedRoomDir > 0) done = true; // Too far: the attack's own approach closes the distance
 				else if (footwork->Travel() <= BehindTravelLimit() + 0.05f) done = true;
+				else if (IsBeyondGuardBand()) done = true; // Making room never takes her back past the guard band
 			}
 			if (!done)
 			{

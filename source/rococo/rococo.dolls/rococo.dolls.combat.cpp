@@ -537,7 +537,8 @@ namespace Rococo::Dolls::Combat
 
 					float toStandOff = withdrawalShare * max(0.0f, settings.standOffDistance - distanceToTarget);
 					float toDistance = max(0.0f, withdrawalShare * settings.withdrawDistance - withdrawn);
-					float left = max(toStandOff, toDistance);
+					// Out of measure once she is at the stand off: going back the withdraw distance as well carried her past it when she began close to it
+					float left = distanceToTarget >= settings.standOffDistance ? 0.0f : max(toStandOff, toDistance);
 					if (left <= 0.02f || !canWithdraw)
 					{
 						sequences++;

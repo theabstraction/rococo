@@ -360,17 +360,22 @@
 	(MinAttacks 1)            // Attacks in a sequence
 	(MaxAttacks 2)
 	(Aggression 0.5)          // The slider's start
-	(CautiousWaitMin 3.5)     // Seconds between sequences at aggression 0
-	(CautiousWaitMax 4.5)
-	(BalancedWaitMin 1.2)    // Seconds between sequences at aggression 0.5
-	(BalancedWaitMax 1.8)
+	(CautiousWaitMin 1.5)     // Seconds between sequences at aggression 0
+	(CautiousWaitMax 2.2)
+	(BalancedWaitMin 0.3)    // Seconds between sequences at aggression 0.5
+	(BalancedWaitMax 0.7)
 	(AggressiveWaitMin 0.0)   // And at aggression 1: none
 	(AggressiveWaitMax 0.0)
 	(WaitJitter 0.1)          // Each wait a tenth shorter or longer, at random
 	(TwoAttackChanceCalm 0.2)       // The chance of a two attack sequence at aggression 0
 	(TwoAttackChanceAggressive 1.0) // And at aggression 1
 	(WithdrawDistance 0.6)    // After a sequence she goes back at least this far, metres
-	(StandOffDistance 1.8)    // And until she is this far from the dummy's chest, metres
+	(StandOffDistance 1.8)    // And until she is this far from the dummy's chest, metres. Used only while her reach has not been measured
+	(GuardPacesMin 1.0)       // The guard stands this many paces beyond the longer measured reach of the two, weapon included. A pace is her attacking step, StepDistance, scaled by her leg
+	(GuardPacesMax 2.0)       // After a sequence she withdraws to this many paces beyond that reach, and never backpedals further
+	(RagdollSportSeconds 0.10) // The other fighter down in a ragdoll longer than this, the victor walks back to the safe distance and holds, seconds
+	(SportWalkSpeed 1.2)      // Her pace walking back then, a normal walk, metres a second
+	(SportGestureSeconds 1.4) // The friendly gesture she makes at the safe distance while the other is still down, seconds
 	(WithdrawSpeed 1.0)       // Metres a second going back
 	(RelentlessAggression 0.9) // Above this her withdrawal shortens, to none at aggression 1, where she attacks on without going back
 	(HeightTolerance 0.35)    // An attack striking further than this from the spot's height is not effective there, metres
