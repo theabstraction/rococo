@@ -2059,8 +2059,12 @@ namespace Rococo::Apparel
 				AddApparelProfileTime(sdfSlot, colTimings.sdfBuildTicks);
 				AddApparelProfileCount(sdfSlot, colTimings.sdfVoxels);
 				if (colTimings.sdfUploadTicks > 0) AddApparelProfileTime(EApparelProfileSlot::GenShirtDrapeSdfUpload, colTimings.sdfUploadTicks);
-				Time::ticks accountedTicks = colTimings.weldAndGridTicks + colTimings.sdfBuildTicks + colTimings.sdfUploadTicks;
-				AddApparelProfileTime(EApparelProfileSlot::GenShirtDrapeOther, drapeSetupTotal > accountedTicks ? (drapeSetupTotal - accountedTicks) : 0);
+				AddApparelProfileTime(EApparelProfileSlot::GenShirtDrapePinSnap, colTimings.pinSnapTicks);
+				AddApparelProfileTime(EApparelProfileSlot::GenShirtDrapeArmholes, colTimings.armholeConformTicks);
+				EApparelProfileSlot projSlot = colTimings.projectOutOnGpu ? EApparelProfileSlot::GenShirtDrapeProjectGpu : EApparelProfileSlot::GenShirtDrapeProjectCpu;
+				AddApparelProfileTime(projSlot, colTimings.projectOutTicks);
+				Time::ticks accountedTicks = colTimings.weldAndGridTicks + colTimings.sdfBuildTicks + colTimings.sdfUploadTicks + colTimings.pinSnapTicks + colTimings.armholeConformTicks + colTimings.projectOutTicks;
+				AddApparelProfileTime(EApparelProfileSlot::GenShirtDrapeLoad, drapeSetupTotal > accountedTicks ? (drapeSetupTotal - accountedTicks) : 0);
 
 				const bool usedGpuSettle = physics->IsUsingGPU();
 				for (int32 frame = 0; frame < SETTLE_FRAMES; frame++)

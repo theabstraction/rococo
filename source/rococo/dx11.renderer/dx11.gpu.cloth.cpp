@@ -278,7 +278,9 @@ namespace
 		AutoRelease<ID3D11ComputeShader> normalsVert;
 		AutoRelease<ID3D11ComputeShader> sdfSplat;
 		AutoRelease<ID3D11ComputeShader> sdfFinalize;
+		AutoRelease<ID3D11ComputeShader> projectOut;
 		bool hasSdfBuild = false;
+		bool hasProjectOut = false;
 	};
 
 	struct alignas(16) GPUClothSdfBuildCB
@@ -837,6 +839,120 @@ namespace
 			hasPartitionBuf = true;
 		}
 
+		bool CanProjectOut() const override
+		{
+			return shaders.hasProjectOut && hasSdf;
+		}
+
+		bool ProjectOut(const GPUClothProjectOutDesc& desc) override
+		{
+			if (!CanProjectOut() || particleCount == 0 || particles[currentParticleBuf].buffer == nullptr)
+			{
+				return false;
+			}
+
+			const UINT pGroups = DispatchCount(particleCount);
+			const UINT tGroups = triangleCount > 0 ? DispatchCount(triangleCount) : 0;
+			const UINT eGroups = edgeCount > 0 ? DispatchCount(edgeCount) : 0;
+
+			GPUClothCB cb;
+			cb.particleCount = particleCount;
+			cb.triangleCount = triangleCount;
+			cb.edgeCount = edgeCount;
+			cb.friction = 0.0f;
+			cb.hasSdf = 1u;
+			cb.hasPartitionPlane = (desc.hasPartitionPlane && hasPartitionBuf) ? 1u : 0u;
+			cb.partitionGap = desc.partitionGap;
+			cb.partitionOrigin = desc.partitionOrigin;
+			cb.partitionNormal = desc.partitionNormal;
+			cb.sdfOrigin = sdfOrigin;
+			cb.sdfInvStep = sdfInvStep;
+			cb.sdfValidLimit = sdfValidLimit;
+			cb.sdfMaxQuery = sdfMaxQuery;
+			cb.sdfDimX = sdfDimX;
+			cb.sdfDimY = sdfDimY;
+			cb.sdfDimZ = sdfDimZ;
+			cb.sdfClearance = sdfClearance;
+			cb.sdfInsideDepth = min(max(0.0f, desc.searchDepth), sdfMaxQuery);
+			cb.groupCount = pGroups;
+
+			EnsureConstantBuffer();
+			WriteCB(cb);
+
+			auto runParticleProject = [&]()
+			{
+				ID3D11ShaderResourceView* srvs[1] = { sdfSrv };
+				ID3D11UnorderedAccessView* uavs[1] = { particles[currentParticleBuf].uav };
+				dc.CSSetShaderResources(0, 1, srvs);
+				dc.CSSetUnorderedAccessViews(0, 1, uavs, nullptr);
+				dc.CSSetShader(shaders.projectOut, nullptr, 0);
+				dc.Dispatch(pGroups, 1, 1);
+				ClearComputeBindings();
+			};
+
+			// 1. Initial particle project-out
+			runParticleProject();
+
+			// 2. Chord project-out passes (particles start at rest, so chords preserve position == previous)
+			for (int32 cp = 0; cp < desc.chordPasses; cp++)
+			{
+				if (edgeCount > 0 && edges.srv != nullptr && particleEdgeOffsets.srv != nullptr && particleEdges.srv != nullptr)
+				{
+					ID3D11ShaderResourceView* eSrvs[3] = { particles[currentParticleBuf].srv, edges.srv, sdfSrv };
+					ID3D11UnorderedAccessView* eUavs[1] = { chordEdgeDeltas.uav };
+					dc.CSSetShaderResources(0, 3, eSrvs);
+					dc.CSSetUnorderedAccessViews(0, 1, eUavs, nullptr);
+					dc.CSSetShader(shaders.chordsEdge, nullptr, 0);
+					dc.Dispatch(eGroups, 1, 1);
+					ClearComputeBindings();
+
+					ID3D11ShaderResourceView* eaSrvs[3] = { particleEdgeOffsets.srv, particleEdges.srv, chordEdgeDeltas.srv };
+					ID3D11UnorderedAccessView* eaUavs[1] = { particles[currentParticleBuf].uav };
+					dc.CSSetShaderResources(0, 3, eaSrvs);
+					dc.CSSetUnorderedAccessViews(0, 1, eaUavs, nullptr);
+					dc.CSSetShader(shaders.chordsApply, nullptr, 0);
+					dc.Dispatch(pGroups, 1, 1);
+					ClearComputeBindings();
+				}
+
+				if (triangleCount > 0 && triangles.srv != nullptr && particleTriOffsets.srv != nullptr && particleTris.srv != nullptr)
+				{
+					ID3D11ShaderResourceView* tSrvs[3] = { particles[currentParticleBuf].srv, triangles.srv, sdfSrv };
+					ID3D11UnorderedAccessView* tUavs[1] = { chordTriDeltas.uav };
+					dc.CSSetShaderResources(0, 3, tSrvs);
+					dc.CSSetUnorderedAccessViews(0, 1, tUavs, nullptr);
+					dc.CSSetShader(shaders.chordsTri, nullptr, 0);
+					dc.Dispatch(tGroups, 1, 1);
+					ClearComputeBindings();
+
+					ID3D11ShaderResourceView* taSrvs[3] = { particleTriOffsets.srv, particleTris.srv, chordTriDeltas.srv };
+					ID3D11UnorderedAccessView* taUavs[1] = { particles[currentParticleBuf].uav };
+					dc.CSSetShaderResources(0, 3, taSrvs);
+					dc.CSSetUnorderedAccessViews(0, 1, taUavs, nullptr);
+					dc.CSSetShader(shaders.chordsApply, nullptr, 0);
+					dc.Dispatch(pGroups, 1, 1);
+					ClearComputeBindings();
+				}
+			}
+
+			// 3. Final particle project-out
+			runParticleProject();
+
+			// 4. Optional partition plane (e.g. trouser sagittal midline)
+			if (cb.hasPartitionPlane != 0)
+			{
+				ID3D11ShaderResourceView* pSrvs[1] = { partitionSides.srv };
+				ID3D11UnorderedAccessView* pUavs[1] = { particles[currentParticleBuf].uav };
+				dc.CSSetShaderResources(0, 1, pSrvs);
+				dc.CSSetUnorderedAccessViews(0, 1, pUavs, nullptr);
+				dc.CSSetShader(shaders.partition, nullptr, 0);
+				dc.Dispatch(pGroups, 1, 1);
+				ClearComputeBindings();
+			}
+
+			return true;
+		}
+
 		bool Step(const GPUClothStepDesc& desc) override
 		{
 			if (particleCount == 0 || desc.stepsToRun <= 0 || desc.substepsPerStep <= 0 || !(desc.substepSeconds > 0.0f))
@@ -1243,6 +1359,18 @@ namespace
 					shaders.sdfSplat = nullptr;
 					shaders.sdfFinalize = nullptr;
 					shaders.hasSdfBuild = false;
+				}
+
+				try
+				{
+					LoadCS("!shaders/compiled/cloth.project.cs", shaders.projectOut);
+					shaders.hasProjectOut = true;
+				}
+				catch (IException&)
+				{
+					// Optional GPU project-out shader not yet compiled; ClothPhysics falls back to CPU project-out
+					shaders.projectOut = nullptr;
+					shaders.hasProjectOut = false;
 				}
 			}
 		}

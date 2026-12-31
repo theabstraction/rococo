@@ -1255,7 +1255,7 @@ namespace
 			ClearSdf();
 			if (triangles.empty()) return;
 
-			float maxQuery = max(settings.clearance > 0 ? settings.clearance : 0.02f, settings.insideDepth);
+			float maxQuery = max(max(settings.clearance > 0 ? settings.clearance : 0.02f, settings.insideDepth), settings.sdfBandDepth);
 			if (maxQuery <= 0) return;
 
 			const MeshTriangle* tris = triangles.data();

@@ -429,10 +429,13 @@ namespace Rococo::Tailor
 			Time::ticks weldAndGridTicks = 0;
 			Time::ticks sdfBuildTicks = 0;
 			Time::ticks sdfUploadTicks = 0;
-			Time::ticks postMeshTicks = 0;
+			Time::ticks pinSnapTicks = 0;
+			Time::ticks armholeConformTicks = 0;
+			Time::ticks projectOutTicks = 0;
 			int32 keptTriangles = 0;
 			int32 sdfVoxels = 0;
 			bool sdfBuiltOnGpu = false;
+			bool projectOutOnGpu = false;
 		};
 		virtual void GetLastColliderSetupTimings(OUT ColliderSetupTimings& timings) const = 0;
 	};

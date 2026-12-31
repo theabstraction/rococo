@@ -790,6 +790,8 @@ namespace
 			return found;
 		}
 
+
+
 		// The drafted shirt does not start where it should round the armholes. The elliptic cylinder of the bodices bridges the hollow of the upper chest in front
 		// of the shoulders, so the front bodice beside the armhole starts 20 to 29 mm off the skin and settles bridging it by more than 30 mm. The underarm and the
 		// rear armhole seams are welded to the mean of placements that straddle the armpit, so they start up to 28 mm inside the body and the sleeve: the projection
@@ -800,20 +802,7 @@ namespace
 		// Pinned particles (the neckline and the shoulder seams) are left to SnapPinnedToMesh
 		void ConformArmholesToMesh(const Vec3* vertices, int32 vertexCount, const Maths::Triangulation::IndexTriangle* meshTriangles, int32 triangleCount, float clearance)
 		{
-			if (colliders.empty() || loaded.empty() || !vertices || !meshTriangles) return;
-
-			std::vector<Vec3> verts(vertices, vertices + vertexCount);
-			std::vector<Maths::Triangulation::IndexTriangle> tris;
-			float volume = 0.0f;
-			for (int32 t = 0; t < triangleCount; t++)
-			{
-				auto& tri = meshTriangles[t];
-				if (tri.a < 0 || tri.b < 0 || tri.c < 0 || tri.a >= vertexCount || tri.b >= vertexCount || tri.c >= vertexCount) continue;
-				tris.push_back(tri);
-				volume += Dot(verts[(size_t)tri.a], Cross(verts[(size_t)tri.b], verts[(size_t)tri.c]));
-			}
-			if (tris.empty()) return;
-			float orientation = volume < 0.0f ? -1.0f : 1.0f;
+			if (colliders.empty() || loaded.empty() || !vertices || !meshTriangles || vertexCount <= 0 || triangleCount <= 0) return;
 
 			// The torso capsules: the straighter upright of them, against the lateral upper arms. Up is along them, towards the neck, which is the end nearer the upper arms
 			Vec3 up{ 0, 0, 1 };
@@ -896,69 +885,251 @@ namespace
 				if (!beyondArm) inBand[i] = 1;
 			}
 
+			// Identify particles adjacent to the armhole band and compute their tight AABB so we only index local collider triangles
+			std::vector<char> nearBand = inBand;
+			const int32* edgePtr = edges.data();
+			size_t edgePairCount = edges.size() / 2;
+			std::vector<int32> bandEdges;
+			bandEdges.reserve(edgePairCount);
+			for (size_t ep = 0; ep < edgePairCount; ep++)
+			{
+				int32 ei = edgePtr[2 * ep];
+				int32 ej = edgePtr[2 * ep + 1];
+				if (inBand[(size_t)ei] || inBand[(size_t)ej])
+				{
+					bandEdges.push_back(ei);
+					bandEdges.push_back(ej);
+					nearBand[(size_t)ei] = 1;
+					nearBand[(size_t)ej] = 1;
+				}
+			}
+
+			Vec3 bandMin{ FLT_MAX, FLT_MAX, FLT_MAX };
+			Vec3 bandMax{ -FLT_MAX, -FLT_MAX, -FLT_MAX };
+			std::vector<int32> nearFreeParticles;
+			nearFreeParticles.reserve(n);
+			const Vec3* loadedPtr = loaded.data();
+			for (size_t i = 0; i < n; i++)
+			{
+				if (!nearBand[i]) continue;
+				const Vec3& p = loadedPtr[i];
+				bandMin.x = min(bandMin.x, p.x); bandMin.y = min(bandMin.y, p.y); bandMin.z = min(bandMin.z, p.z);
+				bandMax.x = max(bandMax.x, p.x); bandMax.y = max(bandMax.y, p.y); bandMax.z = max(bandMax.z, p.z);
+				if (!isPinned[i]) nearFreeParticles.push_back((int32)i);
+			}
+			if (nearFreeParticles.empty()) return;
+
+			// Compute mesh orientation and filter collider triangles to the armhole band AABB (+15 cm margin)
+			double volume = 0.0;
+			for (int32 t = 0; t < triangleCount; t++)
+			{
+				const auto& tri = meshTriangles[t];
+				if (tri.a < 0 || tri.b < 0 || tri.c < 0 || tri.a >= vertexCount || tri.b >= vertexCount || tri.c >= vertexCount) continue;
+				volume += (double)Dot(vertices[tri.a], Cross(vertices[tri.b], vertices[tri.c]));
+			}
+			float orientation = volume < 0.0 ? -1.0f : 1.0f;
+
+			constexpr float BAND_MARGIN = 0.15f;
+			Vec3 boxMin{ bandMin.x - BAND_MARGIN, bandMin.y - BAND_MARGIN, bandMin.z - BAND_MARGIN };
+			Vec3 boxMax{ bandMax.x + BAND_MARGIN, bandMax.y + BAND_MARGIN, bandMax.z + BAND_MARGIN };
+
+			struct ArmholeTri
+			{
+				Vec3 a, b, c, normal;
+			};
+			std::vector<ArmholeTri> localTris;
+			localTris.reserve(2048);
+			for (int32 t = 0; t < triangleCount; t++)
+			{
+				const auto& tri = meshTriangles[t];
+				if (tri.a < 0 || tri.b < 0 || tri.c < 0 || tri.a >= vertexCount || tri.b >= vertexCount || tri.c >= vertexCount) continue;
+				const Vec3& va = vertices[tri.a];
+				const Vec3& vb = vertices[tri.b];
+				const Vec3& vc = vertices[tri.c];
+				if (max(va.x, max(vb.x, vc.x)) < boxMin.x || min(va.x, min(vb.x, vc.x)) > boxMax.x) continue;
+				if (max(va.y, max(vb.y, vc.y)) < boxMin.y || min(va.y, min(vb.y, vc.y)) > boxMax.y) continue;
+				if (max(va.z, max(vb.z, vc.z)) < boxMin.z || min(va.z, min(vb.z, vc.z)) > boxMax.z) continue;
+				ArmholeTri at;
+				at.a = va; at.b = vb; at.c = vc;
+				at.normal = NormalizeOr(Cross(vb - va, vc - va) * orientation, Vec3{ 0, 0, 1 }, 1.0e-12f);
+				localTris.push_back(at);
+			}
+			if (localTris.empty()) return;
+
+			// Flat 3D uniform grid over localTris with raw pointers (Debug-friendly; ~20-60 tris/query vs 22k brute force)
+			constexpr float CELL_SIZE = 0.03f;
+			constexpr float INV_CELL = 1.0f / CELL_SIZE;
+			int32 gx = max(1, (int32)ceilf((boxMax.x - boxMin.x) * INV_CELL));
+			int32 gy = max(1, (int32)ceilf((boxMax.y - boxMin.y) * INV_CELL));
+			int32 gz = max(1, (int32)ceilf((boxMax.z - boxMin.z) * INV_CELL));
+			int32 gStrideY = gx;
+			int32 gStrideZ = gx * gy;
+			int32 totalCells = gStrideZ * gz;
+			std::vector<int32> cellCounts((size_t)totalCells, 0);
+			int32* countsPtr = cellCounts.data();
+			const ArmholeTri* lTris = localTris.data();
+			int32 lTriCount = (int32)localTris.size();
+
+			for (int32 ti = 0; ti < lTriCount; ti++)
+			{
+				const ArmholeTri& at = lTris[ti];
+				int32 x0 = clamp((int32)floorf((min(at.a.x, min(at.b.x, at.c.x)) - boxMin.x) * INV_CELL), 0, gx - 1);
+				int32 x1 = clamp((int32)floorf((max(at.a.x, max(at.b.x, at.c.x)) - boxMin.x) * INV_CELL), 0, gx - 1);
+				int32 y0 = clamp((int32)floorf((min(at.a.y, min(at.b.y, at.c.y)) - boxMin.y) * INV_CELL), 0, gy - 1);
+				int32 y1 = clamp((int32)floorf((max(at.a.y, max(at.b.y, at.c.y)) - boxMin.y) * INV_CELL), 0, gy - 1);
+				int32 z0 = clamp((int32)floorf((min(at.a.z, min(at.b.z, at.c.z)) - boxMin.z) * INV_CELL), 0, gz - 1);
+				int32 z1 = clamp((int32)floorf((max(at.a.z, max(at.b.z, at.c.z)) - boxMin.z) * INV_CELL), 0, gz - 1);
+				for (int32 iz = z0; iz <= z1; iz++)
+					for (int32 iy = y0; iy <= y1; iy++)
+						for (int32 ix = x0; ix <= x1; ix++)
+							countsPtr[iz * gStrideZ + iy * gStrideY + ix]++;
+			}
+
+			std::vector<int32> cellOffsets((size_t)totalCells + 1, 0);
+			int32* offPtr = cellOffsets.data();
+			for (int32 c = 0; c < totalCells; c++) offPtr[c + 1] = offPtr[c] + countsPtr[c];
+			std::vector<int32> cellTris((size_t)offPtr[totalCells]);
+			int32* cTrisPtr = cellTris.data();
+			std::vector<int32> cursor(cellOffsets.begin(), cellOffsets.begin() + totalCells);
+			int32* curPtr = cursor.data();
+
+			for (int32 ti = 0; ti < lTriCount; ti++)
+			{
+				const ArmholeTri& at = lTris[ti];
+				int32 x0 = clamp((int32)floorf((min(at.a.x, min(at.b.x, at.c.x)) - boxMin.x) * INV_CELL), 0, gx - 1);
+				int32 x1 = clamp((int32)floorf((max(at.a.x, max(at.b.x, at.c.x)) - boxMin.x) * INV_CELL), 0, gx - 1);
+				int32 y0 = clamp((int32)floorf((min(at.a.y, min(at.b.y, at.c.y)) - boxMin.y) * INV_CELL), 0, gy - 1);
+				int32 y1 = clamp((int32)floorf((max(at.a.y, max(at.b.y, at.c.y)) - boxMin.y) * INV_CELL), 0, gy - 1);
+				int32 z0 = clamp((int32)floorf((min(at.a.z, min(at.b.z, at.c.z)) - boxMin.z) * INV_CELL), 0, gz - 1);
+				int32 z1 = clamp((int32)floorf((max(at.a.z, max(at.b.z, at.c.z)) - boxMin.z) * INV_CELL), 0, gz - 1);
+				for (int32 iz = z0; iz <= z1; iz++)
+					for (int32 iy = y0; iy <= y1; iy++)
+						for (int32 ix = x0; ix <= x1; ix++)
+							cTrisPtr[curPtr[iz * gStrideZ + iy * gStrideY + ix]++] = ti;
+			}
+
+			std::vector<uint32> stamps((size_t)lTriCount, 0);
+			uint32* stampPtr = stamps.data();
+			uint32 curStamp = 0;
+
+			auto nearestLocal = [&](cr_vec3 p, OUT Vec3& q, OUT Vec3& normal, OUT float& signedDistance) -> bool
+			{
+				if (++curStamp == 0)
+				{
+					for (int32 k = 0; k < lTriCount; k++) stampPtr[k] = 0;
+					curStamp = 1;
+				}
+				int32 cx = clamp((int32)floorf((p.x - boxMin.x) * INV_CELL), 0, gx - 1);
+				int32 cy = clamp((int32)floorf((p.y - boxMin.y) * INV_CELL), 0, gy - 1);
+				int32 cz = clamp((int32)floorf((p.z - boxMin.z) * INV_CELL), 0, gz - 1);
+				float best = FLT_MAX;
+				bool found = false;
+				int32 maxRing = max(gx, max(gy, gz));
+				for (int32 ring = 0; ring <= maxRing; ring++)
+				{
+					if (found)
+					{
+						float minPossible = max(0.0f, (float)(ring - 1) * CELL_SIZE);
+						if (minPossible * minPossible >= best) break;
+					}
+					int32 x0 = max(0, cx - ring), x1 = min(gx - 1, cx + ring);
+					int32 y0 = max(0, cy - ring), y1 = min(gy - 1, cy + ring);
+					int32 z0 = max(0, cz - ring), z1 = min(gz - 1, cz + ring);
+					for (int32 iz = z0; iz <= z1; iz++)
+					{
+						bool zShell = (iz == cz - ring || iz == cz + ring);
+						int32 zBase = iz * gStrideZ;
+						for (int32 iy = y0; iy <= y1; iy++)
+						{
+							bool yzShell = zShell || (iy == cy - ring || iy == cy + ring);
+							int32 yzBase = zBase + iy * gStrideY;
+							for (int32 ix = x0; ix <= x1; ix++)
+							{
+								if (!yzShell && ix != cx - ring && ix != cx + ring) continue;
+								int32 cell = yzBase + ix;
+								int32 s0 = offPtr[cell], s1 = offPtr[cell + 1];
+								for (int32 s = s0; s < s1; s++)
+								{
+									int32 ti = cTrisPtr[s];
+									if (stampPtr[ti] == curStamp) continue;
+									stampPtr[ti] = curStamp;
+									const ArmholeTri& at = lTris[ti];
+									Vec3 w{ 0, 0, 0 };
+									Vec3 cp = GetClosestPointOnTriangle(p, at.a, at.b, at.c, OUT w);
+									float d2 = LengthSq(cp - p);
+									if (d2 < best)
+									{
+										best = d2;
+										q = cp;
+										normal = at.normal;
+										found = true;
+									}
+								}
+							}
+						}
+					}
+				}
+				if (found) signedDistance = sqrtf(best) * (Dot(p - q, normal) < 0.0f ? -1.0f : 1.0f);
+				return found;
+			};
+
 			std::vector<Vec3> placed = loaded;
+			Vec3* placedPtr = placed.data();
 			for (size_t i = 0; i < n; i++)
 			{
 				if (!inBand[i]) continue;
 				Vec3 q{ 0, 0, 0 };
 				Vec3 normal{ 0, 0, 1 };
 				float sd = 0.0f;
-				if (!NearestOnMesh(placed[i], verts, tris, orientation, q, normal, sd)) continue;
+				if (!nearestLocal(placedPtr[i], q, normal, sd)) continue;
 				if (sd < standOff && sd < clearance + 0.002f)
 				{
-					placed[i] = q + normal * standOff;
+					placedPtr[i] = q + normal * standOff;
 				}
 				else if (sd > standOff + 0.005f && Dot(normal, forward) > 0.3f)
 				{
-					placed[i] = q + normal * (standOff + 0.4f * (sd - standOff));
+					placedPtr[i] = q + normal * (standOff + 0.4f * (sd - standOff));
 				}
-			}
-
-			std::vector<std::vector<int32>> neighbours(n);
-			for (size_t e = 0; e + 1 < edges.size(); e += 2)
-			{
-				neighbours[(size_t)edges[e]].push_back(edges[e + 1]);
-				neighbours[(size_t)edges[e + 1]].push_back(edges[e]);
 			}
 
 			// The particles can be off the skin while the flat chords between them, across the crease of the armpit, cut into it. The projection of the chords
 			// then pushes the seam particles out sideways and folds the sleeve against the bodice. So each edge with an end in the band whose middle is nearer
 			// the skin than the chord clearance is lifted out along the skin's outward normal, by moving its free ends, until its middle is clear
 			float chordClear = max(clearance, 0.004f);
+			const int32* bandEdgePtr = bandEdges.data();
+			size_t bandEdgePairs = bandEdges.size() / 2;
+			const int32* nearFreePtr = nearFreeParticles.data();
+			size_t nearFreeCount = nearFreeParticles.size();
 			for (int32 pass = 0; pass < 6; pass++)
 			{
 				int32 moved = 0;
-				for (size_t e = 0; e + 1 < edges.size(); e += 2)
+				for (size_t e = 0; e < bandEdgePairs; e++)
 				{
-					int32 i = edges[e];
-					int32 j = edges[e + 1];
-					if (!inBand[(size_t)i] && !inBand[(size_t)j]) continue;
-					Vec3 middle = (placed[(size_t)i] + placed[(size_t)j]) * 0.5f;
+					int32 i = bandEdgePtr[2 * e];
+					int32 j = bandEdgePtr[2 * e + 1];
+					Vec3 middle = (placedPtr[i] + placedPtr[j]) * 0.5f;
 					Vec3 q{ 0, 0, 0 };
 					Vec3 normal{ 0, 0, 1 };
 					float sd = 0.0f;
-					if (!NearestOnMesh(middle, verts, tris, orientation, q, normal, sd) || sd >= chordClear) continue;
+					if (!nearestLocal(middle, q, normal, sd) || sd >= chordClear) continue;
 					bool freeI = !isPinned[(size_t)i];
 					bool freeJ = !isPinned[(size_t)j];
 					if (!freeI && !freeJ) continue;
 					float share = freeI && freeJ ? 0.5f : 1.0f;
 					Vec3 push = normal * ((chordClear - sd) * share);
-					if (freeI) placed[(size_t)i] = placed[(size_t)i] + push;
-					if (freeJ) placed[(size_t)j] = placed[(size_t)j] + push;
+					if (freeI) placedPtr[i] = placedPtr[i] + push;
+					if (freeJ) placedPtr[j] = placedPtr[j] + push;
 					moved++;
 				}
-				for (size_t i = 0; i < n; i++)
+				for (size_t k = 0; k < nearFreeCount; k++)
 				{
-					if (isPinned[i]) continue;
-					bool near = inBand[i] != 0;
-					for (int32 k : neighbours[i]) if (inBand[(size_t)k]) near = true;
-					if (!near) continue;
+					int32 i = nearFreePtr[k];
 					Vec3 q{ 0, 0, 0 };
 					Vec3 normal{ 0, 0, 1 };
 					float sd = 0.0f;
-					if (NearestOnMesh(placed[i], verts, tris, orientation, q, normal, sd) && sd < standOff)
+					if (nearestLocal(placedPtr[i], q, normal, sd) && sd < standOff)
 					{
-						placed[i] = q + normal * standOff;
+						placedPtr[i] = q + normal * standOff;
 					}
 				}
 				if (moved == 0) break;
@@ -972,9 +1143,29 @@ namespace
 			}
 		}
 
-		void ProjectOutOfMesh()
+		bool ProjectOutOfMesh()
 		{
-			if (!hasMesh || particles.empty()) return;
+			if (!hasMesh || particles.empty()) return false;
+
+			if (useGpuSdf && gpuSdfBuiltOnGpu && EnsureGpuReady() && gpuInstance && gpuInstance->CanProjectOut())
+			{
+				Graphics::GPUClothProjectOutDesc desc;
+				desc.searchDepth = MESH_PROJECT_DEPTH;
+				desc.chordPasses = triangles.empty() ? 0 : CHORD_PROJECT_PASSES;
+				desc.hasPartitionPlane = !partitionSides.empty();
+				desc.partitionOrigin = partitionOrigin;
+				desc.partitionNormal = partitionNormal;
+				desc.partitionGap = partitionGap;
+				if (gpuInstance->ProjectOut(desc))
+				{
+					cpuParticlesDirty = true;
+					cpuNormalsDirty = true;
+					gpuNormalsValid = false;
+					return true;
+				}
+			}
+
+			SyncParticlesToCpu();
 			int32 moved = mesh->ProjectOut(particles.data(), (int32)particles.size(), MESH_PROJECT_DEPTH);
 			for (int32 pass = 0; pass < CHORD_PROJECT_PASSES && !triangles.empty(); pass++)
 			{
@@ -987,6 +1178,9 @@ namespace
 				if (!partitionSides.empty()) SolvePartitionPlane(particles.data(), (int32)particles.size());
 				UpdateNormals();
 			}
+			gpuParticlesDirty = true;
+			gpuNormalsValid = false;
+			return false;
 		}
 
 		float SubstepSeconds() const
@@ -1123,6 +1317,7 @@ namespace
 			ParticleMeshSettings meshSettings;
 			meshSettings.clearance = clearance;
 			meshSettings.buildSdf = false;
+			meshSettings.sdfBandDepth = (useGpuSdf && gpuSolver && gpuSolver->IsAvailable()) ? MESH_PROJECT_DEPTH : 0.0f;
 			if (!loaded.empty())
 			{
 				meshSettings.isCulled = true;
@@ -1196,13 +1391,17 @@ namespace
 				}
 			}
 
-			Time::ticks tPost0 = Time::TickCount();
+			Time::ticks tSnap0 = Time::TickCount();
 			if (hasMesh && !settings.skipPinnedSnap) SnapPinnedToMesh(vertices, vertexCount, meshTriangles, triangleCount, clearance);
+			Time::ticks tArm0 = Time::TickCount();
+			lastColliderTimings.pinSnapTicks = tArm0 - tSnap0;
 			if (hasMesh && !settings.skipPinnedSnap) ConformArmholesToMesh(vertices, vertexCount, meshTriangles, triangleCount, clearance);
-			ProjectOutOfMesh();
-			lastColliderTimings.postMeshTicks = Time::TickCount() - tPost0;
+			Time::ticks tProj0 = Time::TickCount();
+			lastColliderTimings.armholeConformTicks = tProj0 - tArm0;
 			gpuParticlesDirty = true;
 			gpuNormalsValid = false;
+			lastColliderTimings.projectOutOnGpu = ProjectOutOfMesh();
+			lastColliderTimings.projectOutTicks = Time::TickCount() - tProj0;
 		}
 
 		void Reset() override
@@ -1224,8 +1423,8 @@ namespace
 			cpuNormalsDirty = false;
 			gpuNormalsValid = false;
 			UpdateNormals();
-			ProjectOutOfMesh();
 			gpuParticlesDirty = true;
+			ProjectOutOfMesh();
 		}
 
 		int32 Advance(float dt) override

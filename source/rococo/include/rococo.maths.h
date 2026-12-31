@@ -1826,6 +1826,7 @@ namespace Rococo
 			Vec3 cullMax{ 0, 0, 0 };
 			float cullMargin = 0.1f;
 			bool buildSdf = true;         // If false, only the SDF grid metadata and collider triangles are prepared (e.g. for a GPU SDF build)
+			float sdfBandDepth = 0.0f;    // Optional minimum inside depth covered by the SDF narrow band (e.g. MESH_PROJECT_DEPTH for GPU project-out); 0 uses max(clearance, insideDepth)
 		};
 
 		struct ParticleMeshStats

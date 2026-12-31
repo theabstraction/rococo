@@ -77,6 +77,17 @@ namespace Rococo::Graphics
 		float partitionGap = 0.0f;
 	};
 
+	// Parameters for one-shot GPU project-out (particles + chord passes + final particle pass + optional partition plane)
+	struct GPUClothProjectOutDesc
+	{
+		float searchDepth = 0.08f;
+		int32 chordPasses = 4;
+		bool hasPartitionPlane = false;
+		Vec3 partitionOrigin{ 0, 0, 0 };
+		Vec3 partitionNormal{ 0, 1, 0 };
+		float partitionGap = 0.0f;
+	};
+
 	// One cloth simulation instance owned by a ClothPhysics object on the GPU
 	ROCOCO_INTERFACE IGPUClothInstance
 	{
@@ -88,6 +99,10 @@ namespace Rococo::Graphics
 		[[nodiscard]] virtual bool CanBuildSdf() const = 0;
 		// Builds the narrow-band 3D SDF directly on the GPU into the instance's Texture3D<float> (zero CPU readback)
 		virtual bool BuildSdf(const Maths::Physics::ParticleMeshSdfView& meta, const Maths::Physics::ParticleMeshSdfTriangle* triangles, int32 triangleCount) = 0;
+		// Returns true if the GPU project-out compute shader is loaded and an SDF is bound
+		[[nodiscard]] virtual bool CanProjectOut() const = 0;
+		// Projects particles and chords out of the bound 3D SDF on the GPU at rest (zero CPU readback)
+		virtual bool ProjectOut(const GPUClothProjectOutDesc& desc) = 0;
 		virtual void UploadPinTargets(const Vec3* pinStart, const Vec3* pinTargets, int32 count) = 0;
 		virtual void UploadTethers(const Vec3* targets, const float* stiffness, const float* maxDistance, int32 count) = 0;
 		virtual void UploadPartitionSides(const int8* sides, int32 count) = 0;

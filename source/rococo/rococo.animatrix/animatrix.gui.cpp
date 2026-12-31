@@ -2118,7 +2118,9 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				AddApparelProfileRow("    SDF build (GPU)", S::GenTrousersDrapeSdfGpu, true);
 				AddApparelProfileRow("    SDF build (CPU)", S::GenTrousersDrapeSdfCpu, true);
 				AddApparelProfileRow("    SDF upload", S::GenTrousersDrapeSdfUpload, true);
-				AddApparelProfileRow("    Links, project-out", S::GenTrousersDrapeOther, true);
+				AddApparelProfileRow("    Links and load", S::GenTrousersDrapeLinksLoad, true);
+				AddApparelProfileRow("    Project-out (GPU)", S::GenTrousersDrapeProjectGpu, true);
+				AddApparelProfileRow("    Project-out (CPU)", S::GenTrousersDrapeProjectCpu, true);
 				AddApparelProfileRow("  Settle (GPU)", S::GenTrousersSettleGpu, true);
 				AddApparelProfileRow("  Settle (CPU)", S::GenTrousersSettleCpu, true);
 				AddApparelProfileRow("  Settle readback", S::GenTrousersSettleReadback, true);
@@ -2136,7 +2138,11 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				AddApparelProfileRow("    SDF build (GPU)", S::GenShirtDrapeSdfGpu, true);
 				AddApparelProfileRow("    SDF build (CPU)", S::GenShirtDrapeSdfCpu, true);
 				AddApparelProfileRow("    SDF upload", S::GenShirtDrapeSdfUpload, true);
-				AddApparelProfileRow("    Snap, project-out", S::GenShirtDrapeOther, true);
+				AddApparelProfileRow("    Load and capsules", S::GenShirtDrapeLoad, true);
+				AddApparelProfileRow("    Pin snap", S::GenShirtDrapePinSnap, true);
+				AddApparelProfileRow("    Armhole conform", S::GenShirtDrapeArmholes, true);
+				AddApparelProfileRow("    Project-out (GPU)", S::GenShirtDrapeProjectGpu, true);
+				AddApparelProfileRow("    Project-out (CPU)", S::GenShirtDrapeProjectCpu, true);
 				AddApparelProfileRow("  Settle (GPU)", S::GenShirtSettleGpu, true);
 				AddApparelProfileRow("  Settle (CPU)", S::GenShirtSettleCpu, true);
 				AddApparelProfileRow("  Settle readback", S::GenShirtSettleReadback, true);

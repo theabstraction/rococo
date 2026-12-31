@@ -1142,7 +1142,9 @@ namespace Rococo::Apparel
 		GenTrousersDrapeSdfGpu,  // Narrow-band 3D SDF rasterization on GPU compute
 		GenTrousersDrapeSdfCpu,  // Narrow-band 3D SDF rasterization on CPU fallback
 		GenTrousersDrapeSdfUpload,// Uploading CPU-built 3D SDF texture to GPU
-		GenTrousersDrapeOther,   // Links, physics load, capsules, partition and project-out
+		GenTrousersDrapeLinksLoad,  // Building links, loading physics, capsules and partition plane
+		GenTrousersDrapeProjectGpu, // One-shot particle and chord project-out on GPU compute
+		GenTrousersDrapeProjectCpu, // One-shot particle and chord project-out on CPU fallback
 		GenTrousersSettleGpu,    // The settle frames on GPU compute
 		GenTrousersSettleCpu,    // The settle frames on CPU fallback
 		GenTrousersSettleReadback, // Reading settled particles back from GPU (or copying on CPU)
@@ -1161,7 +1163,11 @@ namespace Rococo::Apparel
 		GenShirtDrapeSdfGpu,     // Narrow-band 3D SDF rasterization on GPU compute
 		GenShirtDrapeSdfCpu,     // Narrow-band 3D SDF rasterization on CPU fallback
 		GenShirtDrapeSdfUpload,  // Uploading CPU-built 3D SDF texture to GPU
-		GenShirtDrapeOther,      // Physics load, capsules, pin snap, armhole conform and project-out
+		GenShirtDrapeLoad,       // Loading physics and backstop capsules
+		GenShirtDrapePinSnap,    // Snapping pinned neckline/shoulder loop to collider mesh
+		GenShirtDrapeArmholes,   // Conforming armhole band to collider mesh
+		GenShirtDrapeProjectGpu, // One-shot particle and chord project-out on GPU compute
+		GenShirtDrapeProjectCpu, // One-shot particle and chord project-out on CPU fallback
 		GenShirtSettleGpu,       // The settle frames and normals on GPU compute
 		GenShirtSettleCpu,       // The settle frames and normals on CPU fallback
 		GenShirtSettleReadback,  // Reading settled particles and normals back from GPU (or copying on CPU)
