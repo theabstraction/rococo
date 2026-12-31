@@ -818,6 +818,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		IGRWidgetDivision* opponentWeaponRow = nullptr; // Shown in the Opponent mode only
 		IGRWidgetDivision* handPoseRow = nullptr;       // Key Frames: shown while the Left Hand or Right Hand group is selected
 		IGRWidgetDivision* assignMorphRows[2] = { nullptr, nullptr }; // The Assign morph buttons of the main fighter and of the opponent, shown in the Opponent mode only
+		IGRWidgetDivision* opponentOutfitRow = nullptr; // The opponent's tights and leotard buttons, shown in the Opponent mode only
 		IGRWidgetDivision* combatHairRows[2] = { nullptr, nullptr };
 		IGRWidgetComboBox* combatHairCombo[2] = { nullptr, nullptr };
 		IGRWidgetEditBox* morphNameEdit = nullptr;          // The name a morph is saved under or loaded by, in the Model morph section
@@ -2302,7 +2303,11 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddComboRow("Pose variation", { ButtonSpec{ "Off", EAnimatrixAction::PoseVariationOff }, ButtonSpec{ "On", EAnimatrixAction::PoseVariationOn } });
 			AddSlider("Variation range", EAnimatrixSetting::PoseVariationRange, 1.0, 4.0, 0.1, 1.0, "%.1f deg");
 			AddSlider("Variation period", EAnimatrixSetting::PoseVariationPeriod, 100.0, 400.0, 10.0, 1.0, "%.0f ms");
-			AddButtonRow("Clothing", ERowKind::Toggle, { ButtonSpec{ "Tights", EAnimatrixAction::ToggleStageTights }, ButtonSpec{ "Bodywear", EAnimatrixAction::ToggleStageBodywear } });
+			// Each press gives that fighter random tights, or a random leotard, and shows it. The opponent's row shows in the Opponent mode only
+			AddButtonRow("Main outfit", ERowKind::Choice, { ButtonSpec{ "Main tights", EAnimatrixAction::MainRandomTights }, ButtonSpec{ "Main leotard", EAnimatrixAction::MainRandomLeotard } });
+			AddButtonRow("Opp outfit", ERowKind::Choice, { ButtonSpec{ "Opp tights", EAnimatrixAction::OpponentRandomTights }, ButtonSpec{ "Opp leotard", EAnimatrixAction::OpponentRandomLeotard } });
+			opponentOutfitRow = lastRow;
+			opponentOutfitRow->Panel().SetCollapsed(true);
 			AddButtonRow("Fighter", ERowKind::Toggle, { ButtonSpec{ "AI", EAnimatrixAction::ToggleWeaponAI }, ButtonSpec{ "Kill", EAnimatrixAction::ToggleKill } });
 			killButton = buttonCount > 0 && buttonActions[buttonCount - 1] == EAnimatrixAction::ToggleKill ? buttons[buttonCount - 1] : nullptr;
 			isKillTitleRevive = false;
@@ -2633,6 +2638,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			for (int32 i = 0; i < 2; i++)
 			{
 				if (assignMorphRows[i] && assignMorphRows[i]->Panel().IsCollapsed() == isOpponentMode) assignMorphRows[i]->Panel().SetCollapsed(!isOpponentMode);
+				if (opponentOutfitRow && opponentOutfitRow->Panel().IsCollapsed() == isOpponentMode) opponentOutfitRow->Panel().SetCollapsed(!isOpponentMode);
 			}
 			if (combatHairRows[1] && combatHairRows[1]->Panel().IsCollapsed() == isOpponentMode) combatHairRows[1]->Panel().SetCollapsed(!isOpponentMode);
 			if (combatMorphRows[1] && mode == EAnimatrixMode::Weapons && combatMorphRows[1]->Panel().IsCollapsed() == isOpponentMode) combatMorphRows[1]->Panel().SetCollapsed(!isOpponentMode);

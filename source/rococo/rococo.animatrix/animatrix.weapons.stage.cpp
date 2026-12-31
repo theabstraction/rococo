@@ -650,6 +650,14 @@ namespace
 		DollMorphSettings assignedMorph[2];   // [0] hers, [1] the opponent's: the morph settings assigned to each fighter
 		char fighterMorphNames[2][64] = { { 0 }, { 0 } }; // The saved morph chosen for each fighter from its morph combo, or empty
 		bool hasAssignedMorph[2] = { false, false };
+
+		// The outfit chosen for the opponent by its tights and leotard buttons, kept on the host stage so it survives the opponent being made again
+		TightsSettings opponentTights;
+		BodywearSettings opponentBodywear;
+		bool opponentShowTights = false;
+		bool opponentShowBodywear = false;
+		Random::RandomMT outfitRng;
+		bool outfitRngSeeded = false;
 		bool morphCloneReady[2] = { false, false }; // The copy of each fighter has been made, and its skin folded as the shared model's was
 
 		// Kill and revive: the ragdoll of her doll (Ragdoll::IDollRagdoll, from the bones of the doll file), and her weapon dropped from her hands, a rod of two particles (Maths::Physics)
@@ -1051,10 +1059,12 @@ namespace
 		{
 			dollTarget = Combat::CreateDollTargetBody();
 			targetView = Combat::CreateTargetBodyView();
+			// Both fighters wear clothes: each has a doll dresser component, added to its body entity when it is made
+			shirt = CreateSkinnedShirtDebug("animatrix.weapons");
+			trousers = CreateSkinnedTrousersDebug("animatrix.weapons");
 			if (!host)
 			{
 				combatEffects = CreateCombatEffects();
-				// Only the player fighter wears clothes. Her doll dresser component is added to her body entity when she is made
 				shirt = CreateSkinnedShirtDebug("animatrix.weapons");
 				trousers = CreateSkinnedTrousersDebug("animatrix.weapons");
 			}
@@ -1163,7 +1173,7 @@ namespace
 		// The opponent wears no clothes, so it is given none. The previous doll's body entity was deprecated by DestroyEntities, and its dresser component released, before the doll was made again
 		void GiveDollToDresser()
 		{
-			if (host || !hasDoll || !bodyId) return;
+			if (!hasDoll || !bodyId) return;
 			dresserComponent = Components::API::ForIDollDresserComponent::Add(bodyId);
 			if (!dresserComponent)
 			{
@@ -1183,7 +1193,6 @@ namespace
 		// Forgets the doll dresser component of the doll, after its body entity is deprecated, which frees the component and its dresser: the dresser puts the body's own mesh back and takes its garment entities away
 		void ReleaseDresserComponent()
 		{
-			if (host) return;
 			shirt->SetDollDresser(nullptr);
 			trousers->SetDollDresser(nullptr);
 			dresser = nullptr;
@@ -1204,7 +1213,7 @@ namespace
 		// The step is 0, so the doll house does not advance the dolls' animation or IK, which this stage poses itself. The debug draws are then drawn for the garments as posed and lifted
 		void UpdateDresser(float dt = 0.0f)
 		{
-			if (host || !isActive || !hasDoll || !dresserBodyGiven) return;
+			if (!isActive || !hasDoll || !dresserBodyGiven) return;
 			dresser->SetOutfit(CurrentOutfit());
 			platform.graphics.scene.AdvanceAnimations(Seconds{ dt });
 			shirt->Update(platform, bodyId, shirtSettings);
@@ -1398,7 +1407,6 @@ namespace
 			ReleaseCustomHair();
 			if (targetView) targetView->SetBody(nullptr, Matrix4x4::Identity());
 			opponent = nullptr; // Its bodies go with it
-			if (!host)
 			{
 				shirt->Destroy(platform);
 				trousers->Destroy(platform);
@@ -2507,6 +2515,10 @@ namespace
 			o->intentionInterval = clamp(opponentIntentionInterval, 0.03f, 0.30f);
 			o->intentionClock = o->intentionInterval;
 			o->EnsureFighter();
+			o->tightsSettings = opponentTights;
+			o->bodywearSettings = opponentBodywear;
+			o->showTights = opponentShowTights;
+			o->showBodywear = opponentShowBodywear;
 			PlaceFighters();
 			o->Activate();
 			opponentWeaponIndex = o->weaponIndex;
@@ -2555,7 +2567,7 @@ namespace
 					sb.AddDynamicObject(customHairEntityId);
 				}
 				// The garments the doll dresser shows: the shirt, the trousers and the soles
-				if (!host && dresserBodyGiven)
+				if (dresserBodyGiven)
 				{
 					// As the stage added them before: the shirt and GPU-skinned garments (tights, bodywear, sabatons) as dynamic objects, unskinned trousers and soles as statics
 					Components::ROID shirtId = dresser->ShirtEntityId();
@@ -13957,7 +13969,7 @@ namespace
 
 		void SetShowTights(bool isShown) override
 		{
-			if (host || showTights == isShown) return;
+			if (showTights == isShown) return;
 			showTights = isShown;
 			if (isActive && hasDoll)
 			{
@@ -13969,7 +13981,6 @@ namespace
 		void SetTightsSettings(const TightsSettings& settings, bool showIfOff) override
 		{
 			tightsSettings = settings;
-			if (host) return;
 			if (!showTights)
 			{
 				if (showIfOff) SetShowTights(true);
@@ -13982,7 +13993,7 @@ namespace
 
 		void SetShowBodywear(bool isShown) override
 		{
-			if (host || showBodywear == isShown) return;
+			if (showBodywear == isShown) return;
 			showBodywear = isShown;
 			if (isActive && hasDoll)
 			{
@@ -13994,7 +14005,6 @@ namespace
 		void SetBodywearSettings(const BodywearSettings& settings, bool showIfOff) override
 		{
 			bodywearSettings = settings;
-			if (host) return;
 			if (!showBodywear)
 			{
 				if (showIfOff) SetShowBodywear(true);
@@ -14163,6 +14173,83 @@ namespace
 			// Outside the Opponent mode both fighters share the stage's model, which the app morphs
 			assignedMorph[party] = morph;
 			hasAssignedMorph[party] = true;
+		}
+
+		// A colour of any hue, saturated (0.55 to 1) and dark to mid (value 0.15 to 0.6), as tights and leotards usually are
+		RGBAb RandomOutfitColour()
+		{
+			float hue = Random::NextFloat(outfitRng, 0.0f, 6.0f);        // Sixths of the hue circle
+			float saturation = Random::NextFloat(outfitRng, 0.55f, 1.0f);
+			float value = Random::NextFloat(outfitRng, 0.15f, 0.60f);
+			int32 sector = clamp((int32)hue, 0, 5);
+			float f = hue - (float)sector;
+			float p = value * (1.0f - saturation);
+			float q = value * (1.0f - saturation * f);
+			float t = value * (1.0f - saturation * (1.0f - f));
+			float rgb[3] = { value, t, p };
+			switch (sector)
+			{
+			case 0: rgb[0] = value; rgb[1] = t; rgb[2] = p; break;
+			case 1: rgb[0] = q; rgb[1] = value; rgb[2] = p; break;
+			case 2: rgb[0] = p; rgb[1] = value; rgb[2] = t; break;
+			case 3: rgb[0] = p; rgb[1] = q; rgb[2] = value; break;
+			case 4: rgb[0] = t; rgb[1] = p; rgb[2] = value; break;
+			default: rgb[0] = value; rgb[1] = p; rgb[2] = q; break;
+			}
+			return RGBAb{ (uint8)clamp((int32)(rgb[0] * 255.0f + 0.5f), 0, 255), (uint8)clamp((int32)(rgb[1] * 255.0f + 0.5f), 0, 255), (uint8)clamp((int32)(rgb[2] * 255.0f + 0.5f), 0, 255), 255 };
+		}
+
+		void RandomiseFighterOutfit(bool toOpponent, bool leotard) override
+		{
+			if (host) return;
+			if (!outfitRngSeeded)
+			{
+				Random::Seed(outfitRng);
+				outfitRngSeeded = true;
+			}
+			WeaponStage* target = toOpponent ? opponent.operator->() : this;
+			if (toOpponent && !target) return;
+			if (leotard)
+			{
+				BodywearSettings bw = target->bodywearSettings;
+				bw.style = EBodywearStyle::Leotard;
+				bw.useCustomColour = true;
+				bw.customColour = RandomOutfitColour();
+				bw.sheerness = Random::NextFloat(outfitRng, 0.0f, 0.35f);  // Leotards are mostly opaque: 0 opaque to 1 sheerest
+				bw.gloss = Random::NextFloat(outfitRng, 0.0f, 1.0f);       // 0 matte to 1 mirror, the range of the gloss slider
+				bw.leotardSleeve = (ELeotardSleeve)clamp((int32)Random::NextFloat(outfitRng, 0.0f, (float)ELeotardSleeve::Count), 0, (int32)ELeotardSleeve::Count - 1);
+				bw.leotardNeckline = (ELeotardNeckline)clamp((int32)Random::NextFloat(outfitRng, 0.0f, (float)ELeotardNeckline::Count), 0, (int32)ELeotardNeckline::Count - 1);
+				bw.vCutAngleDegrees = Random::NextFloat(outfitRng, 30.0f, 60.0f);
+				bw.briefHeight = Random::NextFloat(outfitRng, 0.45f, 1.15f);
+				bw.extrusionMm = Random::NextFloat(outfitRng, 0.0f, 3.0f);
+				target->bodywearSettings = bw;
+				target->showBodywear = true;
+				if (toOpponent)
+				{
+					opponentBodywear = bw;
+					opponentShowBodywear = true;
+				}
+			}
+			else
+			{
+				TightsSettings tg = target->tightsSettings;
+				tg.useCustomColour = true;
+				tg.customColour = RandomOutfitColour();
+				tg.sheerness = Random::NextFloat(outfitRng, 0.0f, 1.0f); // 0 opaque to 1 sheerest, the sheen of the tights
+				tg.gloss = Random::NextFloat(outfitRng, 0.0f, 1.0f);     // 0 matte to 1 mirror
+				target->tightsSettings = tg;
+				target->showTights = true;
+				if (toOpponent)
+				{
+					opponentTights = tg;
+					opponentShowTights = true;
+				}
+			}
+			if (target->isActive && target->hasDoll)
+			{
+				target->UpdateDresser();
+			}
+			if (isActive) RebuildSceneList();
 		}
 
 		void AssignMorph(bool toOpponent, const DollMorphSettings& morph) override
@@ -14518,8 +14605,8 @@ namespace
 			eq.showShirt = !host && showShirt;
 			eq.showTrousers = !host && showTrousers;
 			eq.showSoles = !host && showSoles;
-			eq.showTights = !host && showTights;
-			eq.showBodywear = !host && showBodywear;
+			eq.showTights = showTights;
+			eq.showBodywear = showBodywear;
 			eq.shirtSettings = shirtSettings;
 			eq.trousersSettings = trousersSettings;
 			eq.solesSettings = solesSettings;

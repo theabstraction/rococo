@@ -1236,6 +1236,8 @@ namespace Rococo::Animatrix
 		// The Opponent mode: gives the morph settings to one fighter, hers (toOpponent false) or the opponent's (true), which then keeps them while the Opponent mode lasts.
 		// Both fighters start unmorphed when the Opponent mode is entered. Does nothing outside the Opponent mode
 		virtual void AssignMorph(bool toOpponent, const DollMorphSettings& morph) = 0;
+		// The combat outfit buttons: gives one fighter, hers (toOpponent false) or the opponent's (true), random tights (leotard false) or a random leotard (true), and shows it
+		virtual void RandomiseFighterOutfit(bool toOpponent, bool leotard) = 0;
 		// Applies a morph to one fighter in the combat mode: in the Opponent mode to that fighter alone, otherwise to the shared model. name is the saved morph it came from, or empty
 		virtual void ApplyFighterMorph(int32 fighterIndex, const DollMorphSettings& morph, cstr name) = 0;
 		virtual void SetRecordBufferMB(int32 megabytes) = 0;
@@ -2454,7 +2456,11 @@ namespace Rococo::Animatrix
 		HairBraidZoomSRMF,
 		HairBraidZoomTangent,
 		FxEnabledOff,                        // Combat effects off
-		FxEnabledOn                          // Combat effects on
+		FxEnabledOn,                         // Combat effects on
+		MainRandomTights,                    // Combat: random colour, sheen and gloss for her tights
+		MainRandomLeotard,                   // Combat: random material and style for her leotard
+		OpponentRandomTights,                // Combat: random colour, sheen and gloss for the opponent's tights
+		OpponentRandomLeotard                // Combat: random material and style for the opponent's leotard
 	};
 
 	// The values the panel's sliders set

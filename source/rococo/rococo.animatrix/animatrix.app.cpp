@@ -3464,6 +3464,16 @@ namespace
 			}
 			case EAnimatrixAction::OpponentWeaponNext: weaponStage->CycleOpponentWeapon(1); break;
 			case EAnimatrixAction::OpponentWeaponPrevious: weaponStage->CycleOpponentWeapon(-1); break;
+			case EAnimatrixAction::MainRandomTights:
+			case EAnimatrixAction::MainRandomLeotard:
+			case EAnimatrixAction::OpponentRandomTights:
+			case EAnimatrixAction::OpponentRandomLeotard:
+			{
+				bool toOpponent = action == EAnimatrixAction::OpponentRandomTights || action == EAnimatrixAction::OpponentRandomLeotard;
+				bool leotard = action == EAnimatrixAction::MainRandomLeotard || action == EAnimatrixAction::OpponentRandomLeotard;
+				weaponStage->RandomiseFighterOutfit(toOpponent, leotard);
+			}
+			break;
 			case EAnimatrixAction::AssignMorphToMain:
 			case EAnimatrixAction::AssignMorphToOpponent:
 			{

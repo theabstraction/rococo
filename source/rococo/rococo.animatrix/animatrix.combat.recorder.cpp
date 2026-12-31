@@ -268,6 +268,37 @@ namespace Rococo::Animatrix
 			AppendFloatAttr(b, "ShirtLength", eq.shirtSettings.lengthBelowWaist);
 			AppendFloatAttr(b, "ShirtSleeve", eq.shirtSettings.sleeveLength);
 
+			// The tights and the bodywear as chosen, so a replay dresses each fighter as she was, random outfits included
+			const TightsSettings& tg = eq.tightsSettings;
+			b.AddAtomicAttribute("TightsStyle", (int32)tg.style);
+			b.AddAtomicAttribute("TightsColour", (int32)tg.colour);
+			b.AddAtomicAttribute("TightsCustom", tg.useCustomColour);
+			b.AddAtomicAttribute("TightsRed", (int32)tg.customColour.red);
+			b.AddAtomicAttribute("TightsGreen", (int32)tg.customColour.green);
+			b.AddAtomicAttribute("TightsBlue", (int32)tg.customColour.blue);
+			AppendFloatAttr(b, "TightsSheerness", tg.sheerness);
+			AppendFloatAttr(b, "TightsGloss", tg.gloss);
+			AppendFloatAttr(b, "TightsBandHeightMm", tg.waistBandHeightMm);
+			AppendFloatAttr(b, "TightsBandThicknessMm", tg.waistBandThicknessMm);
+			const BodywearSettings& bw = eq.bodywearSettings;
+			b.AddAtomicAttribute("BodywearStyle", (int32)bw.style);
+			b.AddAtomicAttribute("BodywearColour", (int32)bw.colour);
+			b.AddAtomicAttribute("BodywearCustom", bw.useCustomColour);
+			b.AddAtomicAttribute("BodywearRed", (int32)bw.customColour.red);
+			b.AddAtomicAttribute("BodywearGreen", (int32)bw.customColour.green);
+			b.AddAtomicAttribute("BodywearBlue", (int32)bw.customColour.blue);
+			AppendFloatAttr(b, "BodywearSheerness", bw.sheerness);
+			AppendFloatAttr(b, "BodywearGloss", bw.gloss);
+			AppendFloatAttr(b, "BodywearVCutAngle", bw.vCutAngleDegrees);
+			AppendFloatAttr(b, "BodywearBriefHeight", bw.briefHeight);
+			AppendFloatAttr(b, "BodywearBackCurve", bw.backCurve);
+			AppendFloatAttr(b, "BodywearCupRadius", bw.cupRadius);
+			b.AddAtomicAttribute("BodywearMeshTop", (int32)bw.swimsuitMeshTop);
+			AppendFloatAttr(b, "BodywearMeshSheerness", bw.meshTopSheerness);
+			b.AddAtomicAttribute("LeotardSleeve", (int32)bw.leotardSleeve);
+			b.AddAtomicAttribute("LeotardNeckline", (int32)bw.leotardNeckline);
+			AppendFloatAttr(b, "BodywearExtrusionMm", bw.extrusionMm);
+
 			b.AddAtomicAttribute("TrousersColour", (int32)eq.trousersSettings.colour);
 			b.AddAtomicAttribute("TrousersLength", (int32)eq.trousersSettings.length);
 
@@ -330,6 +361,33 @@ namespace Rococo::Animatrix
 			eq.shirtSettings.bodyColour = (EGarmentColour)ParseIntAttr(d, "ShirtColour", (int32)eq.shirtSettings.bodyColour);
 			eq.shirtSettings.lengthBelowWaist = ParseFloatAttr(d, "ShirtLength", eq.shirtSettings.lengthBelowWaist);
 			eq.shirtSettings.sleeveLength = ParseFloatAttr(d, "ShirtSleeve", eq.shirtSettings.sleeveLength);
+
+			// Logs saved before the outfits were written have none of these, and keep the default tights and bodywear
+			TightsSettings& tg = eq.tightsSettings;
+			tg.style = (ETightsStyle)clamp(ParseIntAttr(d, "TightsStyle", (int32)tg.style), 0, 1);
+			tg.colour = (EGarmentColour)ParseIntAttr(d, "TightsColour", (int32)tg.colour);
+			tg.useCustomColour = ParseBoolAttr(d, "TightsCustom", tg.useCustomColour);
+			tg.customColour = RGBAb{ (uint8)clamp(ParseIntAttr(d, "TightsRed", tg.customColour.red), 0, 255), (uint8)clamp(ParseIntAttr(d, "TightsGreen", tg.customColour.green), 0, 255), (uint8)clamp(ParseIntAttr(d, "TightsBlue", tg.customColour.blue), 0, 255), 255 };
+			tg.sheerness = clamp(ParseFloatAttr(d, "TightsSheerness", tg.sheerness), 0.0f, 1.0f);
+			tg.gloss = clamp(ParseFloatAttr(d, "TightsGloss", tg.gloss), 0.0f, 1.0f);
+			tg.waistBandHeightMm = clamp(ParseFloatAttr(d, "TightsBandHeightMm", tg.waistBandHeightMm), 10.0f, 60.0f);
+			tg.waistBandThicknessMm = clamp(ParseFloatAttr(d, "TightsBandThicknessMm", tg.waistBandThicknessMm), 0.5f, 5.0f);
+			BodywearSettings& bw = eq.bodywearSettings;
+			bw.style = (EBodywearStyle)clamp(ParseIntAttr(d, "BodywearStyle", (int32)bw.style), 0, (int32)EBodywearStyle::Count - 1);
+			bw.colour = (EGarmentColour)ParseIntAttr(d, "BodywearColour", (int32)bw.colour);
+			bw.useCustomColour = ParseBoolAttr(d, "BodywearCustom", bw.useCustomColour);
+			bw.customColour = RGBAb{ (uint8)clamp(ParseIntAttr(d, "BodywearRed", bw.customColour.red), 0, 255), (uint8)clamp(ParseIntAttr(d, "BodywearGreen", bw.customColour.green), 0, 255), (uint8)clamp(ParseIntAttr(d, "BodywearBlue", bw.customColour.blue), 0, 255), 255 };
+			bw.sheerness = clamp(ParseFloatAttr(d, "BodywearSheerness", bw.sheerness), 0.0f, 1.0f);
+			bw.gloss = clamp(ParseFloatAttr(d, "BodywearGloss", bw.gloss), 0.0f, 1.0f);
+			bw.vCutAngleDegrees = clamp(ParseFloatAttr(d, "BodywearVCutAngle", bw.vCutAngleDegrees), 30.0f, 60.0f);
+			bw.briefHeight = clamp(ParseFloatAttr(d, "BodywearBriefHeight", bw.briefHeight), 0.45f, 1.15f);
+			bw.backCurve = clamp(ParseFloatAttr(d, "BodywearBackCurve", bw.backCurve), 0.0f, 1.0f);
+			bw.cupRadius = clamp(ParseFloatAttr(d, "BodywearCupRadius", bw.cupRadius), 0.1f, 0.35f);
+			bw.swimsuitMeshTop = (ESwimsuitMeshTop)clamp(ParseIntAttr(d, "BodywearMeshTop", (int32)bw.swimsuitMeshTop), 0, (int32)ESwimsuitMeshTop::Count - 1);
+			bw.meshTopSheerness = clamp(ParseFloatAttr(d, "BodywearMeshSheerness", bw.meshTopSheerness), 0.0f, 1.0f);
+			bw.leotardSleeve = (ELeotardSleeve)clamp(ParseIntAttr(d, "LeotardSleeve", (int32)bw.leotardSleeve), 0, (int32)ELeotardSleeve::Count - 1);
+			bw.leotardNeckline = (ELeotardNeckline)clamp(ParseIntAttr(d, "LeotardNeckline", (int32)bw.leotardNeckline), 0, (int32)ELeotardNeckline::Count - 1);
+			bw.extrusionMm = clamp(ParseFloatAttr(d, "BodywearExtrusionMm", bw.extrusionMm), 0.0f, 3.0f);
 
 			eq.trousersSettings.colour = (EGarmentColour)ParseIntAttr(d, "TrousersColour", (int32)eq.trousersSettings.colour);
 			eq.trousersSettings.length = (ETrousersLength)ParseIntAttr(d, "TrousersLength", (int32)eq.trousersSettings.length);
