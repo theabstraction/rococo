@@ -6498,7 +6498,7 @@ namespace
 						tauntState.isActive = false;
 						tauntState.isAborting = false;
 						tauntState.type = ETauntType::None;
-						tauntState.cooldown = Random::NextFloat(attackRng, 2.5f, 5.0f);
+						tauntState.cooldown = TauntCooldownAfter(2.5f, 5.0f);
 					}
 				}
 				else
@@ -6511,7 +6511,7 @@ namespace
 						tauntState.isActive = false;
 						tauntState.type = ETauntType::None;
 						tauntState.weight = 0.0f;
-						tauntState.cooldown = Random::NextFloat(attackRng, 3.2f, 6.2f);
+						tauntState.cooldown = TauntCooldownAfter(3.2f, 6.2f);
 					}
 				}
 			}
@@ -6625,7 +6625,8 @@ namespace
 					{
 						if (atRange && tauntState.cooldown <= 0.0f && isGuardActive)
 						{
-							if (Random::NextFloat(attackRng, 0.0f, 1.0f) < 0.30f)
+							float tauntChance = IsUnarmed() ? clamp(Weapons().fighter.unarmedTauntChance, 0.0f, 1.0f) : 0.30f;
+							if (Random::NextFloat(attackRng, 0.0f, 1.0f) < tauntChance)
 							{
 								TryStartRangeTaunt();
 								intentionClock = 0.0f;
@@ -9593,6 +9594,15 @@ namespace
 			}
 		}
 
+		// The cooldown set when a taunt ends or is aborted, seconds at random between armedMin and armedMax. Unarmed fighters wait UnarmedTauntCooldownMin to UnarmedTauntCooldownMax instead
+		float TauntCooldownAfter(float armedMin, float armedMax)
+		{
+			if (!IsUnarmed()) return Random::NextFloat(attackRng, armedMin, armedMax);
+			float lo = max(0.0f, Weapons().fighter.unarmedTauntCooldownMin);
+			float hi = max(lo, Weapons().fighter.unarmedTauntCooldownMax);
+			return Random::NextFloat(attackRng, lo, hi);
+		}
+
 		// Starts a range taunt or deliberately unguarded look using the seeded attack RNG
 		void TryStartRangeTaunt()
 		{
@@ -9704,6 +9714,21 @@ namespace
 		}
 
 		// Starts walker-driven strafing (or quick evade step) in placement space; facing turns smoothly toward opponent during strafing
+		// The combat floor is flat, at z 0 of the placement. The walker is told so when a strafe starts: with no floor it takes each foot's floor from the ankle as animated,
+		// and a strafe that starts while a kick holds a foot in the air, as the sportsmanship walk back after a knockdown does, took the raised foot for the floor and walked her off above the other fighter
+		struct FlatCombatFloor : IK::IDollFloorQuery
+		{
+			[[nodiscard]] bool TryGetFloor(cr_vec3 footWorldPos, Metres searchUp, Metres searchDown, OUT IK::FloorHit& outHit) const override
+			{
+				UNUSED(footWorldPos);
+				UNUSED(searchUp);
+				UNUSED(searchDown);
+				outHit.height = 0.0f;
+				outHit.normal = Vec3{ 0.0f, 0.0f, 1.0f };
+				return true;
+			}
+		};
+
 		bool BeginStrafe(int32 dirSign, float duration, float speed, bool isEvade, bool isEvadeBack, bool isFacingCorrection)
 		{
 			auto* pose = BodyPose();
@@ -9754,7 +9779,8 @@ namespace
 			walker->SetArmBusy(EWalkSide::Right, weapon != nullptr);
 			try
 			{
-				walker->StartMoving(*pose, startModel, nullptr, moveDirFacing * (speed * 0.75f));
+				FlatCombatFloor flatFloor;
+				walker->StartMoving(*pose, startModel, &flatFloor, moveDirFacing * (speed * 0.75f));
 			}
 			catch (IException&)
 			{

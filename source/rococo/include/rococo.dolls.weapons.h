@@ -298,6 +298,9 @@ namespace Rococo::Dolls::Weapons
 		float unarmedGuardSwitchMin = 1.5f; // Unarmed: seconds from one guard change to the next, at random between these. Armed fighters change guard only by the AI's choice
 		float unarmedGuardSwitchMax = 3.0f;
 		float unarmedGuardBlendSeconds = 0.30f; // Unarmed: the eased guard to guard blend, seconds
+		float unarmedTauntCooldownMin = 8.0f;  // Unarmed: seconds from the end of one taunt to the next taunt being allowed, at random between these
+		float unarmedTauntCooldownMax = 15.0f;
+		float unarmedTauntChance = 0.10f;      // Unarmed: chance, each time the AI reconsiders while at range in guard, of starting a taunt once the cooldown is over. Armed fighters use 0.30
 	};
 
 	// (ArmPhysics ...): the physics of her arms and the weapon. The guard or the swing and the solvers give the intention; the weapon and the masses of her hands and forearms, lumped

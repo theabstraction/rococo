@@ -267,6 +267,9 @@
 	(UnarmedGuardSwitchMin 1.5) // Unarmed only: seconds between guard changes, at random between these
 	(UnarmedGuardSwitchMax 3.0)
 	(UnarmedGuardBlendSeconds 0.30) // Unarmed only: the eased blend from one guard to the next, seconds
+	(UnarmedTauntCooldownMin 8.0) // Unarmed only: seconds before another taunt is allowed after one ends, at random between these. Armed fighters wait 3.2 to 6.2
+	(UnarmedTauntCooldownMax 15.0)
+	(UnarmedTauntChance 0.10) // Unarmed only: chance of a taunt each time the AI reconsiders at range in guard, once the cooldown is over. Armed fighters use 0.30
 )
 
 // The physics of her arms and the weapon: the weapon (its Mass and BalanceAlong above) with her hands and forearms lumped at the grips, a rigid body driven by stable PD muscles

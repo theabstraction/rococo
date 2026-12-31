@@ -1423,6 +1423,9 @@ namespace
 			else if (Eq(name, "UnarmedGuardSwitchMin")) f.unarmedGuardSwitchMin = clamp(GetFloat(a), 0.2f, 30.0f);
 			else if (Eq(name, "UnarmedGuardSwitchMax")) f.unarmedGuardSwitchMax = clamp(GetFloat(a), 0.2f, 30.0f);
 			else if (Eq(name, "UnarmedGuardBlendSeconds")) f.unarmedGuardBlendSeconds = clamp(GetFloat(a), 0.05f, 2.0f);
+			else if (Eq(name, "UnarmedTauntCooldownMin")) f.unarmedTauntCooldownMin = clamp(GetFloat(a), 0.0f, 120.0f);
+			else if (Eq(name, "UnarmedTauntCooldownMax")) f.unarmedTauntCooldownMax = clamp(GetFloat(a), 0.0f, 120.0f);
+			else if (Eq(name, "UnarmedTauntChance")) f.unarmedTauntChance = clamp(GetFloat(a), 0.0f, 1.0f);
 			else
 			{
 				bool isWeight = false;
