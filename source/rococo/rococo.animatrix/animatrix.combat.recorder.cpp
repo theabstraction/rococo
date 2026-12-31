@@ -305,6 +305,7 @@ namespace Rococo::Animatrix
 			b.AddAtomicAttribute("ShoeStyle", (int32)eq.solesSettings.upperStyle);
 			AppendFloatAttr(b, "BootHeight", eq.solesSettings.bootHeight);
 			AppendFloatAttr(b, "HeelElevation", eq.solesSettings.heelElevation);
+			AppendFloatAttr(b, "HeelSlope", eq.solesSettings.heelSlope);
 
 			if (eq.hasMorph)
 			{
@@ -395,6 +396,8 @@ namespace Rococo::Animatrix
 			eq.solesSettings.upperStyle = (EShoeUpperStyle)ParseIntAttr(d, "ShoeStyle", (int32)eq.solesSettings.upperStyle);
 			eq.solesSettings.bootHeight = ParseFloatAttr(d, "BootHeight", eq.solesSettings.bootHeight);
 			eq.solesSettings.heelElevation = ParseFloatAttr(d, "HeelElevation", eq.solesSettings.heelElevation);
+			// Older logs have no HeelSlope. Leaving the default keeps the gait those logs already replayed with
+			eq.solesSettings.heelSlope = clamp(ParseFloatAttr(d, "HeelSlope", eq.solesSettings.heelSlope), 5.0f, 45.0f);
 
 			for (size_t i = 0; i < d.NumberOfChildren(); ++i)
 			{

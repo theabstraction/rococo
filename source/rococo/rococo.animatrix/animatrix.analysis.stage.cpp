@@ -693,7 +693,10 @@ namespace Rococo::Animatrix
 					}
 					bool allowShield = eq.armourSettings.shieldType != ArmourSettings::EShieldType::None;
 					MailFootwearClip clip{};
-					rf.armour->Build(rf.bodyId, rf.appendageIds, rf.appendageCount, config.doll, eq.armourSettings, allowShield, clip);
+					// Replay draws chainmail at a quarter density, whatever density was logged
+					ArmourSettings replayArmour = eq.armourSettings;
+					replayArmour.mailDensity = ArmourSettings::REPLAY_CHAINMAIL_DENSITY;
+					rf.armour->Build(rf.bodyId, rf.appendageIds, rf.appendageCount, config.doll, replayArmour, allowShield, clip);
 				}
 				else if (rf.armour)
 				{

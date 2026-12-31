@@ -519,7 +519,7 @@ namespace Rococo::Animatrix
 				// The ring's outer radius is 0.75 of the sprite half extent, the scale's half width 0.62
 				float quadHalf = isScale ? size * 0.5f / 0.62f : size * 0.5f / 0.75f;
 				// Neighbours are closer than a diameter, so neighbouring sprites overlap and the rings appear to cross
-				float density = clamp(settings.mailDensity, 0.4f, 2.5f);
+				float density = clamp(settings.mailDensity, 0.25f, 2.5f);
 				float baseSpacing = isScale ? size * 0.50f : size * 0.52f;
 				float spacing = max(baseSpacing / density, 0.002f);
 

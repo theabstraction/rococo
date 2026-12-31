@@ -240,6 +240,10 @@ namespace Rococo::Apparel
 	// Releases the doll dresser component table. Call it after the platform has gone, as the component tables must outlive the ECS that references them
 	ROCOCO_APPAREL_RENDERING_API void ReleaseDollDresserComponents();
 
+	// While suppressed, AdvanceAnimations still poses the dolls but does not update the doll dressers.
+	// The locomotion stage uses this for its simulation steps, whose garment poses are not drawn, and updates the dressers once afterwards.
+	ROCOCO_APPAREL_RENDERING_API void SetDollDresserPostPoseUpdatesEnabled(bool enabled);
+
 	// ---- Shoe Design Studio renderer (rococo.apparel.rendering.shoestudio.cpp) ----
 
 	// How the lower leg beneath the knee is displayed in the Shoe Design stage

@@ -291,6 +291,13 @@ namespace
 			void AddFlatQuad(Vec3 p0, Vec3 p1, Vec3 p2, Vec3 p3, RGBAb colour, float gloss, const SkinWeights4& w)
 			{
 				Vec3 n = SafeNormalize(Cross(p1 - p0, p2 - p0), Vec3{ 0, 0, 1 });
+				AddShadedQuad(p0, p1, p2, p3, n, colour, gloss, w);
+			}
+
+			// A quad whose shading normal is given, rather than the plane of the quad. Lame rims use the outward plate normal so the rim does not flash as a bright dash
+			void AddShadedQuad(Vec3 p0, Vec3 p1, Vec3 p2, Vec3 p3, Vec3 n, RGBAb colour, float gloss, const SkinWeights4& w)
+			{
+				n = SafeNormalize(n, Vec3{ 0, 0, 1 });
 				int32 i0 = AddVert(p0, n, colour, gloss, w);
 				int32 i1 = AddVert(p1, n, colour, gloss, w);
 				int32 i2 = AddVert(p2, n, colour, gloss, w);
@@ -339,16 +346,16 @@ namespace
 					int32 it0 = AddVert(topIn[(size_t)i], -topNrm[(size_t)i], innerColour, gloss * 0.4f, w);
 					AddQuad(ib1, ib0, it0, it1);
 
-					AddFlatQuad(botIn[(size_t)i], botIn[(size_t)j], botOut[(size_t)j], botOut[(size_t)i], rimColour, gloss * 0.85f, w);
-					AddFlatQuad(topOut[(size_t)i], topOut[(size_t)j], topIn[(size_t)j], topIn[(size_t)i], rimColour, gloss * 0.85f, w);
+					AddShadedQuad(botIn[(size_t)i], botIn[(size_t)j], botOut[(size_t)j], botOut[(size_t)i], botNrm[(size_t)i] + botNrm[(size_t)j], rimColour, gloss * 0.85f, w);
+					AddShadedQuad(topOut[(size_t)i], topOut[(size_t)j], topIn[(size_t)j], topIn[(size_t)i], topNrm[(size_t)i] + topNrm[(size_t)j], rimColour, gloss * 0.85f, w);
 
 					if (isCut(i - 1))
 					{
-						AddFlatQuad(botIn[(size_t)i], botOut[(size_t)i], topOut[(size_t)i], topIn[(size_t)i], rimColour, gloss * 0.85f, w);
+						AddShadedQuad(botIn[(size_t)i], botOut[(size_t)i], topOut[(size_t)i], topIn[(size_t)i], botNrm[(size_t)i] + topNrm[(size_t)i], rimColour, gloss * 0.85f, w);
 					}
 					if (isCut(i + 1))
 					{
-						AddFlatQuad(botOut[(size_t)j], botIn[(size_t)j], topIn[(size_t)j], topOut[(size_t)j], rimColour, gloss * 0.85f, w);
+						AddShadedQuad(botOut[(size_t)j], botIn[(size_t)j], topIn[(size_t)j], topOut[(size_t)j], botNrm[(size_t)j] + topNrm[(size_t)j], rimColour, gloss * 0.85f, w);
 					}
 				}
 			}

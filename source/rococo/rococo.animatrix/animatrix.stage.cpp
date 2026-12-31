@@ -1653,6 +1653,13 @@ namespace
 		// Advances the animations, and the walk, by dt seconds of simulated time
 		void AdvanceBy(float dt)
 		{
+			// The garments are posed once a frame by UpdateDresser, after the walk steps. Posing them on every step
+			// rebuilt the shirt's Phong-tessellated draw arrays for poses that are never drawn, and a slow frame takes several steps.
+			struct RestoreDresserUpdates
+			{
+				~RestoreDresserUpdates() { Apparel::SetDollDresserPostPoseUpdatesEnabled(true); }
+			} restoreDresserUpdates;
+			Apparel::SetDollDresserPostPoseUpdatesEnabled(false);
 			platform.graphics.scene.AdvanceAnimations(Seconds{ dt });
 
 			if (!hasDoll) return;

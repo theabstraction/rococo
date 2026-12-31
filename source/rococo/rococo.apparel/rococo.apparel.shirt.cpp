@@ -105,6 +105,10 @@ namespace Rococo::Apparel
 		bool clipSpares = false;             // Tucked with the trousers on: the draw arrays carry spare triangles for the clips
 		bool builtClipSpares = false;        // Whether the draw layout was last built with the spares
 		bool layoutChanged = false;          // The draw layout changed since the renderer mesh was last built
+		std::vector<Vec3> drawnSkinnedPositions; // Skinned particles the draw arrays were last tessellated from
+		std::vector<Vec3> drawnSkinnedNormals;
+		bool drawnSkinnedValid = false;
+		bool drawMeshNeedsUpload = true;
 		bool isBuilt = false;
 		float tuckCutoff = 0;                // Tucked: bind-pose height below which the shirt is clipped away
 		float cuffHeight = 0.025f;
@@ -597,6 +601,8 @@ namespace Rococo::Apparel
 
 		void WriteDrawArrays(const Vec3* particlePos, const Vec3* particleNorm)
 		{
+			drawnSkinnedValid = false;
+			drawMeshNeedsUpload = true;
 			size_t nBaseTris = baseTriKind.size();
 			int32 k = subdivK;
 			size_t subTrisPerBase = (size_t)(k * k);
@@ -1858,7 +1864,18 @@ namespace Rococo::Apparel
 			KeepSkirtFromRidingUp(pose);
 			ResolveLegClearance(pose);
 			hasPosed = true;
+			// The draw arrays are the Phong tessellation of these particles. A second dresser update in the same frame,
+			// or a paused frame, leaves the particles where they were, so the tessellation and the mesh upload are not repeated.
+			if (drawnSkinnedValid && drawnSkinnedPositions.size() == skinnedPositions.size() && drawnSkinnedNormals.size() == skinnedNormals.size()
+				&& memcmp(drawnSkinnedPositions.data(), skinnedPositions.data(), skinnedPositions.size() * sizeof(Vec3)) == 0
+				&& memcmp(drawnSkinnedNormals.data(), skinnedNormals.data(), skinnedNormals.size() * sizeof(Vec3)) == 0)
+			{
+				return;
+			}
 			WriteDrawArrays(skinnedPositions.data(), skinnedNormals.data());
+			drawnSkinnedPositions = skinnedPositions;
+			drawnSkinnedNormals = skinnedNormals;
+			drawnSkinnedValid = true;
 		}
 
 		// True when the draw mesh changed its layout since the renderer mesh was last built, as when tucking or untucking adds or removes the spare triangles
@@ -1870,6 +1887,9 @@ namespace Rococo::Apparel
 			builtClipSpares = clipSpares;
 			layoutChanged = false;
 		}
+
+		bool DrawMeshNeedsUpload() const override { return drawMeshNeedsUpload; }
+		void DrawMeshUploaded() override { drawMeshNeedsUpload = false; }
 
 		void GetDrawMesh(OUT const Vec3*& positions, OUT const Vec3*& normals, OUT int32& count) const override
 		{

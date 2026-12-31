@@ -934,10 +934,13 @@ namespace
 	// The post-pose animator of the doll dressers: the doll house calls it from its animator, which ISceneSupervisor::AdvanceAnimations drives once a frame,
 	// once the dolls of the frame are posed. It updates every doll dresser component by the frame's dt, so games and apps do not update dressers themselves.
 	// It lives in this module, so it outlives the doll house, which is gone before ReleaseDollDresserComponents is called
+	bool dollDresserPostPoseUpdatesEnabled = true;
+
 	struct DollDresserPostPoseAnimator : Rococo::Graphics::IEntityAnimator
 	{
 		void Update(Seconds dt) override
 		{
+			if (!dollDresserPostPoseUpdatesEnabled) return;
 			float dtSeconds = dt.value;
 			Components::API::ForIDollDresserComponent::ForEach([dtSeconds](Components::ROID, Components::IDollDresserComponent& component)
 				{
@@ -975,6 +978,11 @@ namespace Rococo::Apparel
 
 		// From now on the doll house updates every doll dresser component once a frame, after it has posed the dolls
 		platform.world.dollHouseSupervisor.SetPostPoseAnimator(&dollDresserPostPoseAnimator);
+	}
+
+	void SetDollDresserPostPoseUpdatesEnabled(bool enabled)
+	{
+		dollDresserPostPoseUpdatesEnabled = enabled;
 	}
 
 	void ReleaseDollDresserComponents()

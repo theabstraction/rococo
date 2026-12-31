@@ -545,8 +545,9 @@ namespace Rococo::Animatrix
 			Scale
 		};
 		EMailType mailType = EMailType::None;
-		float mailSize = 0.014f;      // Outer diameter of a ring, or width of a scale
+		float mailSize = 0.028f;      // Outer diameter of a ring, or width of a scale
 		float mailDensity = 1.0f;     // Ring/scale centre density multiplier (1.0 = default spacing; higher = closer centres)
+		static constexpr float REPLAY_CHAINMAIL_DENSITY = 0.25f; // Replay draws chainmail at this density, whatever was logged
 		RGBAb mailColour{ 176, 180, 188, 255 };
 		float shieldScale = 1.0f;
 		float shieldThickness = 0.012f;

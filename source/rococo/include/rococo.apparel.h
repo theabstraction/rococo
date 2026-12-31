@@ -549,6 +549,10 @@ namespace Rococo::Apparel
 		[[nodiscard]] virtual bool NeedsMeshRebuild() const = 0;
 		// Tells the shirt that the renderer mesh was made again from the current draw layout, so NeedsMeshRebuild becomes false
 		virtual void MeshRebuilt() = 0;
+		// True when the draw mesh was written since the renderer last uploaded it, so the upload can be skipped when the pose left it as it was
+		[[nodiscard]] virtual bool DrawMeshNeedsUpload() const = 0;
+		// Tells the shirt that the renderer has uploaded the current draw mesh
+		virtual void DrawMeshUploaded() = 0;
 		// The draw mesh: both sides of every drawn triangle, front then back, then the spare triangles of the tucked clip. positions and normals: count corners,
 		// in the bind pose after Build or after a layout change, otherwise as posed by the last Pose
 		virtual void GetDrawMesh(OUT const Vec3*& positions, OUT const Vec3*& normals, OUT int32& count) const = 0;

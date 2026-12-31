@@ -412,8 +412,12 @@ namespace
 			const Vec3* pos = nullptr;
 			const Vec3* nrm = nullptr;
 			int32 count = 0;
-			geometry->GetDrawMesh(pos, nrm, count);
-			UpdateMeshPositions(platform, meshId, pos, nrm, count);
+			if (geometry->DrawMeshNeedsUpload())
+			{
+				geometry->GetDrawMesh(pos, nrm, count);
+				UpdateMeshPositions(platform, meshId, pos, nrm, count);
+				geometry->DrawMeshUploaded();
+			}
 		}
 
 		void Free() override
