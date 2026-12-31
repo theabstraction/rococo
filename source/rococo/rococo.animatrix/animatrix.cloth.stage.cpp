@@ -8,6 +8,7 @@
 #include "animatrix.h"
 #include "animatrix.impl.h"
 #include <rococo.apparel.rendering.h>
+#include <rococo.apparel.materials.h>
 #include <rococo.mplat.h>
 #include <rococo.renderer.h>
 #include <3D/rococo.material-builder.h>

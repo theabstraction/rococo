@@ -5,7 +5,10 @@
 // and SkinTrim (outside) sub-polygons with interpolated normals, UVs and folded 4-bone skin weights, giving a razor-sharp edge
 // with zero sawtooth, zero gaps and zero z-fighting.
 
-#include <rococo.apparel.h>
+#include <rococo.apparel.bodywear.h>
+#include <rococo.apparel.covered.h>
+#include <rococo.apparel.materials.h>
+#include <rococo.apparel.profile.h>
 #include "rococo.apparel.internal.h"
 #include <rococo.dolls.skinning.h>
 #include <rococo.tailor.h>

@@ -4,7 +4,7 @@
 //   - the shirt diagnostic overlay: which seam edges, pins and bad triangles are drawn, and in what colours, given to a caller-supplied sink that draws them
 //   - the shirt snapshot: the diagnostic report and the body and shirt meshes, as SEXML written through a caller-supplied writer
 // The caller builds the meshes, owns the overlay entity, and chooses where the snapshot file is written
-#include <rococo.apparel.h>
+#include <rococo.apparel.diagnostics.h>
 #include <rococo.tailor.h>
 #include <vector>
 

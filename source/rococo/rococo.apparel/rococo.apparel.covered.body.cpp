@@ -2,7 +2,8 @@
 // The covered body skin of rococo.apparel, apart from the renderer: the triangles of a body's LOD 0 skinned mesh, section by section, with each covered body triangle
 // collapsed to a point, and the union of the body coverage flags of the shirt, the trousers and the shoes.
 // The caller looks up the body's sub model, builds its renderer mesh from the triangles, names the mesh, and gives it the body's sections
-#include <rococo.apparel.h>
+#include <rococo.apparel.covered.h>
+#include <rococo.apparel.materials.h>
 #include "rococo.apparel.internal.h"
 #include <rococo.dolls.skinning.h>
 #include <rococo.strings.h>

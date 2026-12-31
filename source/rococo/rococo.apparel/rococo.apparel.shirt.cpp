@@ -3,7 +3,9 @@
 // drafts and settles a tailored shirt in the doll's bind model space, transfers skinning weights from the body (and non-Hair skin appendages)
 // via Rococo::Tailor::TransferSkinWeights (barycentric closest-triangle interpolation + Laplacian edge smoothing),
 // and deforms the shirt mesh each frame from the doll's live ISkeletonPose.
-#include <rococo.apparel.h>
+#include <rococo.apparel.shirt.h>
+#include <rococo.apparel.materials.h>
+#include <rococo.apparel.profile.h>
 #include "rococo.apparel.internal.h"
 #include <rococo.mplat.h>
 #include <rococo.cloth.tesselator.h>

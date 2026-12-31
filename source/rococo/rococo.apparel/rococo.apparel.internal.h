@@ -5,6 +5,7 @@
 // and the bind-pose body and skin appendage surfaces, with their skin weights mapped to the body's bones, as the colliders the garments are settled against
 
 #include <rococo.apparel.h>
+#include <rococo.tailor.h>
 #include <rococo.dolls.skinning.h>
 #include <rococo.dolls.weapons.h>
 #include <vector>

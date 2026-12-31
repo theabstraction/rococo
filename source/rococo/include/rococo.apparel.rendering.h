@@ -9,7 +9,11 @@
 // lifts the doll onto its soles and hides the body triangles the garments cover. The app enumerates the garment entities that are shown with ForEachGarment, for example to add them to its own scene
 // as it rebuilds its scene list. When the dresser is freed, or its component or body entity is deprecated, it puts the body's own mesh back and takes its garment entities away
 
-#include <rococo.apparel.h>
+#include <rococo.apparel.common.h>
+#include <rococo.apparel.shirt.h>
+#include <rococo.apparel.trousers.h>
+#include <rococo.apparel.footwear.h>
+#include <rococo.apparel.bodywear.h>
 #include <components/rococo.ecs.ex.h>
 #include "../rococo.apparel.rendering/code-gen/dolldresser.sxh.h"
 #include <rococo.dolls.weapons.h>

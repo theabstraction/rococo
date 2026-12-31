@@ -5,7 +5,7 @@
 
 #include "animatrix.h"
 #include "animatrix.impl.h"
-#include <rococo.apparel.h>
+#include <rococo.apparel.covered.h>
 #include <rococo.dolls.skinning.h>
 #include <rococo.maths.h>
 #include <rococo.mplat.h>

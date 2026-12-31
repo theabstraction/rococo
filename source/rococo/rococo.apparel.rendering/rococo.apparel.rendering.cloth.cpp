@@ -4,6 +4,9 @@
 // the shirt as drafted covers, so the doll dresser can hide them
 
 #include "rococo.apparel.rendering.internal.h"
+#include <rococo.apparel.materials.h>
+#include <rococo.apparel.profile.h>
+#include <rococo.apparel.shirt.h>
 #include <rococo.mplat.h>
 #include <rococo.renderer.h>
 #include <3D/rococo.material-builder.h>

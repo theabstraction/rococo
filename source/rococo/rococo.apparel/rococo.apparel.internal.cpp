@@ -1,5 +1,6 @@
 // Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
 #include "rococo.apparel.internal.h"
+#include <rococo.apparel.profile.h>
 
 namespace Rococo::Apparel
 {

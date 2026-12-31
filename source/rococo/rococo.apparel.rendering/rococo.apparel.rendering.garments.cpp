@@ -5,6 +5,13 @@
 // from the draw corners rococo.apparel gives, and owns the garments' entities. The debug draws stay in the animatrix
 
 #include "rococo.apparel.rendering.internal.h"
+#include <rococo.apparel.materials.h>
+#include <rococo.apparel.profile.h>
+#include <rococo.apparel.covered.h>
+#include <rococo.apparel.shirt.h>
+#include <rococo.apparel.trousers.h>
+#include <rococo.apparel.footwear.h>
+#include <rococo.apparel.bodywear.h>
 #include <rococo.mplat.h>
 #include <rococo.renderer.h>
 #include <rococo.renderer.textures.h>

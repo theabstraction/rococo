@@ -5,6 +5,10 @@
 // and the mesh, normal and triangle-winding inspection overlays. Keeps rococo.animatrix a thin GUI/camera shell.
 
 #include "rococo.apparel.rendering.internal.h"
+#include <rococo.apparel.materials.h>
+#include <rococo.apparel.profile.h>
+#include <rococo.apparel.covered.h>
+#include <rococo.apparel.footwear.h>
 #include <rococo.mplat.h>
 #include <rococo.renderer.h>
 #include <rococo.strings.h>

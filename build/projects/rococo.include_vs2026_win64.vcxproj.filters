@@ -101,6 +101,16 @@
     <ClInclude Include="..\..\source\rococo\include\rococo.app.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.apparel.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.apparel.rendering.h" />
+    <ClInclude Include="..\..\source\rococo\include\rococo.apparel.bodywear.h" />
+    <ClInclude Include="..\..\source\rococo\include\rococo.apparel.common.h" />
+    <ClInclude Include="..\..\source\rococo\include\rococo.apparel.covered.h" />
+    <ClInclude Include="..\..\source\rococo\include\rococo.apparel.diagnostics.h" />
+    <ClInclude Include="..\..\source\rococo\include\rococo.apparel.footwear.h" />
+    <ClInclude Include="..\..\source\rococo\include\rococo.apparel.materials.h" />
+    <ClInclude Include="..\..\source\rococo\include\rococo.apparel.outfit.h" />
+    <ClInclude Include="..\..\source\rococo\include\rococo.apparel.profile.h" />
+    <ClInclude Include="..\..\source\rococo\include\rococo.apparel.shirt.h" />
+    <ClInclude Include="..\..\source\rococo\include\rococo.apparel.trousers.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.audio.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.auto-complete.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.auto-release.h" />

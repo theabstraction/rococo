@@ -9,6 +9,7 @@
 // and writes depth. Model-agnostic: the suit covers the body sub model, whatever its bones.
 
 #include "animatrix.impl.h"
+#include <rococo.apparel.profile.h>
 #include <rococo.mplat.h>
 #include <rococo.renderer.h>
 #include <rococo.renderer.textures.h>

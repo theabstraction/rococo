@@ -4,6 +4,9 @@
 // IOutfitLayering, pose the garments, lift the doll onto its soles, give the garments the lifted doll, and hide the body triangles the garments cover
 
 #include "rococo.apparel.rendering.internal.h"
+#include <rococo.apparel.outfit.h>
+#include <rococo.apparel.profile.h>
+#include <rococo.apparel.covered.h>
 #include <rococo.mplat.h>
 #include <rococo.mplat.dolls.h>
 #include <components/rococo.ecs.builder.inl>

@@ -3,6 +3,7 @@
 // (the mechanism of HV: IOS::EnumerateModifiedFiles each frame, on the content directory that mplat monitors) and runs the self-tests of -selftest
 #include "animatrix.impl.h"
 #include <rococo.apparel.rendering.h>
+#include <rococo.apparel.profile.h>
 #include <rococo.mplat.h>
 #include <rococo.renderer.h>
 #include <rococo.fonts.h>

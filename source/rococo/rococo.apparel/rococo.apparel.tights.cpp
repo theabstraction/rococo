@@ -3,7 +3,10 @@
 // reuses the character's LOD 0 skinned leg and lower-torso mesh, adds an extruded banded waist with crisp boned riser seams,
 // hides the covered lower body and underwear, and supports per-triangle/quad/ring/column painting.
 
-#include <rococo.apparel.h>
+#include <rococo.apparel.bodywear.h>
+#include <rococo.apparel.covered.h>
+#include <rococo.apparel.materials.h>
+#include <rococo.apparel.profile.h>
 #include "rococo.apparel.internal.h"
 #include <rococo.dolls.skinning.h>
 #include <rococo.tailor.h>

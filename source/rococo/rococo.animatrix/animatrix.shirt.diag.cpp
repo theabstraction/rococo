@@ -4,6 +4,8 @@
 //   - WriteSnapshot: dumps the posed body collider, the settled/skinned shirt (grouped by panel) and the diagnostic report as one SEXML file (animatrix.cloth.dump.sexml)
 //   - BuildOverlayMesh: draws colour-coded seam edges, pinned vertex crosses, and bright red penetrating/inverted triangles
 #include "animatrix.impl.h"
+#include <rococo.apparel.shirt.h>
+#include <rococo.apparel.diagnostics.h>
 #include <rococo.mplat.h>
 #include <rococo.renderer.h>
 #include <rococo.sexml.h>

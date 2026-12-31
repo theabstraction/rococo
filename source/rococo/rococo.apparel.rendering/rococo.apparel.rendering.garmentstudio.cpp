@@ -6,6 +6,14 @@
 // and world-ray triangle picking with 3D highlight.
 
 #include "rococo.apparel.rendering.internal.h"
+#include <rococo.apparel.materials.h>
+#include <rococo.apparel.profile.h>
+#include <rococo.apparel.covered.h>
+#include <rococo.apparel.outfit.h>
+#include <rococo.apparel.shirt.h>
+#include <rococo.apparel.trousers.h>
+#include <rococo.apparel.bodywear.h>
+#include <rococo.apparel.diagnostics.h>
 #include <rococo.mplat.h>
 #include <rococo.renderer.h>
 #include <rococo.strings.h>

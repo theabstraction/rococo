@@ -6,6 +6,7 @@
 // Above a tab strip, always on show, are the play and step buttons, the gait, the speed, the time scale and the transparency of her body. The Stage tab has the presets, the camera and the telemetry, and the Walk, Run/Sprint and
 // Torso/Arms tabs the sliders of the walk parameters best judged by eye (EWalkTuning). The slider the cursor is over, or that the left button is dragging, is the active tuning, edged in amber, whose bones the stage lights
 #include "animatrix.h"
+#include <rococo.apparel.profile.h>
 #include <rococo.mplat.h>
 #include <rococo.gui.retained.h>
 #include <rococo.gui.retained.ex.h>

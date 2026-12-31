@@ -1,7 +1,9 @@
 // Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
 // The outfit of a doll, a shirt and trousers worn together: the tuck, the layering of the shirt with the trousers, and the waistband flare of the trousers that keeps a tucked shirt hidden.
 // The caller says only what is shown and whether the shirt is tucked, updates the trousers after the flare and the shirt after the layering, and builds its renderer meshes
-#include <rococo.apparel.h>
+#include <rococo.apparel.outfit.h>
+#include <rococo.apparel.shirt.h>
+#include <rococo.apparel.trousers.h>
 #include <vector>
 
 namespace Rococo::Apparel

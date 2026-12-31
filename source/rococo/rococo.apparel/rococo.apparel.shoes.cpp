@@ -1,5 +1,8 @@
 // Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
-#include <rococo.apparel.h>
+#include <rococo.apparel.footwear.h>
+#include <rococo.apparel.covered.h>
+#include <rococo.apparel.materials.h>
+#include <rococo.apparel.profile.h>
 #include <rococo.mplat.h>
 #include <../rococo.mplat/code-gen/Rococo.Graphics.IRimTesselator.sxh.h>
 #include <rococo.renderer.types.h>

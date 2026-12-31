@@ -4,6 +4,7 @@
 // The body's own mesh is saved from its body component and put back when nothing is covered. The section looks come from the doll description
 
 #include "rococo.apparel.rendering.internal.h"
+#include <rococo.apparel.covered.h>
 #include <rococo.mplat.h>
 #include <rococo.renderer.h>
 #include <rococo.renderer.textures.h>

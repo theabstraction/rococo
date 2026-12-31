@@ -4,7 +4,9 @@
 // the shirt drafted to her measurements, cut and sewn, and taken into IClothPhysics, which keeps simulating it in world space, so wind sampled at the particles' positions stays as it is;
 // the shirt's UVs and the material kind of each of its triangles; and the draw arrays of the shirt, layered with the trousers and, when tucked, clipped below the trouser waist.
 // The caller places the doll with her model matrix, steps the physics when it chooses, and builds and draws the renderer meshes from the draw arrays
-#include <rococo.apparel.h>
+#include <rococo.apparel.shirt.h>
+#include <rococo.apparel.materials.h>
+#include <rococo.apparel.profile.h>
 #include "rococo.apparel.internal.h"
 #include <rococo.mplat.h>
 #include <rococo.cloth.tesselator.h>

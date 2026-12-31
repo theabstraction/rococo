@@ -2,6 +2,7 @@
 // The debug draws of the skinned shirt that rococo.apparel.rendering makes for the animatrix stages (Locomotion, Weapons, etc.): the skin links, the diagnostic overlay and the snapshot.
 // It keeps the skin link debug draw shared with the Cloth mode, and the weave shader paths shared by the shirts.
 #include "animatrix.impl.h"
+#include <rococo.apparel.diagnostics.h>
 #include <rococo.mplat.h>
 #include <rococo.renderer.h>
 #include <3D/rococo.material-builder.h>

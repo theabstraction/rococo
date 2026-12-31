@@ -2,7 +2,11 @@
 // The colour, material and weave fallback rules of the apparel, apart from the renderer: which weave shader to fall back to, the shirt's base material,
 // how the shirt's body, sleeves, cuffs, cuff lips, collar and collar crease are dyed, the trousers' colour, and the shoes' sole and upper colours with the AO rim.
 // The caller checks whether the renderer has a weave shader, loads the fabric texture, and fills the texture ids of a material that keeps them
-#include <rococo.apparel.h>
+#include <rococo.apparel.materials.h>
+#include <rococo.apparel.shirt.h>
+#include <rococo.apparel.trousers.h>
+#include <rococo.apparel.footwear.h>
+#include <rococo.apparel.bodywear.h>
 #include <rococo.maths.h>
 
 namespace Rococo::Apparel

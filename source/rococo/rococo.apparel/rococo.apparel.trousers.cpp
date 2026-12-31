@@ -3,7 +3,10 @@
 // builds mirror-symmetric structured rows-and-rings tailored trousers around the doll's bind body mesh (like Wellington boots),
 // with four panels (front/back x left/right) plus a waistband ring, non-smoothed split normals and subtle edge darkening
 // along the seams (as on boned shirts), per-panel outward winding, body-region skin weight transfer, and posing by skinning the settled cloth.
-#include <rococo.apparel.h>
+#include <rococo.apparel.trousers.h>
+#include <rococo.apparel.footwear.h>
+#include <rococo.apparel.materials.h>
+#include <rococo.apparel.profile.h>
 #include "rococo.apparel.internal.h"
 #include <rococo.mplat.h>
 #include <rococo.strings.h>

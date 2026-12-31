@@ -13,7 +13,11 @@
 #include <rococo.dolls.weapons.h>
 #include <rococo.strings.h>
 #include <rococo.face.h>
-#include <rococo.apparel.h>
+#include <rococo.apparel.common.h>
+#include <rococo.apparel.shirt.h>
+#include <rococo.apparel.trousers.h>
+#include <rococo.apparel.footwear.h>
+#include <rococo.apparel.bodywear.h>
 #include <rococo.apparel.rendering.h>
 
 namespace Rococo::Graphics { ROCOCO_INTERFACE IGuiRenderContext; } // For DrawLockedClothing of the Animatrix GUI
