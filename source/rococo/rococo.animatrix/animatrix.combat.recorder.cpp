@@ -252,6 +252,7 @@ namespace Rococo::Animatrix
 			AppendFloatAttr(b, "StandingReach", eq.reachStanding);
 			AppendFloatAttr(b, "StepDistance", eq.reachStep);
 			AppendFloatAttr(b, "LungeDistance", eq.reachLunge);
+			b.AddAtomicAttribute("ReachMeasured", eq.reachMeasured);
 
 			b.AddAtomicAttribute("ShieldType", (int32)eq.armourSettings.shieldType);
 			AppendFloatAttr(b, "ShieldScale", eq.armourSettings.shieldScale);
@@ -307,6 +308,14 @@ namespace Rococo::Animatrix
 			eq.showTights = ParseBoolAttr(d, "ShowTights", false);
 			eq.showBodywear = ParseBoolAttr(d, "ShowBodywear", false);
 			eq.hasMorph = ParseBoolAttr(d, "HasMorph", false);
+			// Kept so that a loop clip saved from a loaded log still carries the morph name and the reach of each fighter
+			ParseStrAttr(d, "MorphName", eq.morphName, sizeof(eq.morphName));
+			eq.reachArmLength = max(0.0f, ParseFloatAttr(d, "ArmLength", 0.0f));
+			eq.reachLegLength = max(0.0f, ParseFloatAttr(d, "LegLength", 0.0f));
+			eq.reachStanding = max(0.0f, ParseFloatAttr(d, "StandingReach", 0.0f));
+			eq.reachStep = max(0.0f, ParseFloatAttr(d, "StepDistance", 0.0f));
+			eq.reachLunge = max(0.0f, ParseFloatAttr(d, "LungeDistance", 0.0f));
+			eq.reachMeasured = ParseBoolAttr(d, "ReachMeasured", false);
 
 			eq.armourSettings.shieldType = (ArmourSettings::EShieldType)ParseIntAttr(d, "ShieldType", 0);
 			eq.armourSettings.shieldScale = clamp(ParseFloatAttr(d, "ShieldScale", 1.0f), 0.5f, 2.0f);

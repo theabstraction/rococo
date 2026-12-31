@@ -362,6 +362,7 @@ namespace
 		float measuredReach = 0.0f;                // The furthest ahead of her base any of her attacks reaches standing, metres, as last measured
 		float reachShifts[MAX_SWINGS] = { 0 };     // For each attack, how far ahead of its authored hold the weapon can be carried at the strike by her arms; below 0 when they cannot hold it there
 		bool hasReachShift[MAX_SWINGS] = { false };
+		bool reachFromBody = false;                 // True when measuredReach came from her measured body, false when it is the authored reach or there is none
 		float footBallForward[2] = { 0.0f, 0.0f }; // Horizontal distance from ankle to ball bone along forward, bind pose, metres
 		float footAnkleZ[2] = { 0.0f, 0.0f };      // Bind-pose ankle height above floor, metres
 		Matrix4x4 lastModel = Matrix4x4::Identity();
@@ -1877,6 +1878,7 @@ namespace
 		{
 			auto* weapon = Weapon();
 			measuredReach = 0.0f;
+			reachFromBody = false;
 			for (int32 pi = 0; pi < MAX_SWINGS; pi++) { reachShifts[pi] = 0.0f; hasReachShift[pi] = false; }
 			if (!weapon) return;
 			for (int32 pi = 0; pi < profileCount; pi++)
@@ -1905,6 +1907,16 @@ namespace
 				attackProfiles[pi].strikeReach = reach;
 				measuredReach = max(measuredReach, reach);
 			}
+			// The reach is from her body when her shoulders were measured and she has attacks; otherwise the profiles keep their authored reach
+			reachFromBody = profileCount > 0 && hasShoulderBind[0] && hasShoulderBind[1] && measuredReach > 0.0f;
+		}
+
+		// Measures her limbs and reach again from the bind pose her body is bound to now, before her reach is written to the combat log
+		void RefreshReachForLog()
+		{
+			if (!hasDoll || !bodyId) return;
+			MeasureBodyReach();
+			ApplyMeasuredReach();
 		}
 
 		// ---- The doll ----
@@ -8973,6 +8985,11 @@ namespace
 			phase = ESwingPhase::None;
 			swingSeconds = 0.0f;
 			if (isAttacking) CancelAttack();
+			// A strafe or evade that was under way when she was hit is given up. Left active, it carried on once her recovery walk
+			// had finished and moved placement to where she stood, and the walker, still holding the offset it had walked in the old
+			// placement, was applied again in the new one, so she jumped by that offset, often backwards
+			if (strafeState.isActive && walker) walker->Stop();
+			strafeState = StrafeState();
 			isWithdrawing = false;
 			if (defence) defence->Cancel();
 			isGuardActive = false;
@@ -13747,12 +13764,13 @@ namespace
 		void RebindDollModel(IdDollModel modelId)
 		{
 			if (!isActive || !hasDoll || !bodyId) return;
+			auto& doll = config.doll;
+			auto& dolls = platform.world.dollHouse;
+			// Bind first: the body's pose copies the model's bind pose when it is bound, so measuring before the bind read the bind pose of the model before the morph
+			dolls.BindSkinnedBody(bodyId, modelId, to_fstring(doll.body));
 			// The new model may be morphed differently: measure her limbs and shoulders again, and her reach from them
 			MeasureBodyReach();
 			BuildAttackProfiles();
-			auto& doll = config.doll;
-			auto& dolls = platform.world.dollHouse;
-			dolls.BindSkinnedBody(bodyId, modelId, to_fstring(doll.body));
 			for (int32 i = 0; i < appendageEntityCount && i < doll.appendageCount; i++)
 			{
 				dolls.BindSkinnedBody(appendageIds[i], modelId, to_fstring(doll.appendages[i]));
@@ -14182,6 +14200,7 @@ namespace
 			eq.reachStanding = measuredReach;
 			eq.reachStep = Weapons().attack.balance.stepDistance * LegStrideScale();
 			eq.reachLunge = Weapons().attack.balance.lungeDistance * LegStrideScale();
+			eq.reachMeasured = reachFromBody;
 		}
 
 		void FillCombatFighterFrame(OUT CombatFighterFrame& ff, OUT CombatBonePose* outBones, int32 maxBones) const
@@ -14367,7 +14386,7 @@ namespace
 			}
 		}
 
-		void BuildCombatSessionHeader(OUT CombatSessionHeader& hdr) const
+		void BuildCombatSessionHeader(OUT CombatSessionHeader& hdr)
 		{
 			hdr = CombatSessionHeader{};
 			hdr.combatRules = Root().combatRules;
@@ -14388,9 +14407,11 @@ namespace
 				}
 			}
 
+			RefreshReachForLog();
 			FillCombatEquipment(OUT hdr.fighters[0]);
 			if (opponent && opponent->hasDoll)
 			{
+				opponent->RefreshReachForLog();
 				opponent->FillCombatEquipment(OUT hdr.fighters[1]);
 			}
 		}
@@ -14404,10 +14425,12 @@ namespace
 			const CombatBonePose* bonePtrs[COMBAT_LOG_MAX_FIGHTERS] = { recordScratchBones[0], recordScratchBones[1] };
 
 			FillCombatFighterFrame(OUT ff[0], recordScratchBones[0], COMBAT_LOG_MAX_BONES);
+			RefreshReachForLog();
 			FillCombatEquipment(OUT eq[0]);
 			if (opponent && opponent->hasDoll)
 			{
 				opponent->FillCombatFighterFrame(OUT ff[1], recordScratchBones[1], COMBAT_LOG_MAX_BONES);
+				opponent->RefreshReachForLog();
 				opponent->FillCombatEquipment(OUT eq[1]);
 			}
 			else

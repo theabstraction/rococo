@@ -706,6 +706,7 @@ namespace Rococo::Animatrix
 		float reachStanding = 0.0f;
 		float reachStep = 0.0f;
 		float reachLunge = 0.0f;
+		bool reachMeasured = false;   // True when her standing reach was measured from her body, false when it is the authored reach or could not be measured
 	};
 
 	struct CombatFighterFrame
