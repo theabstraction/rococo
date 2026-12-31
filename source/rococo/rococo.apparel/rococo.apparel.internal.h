@@ -5,6 +5,7 @@
 // and the bind-pose body and skin appendage surfaces, with their skin weights mapped to the body's bones, as the colliders the garments are settled against
 
 #include <rococo.apparel.h>
+#include <rococo.apparel.shirt.h>
 #include <rococo.tailor.h>
 #include <rococo.dolls.skinning.h>
 #include <rococo.dolls.weapons.h>
@@ -48,4 +49,29 @@ namespace Rococo::Apparel
 	// Appends the bind-pose vertices, their skin weights and the triangles of the finest LOD of subModel with at most 20,000 triangles, as a collider
 	void AppendSkinnedCollider(const Dolls::Geometry::ISubModel& subModel, const int32* appendageToBodyMap, int32 appendageBoneCount,
 		std::vector<Vec3>& outVertices, std::vector<Tailor::GarmentSkinWeights>& outWeights, std::vector<Maths::Triangulation::IndexTriangle>& outTriangles);
+
+	// Collects the unique undirected boning seam edges (as pairs of particle indices) for any EShirtBoning pattern
+	void CollectShirtBoningEdges(
+		EShirtBoning pattern,
+		int32 particleCount,
+		const Tailor::ShirtSeamEdge* seamEdges,
+		int32 seamEdgeCount,
+		const int32* baseCorners,
+		const Vec2* baseUVs,
+		const uint8* baseTriKind,
+		const int32* trianglePanels,
+		int32 baseTriCount,
+		float uvMetres,
+		std::vector<int32>& outEdgePairs);
+
+	// Computes edge-graph geodesic distance (in metres) from the boning seam edges to every particle within maxDist (FLT_MAX beyond)
+	void ComputeBoningSeamDistances(
+		const Vec3* positions,
+		int32 particleCount,
+		const int32* baseCorners,
+		int32 baseTriCount,
+		const int32* seamEdgePairs,
+		int32 seamEdgeCount,
+		float maxDist,
+		std::vector<float>& outDistances);
 }

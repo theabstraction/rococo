@@ -43,7 +43,9 @@ namespace
 			fabsf(a.cuffHeight - b.cuffHeight) <= 1.0e-4f &&
 			a.collar == b.collar &&
 			a.front == b.front &&
-			(a.boning == EShirtBoning::Princess) == (b.boning == EShirtBoning::Princess);
+			(a.boning == EShirtBoning::Princess) == (b.boning == EShirtBoning::Princess) &&
+			((a.boning == EShirtBoning::None && b.boning == EShirtBoning::None) ||
+				(a.boning == b.boning && fabsf(a.boningStiffness - b.boningStiffness) <= 1.0e-3f));
 	}
 
 	// Whether the trousers settings differ in the shape of the trousers, as the animatrix decides it. The colour, gloss and weave are put on the existing trousers

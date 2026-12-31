@@ -18,6 +18,7 @@ struct GPUClothLink
 {
     int other;
     float restLength;
+    float stiffnessScale;
 };
 
 struct GPUClothTriangle

@@ -118,6 +118,7 @@ namespace Rococo::Apparel
 		GenShirtDrapeSdfCpu,     // Narrow-band 3D SDF rasterization on CPU fallback
 		GenShirtDrapeSdfUpload,  // Uploading CPU-built 3D SDF texture to GPU
 		GenShirtDrapeLoad,       // Loading physics and backstop capsules
+		GenShirtBoningBand,      // Building the boning stiffness band and along-seam bone chords
 		GenShirtDrapePinSnap,    // Snapping pinned neckline/shoulder loop to collider mesh
 		GenShirtDrapeArmholes,   // Conforming armhole band to collider mesh
 		GenShirtDrapeProjectGpu, // One-shot particle and chord project-out on GPU compute

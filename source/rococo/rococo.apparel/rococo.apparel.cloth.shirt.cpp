@@ -60,6 +60,7 @@ namespace Rococo::Apparel
 		std::vector<Tailor::ShirtSeamEdge> shirtSeamEdges;
 		std::vector<uint8> shirtPinnedFlags;
 		std::vector<int32> shirtTrianglePanels;
+		std::vector<uint8> particleSeamAlpha;
 
 		// The draw arrays of the shirt
 		std::vector<int32> corners;      // Particles, three a triangle, the front faces' corners then the back faces'
@@ -597,6 +598,65 @@ namespace Rococo::Apparel
 			int32 seamCount = Tailor::ExtractShirtSeamEdges(tess, nullptr, 0);
 			shirtSeamEdges.resize((size_t)max(seamCount, 0));
 			if (seamCount > 0) Tailor::ExtractShirtSeamEdges(tess, shirtSeamEdges.data(), seamCount);
+
+			// Apply boning stiffness band and compute seam shade for the live-physics shirt
+			particleSeamAlpha.clear();
+			if (shirtSettings.boning != EShirtBoning::None && shirt->TriangleCount() > 0 && shirt->ParticleCount() > 0)
+			{
+				std::vector<int32> logicalTessPanels((size_t)max(nTriangles, 0), 0);
+				Tailor::ExtractShirtTrianglePanels(tess, logicalTessPanels.data(), (int32)logicalTessPanels.size());
+				int32 nPhysTris = shirt->TriangleCount();
+				std::vector<int32> logicalPanels((size_t)nPhysTris, 0);
+				std::vector<int32> frontCorners((size_t)nPhysTris * 3);
+				std::vector<Vec2> frontUVs((size_t)nPhysTris * 3);
+				auto* physTris = shirt->Triangles();
+				for (int32 t = 0; t < nPhysTris && (size_t)t < kept.size(); t++)
+				{
+					logicalPanels[(size_t)t] = logicalTessPanels[(size_t)kept[(size_t)t]];
+					frontCorners[3 * (size_t)t + 0] = physTris[t].a;
+					frontCorners[3 * (size_t)t + 1] = physTris[t].c;
+					frontCorners[3 * (size_t)t + 2] = physTris[t].b;
+					frontUVs[3 * (size_t)t + 0] = cornerUVs[3 * (size_t)kept[(size_t)t] + 0];
+					frontUVs[3 * (size_t)t + 1] = cornerUVs[3 * (size_t)kept[(size_t)t] + 2];
+					frontUVs[3 * (size_t)t + 2] = cornerUVs[3 * (size_t)kept[(size_t)t] + 1];
+				}
+				std::vector<int32> liveBoningEdges;
+				CollectShirtBoningEdges(
+					shirtSettings.boning,
+					shirt->ParticleCount(),
+					shirtSeamEdges.empty() ? nullptr : shirtSeamEdges.data(),
+					(int32)shirtSeamEdges.size(),
+					frontCorners.data(),
+					frontUVs.data(),
+					shirtTriangleKinds.data(),
+					logicalPanels.data(),
+					nPhysTris,
+					SHIRT_UV_METRES,
+					liveBoningEdges);
+				if (!liveBoningEdges.empty())
+				{
+					constexpr float LIVE_BONING_BAND_HALF_WIDTH = 0.012f;
+					constexpr float LIVE_BONING_SHADE_HALF_WIDTH = 0.014f;
+					if (shirtSettings.boningStiffness > 0.0f)
+					{
+						shirt->SetBoningBand(liveBoningEdges.data(), (int32)(liveBoningEdges.size() / 2), LIVE_BONING_BAND_HALF_WIDTH, clamp(shirtSettings.boningStiffness, 0.0f, 1.0f));
+					}
+					int32 np = shirt->ParticleCount();
+					std::vector<Vec3> restPos((size_t)np);
+					auto* pp = shirt->Particles();
+					for (int32 pi = 0; pi < np; pi++) restPos[(size_t)pi] = pp[pi].position;
+					std::vector<float> dists;
+					ComputeBoningSeamDistances(restPos.data(), np, frontCorners.data(), nPhysTris, liveBoningEdges.data(), (int32)(liveBoningEdges.size() / 2), LIVE_BONING_SHADE_HALF_WIDTH, dists);
+					particleSeamAlpha.assign((size_t)np, 255);
+					for (int32 pi = 0; pi < np; pi++)
+					{
+						if (dists[(size_t)pi] < LIVE_BONING_SHADE_HALF_WIDTH)
+						{
+							particleSeamAlpha[(size_t)pi] = (uint8)lroundf(clamp(dists[(size_t)pi] / LIVE_BONING_SHADE_HALF_WIDTH, 0.0f, 1.0f) * 255.0f);
+						}
+					}
+				}
+			}
 			int32 nP = shirt->ParticleCount();
 			auto* pArr = shirt->Particles();
 			shirtPinnedFlags.assign((size_t)max(nP, 0), 0);
@@ -745,12 +805,22 @@ namespace Rococo::Apparel
 					}
 				}
 				GarmentDrawCorner c[3];
+				const bool hasSeamAlpha = !particleSeamAlpha.empty();
+				const size_t nCorners = corners.size();
 				for (int32 k = 0; k < 3; k++)
 				{
 					c[k].position = positions[(size_t)(i + k)];
 					c[k].normal = normals[(size_t)(i + k)];
 					c[k].uv = uvs[(size_t)(i + k)];
 					c[k].material = mat;
+					if (hasSeamAlpha && nCorners > 0)
+					{
+						int32 pIdx = corners[((size_t)(i + k)) % nCorners];
+						if (pIdx >= 0 && (size_t)pIdx < particleSeamAlpha.size())
+						{
+							c[k].material.colour.alpha = particleSeamAlpha[(size_t)pIdx];
+						}
+					}
 				}
 				sink.AddTriangle(c[0], c[1], c[2]);
 			}

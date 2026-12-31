@@ -8,6 +8,7 @@
 #include <rococo.api.h>
 #include <rococo.time.h>
 #include <vector>
+#include <queue>
 #include <float.h>
 #include <algorithm>
 #include <math.h>
@@ -55,6 +56,46 @@ namespace
 		}
 	}
 
+	// Jacobi link pass with optional per-link stiffness scale (clamped to [0, 1] per link so Jacobi stays unconditionally stable).
+	// Uses raw pointers for the hot loop so Debug builds stay fast.
+	void SolveParticleLinksJacobiScaled(PhysicsParticle* particles, int32 count, const ParticleLink* links, const float* scales, int32 linkCount, float stiffness, std::vector<Vec3>& corrections, std::vector<int32>& linkCounts)
+	{
+		if (count <= 0 || linkCount <= 0 || !(stiffness > 0.0f)) return;
+		corrections.assign((size_t)count, Vec3{ 0, 0, 0 });
+		linkCounts.assign((size_t)count, 0);
+		Vec3* corr = corrections.data();
+		int32* cnts = linkCounts.data();
+		for (int32 i = 0; i < linkCount; i++)
+		{
+			const ParticleLink& link = links[i];
+			int32 ia = link.a;
+			int32 ib = link.b;
+			if (ia < 0 || ib < 0 || ia >= count || ib >= count || ia == ib) continue;
+			const PhysicsParticle& a = particles[ia];
+			const PhysicsParticle& b = particles[ib];
+			float w = a.inverseMass + b.inverseMass;
+			if (w <= 0.0f) continue;
+			Vec3 ab = b.position - a.position;
+			float d = Length(ab);
+			if (d < 1.0e-7f) continue;
+			float lkK = min(stiffness * (scales ? scales[i] : 1.0f), 1.0f);
+			if (!(lkK > 0.0f)) continue;
+			Vec3 correction = ab * (lkK * (d - link.length) / (d * w));
+			corr[ia] = corr[ia] + correction * a.inverseMass;
+			corr[ib] = corr[ib] - correction * b.inverseMass;
+			cnts[ia]++;
+			cnts[ib]++;
+		}
+		for (int32 i = 0; i < count; i++)
+		{
+			int32 c = cnts[i];
+			if (c > 0 && particles[i].inverseMass > 0.0f)
+			{
+				particles[i].position = particles[i].position + corr[i] * (1.0f / (float)c);
+			}
+		}
+	}
+
 	constexpr float MESH_CULL_MARGIN = 0.15f;    // Metres round the cloth as loaded that the triangles of the collider mesh are kept within
 	constexpr float MESH_CONTACT_MARGIN = 0.012f; // Metres a particle may move in a step and still have the right triangles of the collider mesh
 	constexpr float MESH_PROJECT_DEPTH = 0.08f;   // How deep under the collider mesh a particle is found and moved out when the mesh is set and at a reset
@@ -73,6 +114,11 @@ namespace
 		std::vector<ParticleLink> stretch;
 		std::vector<ParticleLink> shear;
 		std::vector<ParticleLink> bend;
+		std::vector<float> bendScales;     // Per-bend-link stiffness scale from the active boning band (empty = 1.0)
+		std::vector<ParticleLink> boneLinks; // Along-seam stretch, 2-hop bone bending chords, and band stretch/shear links
+		std::vector<float> boneScales;
+		float boningStiffness = 0.0f;
+		static constexpr int32 BONING_PASSES = 2;
 		std::vector<ParticleTriangle> triangles;
 		std::vector<Vec3> winds;
 		mutable std::vector<Vec3> normals;
@@ -121,6 +167,7 @@ namespace
 
 		static void BuildLinkCsr(
 			const std::vector<ParticleLink>& links,
+			const std::vector<float>* scales,
 			int32 particleCount,
 			std::vector<int32>& offsets,
 			std::vector<Graphics::GPUClothLinkEntry>& entries)
@@ -138,11 +185,14 @@ namespace
 			}
 			entries.resize((size_t)offsets[(size_t)particleCount]);
 			std::vector<int32> cursor(offsets.begin(), offsets.begin() + particleCount);
-			for (const auto& lk : links)
+			const bool hasScales = scales && scales->size() == links.size();
+			for (size_t i = 0; i < links.size(); i++)
 			{
+				const auto& lk = links[i];
 				if (lk.a < 0 || lk.b < 0 || lk.a >= particleCount || lk.b >= particleCount || lk.a == lk.b) continue;
-				entries[(size_t)cursor[(size_t)lk.a]++] = Graphics::GPUClothLinkEntry{ lk.b, lk.length };
-				entries[(size_t)cursor[(size_t)lk.b]++] = Graphics::GPUClothLinkEntry{ lk.a, lk.length };
+				float sc = hasScales ? (*scales)[i] : 1.0f;
+				entries[(size_t)cursor[(size_t)lk.a]++] = Graphics::GPUClothLinkEntry{ lk.b, lk.length, sc };
+				entries[(size_t)cursor[(size_t)lk.b]++] = Graphics::GPUClothLinkEntry{ lk.a, lk.length, sc };
 			}
 		}
 
@@ -298,11 +348,12 @@ namespace
 			if (gpuTopologyDirty)
 			{
 				int32 n = (int32)particles.size();
-				std::vector<int32> sOff, shOff, bOff, tOff, tIdx, eOff, eIdx;
-				std::vector<Graphics::GPUClothLinkEntry> sEnt, shEnt, bEnt;
-				BuildLinkCsr(stretch, n, sOff, sEnt);
-				BuildLinkCsr(shear, n, shOff, shEnt);
-				BuildLinkCsr(bend, n, bOff, bEnt);
+				std::vector<int32> sOff, shOff, bOff, boOff, tOff, tIdx, eOff, eIdx;
+				std::vector<Graphics::GPUClothLinkEntry> sEnt, shEnt, bEnt, boEnt;
+				BuildLinkCsr(stretch, nullptr, n, sOff, sEnt);
+				BuildLinkCsr(shear, nullptr, n, shOff, shEnt);
+				BuildLinkCsr(bend, bendScales.empty() ? nullptr : &bendScales, n, bOff, bEnt);
+				BuildLinkCsr(boneLinks, boneScales.empty() ? nullptr : &boneScales, n, boOff, boEnt);
 				BuildTriangleCsr(triangles, n, tOff, tIdx);
 				BuildEdgeCsr(edges, n, eOff, eIdx);
 
@@ -318,6 +369,9 @@ namespace
 				desc.bendOffsets = bEnt.empty() ? nullptr : bOff.data();
 				desc.bendEntries = bEnt.empty() ? nullptr : bEnt.data();
 				desc.bendEntryCount = (int32)bEnt.size();
+				desc.boneOffsets = boEnt.empty() ? nullptr : boOff.data();
+				desc.boneEntries = boEnt.empty() ? nullptr : boEnt.data();
+				desc.boneEntryCount = (int32)boEnt.size();
 				desc.triangles = triangles.empty() ? nullptr : triangles.data();
 				desc.triangleCount = (int32)triangles.size();
 				desc.particleTriOffsets = tOff.data();
@@ -548,7 +602,21 @@ namespace
 				SolveParticleLinksJacobi(p, n, stretch.data(), (int32)stretch.size(), 1.0f, linkCorrections, linkCounts);
 				if (!shear.empty()) SolveParticleLinksJacobi(p, n, shear.data(), (int32)shear.size(), 1.0f, linkCorrections, linkCounts);
 			}
-			SolveParticleLinksJacobi(p, n, bend.data(), (int32)bend.size(), settings.bendStiffness, linkCorrections, linkCounts);
+			if (bendScales.size() == bend.size())
+			{
+				SolveParticleLinksJacobiScaled(p, n, bend.data(), bendScales.data(), (int32)bend.size(), settings.bendStiffness, linkCorrections, linkCounts);
+			}
+			else
+			{
+				SolveParticleLinksJacobi(p, n, bend.data(), (int32)bend.size(), settings.bendStiffness, linkCorrections, linkCounts);
+			}
+			if (!boneLinks.empty() && boningStiffness > 0.0f)
+			{
+				for (int32 pass = 0; pass < BONING_PASSES; pass++)
+				{
+					SolveParticleLinksJacobiScaled(p, n, boneLinks.data(), boneScales.data(), (int32)boneLinks.size(), boningStiffness, linkCorrections, linkCounts);
+				}
+			}
 			if (!tetherTargets.empty()) SolveTethers(p, n);
 			if (!colliders.empty()) SolveParticleCapsules(p, n, colliders.data(), (int32)colliders.size(), settings.friction);
 			if (hasMesh) mesh->Solve(p, n, settings.friction);
@@ -1230,8 +1298,216 @@ namespace
 			};
 			copyLinks(Graphics::EClothLink::Structural, stretch);
 			copyLinks(Graphics::EClothLink::Bend, bend);
+			bendScales.clear();
+			boneLinks.clear();
+			boneScales.clear();
+			boningStiffness = 0.0f;
 
 			Reset();
+		}
+
+		void SetBoningBand(const int32* seamEdgePairs, int32 edgeCount, float bandHalfWidth, float stiffness) override
+		{
+			bendScales.clear();
+			boneLinks.clear();
+			boneScales.clear();
+			boningStiffness = clamp(stiffness, 0.0f, 1.0f);
+			gpuTopologyDirty = true;
+
+			int32 n = (int32)loaded.size();
+			if (!seamEdgePairs || edgeCount <= 0 || boningStiffness <= 0.0f || bandHalfWidth <= 1.0e-5f || n <= 0)
+			{
+				return;
+			}
+
+			// 1. Build CSR adjacency over rest stretch links for capped multi-source Dijkstra
+			std::vector<int32> adjOff((size_t)n + 1, 0);
+			for (const auto& lk : stretch)
+			{
+				if (lk.a < 0 || lk.b < 0 || lk.a >= n || lk.b >= n || lk.a == lk.b) continue;
+				adjOff[(size_t)lk.a + 1]++;
+				adjOff[(size_t)lk.b + 1]++;
+			}
+			for (int32 i = 0; i < n; i++) adjOff[(size_t)i + 1] += adjOff[(size_t)i];
+			struct AdjEdge { int32 to; float len; };
+			std::vector<AdjEdge> adj((size_t)adjOff[(size_t)n]);
+			std::vector<int32> cursor(adjOff.begin(), adjOff.begin() + n);
+			for (const auto& lk : stretch)
+			{
+				if (lk.a < 0 || lk.b < 0 || lk.a >= n || lk.b >= n || lk.a == lk.b) continue;
+				adj[(size_t)cursor[(size_t)lk.a]++] = AdjEdge{ lk.b, lk.length };
+				adj[(size_t)cursor[(size_t)lk.b]++] = AdjEdge{ lk.a, lk.length };
+			}
+
+			// 2. Seed Dijkstra from all boning seam vertices, capped at bandHalfWidth
+			std::vector<float> dist((size_t)n, FLT_MAX);
+			using DistNode = std::pair<float, int32>;
+			std::priority_queue<DistNode, std::vector<DistNode>, std::greater<DistNode>> pq;
+			std::vector<std::vector<int32>> seamAdj((size_t)n);
+
+			auto makeEdgeKey = [](int32 a, int32 b) -> uint64
+			{
+				if (a > b) std::swap(a, b);
+				return ((uint64)(uint32)a << 32) | (uint64)(uint32)b;
+			};
+			std::vector<uint64> addedBoneKeys;
+			addedBoneKeys.reserve((size_t)edgeCount * 4);
+
+			const Vec3* restPos = loaded.data();
+			for (int32 e = 0; e < edgeCount; e++)
+			{
+				int32 ea = seamEdgePairs[2 * e + 0];
+				int32 eb = seamEdgePairs[2 * e + 1];
+				if (ea < 0 || eb < 0 || ea >= n || eb >= n || ea == eb) continue;
+				if (dist[(size_t)ea] > 0.0f) { dist[(size_t)ea] = 0.0f; pq.push(DistNode{ 0.0f, ea }); }
+				if (dist[(size_t)eb] > 0.0f) { dist[(size_t)eb] = 0.0f; pq.push(DistNode{ 0.0f, eb }); }
+				seamAdj[(size_t)ea].push_back(eb);
+				seamAdj[(size_t)eb].push_back(ea);
+
+				// Along-seam 1-hop stretch link
+				uint64 key = makeEdgeKey(ea, eb);
+				addedBoneKeys.push_back(key);
+				float restLen = Length(restPos[eb] - restPos[ea]);
+				if (restLen > 1.0e-5f)
+				{
+					boneLinks.push_back(ParticleLink{ ea, eb, restLen });
+					boneScales.push_back(1.0f);
+				}
+			}
+
+			const AdjEdge* adjData = adj.data();
+			const int32* offData = adjOff.data();
+			float* distData = dist.data();
+			while (!pq.empty())
+			{
+				DistNode top = pq.top();
+				pq.pop();
+				float d = top.first;
+				int32 u = top.second;
+				if (d > distData[u] || d >= bandHalfWidth) continue;
+				int32 start = offData[u];
+				int32 end = offData[u + 1];
+				for (int32 ei = start; ei < end; ei++)
+				{
+					int32 v = adjData[ei].to;
+					float nd = d + adjData[ei].len;
+					if (nd < bandHalfWidth && nd < distData[v])
+					{
+						distData[v] = nd;
+						pq.push(DistNode{ nd, v });
+					}
+				}
+			}
+
+			// 3. Smooth falloff band weight: 1 on seam, 0 at bandHalfWidth
+			std::vector<float> bandWeight((size_t)n, 0.0f);
+			float invHalf = 1.0f / bandHalfWidth;
+			float* bwData = bandWeight.data();
+			for (int32 i = 0; i < n; i++)
+			{
+				float d = distData[i];
+				if (d < bandHalfWidth)
+				{
+					float t = 1.0f - d * invHalf;
+					bwData[i] = t * t * (3.0f - 2.0f * t);
+				}
+			}
+
+			// 4. Along-seam 2-hop "bone" bending chords (resists buckling along the seam chain)
+			std::sort(addedBoneKeys.begin(), addedBoneKeys.end());
+			addedBoneKeys.erase(std::unique(addedBoneKeys.begin(), addedBoneKeys.end()), addedBoneKeys.end());
+			std::vector<uint64> chordKeys;
+			for (int32 v = 0; v < n; v++)
+			{
+				auto& nbrs = seamAdj[(size_t)v];
+				if (nbrs.size() < 2) continue;
+				std::sort(nbrs.begin(), nbrs.end());
+				nbrs.erase(std::unique(nbrs.begin(), nbrs.end()), nbrs.end());
+				size_t deg = nbrs.size();
+				for (size_t i = 0; i < deg; i++)
+				{
+					int32 u1 = nbrs[i];
+					Vec3 d1 = restPos[u1] - restPos[v];
+					float l1 = Length(d1);
+					if (l1 < 1.0e-5f) continue;
+					d1 = d1 * (1.0f / l1);
+					for (size_t j = i + 1; j < deg; j++)
+					{
+						int32 u2 = nbrs[j];
+						Vec3 d2 = restPos[u2] - restPos[v];
+						float l2 = Length(d2);
+						if (l2 < 1.0e-5f) continue;
+						d2 = d2 * (1.0f / l2);
+						// Only chain pairs that continue smoothly across v (angle > ~110 deg)
+						if (Dot(d1, d2) < -0.35f)
+						{
+							uint64 ck = makeEdgeKey(u1, u2);
+							if (!std::binary_search(addedBoneKeys.begin(), addedBoneKeys.end(), ck))
+							{
+								chordKeys.push_back(ck);
+							}
+						}
+					}
+				}
+			}
+			std::sort(chordKeys.begin(), chordKeys.end());
+			chordKeys.erase(std::unique(chordKeys.begin(), chordKeys.end()), chordKeys.end());
+			for (uint64 ck : chordKeys)
+			{
+				int32 u1 = (int32)(uint32)(ck >> 32);
+				int32 u2 = (int32)(uint32)(ck & 0xFFFFFFFFull);
+				float restLen = Length(restPos[u2] - restPos[u1]);
+				if (restLen > 1.0e-5f)
+				{
+					boneLinks.push_back(ParticleLink{ u1, u2, restLen });
+					boneScales.push_back(1.0f);
+				}
+			}
+
+			// 5. Raise bend link stiffness in the band (and include band bend links in boneLinks if base bendStiffness is near zero)
+			float baseBend = max(settings.bendStiffness, 0.0f);
+			float targetBend = min(1.0f, baseBend + boningStiffness * (1.0f - baseBend));
+			bendScales.assign(bend.size(), 1.0f);
+			for (size_t i = 0; i < bend.size(); i++)
+			{
+				const auto& lk = bend[i];
+				if (lk.a < 0 || lk.b < 0 || lk.a >= n || lk.b >= n) continue;
+				float w = max(bwData[lk.a], bwData[lk.b]);
+				if (w > 0.01f)
+				{
+					if (baseBend > 1.0e-3f)
+					{
+						float eff = baseBend + (targetBend - baseBend) * w;
+						bendScales[i] = eff / baseBend;
+					}
+					else
+					{
+						boneLinks.push_back(lk);
+						boneScales.push_back(w);
+					}
+				}
+			}
+
+			// 6. Add band stretch & shear links to the bone pass so the ~1 cm seam allowance resists stretching and shearing more than free fabric
+			auto addBandLinks = [&](const std::vector<ParticleLink>& src)
+			{
+				for (const auto& lk : src)
+				{
+					if (lk.a < 0 || lk.b < 0 || lk.a >= n || lk.b >= n) continue;
+					float w = 0.5f * (bwData[lk.a] + bwData[lk.b]);
+					if (w > 0.05f)
+					{
+						uint64 k = makeEdgeKey(lk.a, lk.b);
+						if (!std::binary_search(addedBoneKeys.begin(), addedBoneKeys.end(), k))
+						{
+							boneLinks.push_back(lk);
+							boneScales.push_back(w);
+						}
+					}
+				}
+			};
+			addBandLinks(stretch);
+			addBandLinks(shear);
 		}
 
 		void LoadGrid(const Vec3* positions, const bool* pinned, int32 columns, int32 rows) override
@@ -1449,6 +1725,8 @@ namespace
 				stepDesc.chordSubsteps = CHORD_SUBSTEPS;
 				stepDesc.chordPasses = CHORD_STEP_PASSES;
 				stepDesc.bendStiffness = settings.bendStiffness;
+				stepDesc.boneStiffness = boningStiffness;
+				stepDesc.bonePasses = BONING_PASSES;
 				stepDesc.damping = settings.damping;
 				stepDesc.friction = settings.friction;
 				stepDesc.maxSpeed = settings.maxSpeed;

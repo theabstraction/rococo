@@ -394,6 +394,7 @@ namespace
 			ApparelProfileScope profileScope4(EApparelProfileSlot::ShirtGenerate);
 			bool densityChanged = clamp(settings.meshDensityExp, 0, 6) != clamp(appearance.meshDensityExp, 0, 6);
 			bool boningChanged = settings.boning != appearance.boning;
+			bool seamDepthChanged = fabsf(settings.seamDepth - appearance.seamDepth) > 1.0e-5f;
 			bool weaveChanged = settings.weave != appearance.weave;
 			settings = appearance;
 			if (!IsCreated()) return;
@@ -401,6 +402,10 @@ namespace
 			if (boningChanged)
 			{
 				geometry->SetBoningPattern(settings.boning);
+			}
+			if (seamDepthChanged)
+			{
+				geometry->SetBoningSeamDepth(settings.seamDepth);
 			}
 
 			if (densityChanged)

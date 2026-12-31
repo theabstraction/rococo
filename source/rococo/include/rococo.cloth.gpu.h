@@ -8,11 +8,12 @@
 
 namespace Rococo::Graphics
 {
-	// One directed incidence entry in a particle's CSR link list (8 bytes, matches cloth.api.hlsl)
+	// One directed incidence entry in a particle's CSR link list (12 bytes, matches cloth.api.hlsl)
 	struct GPUClothLinkEntry
 	{
 		int32 other = -1;
 		float restLength = 0.0f;
+		float stiffnessScale = 1.0f;
 	};
 
 	// Static topology uploaded once when a cloth is loaded
@@ -32,6 +33,10 @@ namespace Rococo::Graphics
 		const int32* bendOffsets = nullptr;         // particleCount + 1, or null if none
 		const GPUClothLinkEntry* bendEntries = nullptr;
 		int32 bendEntryCount = 0;
+
+		const int32* boneOffsets = nullptr;         // particleCount + 1, or null if none (boning band and along-seam chords)
+		const GPUClothLinkEntry* boneEntries = nullptr;
+		int32 boneEntryCount = 0;
 
 		const Maths::Physics::ParticleTriangle* triangles = nullptr;
 		int32 triangleCount = 0;
@@ -60,6 +65,8 @@ namespace Rococo::Graphics
 		int32 chordSubsteps = 2;
 		int32 chordPasses = 2;
 		float bendStiffness = 0.35f;
+		float boneStiffness = 0.0f;
+		int32 bonePasses = 2;
 		float damping = 0.3f;
 		float friction = 0.35f;
 		float maxSpeed = 12.0f;

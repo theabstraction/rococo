@@ -1701,7 +1701,9 @@ namespace
 				fabsf(shirtSettings.cuffHeight - settings.cuffHeight) > 1.0e-4f ||
 				shirtSettings.collar != settings.collar ||
 				shirtSettings.front != settings.front ||
-				(shirtSettings.boning == EShirtBoning::Princess) != (settings.boning == EShirtBoning::Princess);
+				(shirtSettings.boning == EShirtBoning::Princess) != (settings.boning == EShirtBoning::Princess) ||
+				!((shirtSettings.boning == EShirtBoning::None && settings.boning == EShirtBoning::None) ||
+					(shirtSettings.boning == settings.boning && fabsf(shirtSettings.boningStiffness - settings.boningStiffness) <= 1.0e-3f));
 			bool wasCreated = hasShirt;
 			shirtSettings = settings;
 

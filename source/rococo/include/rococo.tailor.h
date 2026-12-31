@@ -425,6 +425,11 @@ namespace Rococo::Tailor
 		// Transforms every particle's position and previous position by transform (e.g. Inverse(currModel) * prevModel to preserve world-space inertia in a moving local frame)
 		virtual void TransformState(const Matrix4x4& transform) = 0;
 
+		// Configures a stiffened boning band along the given seam edges (pairs of particle indices, 2 * edgeCount entries).
+		// bandHalfWidth is the edge-graph geodesic distance in metres around the seam edges over which stiffness falls off.
+		// boningStiffness in [0, 1] raises bend stiffness in the band and adds along-seam bone chords and band stretch/shear passes (0 clears the band)
+		virtual void SetBoningBand(const int32* seamEdgePairs, int32 edgeCount, float bandHalfWidth, float boningStiffness) = 0;
+
 		// Optional GPU compute solver (e.g. from IRenderer::GPUClothSolver()). Pass null to force CPU.
 		// When set and available, Advance and UpdateNormals run on the GPU; if unavailable or if a mesh collider lacks an SDF, the CPU solver runs automatically
 		virtual void SetGPUSolver(Graphics::IGPUClothSolver* solver) = 0;

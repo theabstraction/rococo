@@ -593,6 +593,10 @@ namespace Rococo::Animatrix
 		EShirtFront shirtFront = EShirtFront::Closed;
 		bool hasShirtBoning = false;   // True if (Clothing ...) gave ShirtBoning
 		EShirtBoning shirtBoning = EShirtBoning::None;
+		bool hasShirtBoningStiffness = false;
+		float shirtBoningStiffness = 0.75f;
+		bool hasShirtSeamDepth = false;
+		float shirtSeamDepth = 0.0025f;
 		bool hasTrouserBoningSeams = false;
 		bool trouserBoningSeams = true;
 		bool hasTrouserBoningPockets = false;
@@ -2737,7 +2741,9 @@ namespace Rococo::Animatrix
 		BraidTotalLength = 180,              // 0.10 to 1.20 m vertical height of the braid
 		BraidLengthSegments = 181,           // 16 to 240 vertical samples along each tube
 		BraidRadialSegments = 182,           // 6 to 24 sides around each tube circumference
-		Count = 183
+		ShirtBoningStiffness = 183,          // 0 to 1, solver stiffness of the ~1 cm boning band along active shirt seams
+		ShirtSeamDepth = 184,                // 0 to 0.006 m (0 to 6 mm), valley-and-puff relief along active shirt boning seams
+		Count = 185
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range

@@ -83,10 +83,13 @@ GBufferOutput main(ObjectPixelVertex p)
 
     float gloss = ClothGloss(p.uv_and_gloss.z, lerp(1.0f, 0.82f + 0.42f * arch, detail), cloth.gloss);
 
+    float ao = 0.6f * (1.0f - gap) * detail;
+    ApplyBoningSeamShade(albedo, ao, p.colour.a, uv * WEAVE_UV_METRES);
+
     GBufferOutput output;
     output.colour = float4(albedo, saturate(gloss));
     output.normal = float4(bumped, 0.0f);
-    output.depth = float4(p.position.w, 0.6f * (1.0f - gap) * detail, 0.0f, 0.0f);
+    output.depth = float4(p.position.w, ao, 0.0f, 0.0f);
     output.position = float4(p.worldPosition.xyz, 1.0f + max(instance.emissive, 0.0f));
     return output;
 }

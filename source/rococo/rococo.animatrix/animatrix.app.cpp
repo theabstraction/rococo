@@ -1401,6 +1401,8 @@ namespace
 			live.clothing.wellingtonToeCapThickness = clothingTelemetry.soles.wellingtonToeCapThickness;
 			live.clothing.shirtFront = clothingTelemetry.shirt.front;
 			live.clothing.shirtBoning = clothingTelemetry.shirt.boning;
+			live.clothing.shirtBoningStiffness = clothingTelemetry.shirt.boningStiffness;
+			live.clothing.shirtSeamDepth = clothingTelemetry.shirt.seamDepth;
 			live.clothing.trouserBoningSeams = clothingTelemetry.trousers.boningSeams;
 			live.clothing.trouserBoningPockets = clothingTelemetry.trousers.boningPockets;
 			live.clothing.cloth = clothStage->ClothGloss();
@@ -1416,6 +1418,8 @@ namespace
 			shirt.gloss = config.clothing.shirt;
 			if (config.clothing.hasShirtFront) shirt.front = config.clothing.shirtFront;
 			if (config.clothing.hasShirtBoning) shirt.boning = config.clothing.shirtBoning;
+			if (config.clothing.hasShirtBoningStiffness) shirt.boningStiffness = clamp(config.clothing.shirtBoningStiffness, 0.0f, 1.0f);
+			if (config.clothing.hasShirtSeamDepth) shirt.seamDepth = clamp(config.clothing.shirtSeamDepth, 0.0f, 0.006f);
 			stage->SetShirtSettings(shirt, false);
 			weaponStage->SetShirtSettings(shirt, false);
 			clothStage->SetShirtSettings(shirt, false);
@@ -4825,6 +4829,8 @@ namespace
 			case EAnimatrixSetting::ShirtUpperArmTaper:
 			case EAnimatrixSetting::ShirtWristTaper:
 			case EAnimatrixSetting::ShirtCuffHeight:
+			case EAnimatrixSetting::ShirtBoningStiffness:
+			case EAnimatrixSetting::ShirtSeamDepth:
 			{
 				StageTelemetry t{};
 				stage->GetTelemetry(t);
@@ -4835,6 +4841,8 @@ namespace
 				else if (setting == EAnimatrixSetting::ShirtUpperArmTaper) s.upperArmTaper = clamp(value, -1.0f, 1.0f);
 				else if (setting == EAnimatrixSetting::ShirtWristTaper) s.wristTaper = clamp(value, -1.0f, 1.0f);
 				else if (setting == EAnimatrixSetting::ShirtCuffHeight) s.cuffHeight = clamp(value, 0.0f, 0.12f);
+				else if (setting == EAnimatrixSetting::ShirtBoningStiffness) s.boningStiffness = clamp(value, 0.0f, 1.0f);
+				else if (setting == EAnimatrixSetting::ShirtSeamDepth) s.seamDepth = clamp(value, 0.0f, 0.006f);
 				ApplyShirtSettings(s);
 				break;
 			}

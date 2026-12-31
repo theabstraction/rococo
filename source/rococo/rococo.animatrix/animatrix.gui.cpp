@@ -1986,6 +1986,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddComboRow("Collar", { ButtonSpec{ "None", EAnimatrixAction::ShirtCollarNone }, ButtonSpec{ "Collar", EAnimatrixAction::ShirtCollarCollar }, ButtonSpec{ "Lapel", EAnimatrixAction::ShirtCollarLapel } });
 			AddComboRow("Front", { ButtonSpec{ "Closed", EAnimatrixAction::ShirtFrontClosed }, ButtonSpec{ "Open", EAnimatrixAction::ShirtFrontOpen } });
 			AddComboRow("Boning", { ButtonSpec{ "None", EAnimatrixAction::ShirtBoningNone }, ButtonSpec{ "Seams", EAnimatrixAction::ShirtBoningSeams }, ButtonSpec{ "Princess", EAnimatrixAction::ShirtBoningPrincess }, ButtonSpec{ "Horiz", EAnimatrixAction::ShirtBoningHorizontal }, ButtonSpec{ "Chev", EAnimatrixAction::ShirtBoningChevron }, ButtonSpec{ "Diam", EAnimatrixAction::ShirtBoningDiamond } });
+			AddSlider("Boning stiff", EAnimatrixSetting::ShirtBoningStiffness, 0.0, 1.0, 0.05, 1.0, "%.2f");
+			AddSlider("Seam depth", EAnimatrixSetting::ShirtSeamDepth, 0.0, 6.0, 0.25, 0.001, "%.1f mm");
 			AddComboRow("Tuck", { ButtonSpec{ "Untucked", EAnimatrixAction::ShirtTuckUntucked }, ButtonSpec{ "Tucked", EAnimatrixAction::ShirtTuckTucked } });
 			AddComboRow("Mesh pts", { ButtonSpec{ "10k", EAnimatrixAction::ShirtMesh10k }, ButtonSpec{ "20k", EAnimatrixAction::ShirtMesh20k }, ButtonSpec{ "40k", EAnimatrixAction::ShirtMesh40k }, ButtonSpec{ "80k", EAnimatrixAction::ShirtMesh80k } });
 			AddComboRow("Dense", { ButtonSpec{ "160k", EAnimatrixAction::ShirtMesh160k }, ButtonSpec{ "320k", EAnimatrixAction::ShirtMesh320k }, ButtonSpec{ "640k", EAnimatrixAction::ShirtMesh640k } });
@@ -2169,6 +2171,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				AddApparelProfileRow("    SDF build (CPU)", S::GenShirtDrapeSdfCpu, true);
 				AddApparelProfileRow("    SDF upload", S::GenShirtDrapeSdfUpload, true);
 				AddApparelProfileRow("    Load and capsules", S::GenShirtDrapeLoad, true);
+				AddApparelProfileRow("    Boning band", S::GenShirtBoningBand, true);
 				AddApparelProfileRow("    Pin snap", S::GenShirtDrapePinSnap, true);
 				AddApparelProfileRow("    Armhole conform", S::GenShirtDrapeArmholes, true);
 				AddApparelProfileRow("    Project-out (GPU)", S::GenShirtDrapeProjectGpu, true);
@@ -3252,6 +3255,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 					ButtonSpec{ "Chev", EAnimatrixAction::ShirtBoningChevron },
 					ButtonSpec{ "Diam", EAnimatrixAction::ShirtBoningDiamond }
 				});
+				AddSlider("Boning stiff", EAnimatrixSetting::ShirtBoningStiffness, 0.0, 1.0, 0.05, 1.0, "%.2f");
+				AddSlider("Seam depth", EAnimatrixSetting::ShirtSeamDepth, 0.0, 6.0, 0.25, 0.001, "%.1f mm");
 			}
 
 			AddHeader("Picked Triangle");
@@ -4907,6 +4912,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixSetting::ShirtUpperArmTaper: return t.shirt.upperArmTaper;
 			case EAnimatrixSetting::ShirtWristTaper: return t.shirt.wristTaper;
 			case EAnimatrixSetting::ShirtCuffHeight: return t.shirt.cuffHeight;
+			case EAnimatrixSetting::ShirtBoningStiffness: return t.shirt.boningStiffness;
+			case EAnimatrixSetting::ShirtSeamDepth: return t.shirt.seamDepth;
 			case EAnimatrixSetting::SoleHeight: return t.soles.soleHeight;
 			case EAnimatrixSetting::SoleToeRise: return t.soles.toeRise;
 			case EAnimatrixSetting::SoleHeelElevation: return t.soles.heelElevation;

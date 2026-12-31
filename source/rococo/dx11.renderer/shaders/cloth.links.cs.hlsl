@@ -21,7 +21,7 @@ void main(uint3 id : SV_DispatchThreadID)
         return;
     }
 
-    float k = min(stiffness, 1.0f);
+    float baseK = stiffness;
     int start = linkOffsets[i];
     int end = linkOffsets[i + 1];
     float3 sumCorr = float3(0.0f, 0.0f, 0.0f);
@@ -44,7 +44,8 @@ void main(uint3 id : SV_DispatchThreadID)
             continue;
         }
 
-        float3 correction = ab * (k * (d - lk.restLength) / (d * w));
+        float lkK = min(baseK * lk.stiffnessScale, 1.0f);
+        float3 correction = ab * (lkK * (d - lk.restLength) / (d * w));
         sumCorr += correction * a.inverseMass;
         validCount++;
     }

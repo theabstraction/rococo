@@ -35,7 +35,9 @@ namespace Rococo::Apparel
 		static constexpr int32 MAX_SUBDIV_K = 28; // Supports up to ~784k mesh points on a ~1k-particle shirt
 		static constexpr int32 LEG_RADIUS_BINS = 8;
 		static constexpr float LEG_MESH_CLEARANCE = 0.008f; // Metres the posed skirt is kept outside the fitted leg profile
-		static constexpr float BONING_RIDGE_HEIGHT = 0.0012f; // Subtle 1.2 mm raised ridge along boning seams so the unsmoothed crease catches light
+		static constexpr float BONING_BAND_HALF_WIDTH = 0.012f;    // 1.2 cm solver stiffness band either side of boning seam edges
+		static constexpr float BONING_PROFILE_HALF_WIDTH = 0.018f; // 1.8 cm valley-and-puff seam relief half-width
+		static constexpr float BONING_SHADE_HALF_WIDTH = 0.014f;   // 1.4 cm shader crease/stitch fade half-width
 
 		struct TaperedLegCollider
 		{
@@ -104,8 +106,11 @@ namespace Rococo::Apparel
 
 		// Boning seam pattern and split-normal topology (zero normal interpolation across boning seams, smooth outside)
 		EShirtBoning boningPattern = EShirtBoning::None;
+		float boningSeamDepth = 0.0025f;
 		std::vector<int32> boningSeamEdgePairs;
 		std::vector<uint8> particleOnBoningSeam;
+		std::vector<float> particleSeamProfile;
+		std::vector<float> particleSeamShade;
 		std::vector<int32> cornerNormalGroup;
 		std::vector<int32> normalGroupParticle;
 		int32 normalGroupCount = 0;
@@ -495,10 +500,18 @@ namespace Rococo::Apparel
 			return ((uint64)(uint32)a << 32) | (uint64)(uint32)b;
 		}
 
+		static float SmoothStep01(float edge0, float edge1, float x)
+		{
+			float t = clamp((x - edge0) / (edge1 - edge0), 0.0f, 1.0f);
+			return t * t * (3.0f - 2.0f * t);
+		}
+
 		void RebuildBoningTopology()
 		{
 			boningSeamEdgePairs.clear();
 			particleOnBoningSeam.clear();
+			particleSeamProfile.clear();
+			particleSeamShade.clear();
 			cornerNormalGroup.clear();
 			normalGroupParticle.clear();
 			normalGroupCount = 0;
@@ -510,194 +523,67 @@ namespace Rococo::Apparel
 				return;
 			}
 
+			CollectShirtBoningEdges(
+				boningPattern,
+				(int32)nParticles,
+				seamEdges.empty() ? nullptr : seamEdges.data(),
+				(int32)seamEdges.size(),
+				baseCorners.data(),
+				baseUVs.size() == 3 * nBaseTris ? baseUVs.data() : nullptr,
+				baseTriKind.data(),
+				trianglePanels.size() == nBaseTris ? trianglePanels.data() : nullptr,
+				(int32)nBaseTris,
+				SHIRT_UV_METRES,
+				boningSeamEdgePairs);
+
+			if (boningSeamEdgePairs.empty()) return;
+
 			std::vector<uint64> boningEdgeKeys;
-			auto addBoningEdge = [&](int32 a, int32 b)
-			{
-				if (a == b || a < 0 || b < 0 || (size_t)a >= nParticles || (size_t)b >= nParticles) return;
-				boningEdgeKeys.push_back(MakeUndirectedEdgeKey(a, b));
-			};
-
-			// 1. Garment seams (including true princess-line panel seams when boningPattern == Princess)
-			for (const auto& se : seamEdges)
-			{
-				if (boningPattern == EShirtBoning::Seams)
-				{
-					if (se.kind == Tailor::EShirtSeamKind::Side || se.kind == Tailor::EShirtSeamKind::Shoulder || se.kind == Tailor::EShirtSeamKind::Armhole)
-					{
-						addBoningEdge(se.a, se.b);
-					}
-				}
-				else if (boningPattern == EShirtBoning::Princess)
-				{
-					if (se.kind == Tailor::EShirtSeamKind::Side || se.kind == Tailor::EShirtSeamKind::Princess)
-					{
-						addBoningEdge(se.a, se.b);
-					}
-				}
-				else
-				{
-					if (se.kind == Tailor::EShirtSeamKind::Side)
-					{
-						addBoningEdge(se.a, se.b);
-					}
-				}
-			}
-
-			// 2. Interior bodice mesh lines (Horizontal, Chevron, Diamond follow straight equilateral-lattice edges)
-			if (boningPattern != EShirtBoning::Seams && boningPattern != EShirtBoning::Princess && baseUVs.size() == 3 * nBaseTris && trianglePanels.size() == nBaseTris)
-			{
-				struct PanelEdgeInfo
-				{
-					int32 a = 0;
-					int32 b = 0;
-					Vec2 pa{ 0, 0 };
-					Vec2 pb{ 0, 0 };
-					float len = 0.0f;
-				};
-
-				const int32 bodicePanels[2] = { (int32)Tailor::EShirtPanel::Front, (int32)Tailor::EShirtPanel::Back };
-				for (int32 bpIdx = 0; bpIdx < 2; bpIdx++)
-				{
-					int32 panelId = bodicePanels[bpIdx];
-					std::unordered_map<uint64, PanelEdgeInfo> edgeMap;
-					std::unordered_map<uint64, int32> edgeCount;
-					float minX = 1.0e9f, maxX = -1.0e9f, minY = 1.0e9f, maxY = -1.0e9f;
-					bool hasVerts = false;
-
-					for (size_t t = 0; t < nBaseTris; t++)
-					{
-						if (baseTriKind[t] != 0 || trianglePanels[t] != panelId) continue;
-						for (int32 c = 0; c < 3; c++)
-						{
-							int32 ia = baseCorners[3 * t + (size_t)c];
-							int32 ib = baseCorners[3 * t + (size_t)((c + 1) % 3)];
-							Vec2 pa = baseUVs[3 * t + (size_t)c] * SHIRT_UV_METRES;
-							Vec2 pb = baseUVs[3 * t + (size_t)((c + 1) % 3)] * SHIRT_UV_METRES;
-							minX = min(minX, pa.x); maxX = max(maxX, pa.x);
-							minY = min(minY, pa.y); maxY = max(maxY, pa.y);
-							hasVerts = true;
-							uint64 key = MakeUndirectedEdgeKey(ia, ib);
-							edgeCount[key]++;
-							if (edgeMap.find(key) == edgeMap.end())
-							{
-								PanelEdgeInfo info;
-								info.a = ia; info.b = ib;
-								info.pa = pa; info.pb = pb;
-								info.len = Length(pb - pa);
-								edgeMap.emplace(key, info);
-							}
-						}
-					}
-					if (!hasVerts || edgeMap.empty()) continue;
-
-					std::vector<float> interiorLens;
-					interiorLens.reserve(edgeMap.size());
-					for (const auto& kv : edgeMap)
-					{
-						if (edgeCount[kv.first] >= 2 && kv.second.len > 1.0e-4f)
-						{
-							interiorLens.push_back(kv.second.len);
-						}
-					}
-					float spacing = 0.025f;
-					if (!interiorLens.empty())
-					{
-						size_t mid = interiorLens.size() / 2;
-						std::nth_element(interiorLens.begin(), interiorLens.begin() + (ptrdiff_t)mid, interiorLens.end());
-						spacing = clamp(interiorLens[mid], 0.008f, 0.10f);
-					}
-					float rowStep = spacing * 0.8660254f;
-					float centreX = 0.5f * (minX + maxX);
-					constexpr float INV_SQRT3 = 0.57735027f;
-
-					float yRef = maxY;
-					bool foundHoriz = false;
-					for (const auto& kv : edgeMap)
-					{
-						if (edgeCount[kv.first] < 2) continue;
-						const auto& e = kv.second;
-						if (fabsf(e.pb.y - e.pa.y) < 0.25f * rowStep)
-						{
-							float my = 0.5f * (e.pa.y + e.pb.y);
-							if (my < yRef) { yRef = my; foundHoriz = true; }
-						}
-					}
-					if (!foundHoriz) yRef = minY;
-
-					constexpr int32 LINE_STRIDE = 3;
-					for (const auto& kv : edgeMap)
-					{
-						if (edgeCount[kv.first] < 2) continue;
-						const auto& e = kv.second;
-						float dx = e.pb.x - e.pa.x;
-						float dy = e.pb.y - e.pa.y;
-						float absDy = fabsf(dy);
-						float midX = 0.5f * (e.pa.x + e.pb.x);
-						float midY = 0.5f * (e.pa.y + e.pb.y);
-
-						if (boningPattern == EShirtBoning::Horizontal)
-						{
-							if (absDy < 0.25f * rowStep)
-							{
-								int32 rowIdx = (int32)lroundf((midY - yRef) / rowStep);
-								if (rowIdx % LINE_STRIDE == 0) addBoningEdge(e.a, e.b);
-							}
-						}
-						else if (boningPattern == EShirtBoning::Diamond)
-						{
-							if (absDy > 0.5f * rowStep)
-							{
-								if (dx * dy > 0.0f)
-								{
-									float dPlus = (midX - centreX) - (midY - yRef) * INV_SQRT3;
-									int32 li = (int32)lroundf(dPlus / spacing);
-									if (li % LINE_STRIDE == 0) addBoningEdge(e.a, e.b);
-								}
-								else
-								{
-									float dMinus = (midX - centreX) + (midY - yRef) * INV_SQRT3;
-									int32 li = (int32)lroundf(dMinus / spacing);
-									if (li % LINE_STRIDE == 0) addBoningEdge(e.a, e.b);
-								}
-							}
-						}
-						else if (boningPattern == EShirtBoning::Chevron)
-						{
-							if (absDy > 0.5f * rowStep)
-							{
-								if (midX >= centreX - 0.1f * spacing && dx * dy > 0.0f)
-								{
-									float dPlus = (midX - centreX) - (midY - yRef) * INV_SQRT3;
-									int32 li = (int32)lroundf(dPlus / spacing);
-									if (li % LINE_STRIDE == 0) addBoningEdge(e.a, e.b);
-								}
-								else if (midX <= centreX + 0.1f * spacing && dx * dy < 0.0f)
-								{
-									float dMinus = (midX - centreX) + (midY - yRef) * INV_SQRT3;
-									int32 li = (int32)lroundf(dMinus / spacing);
-									if (li % LINE_STRIDE == 0) addBoningEdge(e.a, e.b);
-								}
-							}
-						}
-
-					}
-				}
-			}
-
-			std::sort(boningEdgeKeys.begin(), boningEdgeKeys.end());
-			boningEdgeKeys.erase(std::unique(boningEdgeKeys.begin(), boningEdgeKeys.end()), boningEdgeKeys.end());
-			if (boningEdgeKeys.empty()) return;
-
+			size_t nBoningEdges = boningSeamEdgePairs.size() / 2;
+			boningEdgeKeys.reserve(nBoningEdges);
 			particleOnBoningSeam.assign(nParticles, 0);
-			boningSeamEdgePairs.reserve(2 * boningEdgeKeys.size());
-			for (uint64 ek : boningEdgeKeys)
+			for (size_t e = 0; e < nBoningEdges; e++)
 			{
-				int32 ea = (int32)(uint32)(ek >> 32);
-				int32 eb = (int32)(uint32)(ek & 0xFFFFFFFFull);
-				boningSeamEdgePairs.push_back(ea);
-				boningSeamEdgePairs.push_back(eb);
+				int32 ea = boningSeamEdgePairs[2 * e + 0];
+				int32 eb = boningSeamEdgePairs[2 * e + 1];
+				boningEdgeKeys.push_back(MakeUndirectedEdgeKey(ea, eb));
 				particleOnBoningSeam[(size_t)ea] = 1;
 				particleOnBoningSeam[(size_t)eb] = 1;
+			}
+			std::sort(boningEdgeKeys.begin(), boningEdgeKeys.end());
+
+			// Compute edge-graph geodesic distance from boning seams for the valley-and-puff profile and shader seam shade
+			std::vector<float> seamDist;
+			ComputeBoningSeamDistances(
+				bindPositions.data(),
+				(int32)nParticles,
+				baseCorners.data(),
+				(int32)nBaseTris,
+				boningSeamEdgePairs.data(),
+				(int32)nBoningEdges,
+				BONING_PROFILE_HALF_WIDTH,
+				seamDist);
+
+			particleSeamProfile.assign(nParticles, 0.0f);
+			particleSeamShade.assign(nParticles, 1.0f);
+			float* profData = particleSeamProfile.data();
+			float* shadeData = particleSeamShade.data();
+			const float* distData = seamDist.data();
+			constexpr float PUFF_NORM = 0.58f; // Peak value of sin(pi * u) * (1 - u) around u = 0.35
+			for (size_t i = 0; i < nParticles; i++)
+			{
+				float d = distData[i];
+				if (d < BONING_PROFILE_HALF_WIDTH)
+				{
+					float u = d / BONING_PROFILE_HALF_WIDTH;
+					float valley = -0.35f * (1.0f - SmoothStep01(0.0f, 0.28f, u));
+					float puff = 0.65f * (sinf(3.14159265f * u) * (1.0f - u) / PUFF_NORM);
+					profData[i] = valley + puff;
+				}
+				if (d < BONING_SHADE_HALF_WIDTH)
+				{
+					shadeData[i] = clamp(d / BONING_SHADE_HALF_WIDTH, 0.0f, 1.0f);
+				}
 			}
 
 			// 3. Partition incident triangles around every boning-seam vertex into connected smooth groups
@@ -798,11 +684,20 @@ namespace Rococo::Apparel
 			size_t nParticles = bindPositions.size();
 			size_t nBaseTris = baseTriKind.size();
 			bonedPosScratch.resize(nParticles);
-			for (size_t i = 0; i < nParticles; i++)
+			Vec3* bp = bonedPosScratch.data();
+			const float depth = boningSeamDepth;
+			const float* prof = particleSeamProfile.size() == nParticles ? particleSeamProfile.data() : nullptr;
+			if (prof && depth > 0.0f)
 			{
-				bonedPosScratch[i] = (i < particleOnBoningSeam.size() && particleOnBoningSeam[i])
-					? (particlePos[i] + smoothNorm[i] * BONING_RIDGE_HEIGHT)
-					: particlePos[i];
+				for (size_t i = 0; i < nParticles; i++)
+				{
+					float pf = prof[i];
+					bp[i] = (pf != 0.0f) ? (particlePos[i] + smoothNorm[i] * (pf * depth)) : particlePos[i];
+				}
+			}
+			else
+			{
+				memcpy(bp, particlePos, nParticles * sizeof(Vec3));
 			}
 
 			groupNormalsScratch.assign((size_t)normalGroupCount, Vec3{ 0, 0, 0 });
@@ -1211,13 +1106,15 @@ namespace Rococo::Apparel
 		{
 			std::vector<Vec2> cornerUVs;
 			std::vector<uint8> cornerKinds;
-			GetDrawAttributes(cornerUVs, cornerKinds);
+			std::vector<uint8> cornerSeamAlpha;
+			GetDrawAttributesInternal(cornerUVs, cornerKinds, particleSeamShade.empty() ? nullptr : &cornerSeamAlpha);
 			int32 count = (int32)drawPositions.size();
 			if (count <= 0 || cornerUVs.size() != (size_t)count || cornerKinds.size() != (size_t)count) return;
 
 			GarmentMaterial parts[SHIRT_MATERIAL_KIND_COUNT];
 			GetShirtPartMaterials(baseMaterial, colours, parts);
 			int32 nFrontTris = (int32)(baseTriKind.size() * (size_t)(subdivK * subdivK));
+			const uint8* seamAlphaData = cornerSeamAlpha.size() == (size_t)count ? cornerSeamAlpha.data() : nullptr;
 
 			for (int32 i = 0; i + 2 < count; i += 3)
 			{
@@ -1241,6 +1138,10 @@ namespace Rococo::Apparel
 					c[j].normal = k < (int32)drawNormals.size() ? drawNormals[(size_t)k] : Vec3{ 0, 0, 1 };
 					c[j].uv = cornerUVs[(size_t)k];
 					c[j].material = mat;
+					if (seamAlphaData)
+					{
+						c[j].material.colour.alpha = seamAlphaData[k];
+					}
 				}
 				sink.AddTriangle(c[0], c[1], c[2]);
 			}
@@ -1248,7 +1149,13 @@ namespace Rococo::Apparel
 
 		void GetDrawAttributes(std::vector<Vec2>& uvs, std::vector<uint8>& kinds) const override
 		{
+			GetDrawAttributesInternal(uvs, kinds, nullptr);
+		}
+
+		void GetDrawAttributesInternal(std::vector<Vec2>& uvs, std::vector<uint8>& kinds, std::vector<uint8>* seamAlphas) const
+		{
 			uvs.clear(); kinds.clear();
+			if (seamAlphas) seamAlphas->clear();
 			if (baseCorners.empty() || baseTriKind.empty() || drawPositions.empty()) return;
 
 			size_t nBaseTris = baseTriKind.size();
@@ -1260,6 +1167,10 @@ namespace Rococo::Apparel
 
 			auto& cornerUVs = uvs;
 			auto& cornerKinds = kinds;
+			const float* pShade = (seamAlphas && particleSeamShade.size() == bindPositions.size()) ? particleSeamShade.data() : nullptr;
+			std::vector<float> gridShadeScratch;
+			if (pShade && k > 1) gridShadeScratch.resize((size_t)((k + 1) * (k + 2) / 2), 1.0f);
+			auto toAlphaByte = [](float v) -> uint8 { return (uint8)lroundf(clamp(v, 0.0f, 1.0f) * 255.0f); };
 
 			for (int32 pass = 0; pass < 2; pass++)
 			{
@@ -1269,16 +1180,20 @@ namespace Rococo::Apparel
 					Vec2 uv0 = baseUVs[3 * t + 0];
 					Vec2 uv1 = baseUVs[3 * t + 1];
 					Vec2 uv2 = baseUVs[3 * t + 2];
+					float s0 = pShade ? pShade[baseCorners[3 * t + 0]] : 1.0f;
+					float s1 = pShade ? pShade[baseCorners[3 * t + 1]] : 1.0f;
+					float s2 = pShade ? pShade[baseCorners[3 * t + 2]] : 1.0f;
 
 					if (k == 1)
 					{
-						Vec2 v[3];
 						const Vec2 triUV[3] = { uv0, pass == 0 ? uv1 : uv2, pass == 0 ? uv2 : uv1 };
+						const float triS[3] = { s0, pass == 0 ? s1 : s2, pass == 0 ? s2 : s1 };
 						for (int32 j = 0; j < 3; j++)
 						{
-							v[j] = triUV[j];
+							cornerUVs.push_back(triUV[j]);
+							cornerKinds.push_back(baseTriKind[t]);
+							if (seamAlphas) seamAlphas->push_back(toAlphaByte(triS[j]));
 						}
-						for (int32 j = 0; j < 3; j++) { cornerUVs.push_back(v[j]); cornerKinds.push_back(baseTriKind[t]); }
 						cursor += 3;
 						continue;
 					}
@@ -1293,22 +1208,19 @@ namespace Rococo::Apparel
 							float wf = (float)c * invK;
 							float uf = 1.0f - vf - wf;
 							gridUVScratch[(size_t)(rowBase + c)] = uv0 * uf + uv1 * vf + uv2 * wf;
+							if (pShade) gridShadeScratch[(size_t)(rowBase + c)] = s0 * uf + s1 * vf + s2 * wf;
 						}
 					}
 
 					auto emitUVTri = [&](int32 gA, int32 gB, int32 gC)
 					{
-						Vec2 v[3];
-						const Vec2 triUV[3] = {
-							gridUVScratch[(size_t)gA],
-							gridUVScratch[(size_t)(pass == 0 ? gB : gC)],
-							gridUVScratch[(size_t)(pass == 0 ? gC : gB)]
-						};
+						const int32 gi[3] = { gA, pass == 0 ? gB : gC, pass == 0 ? gC : gB };
 						for (int32 j = 0; j < 3; j++)
 						{
-							v[j] = triUV[j];
+							cornerUVs.push_back(gridUVScratch[(size_t)gi[j]]);
+							cornerKinds.push_back(baseTriKind[t]);
+							if (seamAlphas) seamAlphas->push_back(toAlphaByte(pShade ? gridShadeScratch[(size_t)gi[j]] : 1.0f));
 						}
-						for (int32 j = 0; j < 3; j++) { cornerUVs.push_back(v[j]); cornerKinds.push_back(baseTriKind[t]); }
 						cursor += 3;
 					};
 
@@ -1334,22 +1246,31 @@ namespace Rococo::Apparel
 			{
 				std::vector<Vec2> spareUVs;
 				std::vector<uint8> spareKinds;
+				std::vector<uint8> spareAlphas;
 				for (int32 pass = 0; pass < 2; pass++)
 				{
 					for (size_t tri = 0; tri < total / 3; tri++)
 					{
 						size_t src = (pass == 0 ? 0 : total) + 3 * tri;
 						const Vec2 uv[3] = { cornerUVs[src], cornerUVs[src + 1], cornerUVs[src + 2] };
+						const uint8 al[3] = {
+							seamAlphas ? (*seamAlphas)[src] : (uint8)255,
+							seamAlphas ? (*seamAlphas)[src + 1] : (uint8)255,
+							seamAlphas ? (*seamAlphas)[src + 2] : (uint8)255
+						};
 						// The front winding decides the clip; the back face lists its corners in the opposite order
 						float h[3] = { 0, 0, 0 };
 						Vec2 uvFront[3];
+						float alFront[3] = { 255.0f, 255.0f, 255.0f };
 						for (int32 j = 0; j < 3; j++)
 						{
 							int32 f = pass == 0 ? j : (j == 0 ? 0 : 3 - j);
 							h[j] = drawBindHeights[3 * tri + f];
 							uvFront[j] = cornerUVs[3 * tri + f];
+							if (seamAlphas) alFront[j] = (float)(*seamAlphas)[3 * tri + f];
 						}
 						Vec2 poly[4];
+						float polyAl[4] = { 255.0f, 255.0f, 255.0f, 255.0f };
 						int32 nPoly = 0;
 						int32 above = 0;
 						for (int32 j = 0; j < 3; j++) if (h[j] >= tuckCutoff) above++;
@@ -1360,32 +1281,40 @@ namespace Rococo::Apparel
 								int32 j = (i + 1) % 3;
 								bool inI = h[i] >= tuckCutoff;
 								bool inJ = h[j] >= tuckCutoff;
-								if (inI) poly[nPoly++] = uvFront[i];
+								if (inI) { poly[nPoly] = uvFront[i]; polyAl[nPoly] = alFront[i]; nPoly++; }
 								if (inI != inJ)
 								{
 									float f = (tuckCutoff - h[i]) / (h[j] - h[i]);
-									poly[nPoly++] = uvFront[i] + (uvFront[j] - uvFront[i]) * f;
+									poly[nPoly] = uvFront[i] + (uvFront[j] - uvFront[i]) * f;
+									polyAl[nPoly] = alFront[i] + (alFront[j] - alFront[i]) * f;
+									nPoly++;
 								}
 							}
 						}
 						Vec2 v[3];
+						uint8 va[3];
 						bool second = nPoly == 4;
 						const Vec2 secondFront[3] = { poly[0], poly[2], poly[3] };
+						const float secondAlFront[3] = { polyAl[0], polyAl[2], polyAl[3] };
 						for (int32 j = 0; j < 3; j++)
 						{
 							int32 f = pass == 0 ? j : (j == 0 ? 0 : 3 - j);
 							v[j] = second ? secondFront[f] : uv[j];
+							va[j] = second ? (uint8)lroundf(clamp(secondAlFront[f], 0.0f, 255.0f)) : al[j];
 						}
 						uint8 kind = cornerKinds[src];
-						for (int32 j = 0; j < 3; j++) { spareUVs.push_back(v[j]); spareKinds.push_back(kind); }
+						for (int32 j = 0; j < 3; j++)
+						{
+							spareUVs.push_back(v[j]);
+							spareKinds.push_back(kind);
+							if (seamAlphas) spareAlphas.push_back(va[j]);
+						}
 					}
 				}
 				cornerUVs.insert(cornerUVs.end(), spareUVs.begin(), spareUVs.end());
 				cornerKinds.insert(cornerKinds.end(), spareKinds.begin(), spareKinds.end());
+				if (seamAlphas) seamAlphas->insert(seamAlphas->end(), spareAlphas.begin(), spareAlphas.end());
 			}
-
-			// The shirt casts shadows, as the body did under it: the body triangles it covers are collapsed, so without this their shadow is lost
-
 		}
 
 
@@ -2028,6 +1957,67 @@ namespace Rococo::Apparel
 				physSettings.floorHeight = 0.0f;
 				physics->SetSettings(physSettings);
 
+				// Apply boning stiffness band to the cloth solver before settle for every active boning pattern
+				if (shirtSettings.boning != EShirtBoning::None && shirtSettings.boningStiffness > 0.0f)
+				{
+					Time::ticks boningBandStart = Time::TickCount();
+					int32 preSeamCount = Tailor::ExtractShirtSeamEdges(tess, nullptr, 0);
+					std::vector<Tailor::ShirtSeamEdge> preSeamEdges((size_t)max(preSeamCount, 0));
+					if (preSeamCount > 0) Tailor::ExtractShirtSeamEdges(tess, preSeamEdges.data(), preSeamCount);
+
+					std::vector<int32> preTessPanels((size_t)max(tessTriCount, 0), 0);
+					Tailor::ExtractShirtTrianglePanels(tess, preTessPanels.data(), (int32)preTessPanels.size());
+
+					auto* prePt = tess.ParticleTriangles();
+					std::vector<int32> preCorners;
+					std::vector<Vec2> preUVs;
+					std::vector<uint8> preKinds;
+					std::vector<int32> prePanels;
+					preCorners.reserve((size_t)tessTriCount * 3);
+					preUVs.reserve((size_t)tessTriCount * 3);
+					preKinds.reserve((size_t)tessTriCount);
+					prePanels.reserve((size_t)tessTriCount);
+					for (int32 t = 0; t < tessTriCount; t++)
+					{
+						if (prePt[t].a == prePt[t].b || prePt[t].b == prePt[t].c || prePt[t].c == prePt[t].a) continue;
+						Graphics::ID_CLOTH_PANEL panelId = tessVerts[vt[t].a].panel;
+						cstr pName = tess.PanelName(panelId);
+						uint8 kind = 0;
+						if (Strings::EqI(pName, "Left Sleeve") || Strings::EqI(pName, "Right Sleeve")) kind = 1;
+						else if (Strings::EndsWithI(pName, "Cuff")) kind = 2;
+						else if (Strings::EqI(pName, "Collar")) kind = 4;
+						preKinds.push_back(kind);
+						prePanels.push_back(preTessPanels[(size_t)t]);
+						preCorners.push_back(prePt[t].a);
+						preCorners.push_back(prePt[t].c);
+						preCorners.push_back(prePt[t].b);
+						preUVs.push_back(cornerUVs[3 * (size_t)t + 0]);
+						preUVs.push_back(cornerUVs[3 * (size_t)t + 2]);
+						preUVs.push_back(cornerUVs[3 * (size_t)t + 1]);
+					}
+
+					std::vector<int32> preBoningEdges;
+					CollectShirtBoningEdges(
+						shirtSettings.boning,
+						tess.ParticleCount(),
+						preSeamEdges.empty() ? nullptr : preSeamEdges.data(),
+						(int32)preSeamEdges.size(),
+						preCorners.data(),
+						preUVs.data(),
+						preKinds.data(),
+						prePanels.data(),
+						(int32)preKinds.size(),
+						SHIRT_UV_METRES,
+						preBoningEdges);
+
+					if (!preBoningEdges.empty())
+					{
+						physics->SetBoningBand(preBoningEdges.data(), (int32)(preBoningEdges.size() / 2), BONING_BAND_HALF_WIDTH, clamp(shirtSettings.boningStiffness, 0.0f, 1.0f));
+					}
+					AddApparelProfileTime(EApparelProfileSlot::GenShirtBoningBand, Time::TickCount() - boningBandStart);
+					AddApparelProfileCount(EApparelProfileSlot::GenShirtBoningBand, (int32)(preBoningEdges.size() / 2));
+				}
+
 				Maths::Physics::GustingWind noWind;
 				noWind.speed = 0.0f;
 				physics->SetWind(noWind, false);
@@ -2321,6 +2311,7 @@ namespace Rococo::Apparel
 				}
 
 				boningPattern = shirtSettings.boning;
+				boningSeamDepth = clamp(shirtSettings.seamDepth, 0.0f, 0.006f);
 				hasPosed = false;
 				shirtPhase.Next(EApparelProfileSlot::GenShirtFinish);
 				RebuildBoningTopology();
@@ -2553,6 +2544,21 @@ namespace Rococo::Apparel
 			if (gpuPhongEnabled)
 			{
 				BuildPhongSamples();
+				WritePhongControlPoints(pos, nrm);
+			}
+		}
+
+		void SetBoningSeamDepth(float depthMetres) override
+		{
+			float clamped = clamp(depthMetres, 0.0f, 0.006f);
+			if (fabsf(boningSeamDepth - clamped) <= 1.0e-5f) return;
+			boningSeamDepth = clamped;
+			if (!isBuilt || baseCorners.empty() || boningPattern == EShirtBoning::None) return;
+			const Vec3* pos = hasPosed && skinnedPositions.size() == bindPositions.size() ? skinnedPositions.data() : bindPositions.data();
+			const Vec3* nrm = hasPosed && skinnedNormals.size() == bindNormals.size() ? skinnedNormals.data() : bindNormals.data();
+			WriteDrawArrays(pos, nrm);
+			if (gpuPhongEnabled)
+			{
 				WritePhongControlPoints(pos, nrm);
 			}
 		}

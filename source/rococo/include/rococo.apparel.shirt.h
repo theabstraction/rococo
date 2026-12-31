@@ -55,7 +55,9 @@ namespace Rococo::Apparel
 		RGBAb customCuffColour{ 244, 244, 246, 255 };
 		bool tucked = false;            // Tucked: the shirt is hidden below the trouser waist. Untucked: its bottom is let out over the trousers
 		float gloss = 0.05f;            // The gloss of the shirt material, body, sleeves, cuffs and collar, 0 matte to 1 mirror
-		EShirtBoning boning = EShirtBoning::None; // Corset-style boning seam pattern mapped onto shirt mesh lines
+		EShirtBoning boning = EShirtBoning::None;
+		float boningStiffness = 0.75f;  // 0 none to 1 stiff boning band along active boning seams
+		float seamDepth = 0.0025f;      // 0 flat to 0.006 m valley-and-puff relief along active boning seams // Corset-style boning seam pattern mapped onto shirt mesh lines
 	};
 
 	// Static per-vertex Phong tessellation coordinates (matches Rococo::Graphics::PhongSampleVertex, 24 bytes)
@@ -114,6 +116,7 @@ namespace Rococo::Apparel
 		virtual void SetMeshDensityExp(int32 densityExp) = 0;
 		// Changes the boning seam pattern and recomputes split normals across boning seams without re-settling the cloth
 		virtual void SetBoningPattern(EShirtBoning boning) = 0;
+		virtual void SetBoningSeamDepth(float depthMetres) = 0;
 		// Active boning seam edges as pairs of particle indices (2 * edgeCount ints), for debug overlays
 		[[nodiscard]] virtual const int32* BoningSeamEdges(OUT int32& edgeCount) const = 0;
 		// Per-triangle colour overrides (front-face draw triangle indices). Null or count <= 0 clears overrides

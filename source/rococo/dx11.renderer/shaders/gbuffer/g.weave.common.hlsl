@@ -207,3 +207,27 @@ WeaveSurface BlendWeaveYarns(WeaveYarn warp, WeaveYarn weft, float warpTone, flo
     s.fibre = lerp(weft.fibre.shade, warp.fibre.shade, wWarp);
     return s;
 }
+
+// ---- Boning seam crease shadow and subtle flanking topstitch ----
+// seamDistNorm is carried in vertex colour.a: 0 on a boning seam edge, rising to 1 at the outer edge of the seam band (and 1 everywhere when boning is None).
+// uvMetres is the flat garment pattern position in metres, used for an analytically antialiased stitch dash along the seam.
+void ApplyBoningSeamShade(inout float3 albedo, inout float occlusion, float seamDistNorm, float2 uvMetres)
+{
+    if (seamDistNorm >= 0.99f)
+    {
+        return;
+    }
+
+    // Soft crease darkening right in the seam valley
+    float crease = 1.0f - smoothstep(0.0f, 0.30f, seamDistNorm);
+    albedo *= 1.0f - 0.30f * crease;
+    occlusion = saturate(occlusion + 0.38f * crease);
+
+    // Subtle flanking topstitch dashes ~3 mm either side of the seam, faded before Nyquist to avoid moire at a distance
+    float stitchBand = exp(-pow((seamDistNorm - 0.24f) / 0.055f, 2.0f));
+    float stitchCoord = (uvMetres.x + uvMetres.y) / 0.0048f;
+    float stitchPerPixel = length(float2(ddx(stitchCoord), ddy(stitchCoord)));
+    float stitchFade = 1.0f - smoothstep(0.18f, 0.45f, stitchPerPixel);
+    float dash = smoothstep(-0.15f, 0.35f, cos(6.2831853f * stitchCoord));
+    albedo *= 1.0f - 0.14f * stitchBand * dash * stitchFade;
+}

@@ -315,6 +315,7 @@ namespace
 
 		bool hasShear = false;
 		bool hasBend = false;
+		bool hasBone = false;
 		bool hasSdf = false;
 		bool hasPinTargetsBuf = false;
 		bool hasTethersBuf = false;
@@ -346,6 +347,8 @@ namespace
 		ClothBuffer shearEntries;
 		ClothBuffer bendOffsets;
 		ClothBuffer bendEntries;
+		ClothBuffer boneOffsets;
+		ClothBuffer boneEntries;
 
 		ClothBuffer triangles;
 		ClothBuffer particleTriOffsets;
@@ -494,6 +497,18 @@ namespace
 				{
 					bendOffsets.Release();
 					bendEntries.Release();
+				}
+
+				hasBone = (desc.boneOffsets && desc.boneEntries && desc.boneEntryCount > 0);
+				if (hasBone)
+				{
+					boneOffsets.Ensure(device, sizeof(int32), particleCount + 1, true, false, desc.boneOffsets, "GPU cloth bone offsets");
+					boneEntries.Ensure(device, sizeof(GPUClothLinkEntry), (UINT)desc.boneEntryCount, true, false, desc.boneEntries, "GPU cloth bone entries");
+				}
+				else
+				{
+					boneOffsets.Release();
+					boneEntries.Release();
 				}
 
 				if (triangleCount > 0)
@@ -1103,6 +1118,15 @@ namespace
 					if (hasBend && desc.bendStiffness > 0.0f)
 					{
 						runLinkPass(bendOffsets, bendEntries, desc.bendStiffness);
+					}
+
+					// 4b. Boning band Jacobi link passes (along-seam bone chords and stiffened seam-allowance band)
+					if (hasBone && desc.boneStiffness > 0.0f && desc.bonePasses > 0)
+					{
+						for (int32 pass = 0; pass < desc.bonePasses; pass++)
+						{
+							runLinkPass(boneOffsets, boneEntries, desc.boneStiffness);
+						}
 					}
 
 					// 5. Tethers + Capsules + Mesh SDF + Floor

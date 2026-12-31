@@ -1002,6 +1002,16 @@ namespace
 				else ThrowSex(d.S(), "ShirtBoning must be None, Seams, Princess, Horizontal, Chevron or Diamond");
 				clothing.hasShirtBoning = true;
 			}
+			else if (Eq(a.Name(), "ShirtBoningStiffness"))
+			{
+				clothing.shirtBoningStiffness = clamp(GetFloat(a), 0.0f, 1.0f);
+				clothing.hasShirtBoningStiffness = true;
+			}
+			else if (Eq(a.Name(), "ShirtSeamDepth"))
+			{
+				clothing.shirtSeamDepth = clamp(GetFloat(a), 0.0f, 0.006f);
+				clothing.hasShirtSeamDepth = true;
+			}
 			else if (Eq(a.Name(), "TrouserBoningSeams"))
 			{
 				clothing.trouserBoningSeams = GetBool(a);
@@ -2134,6 +2144,8 @@ namespace Rococo::Animatrix
 	{ "Total length", "Total vertical height of the interwoven tubes rising from the base (10 to 120 cm, default 50 cm)." },
 	{ "Length segs", "Number of vertical segments sampled along each tube centreline (16 to 240, default 96)." },
 	{ "Radial segs", "Number of sides around each tube circumference (6 to 24, default 12)." },
+	{ "Boning stiff", "Stiffness of the 1 cm boning band and along-seam bone chords during cloth settle (0 off to 1 stiff)." },
+	{ "Seam depth", "Depth of the valley-and-puff seam relief along active shirt boning seams (0 flat to 6 mm)." },
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");
@@ -2799,6 +2811,8 @@ namespace Rococo::Animatrix
 		AppendNumber(b, "BodywearExtrusionMm", clamp(config.clothing.bodywearExtrusionMm, 0.0f, 3.0f));
 		b.AddAtomicAttribute("ShirtFront", config.clothing.shirtFront == Animatrix::EShirtFront::Open ? "Open" : "Closed");
 		b.AddAtomicAttribute("ShirtBoning", Apparel::ShirtBoningName(config.clothing.shirtBoning));
+		AppendNumber(b, "ShirtBoningStiffness", clamp(config.clothing.shirtBoningStiffness, 0.0f, 1.0f));
+		AppendNumber(b, "ShirtSeamDepth", clamp(config.clothing.shirtSeamDepth, 0.0f, 0.006f));
 		b.AddAtomicAttribute("TrouserBoningSeams", config.clothing.trouserBoningSeams ? "true" : "false");
 		b.AddAtomicAttribute("TrouserBoningPockets", config.clothing.trouserBoningPockets ? "true" : "false");
 		b.CloseDirective();
