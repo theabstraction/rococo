@@ -510,6 +510,9 @@ namespace
 		float guardTransitionDuration = GUARD_TRANSITION_SECONDS;
 		WeaponPose guardTransitionFromPose;
 		WeaponStance guardTransitionFromStance;
+		int32 unarmedGuardFrom = -1;       // Unarmed: the guard she is leaving in a guard transition, so her hands blend from its pose
+		float unarmedGuardBlend = 1.0f;    // Unarmed: 0 at the start of a guard transition to 1 at its end, eased
+		float unarmedGuardSwitchIn = 0.0f; // Unarmed: seconds until her next guard change
 
 		BodyCapsule capsules[MAX_BODY_CAPSULES];
 		int32 capsuleCount = 0;
@@ -4294,6 +4297,12 @@ namespace
 				float moved = hasGuardPose ? Length(guardPose.hold - weaponPose.hold) : 0.0f;
 				float turned = hasGuardPose ? Length(Maths::Physics::GetRotationVector(weaponPose.rotation, guardPose.rotation)) : 0.0f;
 				guardTransitionDuration = clamp(GUARD_TRANSITION_SECONDS + 0.25f * moved + 0.06f * turned, GUARD_TRANSITION_SECONDS, GUARD_TRANSITION_MAX_SECONDS);
+				// Unarmed guards blend over their own, longer eased time
+				if (IsUnarmed())
+				{
+					guardTransitionDuration = max(0.05f, Weapons().fighter.unarmedGuardBlendSeconds);
+					unarmedGuardFrom = posedGuardChoice;
+				}
 				guardTransitionSeconds = 0;
 				isGuardTransition = true;
 			}
@@ -4306,6 +4315,7 @@ namespace
 				guardU = Maths::SmoothStep01(guardTransitionSeconds / max(0.001f, guardTransitionDuration));
 			}
 
+			unarmedGuardBlend = isGuardTransition ? guardU : 1.0f;
 			if (isGuardTransition) stance = BlendStances(guardTransitionFromStance, target, guardU);
 			else EaseStance(target, k);
 
@@ -4368,7 +4378,8 @@ namespace
 					isCrosspieceJab = false;
 					isSwinging = false;
 					phase = ESwingPhase::None;
-					if (!wasCrosspiece && swing->to.length() > 0)
+					// An unarmed strike ends in the guard she holds, so her guard changes are not undone by every strike
+					if (!wasCrosspiece && swing->to.length() > 0 && !IsUnarmed())
 					{
 						int32 choice = GuardChoiceOf(swing->to.c_str());
 						if (choice >= 0) guardChoice = choice;
@@ -6369,6 +6380,29 @@ namespace
 				return;
 			}
 
+			// Unarmed: she changes guard on her own clock, every UnarmedGuardSwitchMin to UnarmedGuardSwitchMax seconds, to another of her guards
+			if (IsUnarmed() && guardCount > 1)
+			{
+				auto& ai = Weapons().fighter;
+				float lo = max(0.2f, ai.unarmedGuardSwitchMin);
+				float hi = max(lo, ai.unarmedGuardSwitchMax);
+				if (unarmedGuardSwitchIn <= 0.0f) unarmedGuardSwitchIn = Random::NextFloat(attackRng, lo, hi);
+				unarmedGuardSwitchIn -= max(0.0f, dt);
+				if (unarmedGuardSwitchIn <= 0.0f)
+				{
+					if (!isSwinging && !isAttacking && !isGuardTransition && !isWithdrawing)
+					{
+						int32 step = 1 + clamp((int32)(Random::NextFloat(attackRng, 0.0f, 1.0f) * (float)(guardCount - 1)), 0, guardCount - 2);
+						guardChoice = (guardChoice + step) % guardCount;
+						unarmedGuardSwitchIn = Random::NextFloat(attackRng, lo, hi);
+					}
+					else
+					{
+						unarmedGuardSwitchIn = 0.05f; // Busy: try again shortly
+					}
+				}
+			}
+
 			// The guard band follows her measured reach, which changes with her morph and weapon, so the exchange's stand off is kept current
 			if (exchange) SyncExchangeStandOff();
 
@@ -6686,7 +6720,8 @@ namespace
 						}
 						break;
 					case EFighterMove::ChangeGuard:
-						if (decision.choice >= 0 && decision.choice < guardCount)
+						// Unarmed guard changes are timed by her own switch interval instead
+						if (decision.choice >= 0 && decision.choice < guardCount && !IsUnarmed())
 						{
 							guardChoice = decision.choice;
 							lastMove = decision.move;
@@ -7378,6 +7413,28 @@ namespace
 		}
 
 		// Poses her legs, spine and arms for the weapon frame, and solves the rig. A preview does not advance the easing of the rig
+		// The hand of unarmed guard choice g, from the kickboxing guard target already worked out for this arm
+			Vec3 UnarmedGuardHand(int32 g, bool isLeadArm, cr_vec3 shoulder, cr_vec3 forward, cr_vec3 sideAxis, cr_vec3 kickboxing) const
+			{
+				if (g < 0 || g >= guardCount) return kickboxing;
+				cstr name = Weapons().guards[guardIndices[g]].name.c_str();
+				if (Eq(name, "BoxingHighGuard"))
+				{
+					// Both gloves up at the temples, elbows tucked in
+					return isLeadArm
+						? (shoulder + forward * 0.22f + sideAxis * 0.05f + Vec3{ 0.0f, 0.0f, 0.11f })
+						: (shoulder + forward * 0.18f - sideAxis * 0.03f + Vec3{ 0.0f, 0.0f, 0.12f });
+				}
+				if (Eq(name, "PhillyShell"))
+				{
+					// Lead arm low across the body over the ribs, rear hand at the chin
+					return isLeadArm
+						? (shoulder + forward * 0.20f - sideAxis * 0.17f + Vec3{ 0.0f, 0.0f, -0.17f })
+						: (shoulder + forward * 0.20f - sideAxis * 0.02f + Vec3{ 0.0f, 0.0f, 0.08f });
+				}
+				return kickboxing;
+			}
+
 		void PoseBody(float dt, cr_m4x4 model, bool preview)
 		{
 			auto* pose = BodyPose();
@@ -7653,7 +7710,7 @@ namespace
 				rig->Spine().SetBodyLean(Degrees{ (stance.lean.degrees + unarmedState.spineLeanDeg) * spineScale }, Degrees{ unarmedState.spineRollLeftDeg * spineScale });
 			}
 
-			// The arms: each gripping hand to its grip, the free hand to its rest (or kickboxing guard/punches when unarmed)
+		// The arms: each gripping hand to its grip, the free hand to its rest (or kickboxing guard/punches when unarmed)
 			gripsHeld = 0;
 			if (!areHandFramesBuilt) BuildHandFrames(*pose);
 			if (!isGripSet)
@@ -7770,6 +7827,15 @@ namespace
 							handFingers = Vec3{ handFingers.x * c - handFingers.y * sn, handFingers.x * sn + handFingers.y * c, handFingers.z };
 							handPalm = Vec3{ handPalm.x * c - handPalm.y * sn, handPalm.x * sn + handPalm.y * c, handPalm.z };
 						}
+
+						// The unarmed guards other than the kickboxing guard: blended in by the guard transition, which eases the stance too
+						Vec3 heldTarget = UnarmedGuardHand(guardChoice, isLeadArm, shoulder, forward, sideAxis, guardTarget);
+						if (unarmedGuardBlend < 1.0f && unarmedGuardFrom >= 0)
+						{
+							Vec3 fromTarget = UnarmedGuardHand(unarmedGuardFrom, isLeadArm, shoulder, forward, sideAxis, guardTarget);
+							heldTarget = Lerp(fromTarget, heldTarget, unarmedGuardBlend);
+						}
+						guardTarget = heldTarget;
 
 						Vec3 handTarget = guardTarget;
 						Vec3 elbowPole = (shoulder + handTarget) * 0.5f + sideAxis * 0.16f + Vec3{ 0.0f, 0.0f, -0.28f };

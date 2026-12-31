@@ -1420,6 +1420,9 @@ namespace
 			else if (Eq(name, "MinThink")) f.minThink = max(0.05f, GetFloat(a));
 			else if (Eq(name, "MaxThink")) f.maxThink = max(0.05f, GetFloat(a));
 			else if (Eq(name, "StartFootwork")) f.startFootwork = (Animatrix::EFootworkSet)ParseNamed(a, footworkSetNames, "footwork");
+			else if (Eq(name, "UnarmedGuardSwitchMin")) f.unarmedGuardSwitchMin = clamp(GetFloat(a), 0.2f, 30.0f);
+			else if (Eq(name, "UnarmedGuardSwitchMax")) f.unarmedGuardSwitchMax = clamp(GetFloat(a), 0.2f, 30.0f);
+			else if (Eq(name, "UnarmedGuardBlendSeconds")) f.unarmedGuardBlendSeconds = clamp(GetFloat(a), 0.05f, 2.0f);
 			else
 			{
 				bool isWeight = false;

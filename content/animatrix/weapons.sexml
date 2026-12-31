@@ -54,6 +54,10 @@
 
 // ---- Unarmed kickboxing ----
 (Guard (Name KickboxingGuard) (#List Weapons Unarmed) (#Vec3 Hold 0.30 0.08 1.38) (#Vec3 Point 1 0 0) (#Vec3 Edge 0 0 1) (Lead Left) (Crouch 0.05) (Twist 12) (Lean 6))
+// Boxing high guard: both gloves up at the temples, elbows tucked in, chin down, a little more upright
+(Guard (Name BoxingHighGuard) (#List Weapons Unarmed) (#Vec3 Hold 0.24 0.06 1.50) (#Vec3 Point 1 0 0) (#Vec3 Edge 0 0 1) (Lead Left) (Crouch 0.03) (Twist 8) (Lean 4))
+// Philly shell: lead arm low across the body over the ribs, rear hand at the chin, lead shoulder rolled forward, more bladed and crouched
+(Guard (Name PhillyShell) (#List Weapons Unarmed) (#Vec3 Hold 0.22 -0.06 1.16) (#Vec3 Point 1 0 0) (#Vec3 Edge 0 0 1) (Lead Left) (Crouch 0.07) (Twist 24) (Lean 8))
 
 // ---- HEMA cuts ----
 // The cut from above, from the roof down the middle
@@ -260,6 +264,9 @@
 	(SwitchFootworkWeight 1)
 	(SwingWeight 2)
 	(ChangeGuardWeight 1)
+	(UnarmedGuardSwitchMin 1.5) // Unarmed only: seconds between guard changes, at random between these
+	(UnarmedGuardSwitchMax 3.0)
+	(UnarmedGuardBlendSeconds 0.30) // Unarmed only: the eased blend from one guard to the next, seconds
 )
 
 // The physics of her arms and the weapon: the weapon (its Mass and BalanceAlong above) with her hands and forearms lumped at the grips, a rigid body driven by stable PD muscles

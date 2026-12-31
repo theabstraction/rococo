@@ -295,6 +295,9 @@ namespace Rococo::Dolls::Weapons
 		float maxThink = 1.1f;
 		EFootworkSet startFootwork = EFootworkSet::Arched;
 		float weights[(int32)EFighterMove::Count] = { 2, 3, 3, 2, 1.5f, 1.5f, 1, 2, 1 }; // Indexed by EFighterMove
+		float unarmedGuardSwitchMin = 1.5f; // Unarmed: seconds from one guard change to the next, at random between these. Armed fighters change guard only by the AI's choice
+		float unarmedGuardSwitchMax = 3.0f;
+		float unarmedGuardBlendSeconds = 0.30f; // Unarmed: the eased guard to guard blend, seconds
 	};
 
 	// (ArmPhysics ...): the physics of her arms and the weapon. The guard or the swing and the solvers give the intention; the weapon and the masses of her hands and forearms, lumped
