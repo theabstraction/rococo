@@ -154,13 +154,14 @@ namespace
 		return ToRendererMaterial(ShirtBaseMaterial(false, false), Graphics::MaterialVertexData());
 	}
 
-	void ApplyWeaveShader(Platform& platform, cstr meshName, EShirtWeave weave)
+	void ApplyWeaveShader(Platform& platform, cstr meshName, EShirtWeave weave, bool useGpuPhong = false)
 	{
 		bool hasWeave = false;
 		EShirtWeave active = ResolveAvailableWeave(platform, weave, hasWeave);
 		if (hasWeave)
 		{
-			platform.graphics.meshes.SetSpecialAmbientShader(to_fstring(meshName), "!shaders/compiled/object.vs"_fstring, to_fstring(Weave::PixelShaderPath(active)), false);
+			const fstring vsPath = useGpuPhong ? "!shaders/compiled/phong.vs"_fstring : "!shaders/compiled/object.vs"_fstring;
+			platform.graphics.meshes.SetSpecialAmbientShader(to_fstring(meshName), vsPath, to_fstring(Weave::PixelShaderPath(active)), false);
 		}
 	}
 
@@ -219,6 +220,9 @@ namespace
 
 	class DressedSkinnedShirt final : public IDressedSkinnedShirt
 	{
+		// Set to false to fall back to CPU Phong tessellation (UpdateDynamicPositionsAndNormals) for comparison
+		static constexpr bool USE_GPU_PHONG_TESSELLATION = true;
+
 		Platform& platform;
 		Components::ROID entityId;
 		ID_SYS_MESH meshId;
@@ -254,7 +258,7 @@ namespace
 			mb.SetShadowCasting(to_fstring(meshName.c_str()), true);
 			if (bodiceMaterial.txColourId == Graphics::TextureSliceId(-1))
 			{
-				ApplyWeaveShader(platform, meshName.c_str(), settings.weave);
+				ApplyWeaveShader(platform, meshName.c_str(), settings.weave, USE_GPU_PHONG_TESSELLATION);
 			}
 
 			AABB bounds;
@@ -262,6 +266,27 @@ namespace
 			if (!hasMesh)
 			{
 				Throw(0, "The shirt mesh %s cannot be rebuilt: the mesh builder did not keep a mesh of that name", meshName.c_str());
+			}
+
+			geometry->SetGpuPhongEnabled(USE_GPU_PHONG_TESSELLATION);
+			if (USE_GPU_PHONG_TESSELLATION)
+			{
+				static_assert(sizeof(ShirtPhongSample) == sizeof(Graphics::PhongSampleVertex), "ShirtPhongSample must match Graphics::PhongSampleVertex");
+				static_assert(sizeof(ShirtPhongControlPoint) == sizeof(Graphics::PhongControlPoint), "ShirtPhongControlPoint must match Graphics::PhongControlPoint");
+				const ShirtPhongSample* samples = nullptr;
+				int32 sampleCount = 0;
+				geometry->GetPhongSamples(samples, sampleCount);
+				if (samples && sampleCount > 0)
+				{
+					platform.graphics.renderer.Meshes().SetPhongSamples(meshId, reinterpret_cast<const Graphics::PhongSampleVertex*>(samples), (uint32)sampleCount);
+				}
+				const ShirtPhongControlPoint* cp = nullptr;
+				int32 cpCount = 0;
+				geometry->GetPhongControlPoints(cp, cpCount);
+				if (cp && cpCount > 0)
+				{
+					platform.graphics.renderer.Meshes().UpdatePhongControlPoints(meshId, reinterpret_cast<const Graphics::PhongControlPoint*>(cp), (uint32)cpCount);
+				}
 			}
 		}
 
@@ -373,7 +398,7 @@ namespace
 			{
 				if (bodiceMaterial.txColourId == Graphics::TextureSliceId(-1))
 				{
-					ApplyWeaveShader(platform, meshName.c_str(), settings.weave);
+					ApplyWeaveShader(platform, meshName.c_str(), settings.weave, USE_GPU_PHONG_TESSELLATION);
 				}
 				else
 				{
@@ -409,13 +434,26 @@ namespace
 
 			FollowDollModel(bodyId, entityId);
 
-			const Vec3* pos = nullptr;
-			const Vec3* nrm = nullptr;
-			int32 count = 0;
 			if (geometry->DrawMeshNeedsUpload())
 			{
-				geometry->GetDrawMesh(pos, nrm, count);
-				UpdateMeshPositions(platform, meshId, pos, nrm, count);
+				if (geometry->IsGpuPhongEnabled())
+				{
+					const ShirtPhongControlPoint* cp = nullptr;
+					int32 cpCount = 0;
+					geometry->GetPhongControlPoints(cp, cpCount);
+					if (cp && cpCount > 0)
+					{
+						platform.graphics.renderer.Meshes().UpdatePhongControlPoints(meshId, reinterpret_cast<const Graphics::PhongControlPoint*>(cp), (uint32)cpCount);
+					}
+				}
+				else
+				{
+					const Vec3* pos = nullptr;
+					const Vec3* nrm = nullptr;
+					int32 count = 0;
+					geometry->GetDrawMesh(pos, nrm, count);
+					UpdateMeshPositions(platform, meshId, pos, nrm, count);
+				}
 				geometry->DrawMeshUploaded();
 			}
 		}

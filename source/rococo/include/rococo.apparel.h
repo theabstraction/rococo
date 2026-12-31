@@ -501,6 +501,28 @@ namespace Rococo::Apparel
 
 	[[nodiscard]] ROCOCO_APPAREL_API IShoeGeometry* CreateShoeGeometry();
 
+	// Static per-vertex Phong tessellation coordinates (matches Rococo::Graphics::PhongSampleVertex, 24 bytes)
+	struct ShirtPhongSample
+	{
+		uint32 i0;
+		uint32 i1;
+		uint32 i2;
+		float u;
+		float v;
+		float faceSign;
+	};
+
+	// Per-frame Phong control point (matches Rococo::Graphics::PhongControlPoint, 48 bytes)
+	struct ShirtPhongControlPoint
+	{
+		Vec3 position;
+		float pad0;
+		Vec3 smoothNormal;
+		float pad1;
+		Vec3 shadingNormal;
+		float pad2;
+	};
+
 	// The settled cloth of a skinned shirt, in the doll's bind model space unless a field says otherwise: its particles, triangles, pins, panels and seams,
 	// and the body capsules and frame it was drafted on. Read by callers that inspect the shirt, such as the animatrix's shirt diagnostic
 	struct ShirtCloth
@@ -553,6 +575,13 @@ namespace Rococo::Apparel
 		[[nodiscard]] virtual bool DrawMeshNeedsUpload() const = 0;
 		// Tells the shirt that the renderer has uploaded the current draw mesh
 		virtual void DrawMeshUploaded() = 0;
+		// Selects GPU Phong tessellation (default true) or CPU fallback tessellation (false)
+		virtual void SetGpuPhongEnabled(bool enabled) = 0;
+		[[nodiscard]] virtual bool IsGpuPhongEnabled() const = 0;
+		// Static per-vertex Phong samples (stream 1), one per draw vertex, uploaded once when the mesh is built
+		virtual void GetPhongSamples(OUT const ShirtPhongSample*& samples, OUT int32& count) const = 0;
+		// Per-frame Phong control points (positions, smooth normals, shading normals), uploaded each animated frame
+		virtual void GetPhongControlPoints(OUT const ShirtPhongControlPoint*& controlPoints, OUT int32& count) const = 0;
 		// The draw mesh: both sides of every drawn triangle, front then back, then the spare triangles of the tucked clip. positions and normals: count corners,
 		// in the bind pose after Build or after a layout change, otherwise as posed by the last Pose
 		virtual void GetDrawMesh(OUT const Vec3*& positions, OUT const Vec3*& normals, OUT int32& count) const = 0;

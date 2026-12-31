@@ -219,6 +219,12 @@ private:
 		dc.IASetVertexBuffers(0, (UINT) boundVertexBuffers.size(), boundVertexBuffers.data(), boundVertexBufferStrides.data(), boundVertexBufferOffsets.data());
 	}
 
+	void BindVSPhongControlBuffer(RAL::ISysShaderView* controlSRV) override
+	{
+		ID3D11ShaderResourceView* srv = reinterpret_cast<ID3D11ShaderResourceView*>(controlSRV);
+		dc.VSSetShaderResources(TXUNIT_PHONG_CONTROL_POINTS, 1, &srv);
+	}
+
 	void Draw(uint32 nVertices, uint32 startPosition) override
 	{
 		dc.Draw(nVertices, startPosition);
@@ -365,6 +371,10 @@ private:
 		{
 			vxId = shaders->CreateVertexShader(vs, DX11::GetSkinnedObjectVertexDesc(), DX11::NumberOfSkinnedObjectVertexElements());
 		}
+		else if (strstr(vs, "phong"))
+		{
+			vxId = shaders->CreateVertexShader(vs, DX11::GetPhongObjectVertexDesc(), DX11::NumberOfPhongObjectVertexElements());
+		}
 		else
 		{
 			vxId = shaders->CreateVertexShader(vs, DX11::GetObjectVertexDesc(), DX11::NumberOfObjectVertexElements());
@@ -387,6 +397,10 @@ private:
 		if (strstr(vs, "skinned"))
 		{
 			vxId = shaders->CreateVertexShader(vs, DX11::GetSkinnedObjectVertexDesc(), DX11::NumberOfSkinnedObjectVertexElements());
+		}
+		else if (strstr(vs, "phong"))
+		{
+			vxId = shaders->CreateVertexShader(vs, DX11::GetPhongObjectVertexDesc(), DX11::NumberOfPhongObjectVertexElements());
 		}
 		else
 		{

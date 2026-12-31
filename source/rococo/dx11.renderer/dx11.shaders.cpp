@@ -325,6 +325,9 @@ struct DX11Shaders : IDX11Shaders
 			case VertexElementFormat::UNorm16x4:
 				elements[i].Format = DXGI_FORMAT_R16G16B16A16_UNORM;
 				break;
+			case VertexElementFormat::UInt32x3:
+				elements[i].Format = DXGI_FORMAT_R32G32B32_UINT;
+				break;
 			default:
 				Throw(0, "%s(%s, ...): vertexElements[%d] had unhandled format %u", __ROCOCO_FUNCTION__, pingPath, i, (uint32) v.format);
 			}

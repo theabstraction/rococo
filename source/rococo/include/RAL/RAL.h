@@ -130,6 +130,10 @@ namespace Rococo::RAL
 		// If numberOfSections is zero the mesh is drawn as a whole. Otherwise only the sections are drawn, each with its own pixel shader and textures. The array is owned by the mesh manager
 		const RALMeshSection* sections = nullptr;
 		uint32 numberOfSections = 0;
+
+		// GPU Phong tessellation stream 1 (PhongSampleVertex) and per-frame control-point structured buffer SRV (bound to TXUNIT_PHONG_CONTROL_POINTS)
+		IRALVertexDataBuffer* phongSamplesBuffer = nullptr;
+		struct ISysShaderView* phongControlSRV = nullptr;
 	};
 
 	DECLARE_ROCOCO_INTERFACE ISysRenderTarget;
@@ -162,6 +166,7 @@ namespace Rococo::RAL
 		virtual void BindVertexBuffer(ID_SYS_MESH meshId, size_t sizeofVertex, uint32 offset) = 0;
 		virtual void BindVertexBuffer(IRALVertexDataBuffer* vertexBuffer, size_t sizeofVertex, uint32 offset) = 0;
 		virtual void CommitBoundVertexBuffers() = 0;
+		virtual void BindVSPhongControlBuffer(ISysShaderView* controlSRV) = 0;
 		virtual void Draw(uint32 nVertices, uint32 startPosition) = 0;
 		virtual ID_TEXTURE GetWindowDepthBufferId() const = 0;
 		virtual void SetEnvironmentMap(ID_CUBE_TEXTURE txId) = 0;

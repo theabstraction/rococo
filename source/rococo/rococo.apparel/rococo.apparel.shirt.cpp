@@ -105,7 +105,11 @@ namespace Rococo::Apparel
 		std::vector<int32> boningSeamEdgePairs;
 		std::vector<uint8> particleOnBoningSeam;
 		std::vector<int32> cornerNormalGroup;
+		std::vector<int32> normalGroupParticle;
 		int32 normalGroupCount = 0;
+		bool gpuPhongEnabled = true;
+		std::vector<ShirtPhongSample> phongSamples;
+		std::vector<ShirtPhongControlPoint> phongControlPoints;
 		std::vector<Vec3> bonedPosScratch;
 		std::vector<Vec3> cornerNormalsScratch;
 		std::vector<Vec3> groupNormalsScratch;
@@ -153,6 +157,231 @@ namespace Rococo::Apparel
 			drawPositions.resize(totalDrawVerts);
 			drawNormals.resize(totalDrawVerts);
 			drawBindHeights.resize(totalDrawVerts);
+			BuildPhongSamples();
+		}
+
+		static int32 ClipTuckBary(const Vec2* uvIn, const float* h, float cutoff, Vec2* outUV)
+		{
+			int32 above = 0;
+			for (int32 i = 0; i < 3; i++) if (h[i] >= cutoff) above++;
+			if (above == 3)
+			{
+				outUV[0] = uvIn[0]; outUV[1] = uvIn[1]; outUV[2] = uvIn[2];
+				return 1;
+			}
+			if (above == 0) return 0;
+
+			Vec2 poly[4];
+			int32 nPoly = 0;
+			for (int32 i = 0; i < 3; i++)
+			{
+				int32 j = (i + 1) % 3;
+				bool inI = h[i] >= cutoff;
+				bool inJ = h[j] >= cutoff;
+				if (inI) poly[nPoly++] = uvIn[i];
+				if (inI != inJ)
+				{
+					float f = (cutoff - h[i]) / (h[j] - h[i]);
+					poly[nPoly++] = Vec2{ uvIn[i].x + (uvIn[j].x - uvIn[i].x) * f, uvIn[i].y + (uvIn[j].y - uvIn[i].y) * f };
+				}
+			}
+			if (nPoly < 3) return 0;
+			outUV[0] = poly[0]; outUV[1] = poly[1]; outUV[2] = poly[2];
+			if (nPoly == 3) return 1;
+			outUV[3] = poly[0]; outUV[4] = poly[2]; outUV[5] = poly[3];
+			return 2;
+		}
+
+		void BuildPhongSamples()
+		{
+			size_t nBaseTris = baseTriKind.size();
+			int32 k = subdivK;
+			if (k < 1 || nBaseTris == 0 || baseCorners.size() != 3 * nBaseTris)
+			{
+				phongSamples.clear();
+				return;
+			}
+
+			size_t subTrisPerBase = (size_t)(k * k);
+			size_t total = 3 * nBaseTris * subTrisPerBase;
+			size_t spareBase = 2 * total;
+			size_t totalDrawVerts = clipSpares ? (4 * total) : (2 * total);
+			phongSamples.assign(totalDrawVerts, ShirtPhongSample{ 0, 0, 0, 0.0f, 0.0f, 0.0f });
+
+			bool useBoning = boningPattern != EShirtBoning::None && normalGroupCount > 0 && cornerNormalGroup.size() == 3 * nBaseTris;
+			float invK = 1.0f / (float)k;
+			Vec3 up = NormalizeOr(bodyUp, Vec3{ 0, 0, 1 });
+			ShirtPhongSample* dst = phongSamples.data();
+
+			auto writeTri = [&](size_t slot, size_t spareSlot, uint32 c0, uint32 c1, uint32 c2, const Vec2* uvTri, const float* hTri)
+			{
+				Vec2 clipped[6];
+				int32 made = 1;
+				if (clipSpares)
+				{
+					made = ClipTuckBary(uvTri, hTri, tuckCutoff, clipped);
+				}
+				else
+				{
+					clipped[0] = uvTri[0]; clipped[1] = uvTri[1]; clipped[2] = uvTri[2];
+				}
+				for (int32 part = 0; part < 2; part++)
+				{
+					if (part == 1 && !clipSpares) break;
+					size_t at = part == 0 ? slot : spareSlot;
+					if (part < made)
+					{
+						const Vec2* q = clipped + 3 * part;
+						dst[at + 0] = ShirtPhongSample{ c0, c1, c2, q[0].x, q[0].y,  1.0f };
+						dst[at + 1] = ShirtPhongSample{ c0, c1, c2, q[1].x, q[1].y,  1.0f };
+						dst[at + 2] = ShirtPhongSample{ c0, c1, c2, q[2].x, q[2].y,  1.0f };
+						dst[total + at + 0] = ShirtPhongSample{ c0, c1, c2, q[0].x, q[0].y, -1.0f };
+						dst[total + at + 1] = ShirtPhongSample{ c0, c1, c2, q[2].x, q[2].y, -1.0f };
+						dst[total + at + 2] = ShirtPhongSample{ c0, c1, c2, q[1].x, q[1].y, -1.0f };
+					}
+					else
+					{
+						for (int32 j = 0; j < 3; j++)
+						{
+							dst[at + (size_t)j] = ShirtPhongSample{ 0, 0, 0, 0.0f, 0.0f, 0.0f };
+							dst[total + at + (size_t)j] = ShirtPhongSample{ 0, 0, 0, 0.0f, 0.0f, 0.0f };
+						}
+					}
+				}
+			};
+
+			size_t gridVerts = (size_t)((k + 1) * (k + 2) / 2);
+			std::vector<Vec2> gridBary(gridVerts);
+			for (int32 r = 0; r <= k; r++)
+			{
+				float v = (float)r * invK;
+				int32 rowBase = GridIndex(k, r, 0);
+				int32 maxC = k - r;
+				for (int32 c = 0; c <= maxC; c++)
+				{
+					float w = (float)c * invK;
+					float u = 1.0f - v - w;
+					gridBary[(size_t)(rowBase + c)] = Vec2{ u, v };
+				}
+			}
+
+			for (size_t t = 0; t < nBaseTris; t++)
+			{
+				int32 i0 = baseCorners[3 * t + 0];
+				int32 i1 = baseCorners[3 * t + 1];
+				int32 i2 = baseCorners[3 * t + 2];
+				uint32 c0 = (uint32)(useBoning ? cornerNormalGroup[3 * t + 0] : i0);
+				uint32 c1 = (uint32)(useBoning ? cornerNormalGroup[3 * t + 1] : i1);
+				uint32 c2 = (uint32)(useBoning ? cornerNormalGroup[3 * t + 2] : i2);
+
+				float h0 = 0.0f, h1 = 0.0f, h2 = 0.0f;
+				if (clipSpares && (size_t)i0 < bindPositions.size() && (size_t)i1 < bindPositions.size() && (size_t)i2 < bindPositions.size())
+				{
+					h0 = Dot(bindPositions[(size_t)i0], up);
+					h1 = Dot(bindPositions[(size_t)i1], up);
+					h2 = Dot(bindPositions[(size_t)i2], up);
+				}
+
+				if (k == 1)
+				{
+					const Vec2 uvTri[3] = { Vec2{ 1.0f, 0.0f }, Vec2{ 0.0f, 1.0f }, Vec2{ 0.0f, 0.0f } };
+					const float hTri[3] = { h0, h1, h2 };
+					size_t slot = 3 * t;
+					writeTri(slot, spareBase + slot, c0, c1, c2, uvTri, hTri);
+					continue;
+				}
+
+				if (clipSpares)
+				{
+					for (size_t g = 0; g < gridVerts; g++)
+					{
+						float u = gridBary[g].x;
+						float v = gridBary[g].y;
+						float w = 1.0f - u - v;
+						gridHeightScratch[g] = h0 * u + h1 * v + h2 * w;
+					}
+				}
+
+				size_t subIndex = 0;
+				auto emitSub = [&](int32 gA, int32 gB, int32 gC)
+				{
+					const Vec2 uvTri[3] = { gridBary[(size_t)gA], gridBary[(size_t)gB], gridBary[(size_t)gC] };
+					const float hTri[3] = { gridHeightScratch[(size_t)gA], gridHeightScratch[(size_t)gB], gridHeightScratch[(size_t)gC] };
+					size_t slot = 3 * (t * subTrisPerBase + subIndex);
+					writeTri(slot, spareBase + slot, c0, c1, c2, uvTri, hTri);
+					subIndex++;
+				};
+
+				for (int32 r = 0; r < k; r++)
+				{
+					int32 row0 = GridIndex(k, r, 0);
+					int32 row1 = GridIndex(k, r + 1, 0);
+					int32 cells = k - r;
+					for (int32 c = 0; c < cells; c++)
+					{
+						emitSub(row0 + c, row1 + c, row0 + c + 1);
+						if (c + 1 < cells)
+						{
+							emitSub(row0 + c + 1, row1 + c, row1 + c + 1);
+						}
+					}
+				}
+			}
+		}
+
+		void WritePhongControlPoints(const Vec3* particlePos, const Vec3* particleNorm)
+		{
+			drawnSkinnedValid = false;
+			drawMeshNeedsUpload = true;
+			size_t nParticles = bindPositions.size();
+			size_t nBaseTris = baseTriKind.size();
+			bool useBoning = boningPattern != EShirtBoning::None && normalGroupCount > 0
+				&& normalGroupParticle.size() == (size_t)normalGroupCount
+				&& cornerNormalGroup.size() == 3 * nBaseTris;
+
+			if (!useBoning)
+			{
+				phongControlPoints.resize(nParticles);
+				ShirtPhongControlPoint* dst = phongControlPoints.data();
+				for (size_t i = 0; i < nParticles; i++)
+				{
+					const Vec3 p = particlePos[i];
+					const Vec3 n = particleNorm[i];
+					dst[i].position = p;
+					dst[i].pad0 = 0.0f;
+					dst[i].smoothNormal = n;
+					dst[i].pad1 = 0.0f;
+					dst[i].shadingNormal = n;
+					dst[i].pad2 = 0.0f;
+				}
+				return;
+			}
+
+			ComputeBonedPositionsAndNormals(particlePos, particleNorm);
+			phongControlPoints.resize((size_t)normalGroupCount);
+			const int32* gp = normalGroupParticle.data();
+			const Vec3* bp = bonedPosScratch.data();
+			const Vec3* gn = groupNormalsScratch.data();
+			ShirtPhongControlPoint* dst = phongControlPoints.data();
+			for (int32 g = 0; g < normalGroupCount; g++)
+			{
+				int32 pIdx = gp[g];
+				const Vec3 sn = particleNorm[pIdx];
+				const Vec3 sumN = gn[g];
+				float lenSq = sumN.x * sumN.x + sumN.y * sumN.y + sumN.z * sumN.z;
+				Vec3 shN = sn;
+				if (lenSq > NORMALIZE_MIN_LENGTH * NORMALIZE_MIN_LENGTH && lenSq <= FLT_MAX)
+				{
+					float inv = 1.0f / sqrtf(lenSq);
+					shN = Vec3{ sumN.x * inv, sumN.y * inv, sumN.z * inv };
+				}
+				dst[g].position = bp[pIdx];
+				dst[g].pad0 = 0.0f;
+				dst[g].smoothNormal = sn;
+				dst[g].pad1 = 0.0f;
+				dst[g].shadingNormal = shN;
+				dst[g].pad2 = 0.0f;
+			}
 		}
 
 		// Tucked: clips a drawn triangle, given in its front winding, against the cutoff plane, by the bind-pose heights of its corners, so the cut is a
@@ -268,6 +497,7 @@ namespace Rococo::Apparel
 			boningSeamEdgePairs.clear();
 			particleOnBoningSeam.clear();
 			cornerNormalGroup.clear();
+			normalGroupParticle.clear();
 			normalGroupCount = 0;
 
 			size_t nParticles = bindPositions.size();
@@ -564,7 +794,11 @@ namespace Rococo::Apparel
 				for (int32 i = 0; i < nFan; i++)
 				{
 					int32 r = findRoot(i);
-					if (compGroup[(size_t)r] < 0) compGroup[(size_t)r] = normalGroupCount++;
+					if (compGroup[(size_t)r] < 0)
+					{
+						compGroup[(size_t)r] = normalGroupCount++;
+						normalGroupParticle.push_back((int32)pIdx);
+					}
 					cornerNormalGroup[3 * (size_t)fan[(size_t)i].tri + (size_t)fan[(size_t)i].corner] = compGroup[(size_t)r];
 				}
 			}
@@ -1648,6 +1882,8 @@ namespace Rococo::Apparel
 			actualMeshPoints = 0;
 			drawPositions.clear();
 			drawNormals.clear();
+			phongSamples.clear();
+			phongControlPoints.clear();
 			debugLinks.clear();
 			bodyBindPositions.clear();
 			bodyBindWeights.clear();
@@ -1665,6 +1901,7 @@ namespace Rococo::Apparel
 			boningSeamEdgePairs.clear();
 			particleOnBoningSeam.clear();
 			cornerNormalGroup.clear();
+			normalGroupParticle.clear();
 			normalGroupCount = 0;
 			hasPosed = false;
 		}
@@ -2077,6 +2314,7 @@ namespace Rococo::Apparel
 				RebuildBoningTopology();
 				ConfigureSubdivision();
 				WriteDrawArrays(bindPositions.data(), bindNormals.data());
+				WritePhongControlPoints(bindPositions.data(), bindNormals.data());
 
 				builtClipSpares = clipSpares;
 				layoutChanged = false;
@@ -2105,6 +2343,7 @@ namespace Rococo::Apparel
 			{
 				ConfigureSubdivision();
 				WriteDrawArrays(bindPositions.data(), bindNormals.data());
+				WritePhongControlPoints(bindPositions.data(), bindNormals.data());
 				layoutChanged = true;
 				return;
 			}
@@ -2114,37 +2353,65 @@ namespace Rococo::Apparel
 			pose.ComputePalette(ArrayInternal<int32>{ paletteBones.data(), paletteBones.size() }, skinPalette.data());
 
 			size_t nParticles = bindPositions.size();
+			const Tailor::GarmentSkinWeights* swPtr = skinWeights.data();
+			const Vec3* bpPtr = layeredBind.size() == nParticles ? layeredBind.data() : bindPositions.data();
+			const Vec3* bnPtr = bindNormals.data();
+			const Matrix4x4* palPtr = skinPalette.data();
+			Vec3* outPos = skinnedPositions.data();
+			Vec3* outNrm = skinnedNormals.data();
+			constexpr float minLenSq = NORMALIZE_MIN_LENGTH * NORMALIZE_MIN_LENGTH;
+
 			for (size_t i = 0; i < nParticles; i++)
 			{
-				const auto& sw = skinWeights[i];
-				Vec3 bp = layeredBind.size() == bindPositions.size() ? layeredBind[i] : bindPositions[i];
-				Vec3 bn = bindNormals[i];
-				Vec3 p{ 0, 0, 0 };
-				Vec3 n{ 0, 0, 0 };
+				const Tailor::GarmentSkinWeights& sw = swPtr[i];
+				const Vec3 bp = bpPtr[i];
+				const Vec3 bn = bnPtr[i];
+				float px = 0.0f, py = 0.0f, pz = 0.0f;
+				float nx = 0.0f, ny = 0.0f, nz = 0.0f;
 				for (int32 k = 0; k < 4; k++)
 				{
 					float w = sw.weight[k];
 					if (w <= 0.0f) continue;
-					const Matrix4x4& m = skinPalette[(size_t)sw.bone[k]];
-					p = p + TransformPosition(m, bp) * w;
-					n = n + TransformDirection(m, bn) * w;
+					const Matrix4x4& m = palPtr[sw.bone[k]];
+					px += (m.row0.x * bp.x + m.row0.y * bp.y + m.row0.z * bp.z + m.row0.w) * w;
+					py += (m.row1.x * bp.x + m.row1.y * bp.y + m.row1.z * bp.z + m.row1.w) * w;
+					pz += (m.row2.x * bp.x + m.row2.y * bp.y + m.row2.z * bp.z + m.row2.w) * w;
+					nx += (m.row0.x * bn.x + m.row0.y * bn.y + m.row0.z * bn.z) * w;
+					ny += (m.row1.x * bn.x + m.row1.y * bn.y + m.row1.z * bn.z) * w;
+					nz += (m.row2.x * bn.x + m.row2.y * bn.y + m.row2.z * bn.z) * w;
 				}
-				skinnedPositions[i] = p;
-				skinnedNormals[i] = NormalizeOr(n, bn);
+				outPos[i] = Vec3{ px, py, pz };
+				float lenSq = nx * nx + ny * ny + nz * nz;
+				if (lenSq > minLenSq && lenSq <= FLT_MAX)
+				{
+					float inv = 1.0f / sqrtf(lenSq);
+					outNrm[i] = Vec3{ nx * inv, ny * inv, nz * inv };
+				}
+				else
+				{
+					outNrm[i] = bn;
+				}
 			}
 
 			KeepSkirtFromRidingUp(pose);
 			ResolveLegClearance(pose);
 			hasPosed = true;
-			// The draw arrays are the Phong tessellation of these particles. A second dresser update in the same frame,
-			// or a paused frame, leaves the particles where they were, so the tessellation and the mesh upload are not repeated.
+			// A second dresser update in the same frame, or a paused frame, leaves the particles where they were,
+			// so the control-point upload (or CPU tessellation) is not repeated.
 			if (drawnSkinnedValid && drawnSkinnedPositions.size() == skinnedPositions.size() && drawnSkinnedNormals.size() == skinnedNormals.size()
 				&& memcmp(drawnSkinnedPositions.data(), skinnedPositions.data(), skinnedPositions.size() * sizeof(Vec3)) == 0
 				&& memcmp(drawnSkinnedNormals.data(), skinnedNormals.data(), skinnedNormals.size() * sizeof(Vec3)) == 0)
 			{
 				return;
 			}
-			WriteDrawArrays(skinnedPositions.data(), skinnedNormals.data());
+			if (gpuPhongEnabled)
+			{
+				WritePhongControlPoints(skinnedPositions.data(), skinnedNormals.data());
+			}
+			else
+			{
+				WriteDrawArrays(skinnedPositions.data(), skinnedNormals.data());
+			}
 			drawnSkinnedPositions = skinnedPositions;
 			drawnSkinnedNormals = skinnedNormals;
 			drawnSkinnedValid = true;
@@ -2162,6 +2429,42 @@ namespace Rococo::Apparel
 
 		bool DrawMeshNeedsUpload() const override { return drawMeshNeedsUpload; }
 		void DrawMeshUploaded() override { drawMeshNeedsUpload = false; }
+
+		void SetGpuPhongEnabled(bool enabled) override
+		{
+			if (gpuPhongEnabled == enabled) return;
+			gpuPhongEnabled = enabled;
+			drawnSkinnedValid = false;
+			if (isBuilt)
+			{
+				const Vec3* pos = hasPosed && skinnedPositions.size() == bindPositions.size() ? skinnedPositions.data() : bindPositions.data();
+				const Vec3* nrm = hasPosed && skinnedNormals.size() == bindNormals.size() ? skinnedNormals.data() : bindNormals.data();
+				if (gpuPhongEnabled)
+				{
+					BuildPhongSamples();
+					WritePhongControlPoints(pos, nrm);
+				}
+				else
+				{
+					WriteDrawArrays(pos, nrm);
+				}
+				layoutChanged = true;
+			}
+		}
+
+		bool IsGpuPhongEnabled() const override { return gpuPhongEnabled; }
+
+		void GetPhongSamples(OUT const ShirtPhongSample*& samples, OUT int32& count) const override
+		{
+			samples = phongSamples.empty() ? nullptr : phongSamples.data();
+			count = (int32)phongSamples.size();
+		}
+
+		void GetPhongControlPoints(OUT const ShirtPhongControlPoint*& controlPoints, OUT int32& count) const override
+		{
+			controlPoints = phongControlPoints.empty() ? nullptr : phongControlPoints.data();
+			count = (int32)phongControlPoints.size();
+		}
 
 		void GetDrawMesh(OUT const Vec3*& positions, OUT const Vec3*& normals, OUT int32& count) const override
 		{
@@ -2220,6 +2523,7 @@ namespace Rococo::Apparel
 			const Vec3* pos = hasPosed && skinnedPositions.size() == bindPositions.size() ? skinnedPositions.data() : bindPositions.data();
 			const Vec3* nrm = hasPosed && skinnedNormals.size() == bindNormals.size() ? skinnedNormals.data() : bindNormals.data();
 			WriteDrawArrays(pos, nrm);
+			if (gpuPhongEnabled) WritePhongControlPoints(pos, nrm);
 		}
 
 		void SetBoningPattern(EShirtBoning boning) override
@@ -2231,6 +2535,11 @@ namespace Rococo::Apparel
 			const Vec3* pos = hasPosed && skinnedPositions.size() == bindPositions.size() ? skinnedPositions.data() : bindPositions.data();
 			const Vec3* nrm = hasPosed && skinnedNormals.size() == bindNormals.size() ? skinnedNormals.data() : bindNormals.data();
 			WriteDrawArrays(pos, nrm);
+			if (gpuPhongEnabled)
+			{
+				BuildPhongSamples();
+				WritePhongControlPoints(pos, nrm);
+			}
 		}
 
 		const int32* BoningSeamEdges(OUT int32& edgeCount) const override

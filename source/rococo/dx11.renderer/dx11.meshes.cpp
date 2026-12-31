@@ -26,6 +26,14 @@ struct DX11Meshes : public IDX11Meshes
 	// The meshes that UpdateDynamicPositionsAndNormals moved to a dynamic vertex buffer, keyed by the index of the mesh, with the CPU copy of their vertices that each update patches
 	std::unordered_map<size_t, std::vector<ObjectVertex>> dynamicMeshes;
 
+	struct PhongControlBuffer
+	{
+		AutoRelease<ID3D11Buffer> buffer;
+		AutoRelease<ID3D11ShaderResourceView> srv;
+		uint32 capacity = 0;
+	};
+	std::unordered_map<size_t, PhongControlBuffer> phongControlBuffers;
+
 	DX11Meshes(ID3D11Device& _device, ID3D11DeviceContext& _dc): device(_device), dc(_dc)
 	{
 
@@ -122,11 +130,13 @@ struct DX11Meshes : public IDX11Meshes
 		{
 			if (x.vertexBuffer) x.vertexBuffer->Free();
 			if (x.weightsBuffer) x.weightsBuffer->Free();
+			if (x.phongSamplesBuffer) x.phongSamplesBuffer->Free();
 		}
 
 		meshBuffers.clear();
 		meshSections.clear();
 		dynamicMeshes.clear();
+		phongControlBuffers.clear();
 	}
 
 	void RemoveSections(size_t index, RAL::RALMeshBuffer& m)
@@ -194,6 +204,14 @@ struct DX11Meshes : public IDX11Meshes
 			meshBuffers[id.value].weightsBuffer->Free();
 			meshBuffers[id.value].weightsBuffer = nullptr;
 		}
+
+		if (meshBuffers[id.value].phongSamplesBuffer)
+		{
+			meshBuffers[id.value].phongSamplesBuffer->Free();
+			meshBuffers[id.value].phongSamplesBuffer = nullptr;
+		}
+		meshBuffers[id.value].phongControlSRV = nullptr;
+		phongControlBuffers.erase((size_t)id.value);
 	}
 
 	RAL::RALMeshBuffer& GetBuffer(ID_SYS_MESH id) override
@@ -215,6 +233,13 @@ struct DX11Meshes : public IDX11Meshes
 
 		RemoveSections(id.value, m);
 		dynamicMeshes.erase((size_t)id.value);
+		if (m.phongSamplesBuffer)
+		{
+			m.phongSamplesBuffer->Free();
+			m.phongSamplesBuffer = nullptr;
+		}
+		m.phongControlSRV = nullptr;
+		phongControlBuffers.erase((size_t)id.value);
 
 		m.numberOfVertices = nVertices;
 
@@ -291,6 +316,84 @@ struct DX11Meshes : public IDX11Meshes
 		}
 
 		m.vertexBuffer->CopyDataToBuffer(vertices.data(), sizeof(ObjectVertex) * nVertices);
+		meshUpdateCount++;
+	}
+
+	void SetPhongSamples(ID_SYS_MESH id, const PhongSampleVertex* samples, uint32 nVertices) override
+	{
+		auto& m = GetBuffer(id);
+		if (samples == nullptr || nVertices == 0)
+		{
+			if (m.phongSamplesBuffer)
+			{
+				m.phongSamplesBuffer->Free();
+				m.phongSamplesBuffer = nullptr;
+			}
+			return;
+		}
+
+		if (nVertices != m.numberOfVertices)
+		{
+			Throw(E_INVALIDARG, "%s: %u Phong samples given for mesh %llu, which has %u vertices", __ROCOCO_FUNCTION__, nVertices, (unsigned long long) id.value, m.numberOfVertices);
+		}
+
+		char name[64];
+		SafeFormat(name, "Mesh %llu Phong samples", (unsigned long long) id.value);
+		auto* newSamples = DX11::CreateRALImmutableVertexBuffer(device, dc, samples, nVertices, name);
+		if (m.phongSamplesBuffer) m.phongSamplesBuffer->Free();
+		m.phongSamplesBuffer = newSamples;
+	}
+
+	void UpdatePhongControlPoints(ID_SYS_MESH id, const PhongControlPoint* controlPoints, uint32 nControlPoints) override
+	{
+		auto& m = GetBuffer(id);
+		if (controlPoints == nullptr || nControlPoints == 0)
+		{
+			m.phongControlSRV = nullptr;
+			phongControlBuffers.erase((size_t)id.value);
+			return;
+		}
+
+		auto& entry = phongControlBuffers[(size_t)id.value];
+		if (entry.buffer == nullptr || nControlPoints > entry.capacity)
+		{
+			D3D11_BUFFER_DESC desc;
+			ZeroMemory(&desc, sizeof desc);
+			desc.ByteWidth = sizeof(PhongControlPoint) * nControlPoints;
+			desc.Usage = D3D11_USAGE_DYNAMIC;
+			desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+			desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+			desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+			desc.StructureByteStride = sizeof(PhongControlPoint);
+
+			AutoRelease<ID3D11Buffer> newBuf;
+			VALIDATEDX11(device.CreateBuffer(&desc, nullptr, &newBuf));
+
+			char name[64];
+			SafeFormat(name, "Mesh %llu Phong control points", (unsigned long long) id.value);
+			DX11::NameDX11Object(newBuf, name);
+
+			D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc;
+			ZeroMemory(&srvDesc, sizeof srvDesc);
+			srvDesc.Format = DXGI_FORMAT_UNKNOWN;
+			srvDesc.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+			srvDesc.Buffer.FirstElement = 0;
+			srvDesc.Buffer.NumElements = nControlPoints;
+
+			AutoRelease<ID3D11ShaderResourceView> newSrv;
+			VALIDATEDX11(device.CreateShaderResourceView(newBuf, &srvDesc, &newSrv));
+
+			entry.buffer = newBuf.Detach();
+			entry.srv = newSrv.Detach();
+			entry.capacity = nControlPoints;
+		}
+
+		D3D11_MAPPED_SUBRESOURCE mapped;
+		VALIDATEDX11(dc.Map(entry.buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped));
+		memcpy(mapped.pData, controlPoints, sizeof(PhongControlPoint) * nControlPoints);
+		dc.Unmap(entry.buffer, 0);
+
+		m.phongControlSRV = reinterpret_cast<RAL::ISysShaderView*>((ID3D11ShaderResourceView*)entry.srv);
 		meshUpdateCount++;
 	}
 };

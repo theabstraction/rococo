@@ -818,6 +818,27 @@ namespace
 			context.counters.meshesUpdated++;
 		}
 
+		// The null renderer has no GPU, so Phong samples and control points are only checked against the mesh and counted
+		void SetPhongSamples(ID_SYS_MESH id, const PhongSampleVertex* samples, uint32 nVertices) override
+		{
+			GetMesh(id, __ROCOCO_FUNCTION__);
+			if (samples == nullptr && nVertices > 0)
+			{
+				Throw(0, "%s: samples was null for %u vertices", __ROCOCO_FUNCTION__, nVertices);
+			}
+			context.counters.meshesUpdated++;
+		}
+
+		void UpdatePhongControlPoints(ID_SYS_MESH id, const PhongControlPoint* controlPoints, uint32 nControlPoints) override
+		{
+			GetMesh(id, __ROCOCO_FUNCTION__);
+			if (controlPoints == nullptr && nControlPoints > 0)
+			{
+				Throw(0, "%s: controlPoints was null for %u control points", __ROCOCO_FUNCTION__, nControlPoints);
+			}
+			context.counters.meshesUpdated++;
+		}
+
 		RAL::RALMeshBuffer& GetBuffer(ID_SYS_MESH id) override
 		{
 			return GetMesh(id, __ROCOCO_FUNCTION__).buffer;

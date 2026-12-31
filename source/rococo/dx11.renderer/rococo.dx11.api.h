@@ -26,6 +26,9 @@ namespace Rococo
       const D3D11_INPUT_ELEMENT_DESC* const GetSkinnedObjectVertexDesc();
       const uint32 NumberOfSkinnedObjectVertexElements();
 
+      const D3D11_INPUT_ELEMENT_DESC* GetPhongObjectVertexDesc();
+      uint32 NumberOfPhongObjectVertexElements();
+
 	  const D3D11_INPUT_ELEMENT_DESC* const GetParticleVertexDesc();
 	  const uint32 NumberOfParticleVertexElements();
 

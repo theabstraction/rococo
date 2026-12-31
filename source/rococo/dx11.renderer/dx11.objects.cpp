@@ -29,6 +29,18 @@ namespace ANON
 	  { "blendindices",	0, DXGI_FORMAT_R16G16B16A16_UINT,	1, D3D11_APPEND_ALIGNED_ELEMENT, D3D11_INPUT_PER_VERTEX_DATA, 0 },
 	  { "blendweight",	0, DXGI_FORMAT_R16G16B16A16_UNORM,	1, D3D11_APPEND_ALIGNED_ELEMENT, D3D11_INPUT_PER_VERTEX_DATA, 0 },
    };
+
+   D3D11_INPUT_ELEMENT_DESC phongObjectVertexDesc[] =
+   {
+	  { "position",	0, DXGI_FORMAT_R32G32B32_FLOAT,	0, D3D11_APPEND_ALIGNED_ELEMENT, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+	  { "normal",	0, DXGI_FORMAT_R32G32B32_FLOAT,	0, D3D11_APPEND_ALIGNED_ELEMENT, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+	  { "texcoord",	0, DXGI_FORMAT_R32G32_FLOAT,	0, D3D11_APPEND_ALIGNED_ELEMENT, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+	  { "color",	0, DXGI_FORMAT_R8G8B8A8_UNORM,	0, D3D11_APPEND_ALIGNED_ELEMENT, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+	  { "texcoord",	1, DXGI_FORMAT_R32G32B32_FLOAT,	0, D3D11_APPEND_ALIGNED_ELEMENT, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+	  // Stream 1 is Rococo::Graphics::PhongSampleVertex, 24 bytes
+	  { "blendindices",	0, DXGI_FORMAT_R32G32B32_UINT,	1, D3D11_APPEND_ALIGNED_ELEMENT, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+	  { "texcoord",	2, DXGI_FORMAT_R32G32B32_FLOAT,	1, D3D11_APPEND_ALIGNED_ELEMENT, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+   };
 }
 
 namespace Rococo
@@ -45,6 +57,18 @@ namespace Rococo
 		   static_assert(sizeof(ANON::skinnedObjectVertexDesc) / sizeof(D3D11_INPUT_ELEMENT_DESC) == 7, "Vertex data was not 7 fields");
 		   static_assert(sizeof(Rococo::Graphics::BoneWeights) == 16, "Bone weights were not 16 bytes wide");
 		   return sizeof(ANON::skinnedObjectVertexDesc) / sizeof(D3D11_INPUT_ELEMENT_DESC);
+	   }
+
+	   const D3D11_INPUT_ELEMENT_DESC* GetPhongObjectVertexDesc()
+	   {
+		   return ANON::phongObjectVertexDesc;
+	   }
+
+	   uint32 NumberOfPhongObjectVertexElements()
+	   {
+		   static_assert(sizeof(ANON::phongObjectVertexDesc) / sizeof(D3D11_INPUT_ELEMENT_DESC) == 7, "Phong vertex data was not 7 fields");
+		   static_assert(sizeof(Rococo::Graphics::PhongSampleVertex) == 24, "Phong sample vertex was not 24 bytes wide");
+		   return sizeof(ANON::phongObjectVertexDesc) / sizeof(D3D11_INPUT_ELEMENT_DESC);
 	   }
 
       const D3D11_INPUT_ELEMENT_DESC* const GetObjectVertexDesc()

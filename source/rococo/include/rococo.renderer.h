@@ -97,7 +97,10 @@ namespace Rococo::Graphics
 		UInt16x4,
 
 		// Four unsigned 16-bit normalized integers, read by shaders as float4 with each component in the range 0 to 1. Used for bone weights
-		UNorm16x4
+		UNorm16x4,
+
+		// Three unsigned 32-bit integers, read by shaders as uint3. Used for Phong control-point indices
+		UInt32x3
 	};
 
 	struct VertexElement
@@ -143,6 +146,14 @@ namespace Rococo::Graphics
 		// the first call moves the mesh to a dynamic vertex buffer, with a CPU copy of its vertices, and every call after is a map and a copy rather than a new buffer.
 		// nVertices must be the vertex count of the mesh. Throws if it is not, or the mesh has no vertices. UpdateMesh, DeleteMesh and ClearMeshes drop the dynamic buffer and its copy
 		virtual void UpdateDynamicPositionsAndNormals(ID_SYS_MESH id, const Vec3* positions, const Vec3* normals, uint32 nVertices) = 0;
+
+		// Attaches static per-vertex Phong tessellation coordinates (vertex stream 1) to the mesh. nVertices must match the mesh vertex count.
+		// Passing null or 0 detaches it. UpdateMesh, DeleteMesh and ClearMeshes drop it
+		virtual void SetPhongSamples(ID_SYS_MESH id, const PhongSampleVertex* samples, uint32 nVertices) = 0;
+
+		// Uploads per-frame Phong control points to a dynamic structured buffer owned by the mesh, bound to TXUNIT_PHONG_CONTROL_POINTS (t30) in the VS.
+		// Reallocates the GPU buffer only when nControlPoints grows. UpdateMesh, DeleteMesh and ClearMeshes drop it
+		virtual void UpdatePhongControlPoints(ID_SYS_MESH id, const PhongControlPoint* controlPoints, uint32 nControlPoints) = 0;
 	};
 
 	ROCOCO_INTERFACE ICubeTextures

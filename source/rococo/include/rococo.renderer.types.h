@@ -95,7 +95,10 @@ namespace Rococo::Graphics
 		TXUNIT_DOLL_HAIR_TANGENT = 28,
 
 		// The palette of an Animatrix generated hair section: root, tip and variation colours as sRGB bytes in texels 0, 1 and 2, read by doll.g.cns.clip.hair.scales.ps. See RAL::RALMeshSection::hairPalette
-		TXUNIT_DOLL_HAIR_PALETTE = 29
+		TXUNIT_DOLL_HAIR_PALETTE = 29,
+
+		// Per-frame Phong tessellation control points (positions, smooth normals, shading normals) bound as a structured buffer SRV to the vertex shader
+		TXUNIT_PHONG_CONTROL_POINTS = 30
 	};
 
 	namespace Fonts
@@ -174,6 +177,33 @@ namespace Rococo::Graphics
 	};
 
 	static_assert(sizeof(BoneWeights) == 16, "BoneWeights must match the 16 byte vertex stream layout in the skinned vertex shaders");
+
+	// One control point of a GPU Phong-tessellated mesh, uploaded per frame to a dynamic structured buffer (TXUNIT_PHONG_CONTROL_POINTS, t30).
+	// Matches PhongControlPoint in phong.api.hlsl (48 bytes, 16-byte aligned fields).
+	struct PhongControlPoint
+	{
+		Vec3 position;
+		float pad0;
+		Vec3 smoothNormal;
+		float pad1;
+		Vec3 shadingNormal;
+		float pad2;
+	};
+	static_assert(sizeof(PhongControlPoint) == 48, "PhongControlPoint must match the 48 byte HLSL StructuredBuffer layout");
+
+	// Static per-vertex tessellation coordinates bound as vertex stream 1 of a GPU Phong-tessellated mesh.
+	// Stream 0 remains ObjectVertex (carrying bind-pose positions for bounds, UVs, materials and painted colours).
+	// Matches PhongSampleInput in phong.api.hlsl (24 bytes: R32G32B32_UINT blendindices0 + R32G32B32_FLOAT texcoord2).
+	struct PhongSampleVertex
+	{
+		uint32 i0;
+		uint32 i1;
+		uint32 i2;
+		float u;
+		float v;
+		float faceSign; // +1 front face, -1 back face, 0 degenerate/culled
+	};
+	static_assert(sizeof(PhongSampleVertex) == 24, "PhongSampleVertex must match the 24 byte vertex stream layout in the Phong vertex shaders");
 
 	struct ParticleVertex
 	{

@@ -134,6 +134,8 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 	ID_PIXEL_SHADER idObjGBufferPS;
 	ID_VERTEX_SHADER idObjVS_Shadows;
 	ID_VERTEX_SHADER idSkinnedObjVS_Shadows;
+	ID_VERTEX_SHADER idPhongObjVS;
+	ID_VERTEX_SHADER idPhongObjVS_Shadows;
 
 	// The shadow pass shaders of alpha clipped sections, such as hair cards, which pass the uv on to a pixel shader that discards the texels of the colour map whose alpha is under 0.5.
 	// See RAL::RALMeshSection::isAlphaClipped and DrawSections
@@ -345,6 +347,20 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 
 		idSkinnedObjVS_Shadows = ral.Shaders().CreateVertexShader("!shaders/compiled/skinned.shadow.vs", skinnedVertexElements);
 		idSkinnedObjVS_ShadowsClip = ral.Shaders().CreateVertexShader("!shaders/compiled/skinned.shadow.clip.vs", skinnedVertexElements);
+
+		VertexElement phongVertexElements[] =
+		{
+			VertexElement { "position",		0, VertexElementFormat::Float3, 0 },
+			VertexElement { "normal",		0, VertexElementFormat::Float3, 0 },
+			VertexElement { "texcoord",		0, VertexElementFormat::Float2, 0 },
+			VertexElement { "color",		0, VertexElementFormat::RGBA8U, 0 },
+			VertexElement { "texcoord",		1, VertexElementFormat::Float3, 0 },
+			VertexElement { "blendindices",	0, VertexElementFormat::UInt32x3, 1 },
+			VertexElement { "texcoord",		2, VertexElementFormat::Float3, 1 },
+			VertexElement { nullptr,		0, VertexElementFormat::Float3, 0 }
+		};
+		idPhongObjVS = ral.Shaders().CreateVertexShader("!shaders/compiled/phong.vs", phongVertexElements);
+		idPhongObjVS_Shadows = ral.Shaders().CreateVertexShader("!shaders/compiled/phong.shadow.vs", phongVertexElements);
 
 		instanceBuffer = ral.CreateConstantBuffer(sizeof ObjectInstance, 1);
 		depthRenderStateBuffer = ral.CreateConstantBuffer(sizeof DepthRenderData, 1);
@@ -1863,19 +1879,30 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		// the weapons of the Animatrix weapons stage are rigid meshes added as dynamic objects. Such a mesh has no bone weights, and drawn with the skinned
 		// shadow vertex shader it would read the bone weights of the skinned mesh drawn before it, from the vertex buffer left bound in slot 1, and the bone
 		// palette of that mesh, so its shadow would be moved by another model's bones. So the shadow pass chooses the shaders by the mesh, as the ambient pass does
+		bool isPhongMesh = m.phongSamplesBuffer != nullptr && m.phongControlSRV != nullptr;
+		ID_VERTEX_SHADER defaultVS = isPhongMesh ? idPhongObjVS : idObjVS;
+
 		if (phase == RenderPhase::DetermineShadowVolumes)
 		{
-			isSkinnedShadowMesh = m.weightsBuffer != nullptr;
-			ral.Shaders().UseShaders(isSkinnedShadowMesh ? idSkinnedObjVS_Shadows : idObjVS_Shadows, idObjPS_Shadows);
+			if (isPhongMesh)
+			{
+				isSkinnedShadowMesh = false;
+				ral.Shaders().UseShaders(idPhongObjVS_Shadows, idObjPS_Shadows);
+			}
+			else
+			{
+				isSkinnedShadowMesh = m.weightsBuffer != nullptr;
+				ral.Shaders().UseShaders(isSkinnedShadowMesh ? idSkinnedObjVS_Shadows : idObjVS_Shadows, idObjPS_Shadows);
+			}
 		}
 
 		switch (phase)
 		{
 		case RenderPhase::DetermineAmbient:
-			ral.Shaders().UseShaders(m.vsAmbientShader ? m.vsAmbientShader : idObjVS, m.psAmbientShader ? m.psAmbientShader : idObjPS);
+			ral.Shaders().UseShaders(m.vsAmbientShader ? m.vsAmbientShader : defaultVS, m.psAmbientShader ? m.psAmbientShader : idObjPS);
 			break;
 		case RenderPhase::DetermineSpotlight:
-			ral.Shaders().UseShaders(m.vsSpotlightShader ? m.vsSpotlightShader : idObjVS, m.psSpotlightShader ? m.psSpotlightShader : idObjPS);
+			ral.Shaders().UseShaders(m.vsSpotlightShader ? m.vsSpotlightShader : defaultVS, m.psSpotlightShader ? m.psSpotlightShader : idObjPS);
 			break;
 		default:
 			// Assume that the caller context has already set the shaders
@@ -1893,7 +1920,12 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		ral.ClearBoundVertexBufferArray();
 		ral.BindVertexBuffer(m.vertexBuffer, sizeof ObjectVertex, 0);
 
-		if (m.weightsBuffer)
+		if (isPhongMesh)
+		{
+			ral.BindVertexBuffer(m.phongSamplesBuffer, sizeof PhongSampleVertex, 0);
+			ral.BindVSPhongControlBuffer(m.phongControlSRV);
+		}
+		else if (m.weightsBuffer)
 		{
 			ral.BindVertexBuffer(m.weightsBuffer, sizeof BoneWeights, 0);
 		}
@@ -1922,6 +1954,11 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 			{
 				DrawSections(m, instances[i]);
 			}
+		}
+
+		if (isPhongMesh)
+		{
+			ral.BindVSPhongControlBuffer(nullptr);
 		}
 
 		if (m.alphaBlending)
