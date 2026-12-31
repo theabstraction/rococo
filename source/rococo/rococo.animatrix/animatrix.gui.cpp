@@ -2068,10 +2068,10 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				AddApparelProfileRow("    Mesh build", S::BodywearBuildMesh, true);
 				AddApparelProfileRow("Chainmail", S::Mail, false);
 				AddApparelProfileRow("  Textures and placement", S::MailPlacement, false);
-				AddApparelProfileRow("  Bone matrices", S::MailBones, false);
-				AddApparelProfileRow("  Pose and skin", S::MailSkin, false);
-				AddApparelProfileRow("  Triangle corners", S::MailCorners, false);
-				AddApparelProfileRow("  Mesh upload", S::MailUpload, false);
+				AddApparelProfileRow("  Bone matrices or palette share", S::MailBones, false);
+				AddApparelProfileRow("  CPU pose and skin", S::MailSkin, false);
+				AddApparelProfileRow("  CPU triangle corners", S::MailCorners, false);
+				AddApparelProfileRow("  CPU mesh upload", S::MailUpload, false);
 			}
 			EndClothingSection();
 
@@ -2180,8 +2180,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				AddApparelProfileRow("  Place rings and scales", S::GenMailPlace, true);
 				AddApparelProfileRow("  Sprite textures", S::GenMailTextures, true);
 				AddApparelProfileRow("  Mesh build", S::GenMailMesh, true);
-				AddApparelProfileRow("  Bones and buffers", S::GenMailBuffers, true);
-				AddApparelProfileRow("  First pose and upload", S::GenMailFirstPose, true);
+				AddApparelProfileRow("  Bones and palette map", S::GenMailBuffers, true);
+				AddApparelProfileRow("  First pose", S::GenMailFirstPose, true);
 			}
 			EndClothingSection();
 			EndClothingGroup();

@@ -1115,10 +1115,10 @@ namespace Rococo::Apparel
 
 		Mail,                    // Chainmail and scale mail, per frame
 		MailPlacement,           // Binding the sprite textures and following the doll's model matrix
-		MailBones,               // Reading the skin matrices of the bones the mail uses
-		MailSkin,                // CPU skinning of the sprite vertices and normals
-		MailCorners,             // Expanding the skinned vertices into triangle corners
-		MailUpload,              // UpdateDynamicPositionsAndNormals
+		MailBones,               // CPU skinning: reading the skin matrices of the bones the mail uses. GPU skinning: sharing the body palette
+		MailSkin,                // CPU skinning of the sprite vertices and normals. Zero when the mail is skinned on the GPU
+		MailCorners,             // Expanding the skinned vertices into triangle corners. Zero when the mail is skinned on the GPU
+		MailUpload,              // UpdateDynamicPositionsAndNormals. Zero when the mail is skinned on the GPU
 
 		// ---- Generation, last run: kept until the next run, wherever in the frame or between frames the build happens ----
 		GenStudio,               // Garment design studios (shirt, trousers, outfit, tights, bodywear): the whole RebuildIfDirty
@@ -1213,8 +1213,8 @@ namespace Rococo::Apparel
 		GenMailPlace,            // Sampling the body surface, spacing, armour hiding and writing sprite quads
 		GenMailTextures,         // Making the sprite texture array once, or reusing the cached one
 		GenMailMesh,             // Renderer mesh and its entity
-		GenMailBuffers,          // Compact bone palette and posed corner buffers
-		GenMailFirstPose,        // The first skin and upload, at the end of the build
+		GenMailBuffers,          // GPU skinning: mapping doll bones to the body palette. CPU skinning: compact bone palette and posed corner buffers
+		GenMailFirstPose,        // The first pose at the end of the build: sharing the body palette, or the first CPU skin and upload
 
 		Count,
 

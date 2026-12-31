@@ -1,6 +1,9 @@
 // Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
 // Chainmail and scale mail for Animatrix, as point sprite suits.
-// One sprite quad per ring or scale is laid on the live morphed body surface, in the body's tangent plane, and CPU-skinned with the body.
+// One sprite quad per ring or scale is laid on the live morphed body surface, in the body's tangent plane, and skinned with the body.
+// By default the bind-pose quads and their bone weights are uploaded once, and the vertex shader skins them each frame with the body palette,
+// so a frame costs no work per ring on the CPU and uploads no vertices. The old CPU skinning is kept for comparison: set the environment
+// variable ANIMATRIX_MAIL_CPU_SKIN=1 before starting Animatrix to use it.
 // A procedurally generated texture array holds 8 views of a ring, and 8 of a scale, from different angles, each with a normal map.
 // The pixel shader g.chainmail.ps selects and blends the views by the angle between the view and the surface, discards transparent texels
 // and writes depth. Model-agnostic: the suit covers the body sub model, whatever its bones.
@@ -20,6 +23,7 @@
 #include <unordered_map>
 #include <algorithm>
 #include <math.h>
+#include <stdlib.h>
 
 namespace Rococo::Animatrix
 {
@@ -35,6 +39,15 @@ namespace Rococo::Animatrix
 		constexpr int32 MAIL_VIEWS = 8;
 		constexpr int32 MAIL_SLICES = 32; // 8 chain colours, 8 chain normals, 8 scale colours, 8 scale normals
 		constexpr int32 MAIL_MAX_SPRITES = 120000;
+
+		// True unless ANIMATRIX_MAIL_CPU_SKIN=1 asks for the old per-frame CPU skinning, kept for comparing the two
+		[[nodiscard]] bool MailUsesGpuSkinning()
+		{
+			char value[8] = { 0 };
+			size_t length = 0;
+			if (getenv_s(&length, value, sizeof(value), "ANIMATRIX_MAIL_CPU_SKIN") != 0) return true;
+			return !(length == 2 && value[0] == '1');
+		}
 
 		[[nodiscard]] Vec3 MailNormalize(Vec3 v, Vec3 fallback)
 		{
@@ -382,6 +395,12 @@ namespace Rococo::Animatrix
 			std::vector<Matrix4x4> skinMatrices;
 			std::vector<Vec3> posedPos;
 			std::vector<Vec3> posedNrm;
+			std::vector<Vec3> scratchPos; // CPU skinning only: the skinned sprite vertices, kept between frames so a frame does not allocate
+			std::vector<Vec3> scratchNrm;
+
+			bool gpuSkinned = false;          // The mesh holds bind-pose quads with bone weights, skinned by the vertex shader with the body's palette
+			std::vector<int32> foldTargets;   // Helper bone to the ancestor that takes its weight, as the placement folded them
+			std::vector<int32> dollBoneToPalette; // Doll bone to its index in the body palette, or -1 when the palette has no entry for it
 
 			void DeprecateEntity()
 			{
@@ -543,7 +562,6 @@ namespace Rococo::Animatrix
 				}
 				float zSpan = max(zMax - zMin, 0.01f);
 
-				std::vector<int32> foldTargets;
 				{
 					auto bones = body.GetBoneArray();
 					int32 n = (int32)bones.nElements;
@@ -810,7 +828,57 @@ namespace Rococo::Animatrix
 				Apparel::AddApparelProfileCount(Apparel::EApparelProfileSlot::GenMailPlace, sampleCount);
 			}
 
-			void Upload(Components::ROID bodyId, const ArmourSettings& settings)
+			// Maps each doll bone to its entry in the bone palette that the body's skeleton component gives the renderer, the same way the body's own
+			// skinned mesh is mapped. False when the body has no palette yet, or a bone the mail uses has no palette entry: the CPU skinning is used then
+			[[nodiscard]] bool MapBonesToBodyPalette(Components::ROID bodyId, const ISubModel& body)
+			{
+				dollBoneToPalette.clear();
+				auto bones = body.GetBoneArray();
+				int32 boneCount = (int32)bones.nElements;
+				auto bodySkeleton = Components::API::ForISkeletonComponent::Get(bodyId);
+				const Matrix4x4* bodyPalette = nullptr;
+				uint32 bodyPaletteCount = 0;
+				if (boneCount <= 0 || body.GetLODCount() <= 0 || !bodySkeleton) return false;
+				if (!bodySkeleton->TryGetBonePalette(OUT bodyPalette, OUT bodyPaletteCount) || bodyPaletteCount == 0) return false;
+
+				try
+				{
+					ArrayInternal<int32> foldArr{ foldTargets.data(), foldTargets.size() };
+					AutoFree<ISubModelSkin> bodySkin = BuildSubModelSkin(body.Lod(0), boneCount, Graphics::BoneMatrices::BONE_MATRIX_CAPACITY, foldArr);
+					auto paletteBones = bodySkin->PaletteBones();
+					if (paletteBones.nElements != (size_t)bodyPaletteCount) return false;
+
+					dollBoneToPalette.assign((size_t)boneCount, -1);
+					int32* map = dollBoneToPalette.data();
+					for (size_t pi = 0; pi < paletteBones.nElements; pi++)
+					{
+						int32 b = paletteBones.data[pi];
+						if (b >= 0 && b < boneCount) map[b] = (int32)pi;
+					}
+				}
+				catch (IException&)
+				{
+					dollBoneToPalette.clear();
+					return false;
+				}
+
+				// Every bone with weight on the mail must be in the palette, so the GPU skins each ring with exactly the bones the CPU skinning used
+				const MailVertex* v = verts.data();
+				const int32* map = dollBoneToPalette.data();
+				int32 mapCount = (int32)dollBoneToPalette.size();
+				for (size_t i = 0, n = verts.size(); i < n; i++)
+				{
+					for (int32 k = 0; k < 4; k++)
+					{
+						if (v[i].weights.weight[k] == 0) continue;
+						int32 b = v[i].weights.bone[k];
+						if (b < 0 || b >= mapCount || map[b] < 0) return false;
+					}
+				}
+				return true;
+			}
+
+			void Upload(Components::ROID bodyId, const ISubModel& bodySubModel, const ArmourSettings& settings)
 			{
 				if (indices.empty())
 				{
@@ -821,30 +889,57 @@ namespace Rococo::Animatrix
 				EnsureTextures();
 				mailPhase.Next(Apparel::EApparelProfileSlot::GenMailTextures);
 
+				bool useGpuSkin = MailUsesGpuSkinning() && MapBonesToBodyPalette(bodyId, bodySubModel);
+
 				Strings::Format(meshName, "%s.mail", ownerName.c_str());
 				auto& mb = platform.graphics.meshes;
 				mb.Begin(to_fstring(meshName.c_str()));
 
 				bool isScale = settings.mailType == ArmourSettings::EMailType::Scale;
 				RGBAb tint = settings.mailColour;
-				for (size_t k = 0; k + 2 < indices.size(); k += 3)
+				const MailVertex* vertData = verts.data();
+				const int32* indexData = indices.data();
+				const int32* paletteMap = useGpuSkin ? dollBoneToPalette.data() : nullptr;
+				for (size_t k = 0, cornerCount = indices.size(); k + 2 < cornerCount; k += 3)
 				{
 					ObjectVertex ov[3];
+					Graphics::BoneWeights bw[3] = {};
 					for (int32 c = 0; c < 3; c++)
 					{
-						const MailVertex& mv = verts[(size_t)indices[k + (size_t)c]];
+						const MailVertex& mv = vertData[indexData[k + (size_t)c]];
 						ov[c].position = mv.pos;
 						ov[c].normal = mv.nrm;
 						ov[c].uv = mv.uv;
 						ov[c].material = MaterialVertexData::Untextured(tint, 0.72f);
 						ov[c].material.colour = RGBAb(tint.red, tint.green, tint.blue, isScale ? 0 : 255);
+						if (useGpuSkin)
+						{
+							for (int32 j = 0; j < Graphics::BoneWeights::MAX_BONES_PER_VERTEX; j++)
+							{
+								int32 b = mv.weights.bone[j];
+								bool mapped = b >= 0 && b < (int32)dollBoneToPalette.size() && paletteMap[b] >= 0;
+								bw[c].index[j] = (uint16)(mapped ? paletteMap[b] : 0);
+								bw[c].weight[j] = mv.weights.weight[j];
+							}
+						}
 					}
 					mb.AddTriangle(ov[0], ov[1], ov[2]);
+					if (useGpuSkin) mb.AddBoneWeights(bw[0], bw[1], bw[2]);
 				}
-				mb.End(true, false);
+				// GPU skinned: a static mesh, uploaded once. CPU skinned: a dynamic mesh whose posed corners are rewritten every frame
+				mb.End(!useGpuSkin, false);
 				mb.SetShadowCasting(to_fstring(meshName.c_str()), false);
-				mb.SetSpecialAmbientShader(to_fstring(meshName.c_str()), "!shaders/compiled/object.vs"_fstring, "!shaders/compiled/g.chainmail.ps"_fstring, false);
-				mb.SetSpecialSpotlightShader(to_fstring(meshName.c_str()), "!shaders/compiled/object.vs"_fstring, "!shaders/compiled/g.chainmail.ps"_fstring, false);
+				if (useGpuSkin)
+				{
+					// skinned_2bone skins with up to four bones, despite its name
+					mb.SetSpecialAmbientShader(to_fstring(meshName.c_str()), "!shaders/compiled/skinned_2bone.ambient.vs"_fstring, "!shaders/compiled/g.chainmail.ps"_fstring, false);
+					mb.SetSpecialSpotlightShader(to_fstring(meshName.c_str()), "!shaders/compiled/skinned_2bone.vs"_fstring, "!shaders/compiled/g.chainmail.ps"_fstring, false);
+				}
+				else
+				{
+					mb.SetSpecialAmbientShader(to_fstring(meshName.c_str()), "!shaders/compiled/object.vs"_fstring, "!shaders/compiled/g.chainmail.ps"_fstring, false);
+					mb.SetSpecialSpotlightShader(to_fstring(meshName.c_str()), "!shaders/compiled/object.vs"_fstring, "!shaders/compiled/g.chainmail.ps"_fstring, false);
+				}
 
 				AABB bounds;
 				hasMesh = mb.TryGetByName(meshName.c_str(), meshId, bounds);
@@ -869,6 +964,32 @@ namespace Rococo::Animatrix
 
 				mailPhase.Next(Apparel::EApparelProfileSlot::GenMailMesh);
 				Apparel::AddApparelProfileCount(Apparel::EApparelProfileSlot::GenMailMesh, (int32)indices.size());
+
+				gpuSkinned = useGpuSkin;
+				if (gpuSkinned)
+				{
+					// The mail entity draws with the body's bone palette, which the renderer uploads for the body anyway
+					auto mailSkeleton = Components::API::ForISkeletonComponent::Get(entityId);
+					if (!mailSkeleton) mailSkeleton = Components::API::ForISkeletonComponent::Add(entityId);
+					if (mailSkeleton) mailSkeleton->SharePaletteFrom(bodyId);
+
+					// Nothing is skinned on the CPU, so the CPU skinning buffers go
+					usedBones.clear();
+					boneToCompact.clear();
+					skinMatrices.clear();
+					posedPos.clear();
+					posedNrm.clear();
+					scratchPos.clear();
+					scratchNrm.clear();
+					mailPhase.Next(Apparel::EApparelProfileSlot::GenMailBuffers);
+					Apparel::AddApparelProfileCount(Apparel::EApparelProfileSlot::GenMailBuffers, (int32)dollBoneToPalette.size());
+					return;
+				}
+				if (auto mailSkeleton = Components::API::ForISkeletonComponent::Get(entityId))
+				{
+					mailSkeleton->SharePaletteFrom(Components::ROID());
+				}
+
 				usedBones.clear();
 				int32 maxBone = 0;
 				for (const MailVertex& v : verts)
@@ -920,6 +1041,7 @@ namespace Rococo::Animatrix
 				DeprecateEntity();
 				meshId = ID_SYS_MESH();
 				hasMesh = false;
+				gpuSkinned = false;
 				verts.clear();
 				indices.clear();
 			}
@@ -944,7 +1066,7 @@ namespace Rococo::Animatrix
 				{
 					PlaceSprites(*bodySubModel, doll, settings, footwearClip, armourOccluders);
 					Apparel::AddApparelProfileCount(Apparel::EApparelProfileSlot::GenMail, (int32)(indices.size() / 6)); // Rings or scales
-					Upload(bodyId, settings);
+					Upload(bodyId, *bodySubModel, settings);
 					if (EntityId())
 					{
 						Apparel::ApparelProfileScope firstPoseScope(Apparel::EApparelProfileSlot::GenMailFirstPose);
@@ -973,48 +1095,66 @@ namespace Rococo::Animatrix
 				FollowDollModel(bodyId, entityId);
 				if (!isFirstPose) mailPhase.Next(Apparel::EApparelProfileSlot::MailPlacement);
 
+				if (gpuSkinned)
+				{
+					// Skinned by the vertex shader with the body's palette. No work per ring here, and no vertex upload
+					auto mailSkeleton = Components::API::ForISkeletonComponent::Get(entityId);
+					if (mailSkeleton) mailSkeleton->SharePaletteFrom(bodyId);
+					if (!isFirstPose) mailPhase.Next(Apparel::EApparelProfileSlot::MailBones);
+					return;
+				}
+
 				auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
 				auto* pose = skeleton ? skeleton->DollPose() : nullptr;
 				if (!pose) return;
 
 				int32 boneCount = pose->BoneCount();
-				for (size_t i = 0; i < usedBones.size(); i++)
+				const int32* used = usedBones.data();
+				Matrix4x4* matrices = skinMatrices.data();
+				for (size_t i = 0, n = usedBones.size(); i < n; i++)
 				{
-					int32 b = usedBones[i];
-					skinMatrices[i] = (b >= 0 && b < boneCount) ? pose->GetSkinMatrix(b) : Matrix4x4::Identity();
+					int32 b = used[i];
+					matrices[i] = (b >= 0 && b < boneCount) ? pose->GetSkinMatrix(b) : Matrix4x4::Identity();
 				}
 
 				if (!isFirstPose) mailPhase.Next(Apparel::EApparelProfileSlot::MailBones);
 				constexpr float INV_W = 1.0f / 65535.0f;
-				std::vector<Vec3> sp(verts.size());
-				std::vector<Vec3> sn(verts.size());
-				for (size_t vi = 0; vi < verts.size(); vi++)
+				scratchPos.resize(verts.size());
+				scratchNrm.resize(verts.size());
+				Vec3* sp = scratchPos.data();
+				Vec3* sn = scratchNrm.data();
+				const MailVertex* vertData = verts.data();
+				const int32* compact = boneToCompact.data();
+				for (size_t vi = 0, n = verts.size(); vi < n; vi++)
 				{
-					const MailVertex& v = verts[vi];
+					const MailVertex& v = vertData[vi];
 					Vec3 p{ 0, 0, 0 };
-					Vec3 n{ 0, 0, 0 };
+					Vec3 nn{ 0, 0, 0 };
 					float wsum = 0.0f;
 					for (int32 k = 0; k < 4; k++)
 					{
 						uint16 w16 = v.weights.weight[k];
 						if (w16 == 0) continue;
 						float wf = (float)w16 * INV_W;
-						int32 ci = boneToCompact[(size_t)v.weights.bone[k]];
+						int32 ci = compact[v.weights.bone[k]];
 						if (ci < 0) continue;
-						const Matrix4x4& m = skinMatrices[(size_t)ci];
+						const Matrix4x4& m = matrices[ci];
 						p += MailMulPoint(m, v.pos) * wf;
-						n += MailMulDir(m, v.nrm) * wf;
+						nn += MailMulDir(m, v.nrm) * wf;
 						wsum += wf;
 					}
-					if (wsum <= 0.0f) { p = v.pos; n = v.nrm; }
+					if (wsum <= 0.0f) { p = v.pos; nn = v.nrm; }
 					sp[vi] = p;
-					sn[vi] = MailNormalize(n, v.nrm);
+					sn[vi] = MailNormalize(nn, v.nrm);
 				}
 				if (!isFirstPose) mailPhase.Next(Apparel::EApparelProfileSlot::MailSkin);
-				for (size_t k = 0; k < indices.size(); k++)
+				Vec3* outPos = posedPos.data();
+				Vec3* outNrm = posedNrm.data();
+				const int32* indexData = indices.data();
+				for (size_t k = 0, n = indices.size(); k < n; k++)
 				{
-					posedPos[k] = sp[(size_t)indices[k]];
-					posedNrm[k] = sn[(size_t)indices[k]];
+					outPos[k] = sp[indexData[k]];
+					outNrm[k] = sn[indexData[k]];
 				}
 				if (!isFirstPose) mailPhase.Next(Apparel::EApparelProfileSlot::MailCorners);
 				if (!posedPos.empty())
