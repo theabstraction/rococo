@@ -1211,9 +1211,53 @@ namespace
 		// Gives the doll dresser the clothing as it is now, and refreshes it: AdvanceAnimations, through the doll house, updates every doll dresser component,
 		// which makes the garments that changed, layers the shirt with the trousers, poses them, lifts the doll onto its soles and hides the body triangles the garments cover.
 		// The step is 0, so the doll house does not advance the dolls' animation or IK, which this stage poses itself. The debug draws are then drawn for the garments as posed and lifted
+		// Puts her custom hairstyle, and its bun, on her head bone as the body is drawn now: after the sole lift of the dresser, and after every pose path,
+		// including the strafe, ragdoll, rise, dead and strike re-pose paths, which place the body and its appendages but not the custom hair
+		void PlaceCustomHair()
+		{
+			if (!customHairActive || !customHairEntityId || headBone < 0) return;
+			auto* pose = BodyPose();
+			auto body = API::ForIBodyComponent::Get(bodyId);
+			auto hairBody = API::ForIBodyComponent::Get(customHairEntityId);
+			if (!pose || !body || !hairBody || headBone >= pose->BoneCount()) return;
+			hairBody->SetModelMatrix(body->Model() * pose->GetBoneWorld(headBone));
+		}
+
+		// Makes her own hair appendage, with its bun, follow the Body as it is drawn now, at the body's drawn model matrix, which includes the sole lift.
+		// Only the hair is followed again: the Face keeps the eye aim given to it after it followed the Body
+		void FollowHairAppendages()
+		{
+			auto* pose = BodyPose();
+			auto body = API::ForIBodyComponent::Get(bodyId);
+			if (!pose || !body) return;
+			Matrix4x4 bodyToWorld = body->Model();
+			for (int32 i = 0; i < appendageEntityCount; i++)
+			{
+				if (!appendageIsHair[i] || appendageMaps[i].empty() || customHairActive) continue; // A custom hairstyle replaces her own hair, which is not drawn
+				if (auto appendage = API::ForIBodyComponent::Get(appendageIds[i]))
+				{
+					appendage->SetModelMatrix(bodyToWorld);
+				}
+				auto appendageSkeleton = API::ForISkeletonComponent::Get(appendageIds[i]);
+				auto* appendagePose = appendageSkeleton ? appendageSkeleton->DollPose() : nullptr;
+				if (appendagePose)
+				{
+					appendagePose->ClearIKCorrections();
+					IK::FollowLeaderPose(*pose, *appendagePose, ArrayInternal<int32>{ appendageMaps[i].data(), appendageMaps[i].size() });
+					appendageSkeleton->MarkPaletteStale();
+				}
+			}
+		}
+
 		void UpdateDresser(float dt = 0.0f)
 		{
-			if (!isActive || !hasDoll || !dresserBodyGiven) return;
+			if (!isActive || !hasDoll) return;
+			if (!dresserBodyGiven)
+			{
+				PlaceCustomHair();
+				FollowHairAppendages();
+				return;
+			}
 			dresser->SetOutfit(CurrentOutfit());
 			platform.graphics.scene.AdvanceAnimations(Seconds{ dt });
 			shirt->Update(platform, bodyId, shirtSettings);
@@ -1231,6 +1275,8 @@ namespace
 				}
 				armour->Update(bodyId);
 			}
+			PlaceCustomHair();
+			FollowHairAppendages();
 		}
 
 		bool lastShieldAllowed = true;

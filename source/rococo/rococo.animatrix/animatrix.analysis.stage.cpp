@@ -838,6 +838,10 @@ namespace Rococo::Animatrix
 							}
 							pose->SetLocalTransform(db, tr);
 						}
+						// The logged bones are the pose as it was drawn, heel pitch and toe seating included, but they are local transforms, so the pose has no IK corrections.
+						// The doll dresser takes a pose without IK corrections and without a walker for a bind pose: for heeled shoes it pitches the feet again and raises the body by the heel rise.
+						// An identity correction marks the pose as already posed, which changes nothing in it, so the dresser only seats the toes, as it does in combat
+						pose->SetIKCorrection(0, Matrix4x4::Identity());
 						skel->MarkPaletteStale();
 
 						// Update appendages to share body transform & pose
@@ -900,10 +904,49 @@ namespace Rococo::Animatrix
 						}
 					}
 
-					// Update dresser & armour on the posed body
+					// Update dresser on the posed body
 					if (rf.dresserBodyGiven && rf.dresser)
 					{
 						platform.graphics.scene.AdvanceAnimations(Seconds{ 0.0f });
+					}
+				}
+
+				// The logged body matrix is the drawn one, which already includes the sole lift, and the logged weapon is in the world.
+				// The dresser raises the body onto its soles again, which lifts her away from her weapon, so put every body back where it was logged.
+				// This follows all the dresser updates, as each fighter's update refreshes every dresser
+				for (int32 f = 0; f < COMBAT_LOG_MAX_FIGHTERS; ++f)
+				{
+					const auto& ffA = log.fighterFrames[(size_t)posA * COMBAT_LOG_MAX_FIGHTERS + (size_t)f];
+					const auto& ffB = log.fighterFrames[(size_t)posB * COMBAT_LOG_MAX_FIGHTERS + (size_t)f];
+					auto& rf = fighters[f];
+					if (!ffA.isPresent || !rf.hasDoll || !rf.bodyId) continue;
+					Matrix4x4 bodyMat = (blend > 0.0f && ffB.isPresent) ? InterpolateMatrix(ffA.bodyToWorld, ffB.bodyToWorld, blend) : ffA.bodyToWorld;
+					if (auto body = API::ForIBodyComponent::Get(rf.bodyId))
+					{
+						body->SetModelMatrix(bodyMat);
+					}
+					for (int32 ai = 0; ai < rf.appendageCount; ++ai)
+					{
+						if (auto appBody = API::ForIBodyComponent::Get(rf.appendageIds[ai]))
+						{
+							appBody->SetModelMatrix(bodyMat);
+						}
+					}
+					if (rf.dresserBodyGiven && rf.dresser)
+					{
+						rf.dresser->ForEachGarment([&rf](ROID gId)
+						{
+							FollowDollModel(rf.bodyId, gId);
+						});
+					}
+					auto skel = API::ForISkeletonComponent::Get(rf.bodyId);
+					auto* pose = skel ? skel->DollPose() : nullptr;
+					if (rf.customHairActive && rf.customHairEntityId && pose && rf.headBone >= 0 && rf.headBone < pose->BoneCount())
+					{
+						if (auto hairBody = API::ForIBodyComponent::Get(rf.customHairEntityId))
+						{
+							hairBody->SetModelMatrix(bodyMat * pose->GetBoneWorld(rf.headBone));
+						}
 					}
 					if (rf.armour)
 					{
