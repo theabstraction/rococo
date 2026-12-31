@@ -810,18 +810,29 @@ namespace Rococo::Apparel
 
 			void RebuildIfDirty() override
 			{
+				bool anyDirty = dollDirty || (hasDoll && (shoeGeometryDirty || footPoseDirty || shoeMeshesDirty || legDirty || bonesDirty || highlightDirty));
+				if (!anyDirty) return;
+				ApparelGenerationRunScope shoeStudioRunScope;
+				ApparelProfileScope shoeStudioScope(EApparelProfileSlot::GenShoeStudio);
+				ApparelProfilePhase shoeStudioPhase;
 				if (dollDirty)
 				{
 					dollDirty = false;
 					BuildDoll();
 				}
+				shoeStudioPhase.Next(EApparelProfileSlot::GenShoeStudioDoll);
 				if (!hasDoll) return;
 				if (shoeGeometryDirty) BuildShoeGeometry();
+				shoeStudioPhase.Next(EApparelProfileSlot::GenShoeStudioGeometry);
 				if (footPoseDirty) ApplyFootPose();
+				shoeStudioPhase.Next(EApparelProfileSlot::GenShoeStudioFootPose);
 				if (shoeMeshesDirty) { RebuildShoeMeshes(); highlightDirty = true; }
+				shoeStudioPhase.Next(EApparelProfileSlot::GenShoeStudioMeshes);
 				if (legDirty) RebuildLegDisplay();
+				shoeStudioPhase.Next(EApparelProfileSlot::GenShoeStudioLeg);
 				if (bonesDirty) RebuildBones();
 				if (highlightDirty) RebuildHighlight();
+				shoeStudioPhase.Next(EApparelProfileSlot::GenShoeStudioBones);
 			}
 
 			void AddToScene(Graphics::ISceneBuilder& sb) const override

@@ -1085,7 +1085,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 
 		enum { CLOTHING_COLOUR_COUNT = 28 }; // 0..18 clothing, 19 headwear, 20 headwear trim, 21 armour metal, 22 armour straps, 23 shield face, 24 mail, 25 hair root, 26 hair tip, 27 hair variation
 		// The Profiling section of the left apparel panel: total solve, then each clothing item, then its sub-steps
-		enum { MAX_APPAREL_PROFILE_ROWS = 48 };
+		enum { MAX_APPAREL_PROFILE_ROWS = 112 };
 		struct ApparelProfileRow
 		{
 			Apparel::EApparelProfileSlot slot = Apparel::EApparelProfileSlot::Count; // Count for the total solve row
@@ -2025,6 +2025,68 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				AddApparelProfileRow("    Mesh build", S::BodywearBuildMesh, true);
 			}
 			EndClothingSection();
+
+			// Generation: the last run of custom creation and of each garment build, kept until the next run
+			BeginClothingSection("Generation", false);
+			{
+				using S = Apparel::EApparelProfileSlot;
+				AddApparelProfileRow("Garment studio", S::GenStudio, true);
+				AddApparelProfileRow("  Build doll", S::GenStudioDoll, true);
+				AddApparelProfileRow("  Garment geometry", S::GenStudioGeometry, true);
+				AddApparelProfileRow("    Layer and pose", S::GenStudioLayerPose, true);
+				AddApparelProfileRow("  Layer meshes", S::GenStudioMeshes, true);
+				AddApparelProfileRow("  Body display", S::GenStudioBody, true);
+				AddApparelProfileRow("  Bones", S::GenStudioBones, true);
+				AddApparelProfileRow("  Highlight", S::GenStudioHighlight, true);
+				AddApparelProfileRow("Shoe studio", S::GenShoeStudio, true);
+				AddApparelProfileRow("  Build doll", S::GenShoeStudioDoll, true);
+				AddApparelProfileRow("  Shoe geometry", S::GenShoeStudioGeometry, true);
+				AddApparelProfileRow("  Foot pose", S::GenShoeStudioFootPose, true);
+				AddApparelProfileRow("  Shoe meshes", S::GenShoeStudioMeshes, true);
+				AddApparelProfileRow("  Leg display", S::GenShoeStudioLeg, true);
+				AddApparelProfileRow("  Bones, highlight", S::GenShoeStudioBones, true);
+				AddApparelProfileRow("Trousers build", S::GenTrousers, true);
+				AddApparelProfileRow("  Collider", S::GenTrousersCollider, true);
+				AddApparelProfileRow("  Leg rings", S::GenTrousersLegRings, true);
+				AddApparelProfileRow("  Pelvis rings", S::GenTrousersPelvisRings, true);
+				AddApparelProfileRow("  Particles, pockets", S::GenTrousersParticles, true);
+				AddApparelProfileRow("  Panel quads", S::GenTrousersTriangulate, true);
+				AddApparelProfileRow("  Orient panels", S::GenTrousersOrient, true);
+				AddApparelProfileRow("  Drape setup", S::GenTrousersDrapeSetup, true);
+				AddApparelProfileRow("  Drape settle", S::GenTrousersDrapeSettle, true);
+				AddApparelProfileRow("  Fairing, symmetry", S::GenTrousersFairing, true);
+				AddApparelProfileRow("  Pattern UVs", S::GenTrousersUVs, true);
+				AddApparelProfileRow("  Corners, normals", S::GenTrousersDrawCorners, true);
+				AddApparelProfileRow("  Skin weights", S::GenTrousersSkinWeights, true);
+				AddApparelProfileRow("  Coverage, arrays", S::GenTrousersCoverage, true);
+				AddApparelProfileRow("  Draw arrays", S::GenTrousersDrawArrays, true);
+				AddApparelProfileRow("Shirt build", S::GenShirt, true);
+				AddApparelProfileRow("  Collider, weights", S::GenShirtCollider, true);
+				AddApparelProfileRow("  Draft and settle", S::GenShirtDraftSettle, true);
+				AddApparelProfileRow("  Skin weights", S::GenShirtSkinWeights, true);
+				AddApparelProfileRow("  Collar to edges", S::GenShirtFinish, true);
+				AddApparelProfileRow("  Draw arrays", S::GenShirtDrawArrays, true);
+				AddApparelProfileRow("Live shirt build", S::GenLiveShirt, true);
+				AddApparelProfileRow("  Draft", S::GenLiveShirtDraft, true);
+				AddApparelProfileRow("  Load and finish", S::GenLiveShirtFinish, true);
+				AddApparelProfileRow("Footwear build", S::GenFootwear, true);
+				AddApparelProfileRow("  Fit feet", S::GenFootwearFitFeet, true);
+				AddApparelProfileRow("  Soles", S::GenFootwearSoles, true);
+				AddApparelProfileRow("  Uppers and shafts", S::GenFootwearUppers, true);
+				AddApparelProfileRow("  Normals, winding", S::GenFootwearFinish, true);
+				AddApparelProfileRow("  Corner skinning", S::GenFootwearSkinning, true);
+				AddApparelProfileRow("  Hidden feet", S::GenFootwearHiddenFeet, true);
+				AddApparelProfileRow("Tights build", S::GenTights, true);
+				AddApparelProfileRow("  Measure, skin", S::GenTightsMeasureSkin, true);
+				AddApparelProfileRow("  Covered triangles", S::GenTightsExtract, true);
+				AddApparelProfileRow("  Bands and risers", S::GenTightsBands, true);
+				AddApparelProfileRow("Bodywear build", S::GenBodywear, true);
+				AddApparelProfileRow("  Measure, skin", S::GenBodywearMeasureSkin, true);
+				AddApparelProfileRow("  Pelvis and V-cut", S::GenBodywearShape, true);
+				AddApparelProfileRow("  Clip triangles", S::GenBodywearClip, true);
+				AddApparelProfileRow("  Overlay and trims", S::GenBodywearOverlay, true);
+			}
+			EndClothingSection();
 			EndClothingGroup();
 
 			buildingClothingGroup = EClothingGroup::None;
@@ -2759,9 +2821,22 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				float ms = 0.0f;
 				if (row.slot == Apparel::EApparelProfileSlot::Count) ms = snapshot.solveMs;
 				else if (slot >= 0 && slot < (int32)Apparel::EApparelProfileSlot::Count) ms = row.isLastBuild ? snapshot.lastMs[slot] : snapshot.slotMs[slot];
-				char line[32];
-				SafeFormat(line, "%.2f ms", ms);
-				SetIfChanged(apparelProfileTexts[i], apparelProfileLines[i], line);
+				char line[64];
+				char withCounts[96];
+				int32 calls = (slot >= 0 && slot < (int32)Apparel::EApparelProfileSlot::Count) ? snapshot.lastCalls[slot] : 0;
+				int32 count = (slot >= 0 && slot < (int32)Apparel::EApparelProfileSlot::Count) ? snapshot.lastCount[slot] : 0;
+				if (ms >= 1000.0f) SafeFormat(line, "%.2f s", 0.001f * ms);
+				else SafeFormat(line, "%.2f ms", ms);
+				cstr shown = line;
+				if (row.isLastBuild && (calls > 1 || count > 0))
+				{
+					// x is how many times the step ran in the last run, n the work it counted, such as settle frames
+					if (calls > 1 && count > 0) SafeFormat(withCounts, "%s  x%d  n%d", line, calls, count);
+					else if (calls > 1) SafeFormat(withCounts, "%s  x%d", line, calls);
+					else SafeFormat(withCounts, "%s  n%d", line, count);
+					shown = withCounts;
+				}
+				SetIfChanged(apparelProfileTexts[i], apparelProfileLines[i], shown);
 			}
 		}
 

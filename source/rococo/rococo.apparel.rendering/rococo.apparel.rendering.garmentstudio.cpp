@@ -652,6 +652,8 @@ namespace Rococo::Apparel
 					}
 				}
 
+				ApparelProfileScope studioLayerPoseScope(EApparelProfileSlot::GenStudioLayerPose);
+
 				if (kind == EGarmentStudioKind::Outfit && outfitLayering)
 				{
 					OutfitVisibility shown;
@@ -1611,31 +1613,42 @@ namespace Rococo::Apparel
 
 			void RebuildIfDirty() override
 			{
+				bool anyDirty = dollDirty || geometryDirty || meshesDirty || bodyDirty || bonesDirty || highlightDirty;
+				if (!anyDirty) return;
+				ApparelGenerationRunScope studioRunScope;
+				ApparelProfileScope studioScope(EApparelProfileSlot::GenStudio);
+				ApparelProfilePhase studioPhase;
 				if (dollDirty)
 				{
 					dollDirty = false;
 					BuildDoll();
 				}
+				studioPhase.Next(EApparelProfileSlot::GenStudioDoll);
 				if (geometryDirty)
 				{
 					RebuildGarmentGeometry();
 				}
+				studioPhase.Next(EApparelProfileSlot::GenStudioGeometry);
 				if (meshesDirty)
 				{
 					RebuildGarmentMeshes();
 				}
+				studioPhase.Next(EApparelProfileSlot::GenStudioMeshes);
 				if (bodyDirty)
 				{
 					RebuildBodyDisplay();
 				}
+				studioPhase.Next(EApparelProfileSlot::GenStudioBody);
 				if (bonesDirty)
 				{
 					RebuildBones();
 				}
+				studioPhase.Next(EApparelProfileSlot::GenStudioBones);
 				if (highlightDirty)
 				{
 					RebuildHighlight();
 				}
+				studioPhase.Next(EApparelProfileSlot::GenStudioHighlight);
 			}
 
 			void AddToScene(ISceneBuilder& sb) const override

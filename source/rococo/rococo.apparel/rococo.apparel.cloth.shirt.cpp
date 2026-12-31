@@ -483,6 +483,8 @@ namespace Rococo::Apparel
 		void Build(const ShirtSettings& shirtSettings) override
 		{
 			Clear();
+			ApparelProfileScope liveShirtBuildScope(EApparelProfileSlot::GenLiveShirt);
+			ApparelProfilePhase liveShirtPhase;
 			if (!hasDoll || !hasMeasurements)
 			{
 				Throw(0, "IClothShirtGeometry::Build: %s. Set the doll with SetDoll first, and give her doll file a (BodyCapsule ...) of part Torso to measure", hasDoll ? "her doll file has no Torso capsule to measure" : "no doll");
@@ -530,6 +532,7 @@ namespace Rococo::Apparel
 				}
 			}
 
+			liveShirtPhase.Next(EApparelProfileSlot::GenLiveShirtDraft);
 			shirt->LoadFromTesselator(tess);
 
 			// Her body mesh fits the shirt; the capsules, drawn well in under it, only backstop it. The shirt as placed is moved out of the mesh before it drapes
@@ -599,6 +602,7 @@ namespace Rococo::Apparel
 			}
 			layerOffsets.clear();
 			hasShirt = true;
+			liveShirtPhase.Next(EApparelProfileSlot::GenLiveShirtFinish);
 		}
 
 		void Clear() override

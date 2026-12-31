@@ -6672,6 +6672,8 @@ namespace Rococo::Apparel
 
 			try
 			{
+				ApparelProfileScope footwearBuildScope(EApparelProfileSlot::GenFootwear);
+				ApparelProfilePhase footwearPhase;
 				auto bones = subModel->GetBoneArray();
 				const Dolls::Skinning::ISkeletonPose* bindPose = doll.pose;
 				AutoFree<Dolls::Skinning::ISkeletonPose> ownedBindPose;
@@ -6758,6 +6760,7 @@ namespace Rococo::Apparel
 					Throw(0, "The shoes of the body %s: neither foot was built", subModel->Name());
 				}
 
+				footwearPhase.Next(EApparelProfileSlot::GenFootwearFitFeet);
 				AutoFree<Graphics::IRimTesselatorSupervisor> rim = Graphics::CreateRimTesselator();
 				bindCorners.clear();
 				bindNormals.clear();
@@ -6775,18 +6778,22 @@ namespace Rococo::Apparel
 				{
 					if (feet[side].outline.size() >= 3) BuildSole(*rim, side);
 				}
+				footwearPhase.Next(EApparelProfileSlot::GenFootwearSoles);
 				for (int32 side = 0; side < 2; side++) BuildUpper(side);
 				CollapseBootCollarShelf();   // Boot mode: bring the quarter rim onto the collar edge, where the shaft starts
 				ShapeClogToeCaps();
 				TuckLiningUnderUpper();
 				LiftLiningOverFoot();
 				TuckLiningUnderUpper();
+				footwearPhase.Next(EApparelProfileSlot::GenFootwearUppers);
 				FinishNormalsAndGloss();
 				OrientBeadNormals();
 				OrientShoeLayersOutward();
 				MakeRimCapNormalsConsistent();
 				OrientWindingToNormals();
+				footwearPhase.Next(EApparelProfileSlot::GenFootwearFinish);
 				ComputeCornerSkinning(*subModel);
+				footwearPhase.Next(EApparelProfileSlot::GenFootwearSkinning);
 				ComputeHiddenFootTriangles(*subModel);
 				if (bindCorners.empty())
 				{
@@ -6806,6 +6813,7 @@ namespace Rococo::Apparel
 
 				posedCorners.clear();
 				posedNormals.clear();
+				footwearPhase.Next(EApparelProfileSlot::GenFootwearHiddenFeet);
 				isBuilt = true;
 			}
 			catch (IException&)

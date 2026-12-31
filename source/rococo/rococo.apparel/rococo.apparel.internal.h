@@ -8,9 +8,11 @@
 #include <rococo.dolls.skinning.h>
 #include <rococo.dolls.weapons.h>
 #include <vector>
+#include <rococo.time.h>
 
 namespace Rococo::Apparel
 {
+
 	class BindDollTailoring final : public Tailor::ITailoringBody
 	{
 	public:

@@ -14,16 +14,6 @@ namespace Rococo::IO
 namespace Rococo::Apparel
 {
 
-	// Scopes of the clothing profiler. Each adds its lifetime to its slot, also when the code inside throws
-	struct ApparelProfileScope
-	{
-		EApparelProfileSlot slot;
-		Time::ticks start;
-		ApparelProfileScope(EApparelProfileSlot _slot) : slot(_slot), start(Time::TickCount()) {}
-		~ApparelProfileScope() { AddApparelProfileTime(slot, Time::TickCount() - start); }
-		ApparelProfileScope(const ApparelProfileScope&) = delete;
-		ApparelProfileScope& operator=(const ApparelProfileScope&) = delete;
-	};
 	// Parses the text of a doll SEXML, named name in the error messages, into doll. Throws Rococo::Throw when the text is not a doll file that can be used
 	void ParseDollSexml(cstr name, cstr sexmlText, DollDescription& doll);
 

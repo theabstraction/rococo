@@ -1924,6 +1924,8 @@ namespace Rococo::Apparel
 
 			try
 			{
+				ApparelProfileScope shirtBuildScope(EApparelProfileSlot::GenShirt);
+				ApparelProfilePhase shirtPhase;
 				auto bones = subModel->GetBoneArray();
 				BindDollTailoring bindBody;
 				for (int32 i = 0; doll.capsules && i < doll.capsuleCount && i < Dolls::Weapons::MAX_BODY_CAPSULES; i++)
@@ -1992,6 +1994,7 @@ namespace Rococo::Apparel
 					Throw(0, "The shirt of the body %s: the body has no triangles to settle the shirt against. Give the body's finest LOD a mesh with triangles", subModel->Name());
 				}
 
+				shirtPhase.Next(EApparelProfileSlot::GenShirtCollider);
 				// Draft and settle the shirt in bind model space
 				AutoFree<Graphics::IClothTesselatorSupervisor> tessSupervisor = Graphics::CreateClothTesselator();
 				auto& tess = *tessSupervisor;
@@ -2061,6 +2064,7 @@ namespace Rococo::Apparel
 				}
 
 
+				shirtPhase.Next(EApparelProfileSlot::GenShirtDraftSettle);
 				// Transfer skinning weights from body + skin appendages onto settled shirt particles
 				std::vector<Tailor::GarmentSkinWeights> rawWeights((size_t)nParticles);
 				debugLinks.assign((size_t)nParticles, Tailor::SkinTransferDebugLink());
@@ -2137,6 +2141,7 @@ namespace Rococo::Apparel
 				bodyTriangles = colliderTris;
 				skinnedBodyPositions = colliderVerts;
 
+				shirtPhase.Next(EApparelProfileSlot::GenShirtSkinWeights);
 				// Store diagnostic metadata (seam edges, pin flags, panel per physics triangle, capsules)
 				bindBody.GetBodyFrame(bodyForward, bodyUp);
 				tailorCapsules.resize((size_t)bindBody.BodyCapsuleCount());
@@ -2311,6 +2316,7 @@ namespace Rococo::Apparel
 
 				boningPattern = shirtSettings.boning;
 				hasPosed = false;
+				shirtPhase.Next(EApparelProfileSlot::GenShirtFinish);
 				RebuildBoningTopology();
 				ConfigureSubdivision();
 				WriteDrawArrays(bindPositions.data(), bindNormals.data());
@@ -2324,6 +2330,7 @@ namespace Rococo::Apparel
 
 				// The draw mesh stays in the bind pose: the caller builds its renderer mesh from it and poses the shirt afterwards
 				isBuilt = true;
+				shirtPhase.Next(EApparelProfileSlot::GenShirtDrawArrays);
 			}
 			catch (IException&)
 			{

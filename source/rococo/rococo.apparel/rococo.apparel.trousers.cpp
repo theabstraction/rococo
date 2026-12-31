@@ -479,6 +479,8 @@ namespace Rococo::Apparel
 
 			try
 			{
+				ApparelProfileScope trousersBuildScope(EApparelProfileSlot::GenTrousers);
+				ApparelProfilePhase trousersPhase;
 				auto bones = subModel->GetBoneArray();
 				BindDollTailoring bindBody;
 				for (int32 i = 0; doll.capsules && i < doll.capsuleCount && i < Dolls::Weapons::MAX_BODY_CAPSULES; i++)
@@ -673,6 +675,8 @@ namespace Rococo::Apparel
 					}
 				};
 
+				trousersPhase.Next(EApparelProfileSlot::GenTrousersCollider);
+				AddApparelProfileCount(EApparelProfileSlot::GenTrousersCollider, (int32)colliderTris.size());
 				// 1. Sample leg rings (r = 0 .. nLegRings) for Left (0) and Right (1), then enforce exact mirror symmetry
 				std::vector<Vec2> legDirs[2];
 				for (int32 leg = 0; leg < 2; leg++)
@@ -910,6 +914,7 @@ namespace Rococo::Apparel
 				}
 				legRestR[1] = legRestR[0];
 
+				trousersPhase.Next(EApparelProfileSlot::GenTrousersLegRings);
 				// 2. Sample pelvis rings (pr = 0 .. nPelvisRings) around the whole torso/hips, then enforce exact mirror symmetry
 				constexpr int32 N_PELVIS = 4 * N_HALF;
 				std::vector<Vec2> pelvisDirs((size_t)N_PELVIS, Vec2{ 1, 0 });
@@ -1089,6 +1094,7 @@ namespace Rococo::Apparel
 					}
 				}
 
+				trousersPhase.Next(EApparelProfileSlot::GenTrousersPelvisRings);
 				// 3. Allocate unique manifold particle indices across legs, crotch saddle, and pelvis rings
 				const uint32 leftMask = Tailor::BodyRegionMask::Pelvis | Tailor::BodyRegionMask::LeftLeg;
 				const uint32 rightMask = Tailor::BodyRegionMask::Pelvis | Tailor::BodyRegionMask::RightLeg;
@@ -1390,6 +1396,7 @@ namespace Rococo::Apparel
 					}
 				}
 
+				trousersPhase.Next(EApparelProfileSlot::GenTrousersParticles);
 				// 5. Emit structured quads for all 4 panels (rows r = 0..nTotalRings-1, cols u = 0..N_HALF-1)
 				const int32 totalFrontTris = 4 * nTotalRings * N_HALF * 2;
 				orientedTris.clear();
@@ -1476,6 +1483,7 @@ namespace Rococo::Apparel
 					}
 				}
 
+				trousersPhase.Next(EApparelProfileSlot::GenTrousersTriangulate);
 				// 6. Orient each panel as a whole by summed outward projection (preserves per-panel outward winding from 7d91f167b)
 				double panelOutwardVote[4] = { 0.0, 0.0, 0.0, 0.0 };
 				const int32 nTris = (int32)orientedTris.size();
@@ -1508,6 +1516,7 @@ namespace Rococo::Apparel
 					}
 				}
 
+				trousersPhase.Next(EApparelProfileSlot::GenTrousersOrient);
 				// 6b. Drape the rows-and-rings mesh below the waistband with Tailor::IClothPhysics:
 				// the fitted waistband rings (r >= rWaistband) stay pinned, while the pelvis and legs settle under gravity
 				// from the body-clear bindPositions toward the tailored cut-cloth rest lengths (restPositions),
@@ -1646,11 +1655,14 @@ namespace Rococo::Apparel
 					settlePhysics->SetPartitionPlane(origin, left, legSides.data(), particleCount, 0.0015f);
 					settlePhysics->SetColliderMesh(colliderVerts.data(), (int32)colliderVerts.size(), colliderTris.data(), (int32)colliderTris.size(), TROUSER_MESH_CLEARANCE);
 
+					trousersPhase.Next(EApparelProfileSlot::GenTrousersDrapeSetup);
 					for (int32 frame = 0; frame < SETTLE_FRAMES; frame++)
 					{
 						settlePhysics->Advance(physSettings.stepSeconds);
 					}
 
+					trousersPhase.Next(EApparelProfileSlot::GenTrousersDrapeSettle);
+					AddApparelProfileCount(EApparelProfileSlot::GenTrousersDrapeSettle, SETTLE_FRAMES);
 					const int32 settledCount = settlePhysics->ParticleCount();
 					const auto* settledParticles = settlePhysics->Particles();
 					if (settledParticles && settledCount == particleCount)
@@ -1788,6 +1800,7 @@ namespace Rococo::Apparel
 					}
 				}
 
+				trousersPhase.Next(EApparelProfileSlot::GenTrousersFairing);
 				std::vector<Vec2> restRawUVs;
 				// Rebuild leg pattern UVs from the settled bind positions, so the weave follows the cloth as settled rather than the rest pattern
 				{
@@ -1934,12 +1947,14 @@ namespace Rococo::Apparel
 				baseCornerUVs = cornerUVs;
 				triHiddenByBoot.assign(orientedTris.size(), 0);
 
+				trousersPhase.Next(EApparelProfileSlot::GenTrousersUVs);
 				const size_t nParticles = bindPositions.size();
 				baseSettledPositions = bindPositions;
 				ComputeSmoothAndSplitNormals(baseSettledPositions.data());
 				baseContinuousNormals = continuousNormals;
 				ApplyBoningState();
 
+				trousersPhase.Next(EApparelProfileSlot::GenTrousersDrawCorners);
 				// 8. Transfer skin weights from the body collider, keeping each leg's panels to the pelvis and that leg
 				std::vector<Tailor::GarmentSkinWeights> rawWeights(nParticles);
 				debugLinks.assign(nParticles, Tailor::SkinTransferDebugLink());
@@ -1989,10 +2004,13 @@ namespace Rococo::Apparel
 					Throw(0, "The trousers of the body %s: the built trousers have no triangles", subModel->Name());
 				}
 
+				trousersPhase.Next(EApparelProfileSlot::GenTrousersSkinWeights);
 				ComputeBodyCoverage(*subModel, bindBody, measurements, trouserMeasurements, orientedTris);
 
+				trousersPhase.Next(EApparelProfileSlot::GenTrousersCoverage);
 				isBuilt = true;
 				WriteDrawArrays();
+				trousersPhase.Next(EApparelProfileSlot::GenTrousersDrawArrays);
 			}
 			catch (IException&)
 			{

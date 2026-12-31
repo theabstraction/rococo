@@ -414,6 +414,8 @@ namespace Rococo::Apparel
 				Throw(0, "IBodywearGeometry::Build: the body %s has no LOD", doll.body->Name());
 			}
 
+			ApparelProfileScope bodywearBuildScope(EApparelProfileSlot::GenBodywear);
+			ApparelProfilePhase bodywearPhase;
 			auto* subModel = doll.body;
 			auto* pose = doll.pose;
 			auto& lod = subModel->Lod(0);
@@ -556,6 +558,7 @@ namespace Rococo::Apparel
 			const uint32 allowedMask = Tailor::BodyRegionMask::Pelvis | Tailor::BodyRegionMask::LeftLeg | Tailor::BodyRegionMask::RightLeg | Tailor::BodyRegionMask::Torso;
 			const uint32 excludedMask = Tailor::BodyRegionMask::LeftArm | Tailor::BodyRegionMask::RightArm | Tailor::BodyRegionMask::Head;
 
+			bodywearPhase.Next(EApparelProfileSlot::GenBodywearMeasureSkin);
 			// 4. Measure the pelvis lateral midline, half-width, and true groin/crotch saddle height from the body mesh.
 			//    Centering lateral distance on the pelvis mesh midline keeps the groin V-cut symmetric even if the
 			//    upper torso capsules sit slightly off-center from the pelvis. Filtering for downward-facing midline
@@ -1366,6 +1369,7 @@ namespace Rococo::Apparel
 				float outerSdf = 1.0f;
 			};
 
+			bodywearPhase.Next(EApparelProfileSlot::GenBodywearShape);
 			// 6. Classify and clip body triangles against sdf == 0
 			float preMinH = groinBaseH - 0.08f;
 			float preMaxH = max(max(waistH, topBaseH), hasUpperTorsoOverlay ? neckCutH : topBaseH) + 0.05f;
@@ -1812,6 +1816,7 @@ namespace Rococo::Apparel
 				}
 			}
 
+			bodywearPhase.Next(EApparelProfileSlot::GenBodywearClip);
 			// 7. Non-brief bodywear: replace the whole body below the neck with an opaque nude overlay.
 			//    Arms, hands, legs and feet are included. The garment's own fabric and painting indices stay unchanged.
 			nudeBodysuit = (settings.style != EBodywearStyle::VCutBriefs);
@@ -2134,6 +2139,7 @@ namespace Rococo::Apparel
 
 			SyncPosedFromBind();
 			isBuilt = true;
+			bodywearPhase.Next(EApparelProfileSlot::GenBodywearOverlay);
 		}
 
 		const uint8* CoveredBodyTriangles(OUT int32& count) const override

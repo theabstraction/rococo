@@ -218,6 +218,8 @@ namespace Rococo::Apparel
 				Throw(0, "ITightsGeometry::Build: the body %s has no LOD", doll.body->Name());
 			}
 
+			ApparelProfileScope tightsBuildScope(EApparelProfileSlot::GenTights);
+			ApparelProfilePhase tightsPhase;
 			auto* subModel = doll.body;
 			auto* pose = doll.pose;
 			auto& lod = subModel->Lod(0);
@@ -378,6 +380,7 @@ namespace Rococo::Apparel
 			// so the briefs overwrite the top cleanly without any protruding elastic band or sawtooth edge.
 			const bool suppressWaistband = (excludedBodyTriangles != nullptr && excludedCount > 0);
 
+			tightsPhase.Next(EApparelProfileSlot::GenTightsMeasureSkin);
 			// 4. Extract covered tights triangles and record waistband directed edges for boned riser closure
 			std::unordered_set<uint64> bandDirectedEdges;
 			std::vector<std::pair<int32, int32>> bandEdgeList;
@@ -638,6 +641,7 @@ namespace Rococo::Apparel
 				}
 			}
 
+			tightsPhase.Next(EApparelProfileSlot::GenTightsExtract);
 			// 4b. The top band. The top edge of the kept triangles is the boundary of triangles kept by their centroid height, so it is a sawtooth of
 			// body triangle edges around the waist. The top band continues the waistband upward over that edge and onto the skin above it, from the body
 			// triangles just above the edge, cut on a level plane a little above the highest point of the sawtooth, so the visible top edge is level.
@@ -978,6 +982,7 @@ namespace Rococo::Apparel
 
 			SyncPosedFromBind();
 			isBuilt = true;
+			tightsPhase.Next(EApparelProfileSlot::GenTightsBands);
 		}
 
 		const uint8* CoveredBodyTriangles(OUT int32& count) const override

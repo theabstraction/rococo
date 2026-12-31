@@ -149,3 +149,190 @@ namespace Rococo::Apparel
 		}
 	}
 }
+
+namespace Rococo::Apparel
+{
+	// ---- Clothing profiler: fixed slots of CPU time, for the Profiling section of the Animatrix apparel panel ----
+
+	struct ApparelProfileSlotState
+	{
+		Time::ticks frameTicks = 0;   // Summed over this frame, over every doll dresser
+		int32 frameCalls = 0;
+		int32 frameCount = 0;
+		float smoothedMs = 0;        // Exponential average of the frame sums, for the per-frame slots
+		Time::ticks runTicks = 0;     // Generation slots: summed over the generation run under way
+		int32 runCalls = 0;
+		int32 runCount = 0;
+		float lastMs = 0;            // The last run (generation slots) or the last frame in which the slot ran (per-frame slots)
+		int32 lastCalls = 0;
+		int32 lastCount = 0;
+		bool hasLast = false;
+	};
+
+	ApparelProfileSlotState apparelProfileSlots[(int32)EApparelProfileSlot::Count];
+	float apparelProfileSolveMs = 0;
+	Time::ticks apparelProfileLastFrameEnd = 0;
+	bool apparelProfileHasFrame = false;
+	int32 apparelGenerationRunDepth = 0;
+	constexpr float APPAREL_PROFILE_TIME_CONSTANT = 0.25f; // Seconds, as the solve/frame overlay
+
+	bool IsApparelGenerationSlot(int32 i)
+	{
+		if (i >= (int32)EApparelProfileSlot::GenFirst) return true;
+		// The dresser's own generation slots, which sit among its per-frame slots
+		switch ((EApparelProfileSlot)i)
+		{
+		case EApparelProfileSlot::ShirtGenerate:
+		case EApparelProfileSlot::ShirtBuildShape:
+		case EApparelProfileSlot::ShirtBuildMesh:
+		case EApparelProfileSlot::LiveShirtGenerate:
+		case EApparelProfileSlot::LiveShirtBuildShape:
+		case EApparelProfileSlot::LiveShirtBuildMesh:
+		case EApparelProfileSlot::TrousersGenerate:
+		case EApparelProfileSlot::TrousersBuildShape:
+		case EApparelProfileSlot::TrousersBuildMesh:
+		case EApparelProfileSlot::FootwearGenerate:
+		case EApparelProfileSlot::FootwearBuildShape:
+		case EApparelProfileSlot::FootwearBuildMesh:
+		case EApparelProfileSlot::TightsGenerate:
+		case EApparelProfileSlot::TightsBuildShape:
+		case EApparelProfileSlot::TightsBuildMesh:
+		case EApparelProfileSlot::BodywearGenerate:
+		case EApparelProfileSlot::BodywearBuildShape:
+		case EApparelProfileSlot::BodywearBuildMesh:
+			return true;
+		default:
+			return false;
+		}
+	}
+
+	void CommitApparelGenerationSlot(ApparelProfileSlotState& s)
+	{
+		s.lastMs = (float)Time::ToMilliseconds(s.runTicks);
+		s.lastCalls = s.runCalls;
+		s.lastCount = s.runCount;
+		s.hasLast = true;
+	}
+
+	void BeginApparelGenerationRun()
+	{
+		if (apparelGenerationRunDepth == 0)
+		{
+			for (int32 i = 0; i < (int32)EApparelProfileSlot::Count; i++)
+			{
+				if (!IsApparelGenerationSlot(i)) continue;
+				apparelProfileSlots[i].runTicks = 0;
+				apparelProfileSlots[i].runCalls = 0;
+				apparelProfileSlots[i].runCount = 0;
+			}
+		}
+		apparelGenerationRunDepth++;
+	}
+
+	void EndApparelGenerationRun()
+	{
+		if (apparelGenerationRunDepth <= 0) return;
+		apparelGenerationRunDepth--;
+		if (apparelGenerationRunDepth > 0) return;
+		for (int32 i = 0; i < (int32)EApparelProfileSlot::Count; i++)
+			{
+				if (!IsApparelGenerationSlot(i)) continue;
+				ApparelProfileSlotState& s = apparelProfileSlots[i];
+				if (s.runCalls > 0 || s.runCount > 0) CommitApparelGenerationSlot(s);
+			}
+	}
+
+	void AddApparelProfileTime(EApparelProfileSlot slot, Time::ticks elapsed)
+	{
+		int32 i = (int32)slot;
+		if (i < 0 || i >= (int32)EApparelProfileSlot::Count) return;
+		ApparelProfileSlotState& s = apparelProfileSlots[i];
+		if (IsApparelGenerationSlot(i))
+		{
+			// Kept at once, so a build between frames is not lost when the next frame starts
+			s.runTicks += elapsed;
+			s.runCalls++;
+			if (apparelGenerationRunDepth == 0)
+			{
+				CommitApparelGenerationSlot(s);
+				s.runTicks = 0;
+				s.runCalls = 0;
+				s.runCount = 0;
+			}
+			return;
+		}
+		s.frameTicks += elapsed;
+		s.frameCalls++;
+	}
+
+	void BeginApparelProfileScope(EApparelProfileSlot slot)
+	{
+		int32 i = (int32)slot;
+		if (i < 0 || i >= (int32)EApparelProfileSlot::Count || apparelGenerationRunDepth > 0) return;
+		if (!IsApparelGenerationSlot(i)) return;
+		ApparelProfileSlotState& s = apparelProfileSlots[i];
+		s.runTicks = 0;
+		s.runCalls = 0;
+		s.runCount = 0;
+	}
+
+	void AddApparelProfileCount(EApparelProfileSlot slot, int32 count)
+	{
+		int32 i = (int32)slot;
+		if (i < 0 || i >= (int32)EApparelProfileSlot::Count) return;
+		ApparelProfileSlotState& s = apparelProfileSlots[i];
+		if (IsApparelGenerationSlot(i))
+		{
+			// Kept with the run under way; the scope's end, or the run's end, commits it
+			s.runCount += count;
+			return;
+		}
+		s.frameCount += count;
+	}
+
+	void BeginApparelProfileFrame()
+	{
+		for (int32 i = 0; i < (int32)EApparelProfileSlot::Count; i++)
+		{
+			apparelProfileSlots[i].frameTicks = 0;
+			apparelProfileSlots[i].frameCalls = 0;
+			apparelProfileSlots[i].frameCount = 0;
+		}
+	}
+
+	void EndApparelProfileFrame(Time::ticks solveTicks)
+	{
+		Time::ticks now = Time::TickCount();
+		float dt = apparelProfileHasFrame ? (float)(0.001 * Time::ToMilliseconds(now - apparelProfileLastFrameEnd)) : 0.0f;
+		apparelProfileLastFrameEnd = now;
+		bool isFirst = !apparelProfileHasFrame;
+		apparelProfileHasFrame = true;
+		apparelProfileSolveMs = Maths::Smoothing::GetExponentialAverage(apparelProfileSolveMs, (float)Time::ToMilliseconds(solveTicks), dt, APPAREL_PROFILE_TIME_CONSTANT, isFirst);
+		for (int32 i = 0; i < (int32)EApparelProfileSlot::Count; i++)
+		{
+			ApparelProfileSlotState& s = apparelProfileSlots[i];
+			float ms = (float)Time::ToMilliseconds(s.frameTicks);
+			s.smoothedMs = Maths::Smoothing::GetExponentialAverage(s.smoothedMs, ms, dt, APPAREL_PROFILE_TIME_CONSTANT, isFirst);
+			if (!IsApparelGenerationSlot(i) && s.frameCalls > 0)
+			{
+				s.lastMs = ms;
+				s.lastCalls = s.frameCalls;
+				s.lastCount = s.frameCount;
+				s.hasLast = true;
+			}
+		}
+	}
+
+	void GetApparelProfile(OUT ApparelProfileSnapshot& snapshot)
+	{
+		snapshot.solveMs = apparelProfileSolveMs;
+		for (int32 i = 0; i < (int32)EApparelProfileSlot::Count; i++)
+		{
+			const ApparelProfileSlotState& s = apparelProfileSlots[i];
+			snapshot.slotMs[i] = s.smoothedMs;
+			snapshot.lastMs[i] = s.hasLast ? s.lastMs : 0.0f;
+			snapshot.lastCalls[i] = s.hasLast ? s.lastCalls : 0;
+			snapshot.lastCount[i] = s.hasLast ? s.lastCount : 0;
+		}
+	}
+}
