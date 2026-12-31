@@ -80,6 +80,19 @@ namespace Rococo::Apparel
 		int32 subdivK = 1;
 		int32 actualMeshPoints = 0;
 		std::vector<Vec3> gridPosScratch;
+		// Static Phong subdivision plan, built when the base mesh or k changes. Each unique sample is evaluated once a frame,
+		// including samples shared by neighbouring triangles, then the draw arrays are written from those samples.
+		std::vector<int32> sampleCorners;   // 3 particle indices per unique sample
+		std::vector<float> sampleBary;      // 3 barycentric weights per unique sample, matching sampleCorners
+		std::vector<int32> triGridSamples;  // sample index of each grid point of each base triangle
+		std::vector<float> triGridBary;     // barycentric weights in the base triangle, 3 per grid point, for boning shading normals
+		std::vector<int32> subTriGrid;      // 3 local grid indices per subdivided triangle, in emission order
+		std::vector<Vec3> samplePositions;
+		std::vector<Vec3> sampleNormals;    // Continuous smooth normal at each unique sample
+		std::vector<uint8> sampleNormalValid; // 0 when the interpolated smooth normal has no direction, so the triangle fallback is used
+		int32 samplePlanK = -1;
+		size_t samplePlanTris = 0;
+		size_t samplePlanCorners = 0;
 		std::vector<Vec3> gridNormScratch;
 		std::vector<Vec3> gridOffsetNormScratch; // Continuous smooth normals at the subdivision grid points, for the front/back face offset (never split at boning seams)
 		mutable std::vector<Vec2> gridUVScratch;
@@ -599,6 +612,161 @@ namespace Rococo::Apparel
 			}
 		}
 
+		static Vec3 NormalizeShirtVector(const Vec3& v, const Vec3& fallback)
+		{
+			float lengthSq = v.x * v.x + v.y * v.y + v.z * v.z;
+			if (lengthSq > NORMALIZE_MIN_LENGTH * NORMALIZE_MIN_LENGTH && lengthSq <= FLT_MAX)
+			{
+				float inv = 1.0f / sqrtf(lengthSq);
+				return Vec3{ v.x * inv, v.y * inv, v.z * inv };
+			}
+			return fallback;
+		}
+
+		void BuildSubdivisionPlan()
+		{
+			int32 k = subdivK;
+			size_t nBaseTris = baseTriKind.size();
+			if (samplePlanK == k && samplePlanTris == nBaseTris && samplePlanCorners == baseCorners.size() && (nBaseTris == 0 || !triGridSamples.empty() || k < 1))
+			{
+				return;
+			}
+			samplePlanK = k;
+			samplePlanTris = nBaseTris;
+			samplePlanCorners = baseCorners.size();
+			sampleCorners.clear();
+			sampleBary.clear();
+			triGridSamples.clear();
+			triGridBary.clear();
+			subTriGrid.clear();
+			if (k < 1 || nBaseTris == 0 || baseCorners.size() != 3 * nBaseTris) return;
+
+			int32 gridVerts = (k + 1) * (k + 2) / 2;
+			triGridSamples.assign(nBaseTris * (size_t)gridVerts, -1);
+			triGridBary.assign(nBaseTris * (size_t)gridVerts * 3, 0.0f);
+			std::unordered_map<uint64, int32> cornerSamples;
+			std::unordered_map<uint64, int32> edgeSamples;
+			cornerSamples.reserve(bindPositions.size() * 2 + 1);
+			edgeSamples.reserve(nBaseTris * (size_t)k * 3 + 1);
+
+			auto addSample = [&](int32 a, int32 b, int32 c, float u, float v, float w) -> int32
+			{
+				int32 id = (int32)(sampleCorners.size() / 3);
+				sampleCorners.push_back(a);
+				sampleCorners.push_back(b);
+				sampleCorners.push_back(c);
+				sampleBary.push_back(u);
+				sampleBary.push_back(v);
+				sampleBary.push_back(w);
+				return id;
+			};
+
+			float invK = 1.0f / (float)k;
+			for (size_t t = 0; t < nBaseTris; t++)
+			{
+				int32 i0 = baseCorners[3 * t + 0];
+				int32 i1 = baseCorners[3 * t + 1];
+				int32 i2 = baseCorners[3 * t + 2];
+				for (int32 r = 0; r <= k; r++)
+				{
+					int32 rowBase = GridIndex(k, r, 0);
+					int32 maxC = k - r;
+					for (int32 c = 0; c <= maxC; c++)
+					{
+						float v = (float)r * invK;
+						float w = (float)c * invK;
+						float u = 1.0f - v - w;
+						int32 id = -1;
+						bool corner = (r == 0 && c == 0) || (r == k && c == 0) || (r == 0 && c == k);
+						if (corner)
+						{
+							int32 particle = (r == 0 && c == 0) ? i0 : (r == k ? i1 : i2);
+							uint64 key = (uint64)(uint32)particle;
+							auto found = cornerSamples.find(key);
+							if (found == cornerSamples.end())
+							{
+								id = addSample(particle, particle, particle, 1.0f, 0.0f, 0.0f);
+								cornerSamples.emplace(key, id);
+							}
+							else id = found->second;
+						}
+						else if (c == 0 || r == 0 || r + c == k)
+						{
+							int32 ea = 0;
+							int32 eb = 0;
+							int32 stepFromA = 0;
+							if (c == 0)
+							{
+								ea = i0;
+								eb = i1;
+								stepFromA = r;
+							}
+							else if (r == 0)
+							{
+								ea = i0;
+								eb = i2;
+								stepFromA = c;
+							}
+							else
+							{
+								ea = i1;
+								eb = i2;
+								stepFromA = k - r;
+							}
+							int32 step = stepFromA;
+							if (ea > eb)
+							{
+								std::swap(ea, eb);
+								step = k - stepFromA;
+							}
+							uint64 key = ((uint64)(uint32)ea << 40) | ((uint64)(uint32)eb << 8) | (uint64)(uint32)step;
+							auto found = edgeSamples.find(key);
+							if (found == edgeSamples.end())
+							{
+								float wb = (float)step * invK;
+								float wa = 1.0f - wb;
+								id = addSample(ea, eb, eb, wa, wb, 0.0f);
+								edgeSamples.emplace(key, id);
+							}
+							else id = found->second;
+						}
+						else
+						{
+							id = addSample(i0, i1, i2, u, v, w);
+						}
+						triGridSamples[t * (size_t)gridVerts + (size_t)(rowBase + c)] = id;
+						size_t baryAt = (t * (size_t)gridVerts + (size_t)(rowBase + c)) * 3;
+						triGridBary[baryAt + 0] = u;
+						triGridBary[baryAt + 1] = v;
+						triGridBary[baryAt + 2] = w;
+					}
+				}
+			}
+
+			for (int32 r = 0; r < k; r++)
+			{
+				int32 row0 = GridIndex(k, r, 0);
+				int32 row1 = GridIndex(k, r + 1, 0);
+				int32 cells = k - r;
+				for (int32 c = 0; c < cells; c++)
+				{
+					subTriGrid.push_back(row0 + c);
+					subTriGrid.push_back(row1 + c);
+					subTriGrid.push_back(row0 + c + 1);
+					if (c + 1 < cells)
+					{
+						subTriGrid.push_back(row0 + c + 1);
+						subTriGrid.push_back(row1 + c);
+						subTriGrid.push_back(row1 + c + 1);
+					}
+				}
+			}
+			size_t nSamples = sampleCorners.size() / 3;
+			samplePositions.resize(nSamples);
+			sampleNormals.resize(nSamples);
+			sampleNormalValid.resize(nSamples);
+		}
+
 		void WriteDrawArrays(const Vec3* particlePos, const Vec3* particleNorm)
 		{
 			drawnSkinnedValid = false;
@@ -617,6 +785,108 @@ namespace Rococo::Apparel
 			{
 				ComputeBonedPositionsAndNormals(particlePos, particleNorm);
 				posSrc = bonedPosScratch.data();
+			}
+
+			BuildSubdivisionPlan();
+			if (!clipSpares && k > 1 && nBaseTris > 0 && !subTriGrid.empty() && drawPositions.size() >= 2 * total && drawNormals.size() >= 2 * total)
+			{
+				size_t nSamples = samplePositions.size();
+				for (size_t s = 0; s < nSamples; s++)
+				{
+					int32 a = sampleCorners[3 * s + 0];
+					int32 b = sampleCorners[3 * s + 1];
+					int32 c = sampleCorners[3 * s + 2];
+					float u = sampleBary[3 * s + 0];
+					float v = sampleBary[3 * s + 1];
+					float w = sampleBary[3 * s + 2];
+					Vec3 p0 = posSrc[a];
+					Vec3 p1 = posSrc[b];
+					Vec3 p2 = posSrc[c];
+					Vec3 sn0 = particleNorm[a];
+					Vec3 sn1 = particleNorm[b];
+					Vec3 sn2 = particleNorm[c];
+					samplePositions[s] = ShirtWeave::EvalPhongPosition(p0, p1, p2, sn0, sn1, sn2, u, v, w);
+					Vec3 summed = sn0 * u + sn1 * v + sn2 * w;
+					float lengthSq = summed.x * summed.x + summed.y * summed.y + summed.z * summed.z;
+					if (lengthSq > NORMALIZE_MIN_LENGTH * NORMALIZE_MIN_LENGTH && lengthSq <= FLT_MAX)
+					{
+						float inv = 1.0f / sqrtf(lengthSq);
+						sampleNormals[s] = Vec3{ summed.x * inv, summed.y * inv, summed.z * inv };
+						sampleNormalValid[s] = 1;
+					}
+					else
+					{
+						sampleNormalValid[s] = 0;
+					}
+				}
+
+				int32 gridVerts = (k + 1) * (k + 2) / 2;
+				size_t subTris = subTriGrid.size() / 3;
+				Vec3* outPos = drawPositions.data();
+				Vec3* outNrm = drawNormals.data();
+				for (size_t t = 0; t < nBaseTris; t++)
+				{
+					int32 i0 = baseCorners[3 * t + 0];
+					int32 i1 = baseCorners[3 * t + 1];
+					int32 i2 = baseCorners[3 * t + 2];
+					Vec3 sn0 = particleNorm[i0];
+					Vec3 sn1 = particleNorm[i1];
+					Vec3 sn2 = particleNorm[i2];
+					Vec3 n0 = useBoning ? cornerNormalsScratch[3 * t + 0] : sn0;
+					Vec3 n1 = useBoning ? cornerNormalsScratch[3 * t + 1] : sn1;
+					Vec3 n2 = useBoning ? cornerNormalsScratch[3 * t + 2] : sn2;
+					Vec3 faceFallback = NormalizeShirtVector(n0 + n1 + n2, Vec3{ 0, 0, 1 });
+					const int32* grid = triGridSamples.data() + t * (size_t)gridVerts;
+					const float* bary = triGridBary.data() + t * (size_t)gridVerts * 3;
+					if (useBoning)
+					{
+						for (int32 g = 0; g < gridVerts; g++)
+						{
+							float u = bary[3 * g + 0];
+							float v = bary[3 * g + 1];
+							float w = bary[3 * g + 2];
+							gridNormScratch[(size_t)g] = NormalizeShirtVector(n0 * u + n1 * v + n2 * w, faceFallback);
+						}
+					}
+
+					for (size_t sub = 0; sub < subTris; sub++)
+					{
+						size_t slot = 3 * (t * subTrisPerBase + sub);
+						Vec3 q[3];
+						Vec3 m[3];
+						Vec3 o[3];
+						for (int32 j = 0; j < 3; j++)
+						{
+							int32 local = subTriGrid[3 * sub + (size_t)j];
+							int32 sid = grid[local];
+							q[j] = samplePositions[(size_t)sid];
+							if (useBoning)
+							{
+								o[j] = sampleNormalValid[(size_t)sid] ? sampleNormals[(size_t)sid] : faceFallback;
+								m[j] = gridNormScratch[(size_t)local];
+							}
+							else
+							{
+								// Without boning the shading normal is the continuous normal, normalized once per emitted corner as before
+								o[j] = sampleNormalValid[(size_t)sid] ? sampleNormals[(size_t)sid] : faceFallback;
+								m[j] = o[j];
+							}
+						}
+						outPos[slot + 0] = q[0] + o[0] * FACE_OFFSET;
+						outPos[slot + 1] = q[1] + o[1] * FACE_OFFSET;
+						outPos[slot + 2] = q[2] + o[2] * FACE_OFFSET;
+						outNrm[slot + 0] = m[0];
+						outNrm[slot + 1] = m[1];
+						outNrm[slot + 2] = m[2];
+						outPos[total + slot + 0] = q[0] - o[0] * FACE_OFFSET;
+						outPos[total + slot + 1] = q[2] - o[2] * FACE_OFFSET;
+						outPos[total + slot + 2] = q[1] - o[1] * FACE_OFFSET;
+						outNrm[total + slot + 0] = -m[0];
+						outNrm[total + slot + 1] = -m[2];
+						outNrm[total + slot + 2] = -m[1];
+					}
+				}
+				return;
 			}
 
 			for (size_t t = 0; t < nBaseTris; t++)
@@ -1370,6 +1640,7 @@ namespace Rococo::Apparel
 			skinnedPositions.clear();
 			skinnedNormals.clear();
 			baseCorners.clear();
+			samplePlanK = -1;
 			baseUVs.clear();
 			baseTriKind.clear();
 			baseEdgeCount = 0;
@@ -1716,6 +1987,7 @@ namespace Rococo::Apparel
 				std::vector<uint64> uniqueEdges;
 				uniqueEdges.reserve(3 * (size_t)nTris);
 				baseCorners.resize(3 * (size_t)nTris);
+				samplePlanK = -1;
 				baseUVs.resize(3 * (size_t)nTris);
 				baseTriKind.assign((size_t)nTris, 0);
 				for (int32 t = 0; t < nTris; t++)
