@@ -2065,6 +2065,8 @@ namespace Rococo::Apparel
 
 
 				shirtPhase.Next(EApparelProfileSlot::GenShirtDraftSettle);
+				AddApparelProfileCount(EApparelProfileSlot::GenShirtDraftSettle, SETTLE_FRAMES);
+				AddApparelProfileCount(EApparelProfileSlot::GenShirt, nParticles);
 				// Transfer skinning weights from body + skin appendages onto settled shirt particles
 				std::vector<Tailor::GarmentSkinWeights> rawWeights((size_t)nParticles);
 				debugLinks.assign((size_t)nParticles, Tailor::SkinTransferDebugLink());

@@ -913,6 +913,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 
 		// The clothing panel, docked to the left under the toolbar, shared by every mode except Hair Editor
 		IGRWidgetDivision* clothingPanel = nullptr;
+		IGRWidget* clothingContent = nullptr;   // The client area of the clothing panel's viewport, which scrolls the panel vertically
+		IGRWidgetViewport* clothingViewport = nullptr;
 		// The Hair Card panel, docked in the same left-hand slot in Hair Editor mode (Partings and Styles tabs)
 		IGRWidgetDivision* hairCardPanel = nullptr;
 		IGRWidgetDivision* hairStripPreviewBox = nullptr;
@@ -1085,7 +1087,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 
 		enum { CLOTHING_COLOUR_COUNT = 28 }; // 0..18 clothing, 19 headwear, 20 headwear trim, 21 armour metal, 22 armour straps, 23 shield face, 24 mail, 25 hair root, 26 hair tip, 27 hair variation
 		// The Profiling section of the left apparel panel: total solve, then each clothing item, then its sub-steps
-		enum { MAX_APPAREL_PROFILE_ROWS = 112 };
+		enum { MAX_APPAREL_PROFILE_ROWS = 128 };
 		struct ApparelProfileRow
 		{
 			Apparel::EApparelProfileSlot slot = Apparel::EApparelProfileSlot::Count; // Count for the total solve row
@@ -1171,7 +1173,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		// A row of the panel, or of the page of the tab being built, whose height it adds to
 		IGRWidgetDivision& AddRowDivision(int32 height)
 		{
-			auto& row = CreateDivision(rowParent ? *rowParent : isBuildingClothing ? clothingPanel->Widget() : panel->Widget());
+			auto& row = CreateDivision(rowParent ? *rowParent : isBuildingClothing ? (clothingContent ? *clothingContent : clothingPanel->Widget()) : panel->Widget());
 			lastRow = &row;
 			if (isBuildingClothing && clothingRowCount < MAX_CLOTHING_ROWS)
 			{
@@ -1284,7 +1286,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			headerBtn.Panel().Remove(EGRPanelFlags::AcceptsFocus);
 			headerBtn.Panel().SetExpandToParentHorizontally().SetExpandToParentVertically();
 
-			auto& body = CreateDivision(clothingPanel->Widget());
+			auto& body = CreateDivision(clothingContent ? *clothingContent : clothingPanel->Widget());
 			body.Panel().SetExpandToParentHorizontally().SetFitChildrenVertically().SetLayoutDirection(ELayoutDirection::TopToBottom);
 			MakeBackgroundTransparent(body.Panel());
 
@@ -1316,7 +1318,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			headerBtn.Panel().Remove(EGRPanelFlags::AcceptsFocus);
 			headerBtn.Panel().SetExpandToParentHorizontally().SetExpandToParentVertically();
 
-			auto& body = CreateDivision(sectionContainer ? *sectionContainer : clothingPanel->Widget());
+			auto& body = CreateDivision(sectionContainer ? *sectionContainer : clothingContent ? *clothingContent : clothingPanel->Widget());
 			body.Panel().SetExpandToParentHorizontally().SetFitChildrenVertically().SetLayoutDirection(ELayoutDirection::TopToBottom);
 			MakeBackgroundTransparent(body.Panel());
 
@@ -1907,6 +1909,15 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				auto& t = AddText(titleRow.Widget(), "Apparel & Armour", boldFontId, TEXT_INDENT);
 				SetColour(t.Panel(), EGRSchemeColourSurface::NAME_TEXT, HEADER_TEXT_COLOUR);
 			}
+
+			// The rest of the panel scrolls vertically, so the long Profiling and Generation sections can be reached
+			clothingViewport = &CreateViewportWidget(clothingPanel->Widget());
+			clothingViewport->Panel().SetExpandToParentHorizontally().SetExpandToParentVertically();
+			clothingViewport->SyncDomainToChildren();
+			clothingViewport->SetLineDeltaPixels(24);
+			clothingContent = &clothingViewport->ClientArea().Widget();
+			clothingViewport->ClientArea().Panel().SetLayoutDirection(ELayoutDirection::TopToBottom);
+
 			BeginClothingGroup("Clothing", false);
 			buildingClothingGroup = EClothingGroup::Shirt;
 			BeginClothingSection("Shirt: live tailored fit", false);
@@ -2030,6 +2041,24 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			BeginClothingSection("Generation", false);
 			{
 				using S = Apparel::EApparelProfileSlot;
+				AddApparelProfileRow("Dresser shirt make", S::ShirtGenerate, true);
+				AddApparelProfileRow("  Shape build", S::ShirtBuildShape, true);
+				AddApparelProfileRow("  Mesh build", S::ShirtBuildMesh, true);
+				AddApparelProfileRow("Dresser live shirt make", S::LiveShirtGenerate, true);
+				AddApparelProfileRow("  Shape build", S::LiveShirtBuildShape, true);
+				AddApparelProfileRow("  Mesh build", S::LiveShirtBuildMesh, true);
+				AddApparelProfileRow("Dresser trousers make", S::TrousersGenerate, true);
+				AddApparelProfileRow("  Shape build", S::TrousersBuildShape, true);
+				AddApparelProfileRow("  Mesh build", S::TrousersBuildMesh, true);
+				AddApparelProfileRow("Dresser footwear make", S::FootwearGenerate, true);
+				AddApparelProfileRow("  Shape build", S::FootwearBuildShape, true);
+				AddApparelProfileRow("  Mesh build", S::FootwearBuildMesh, true);
+				AddApparelProfileRow("Dresser tights make", S::TightsGenerate, true);
+				AddApparelProfileRow("  Shape build", S::TightsBuildShape, true);
+				AddApparelProfileRow("  Mesh build", S::TightsBuildMesh, true);
+				AddApparelProfileRow("Dresser bodywear make", S::BodywearGenerate, true);
+				AddApparelProfileRow("  Shape build", S::BodywearBuildShape, true);
+				AddApparelProfileRow("  Mesh build", S::BodywearBuildMesh, true);
 				AddApparelProfileRow("Garment studio", S::GenStudio, true);
 				AddApparelProfileRow("  Build doll", S::GenStudioDoll, true);
 				AddApparelProfileRow("  Garment geometry", S::GenStudioGeometry, true);

@@ -167,6 +167,7 @@ namespace Rococo::Apparel
 		int32 lastCalls = 0;
 		int32 lastCount = 0;
 		bool hasLast = false;
+		int32 epoch = 0;             // The generation run that last wrote this slot
 	};
 
 	ApparelProfileSlotState apparelProfileSlots[(int32)EApparelProfileSlot::Count];
@@ -175,6 +176,9 @@ namespace Rococo::Apparel
 	bool apparelProfileHasFrame = false;
 	int32 apparelGenerationRunDepth = 0;
 	constexpr float APPAREL_PROFILE_TIME_CONSTANT = 0.25f; // Seconds, as the solve/frame overlay
+
+	int32 apparelGenerationEpoch = 1;       // Changes when a new generation run, or a new outermost generation scope outside a run, starts
+	int32 apparelGenerationScopeDepth = 0;  // Generation scopes under way outside a run
 
 	bool IsApparelGenerationSlot(int32 i)
 	{
@@ -206,40 +210,27 @@ namespace Rococo::Apparel
 		}
 	}
 
-	void CommitApparelGenerationSlot(ApparelProfileSlotState& s)
+	// A generation slot keeps its last run in lastMs/lastCalls/lastCount, written as the time is recorded, so nothing that happens later,
+	// such as the next frame or a run that ends without committing, can lose it. The first record of a slot in a new run starts it again
+	void StartApparelGenerationSlotIfNew(ApparelProfileSlotState& s)
 	{
-		s.lastMs = (float)Time::ToMilliseconds(s.runTicks);
-		s.lastCalls = s.runCalls;
-		s.lastCount = s.runCount;
+		if (s.epoch == apparelGenerationEpoch) return;
+		s.epoch = apparelGenerationEpoch;
+		s.lastMs = 0;
+		s.lastCalls = 0;
+		s.lastCount = 0;
 		s.hasLast = true;
 	}
 
 	void BeginApparelGenerationRun()
 	{
-		if (apparelGenerationRunDepth == 0)
-		{
-			for (int32 i = 0; i < (int32)EApparelProfileSlot::Count; i++)
-			{
-				if (!IsApparelGenerationSlot(i)) continue;
-				apparelProfileSlots[i].runTicks = 0;
-				apparelProfileSlots[i].runCalls = 0;
-				apparelProfileSlots[i].runCount = 0;
-			}
-		}
+		if (apparelGenerationRunDepth == 0) apparelGenerationEpoch++;
 		apparelGenerationRunDepth++;
 	}
 
 	void EndApparelGenerationRun()
 	{
-		if (apparelGenerationRunDepth <= 0) return;
-		apparelGenerationRunDepth--;
-		if (apparelGenerationRunDepth > 0) return;
-		for (int32 i = 0; i < (int32)EApparelProfileSlot::Count; i++)
-			{
-				if (!IsApparelGenerationSlot(i)) continue;
-				ApparelProfileSlotState& s = apparelProfileSlots[i];
-				if (s.runCalls > 0 || s.runCount > 0) CommitApparelGenerationSlot(s);
-			}
+		if (apparelGenerationRunDepth > 0) apparelGenerationRunDepth--;
 	}
 
 	void AddApparelProfileTime(EApparelProfileSlot slot, Time::ticks elapsed)
@@ -249,16 +240,9 @@ namespace Rococo::Apparel
 		ApparelProfileSlotState& s = apparelProfileSlots[i];
 		if (IsApparelGenerationSlot(i))
 		{
-			// Kept at once, so a build between frames is not lost when the next frame starts
-			s.runTicks += elapsed;
-			s.runCalls++;
-			if (apparelGenerationRunDepth == 0)
-			{
-				CommitApparelGenerationSlot(s);
-				s.runTicks = 0;
-				s.runCalls = 0;
-				s.runCount = 0;
-			}
+			StartApparelGenerationSlotIfNew(s);
+			s.lastMs += (float)Time::ToMilliseconds(elapsed);
+			s.lastCalls++;
 			return;
 		}
 		s.frameTicks += elapsed;
@@ -268,12 +252,18 @@ namespace Rococo::Apparel
 	void BeginApparelProfileScope(EApparelProfileSlot slot)
 	{
 		int32 i = (int32)slot;
-		if (i < 0 || i >= (int32)EApparelProfileSlot::Count || apparelGenerationRunDepth > 0) return;
+		if (i < 0 || i >= (int32)EApparelProfileSlot::Count) return;
 		if (!IsApparelGenerationSlot(i)) return;
-		ApparelProfileSlotState& s = apparelProfileSlots[i];
-		s.runTicks = 0;
-		s.runCalls = 0;
-		s.runCount = 0;
+		if (apparelGenerationRunDepth == 0 && apparelGenerationScopeDepth == 0) apparelGenerationEpoch++;
+		apparelGenerationScopeDepth++;
+	}
+
+	void EndApparelProfileScope(EApparelProfileSlot slot)
+	{
+		int32 i = (int32)slot;
+		if (i < 0 || i >= (int32)EApparelProfileSlot::Count) return;
+		if (!IsApparelGenerationSlot(i)) return;
+		if (apparelGenerationScopeDepth > 0) apparelGenerationScopeDepth--;
 	}
 
 	void AddApparelProfileCount(EApparelProfileSlot slot, int32 count)
@@ -283,8 +273,8 @@ namespace Rococo::Apparel
 		ApparelProfileSlotState& s = apparelProfileSlots[i];
 		if (IsApparelGenerationSlot(i))
 		{
-			// Kept with the run under way; the scope's end, or the run's end, commits it
-			s.runCount += count;
+			StartApparelGenerationSlotIfNew(s);
+			s.lastCount += count;
 			return;
 		}
 		s.frameCount += count;

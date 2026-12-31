@@ -1207,6 +1207,7 @@ namespace Rococo::Apparel
 	// A generation slot timed outside any run becomes the last run as soon as it ends
 	// Called when a scope starts: outside a run, a generation slot starts its own run, keeping any count added before it
 	ROCOCO_APPAREL_API void BeginApparelProfileScope(EApparelProfileSlot slot);
+	ROCOCO_APPAREL_API void EndApparelProfileScope(EApparelProfileSlot slot);
 
 	ROCOCO_APPAREL_API void BeginApparelGenerationRun();
 	ROCOCO_APPAREL_API void EndApparelGenerationRun();
@@ -1217,7 +1218,7 @@ namespace Rococo::Apparel
 		EApparelProfileSlot slot;
 		Time::ticks start;
 		ApparelProfileScope(EApparelProfileSlot _slot) : slot(_slot), start(Time::TickCount()) { BeginApparelProfileScope(slot); }
-		~ApparelProfileScope() { AddApparelProfileTime(slot, Time::TickCount() - start); }
+		~ApparelProfileScope() { AddApparelProfileTime(slot, Time::TickCount() - start); EndApparelProfileScope(slot); }
 		ApparelProfileScope(const ApparelProfileScope&) = delete;
 		ApparelProfileScope& operator=(const ApparelProfileScope&) = delete;
 	};
