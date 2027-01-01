@@ -541,6 +541,7 @@ namespace
 		bool showTrousers = false;
 		AutoFree<ISkinnedTrousersDebug> trousers;
 		AutoFree<IArmourRig> armour;
+		AutoFree<IButtonRig> buttons;
 		ArmourSettings armourSettings;
 		bool showSoles = false;
 		ShoeSettings solesSettings;
@@ -1303,6 +1304,8 @@ namespace
 				}
 				armour->Update(bodyId);
 			}
+			RebuildButtons();
+			if (buttons) buttons->Update(bodyId);
 			PlaceCustomHair();
 			FollowHairAppendages();
 		}
@@ -1347,6 +1350,22 @@ namespace
 			lastShieldAllowed = ShouldShowShield();
 			if (isActive && hasDoll && bodyId) armour->Build(bodyId, appendageIds, appendageEntityCount, config.doll, armourSettings, lastShieldAllowed, MakeMailFootwearClip());
 			else armour->Destroy();
+			RebuildButtons();
+		}
+
+		void RebuildButtons()
+		{
+			if (!buttons) buttons = CreateButtonRig(platform, host ? "animatrix.weapons.opponent.buttons" : "animatrix.weapons.buttons");
+			if (isActive && hasDoll && bodyId)
+			{
+				ButtonGarment garment;
+				garment.showShirt = showShirt;
+				garment.shirt = shirtSettings;
+				garment.showBodywear = showBodywear;
+				garment.bodywear = bodywearSettings;
+				buttons->Build(bodyId, config.doll, armourSettings, garment);
+			}
+			else if (buttons) buttons->Destroy();
 		}
 
 		static bool IsHairSectionSpec(const SectionSettings& s)
@@ -1559,6 +1578,7 @@ namespace
 				shirt->Destroy(platform);
 				trousers->Destroy(platform);
 				if (armour) armour->Destroy();
+				if (buttons) buttons->Destroy();
 				// The doll dresser takes its garments away and puts the body's own mesh back while the body is still there
 				if (bodyId && platform.world.ECS.IsActive(bodyId) && dresserBodyGiven)
 				{
@@ -2785,6 +2805,10 @@ namespace
 					{
 						sb.AddDynamicObject(armour->MailEntityId());
 					}
+				}
+				if (buttons && buttons->EntityId())
+				{
+					sb.AddDynamicObject(buttons->EntityId());
 				}
 			}
 			if (weaponId && HeldWeapon()) sb.AddDynamicObject(weaponId);

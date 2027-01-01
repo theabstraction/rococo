@@ -370,6 +370,14 @@ namespace
 		case EAnimatrixAction::MailNone: return t.armour.mailType == ArmourSettings::EMailType::None;
 		case EAnimatrixAction::MailChainmail: return t.armour.mailType == ArmourSettings::EMailType::Chainmail;
 		case EAnimatrixAction::MailScale: return t.armour.mailType == ArmourSettings::EMailType::Scale;
+			case EAnimatrixAction::ButtonsSleeveOff: return !t.armour.buttons.sleeveEnds;
+			case EAnimatrixAction::ButtonsSleeveOn: return t.armour.buttons.sleeveEnds;
+			case EAnimatrixAction::ButtonsShirtOff: return !t.armour.buttons.shirtFront;
+			case EAnimatrixAction::ButtonsShirtOn: return t.armour.buttons.shirtFront;
+			case EAnimatrixAction::ButtonsCollarOff: return !t.armour.buttons.collar;
+			case EAnimatrixAction::ButtonsCollarOn: return t.armour.buttons.collar;
+			case EAnimatrixAction::ButtonsHalterOff: return !t.armour.buttons.halterTop;
+			case EAnimatrixAction::ButtonsHalterOn: return t.armour.buttons.halterTop;
 		case EAnimatrixAction::BodywearLeotardSleeveSleeveless: return t.bodywear.leotardSleeve == ELeotardSleeve::Sleeveless;
 		case EAnimatrixAction::BodywearLeotardSleeveCap: return t.bodywear.leotardSleeve == ELeotardSleeve::Cap;
 		case EAnimatrixAction::BodywearLeotardSleeveShort: return t.bodywear.leotardSleeve == ELeotardSleeve::Short;
@@ -1133,6 +1141,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		static constexpr cstr OPPONENT_APPAREL_META = "OpponentApparel"; // stringData of the buttons and combo boxes of the opposition's apparel
 		static constexpr int32 OPPONENT_COLOUR_OFFSET = 32; // Colour picker slots of the opposition's apparel: slot OPPONENT_COLOUR_OFFSET + part
 		static constexpr int32 MESH_BODYSUIT_COLOUR_PART = 28; // Colour picker slot of the leotard mesh bodysuit (60 for the opposition)
+		static constexpr int32 BUTTON_COLOUR_PART = 29; // Colour picker slot of the garment buttons (61 for the opposition)
 		bool isBuildingClothing = false;
 
 		// Which garment each row of the clothing panel belongs to, so a design screen can lock the rows of the other garments
@@ -1572,7 +1581,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		// A row of the clothing panel: a name, the colour picker of a part, and optionally a button such as Match
 		void AddColourRow(cstr name, int32 part, cstr buttonTitle, EAnimatrixAction buttonAction)
 		{
-			if (buildingApparelFighter == 1 && ((part >= 0 && part <= 24) || part == MESH_BODYSUIT_COLOUR_PART)) part += OPPONENT_COLOUR_OFFSET;
+			if (buildingApparelFighter == 1 && ((part >= 0 && part <= 24) || part == MESH_BODYSUIT_COLOUR_PART || part == BUTTON_COLOUR_PART)) part += OPPONENT_COLOUR_OFFSET;
 			auto& valueCell = AddRow(name, ERowKind::Choice);
 			auto& picker = CreateColourPicker(valueCell.Widget(), fontId);
 			picker.Panel().SetExpandToParentVertically();
@@ -1600,7 +1609,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			if (part < 0) return;
 			int32 slot = part;
 			int32 fighter = 0;
-			if (part >= OPPONENT_COLOUR_OFFSET && (part <= OPPONENT_COLOUR_OFFSET + 24 || part == OPPONENT_COLOUR_OFFSET + MESH_BODYSUIT_COLOUR_PART))
+			if (part >= OPPONENT_COLOUR_OFFSET && (part <= OPPONENT_COLOUR_OFFSET + 24 || part == OPPONENT_COLOUR_OFFSET + MESH_BODYSUIT_COLOUR_PART || part == OPPONENT_COLOUR_OFFSET + BUTTON_COLOUR_PART))
 			{
 				fighter = 1;
 				part -= OPPONENT_COLOUR_OFFSET;
@@ -2467,6 +2476,27 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				AddSlider("Size", EAnimatrixSetting::ArmourMailSize, 6.0, 40.0, 1.0, 0.001, "%.0f mm");
 				AddSlider("Density", EAnimatrixSetting::ArmourMailDensity, 0.40, 2.50, 0.05, 1.0, "%.2f");
 				AddColourRow("Mail colour", 24, nullptr, EAnimatrixAction::None);
+
+				BeginClothingSection("Buttons", false);
+				AddComboRow("Sleeve ends", {
+					ButtonSpec{ "Off", EAnimatrixAction::ButtonsSleeveOff },
+					ButtonSpec{ "On", EAnimatrixAction::ButtonsSleeveOn }
+				});
+				AddComboRow("Shirt front", {
+					ButtonSpec{ "Off", EAnimatrixAction::ButtonsShirtOff },
+					ButtonSpec{ "On", EAnimatrixAction::ButtonsShirtOn }
+				});
+				AddComboRow("Collar", {
+					ButtonSpec{ "Off", EAnimatrixAction::ButtonsCollarOff },
+					ButtonSpec{ "On", EAnimatrixAction::ButtonsCollarOn }
+				});
+				AddComboRow("Halter top", {
+					ButtonSpec{ "Off", EAnimatrixAction::ButtonsHalterOff },
+					ButtonSpec{ "On", EAnimatrixAction::ButtonsHalterOn }
+				});
+				AddColourRow("Button colour", 29, nullptr, EAnimatrixAction::None);
+				AddSlider("Size", EAnimatrixSetting::ButtonSize, 4.0, 30.0, 1.0, 1.0, "%.0f mm");
+				AddSlider("Spacing", EAnimatrixSetting::ButtonSpacing, 6.0, 80.0, 1.0, 1.0, "%.0f mm");
 
 				BeginClothingSection("Shields", false);
 				AddComboRow("Type", {
@@ -5246,6 +5276,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixSetting::ArmourShieldFaceGloss: return t.armour.shieldFaceGloss;
 			case EAnimatrixSetting::ArmourMailSize: return t.armour.mailSize;
 			case EAnimatrixSetting::ArmourMailDensity: return t.armour.mailDensity;
+			case EAnimatrixSetting::ButtonSize: return t.armour.buttons.sizeMm;
+			case EAnimatrixSetting::ButtonSpacing: return t.armour.buttons.spacingMm;
 			case EAnimatrixSetting::ShoeFootBend: return shoeDesignShown.footBendDegrees;
 			case EAnimatrixSetting::ShirtGloss: return t.shirt.gloss;
 			case EAnimatrixSetting::TrouserGloss: return t.trousers.gloss;

@@ -233,6 +233,7 @@ namespace
 		bool showTrousers = false;
 		AutoFree<ISkinnedTrousersDebug> trousers = CreateSkinnedTrousersDebug("animatrix.stage");
 		AutoFree<IArmourRig> armour;
+		AutoFree<IButtonRig> buttons;
 		ArmourSettings armourSettings;
 		bool showSoles = false;
 		ShoeSettings solesSettings;
@@ -1248,8 +1249,10 @@ namespace
 			FollowDollModel(bodyId, shirt->DiagOverlayEntityId());
 			FollowDollModel(bodyId, trousers->LinkDebugEntityId());
 			if (armour) armour->Update(bodyId);
+			RebuildButtons();
+			if (buttons) buttons->Update(bodyId);
 			PlaceCustomHair();
-		}
+	}
 
 		MailFootwearClip MakeMailFootwearClip() const
 		{
@@ -1269,6 +1272,21 @@ namespace
 			if (!armour) armour = CreateArmourRig(platform, "animatrix.stage");
 			if (hasDoll && bodyId) armour->Build(bodyId, appendageIds, appendageEntityCount, config.doll, armourSettings, true, MakeMailFootwearClip());
 			else armour->Destroy();
+		}
+
+		void RebuildButtons()
+		{
+			if (!buttons) buttons = CreateButtonRig(platform, "animatrix.stage");
+			if (hasDoll && bodyId)
+			{
+				ButtonGarment garment;
+				garment.showShirt = showShirt;
+				garment.shirt = shirtSettings;
+				garment.showBodywear = showBodywear;
+				garment.bodywear = bodywearSettings;
+				buttons->Build(bodyId, config.doll, armourSettings, garment);
+			}
+			else if (buttons) buttons->Destroy();
 		}
 
 		void DestroyDoll()
@@ -1293,6 +1311,7 @@ namespace
 			shirt->Destroy(platform);
 			trousers->Destroy(platform);
 			if (armour) armour->Destroy();
+		if (buttons) buttons->Destroy();
 			// The doll dresser takes its garments away and puts the body's own mesh back while the body is still there
 			if (bodyId && platform.world.ECS.IsActive(bodyId) && dresserBodyGiven)
 			{
@@ -1876,6 +1895,10 @@ namespace
 					{
 						sb.AddDynamicObject(armour->MailEntityId());
 					}
+				}
+				if (buttons && buttons->EntityId())
+				{
+					sb.AddDynamicObject(buttons->EntityId());
 				}
 			}
 			isLinkDebugInScene = IsShirtCreated() && (bool)shirt->LinkDebugEntityId();
@@ -2544,6 +2567,7 @@ namespace
 			armourSettings = settings;
 			if (!hasDoll || !bodyId) return;
 			RebuildArmour();
+			RebuildButtons();
 			RebuildSceneList();
 		}
 

@@ -135,6 +135,27 @@ namespace Rococo::Animatrix
 	};
 
 	[[nodiscard]] IMailRig* CreateMailRig(Platform& platform, cstr ownerName);
+
+	// Which garments a fighter is wearing, so buttons appear only where that garment feature exists
+	struct ButtonGarment
+	{
+		bool showShirt = false;
+		Apparel::ShirtSettings shirt;
+		bool showBodywear = false;
+		Apparel::BodywearSettings bodywear;
+	};
+
+	// Garment buttons as sprite quads, placed and skinned like chainmail
+	ROCOCO_INTERFACE IButtonRig
+	{
+		virtual void Free() = 0;
+		[[nodiscard]] virtual Components::ROID EntityId() const = 0;
+		virtual void Destroy() = 0;
+		virtual void Build(Components::ROID bodyId, const DollSettings& doll, const ArmourSettings& settings, const ButtonGarment& garment) = 0;
+		virtual void Update(Components::ROID bodyId) = 0;
+	};
+
+	[[nodiscard]] IButtonRig* CreateButtonRig(Platform& platform, cstr ownerName);
 	// ---- animatrix.soles.cpp ----
 
 	// Gives a garment entity drawn in the doll's model space (the skinned shirt, the skinned trousers and their debug draws) the doll's model matrix and scale as they are now,

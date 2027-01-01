@@ -303,6 +303,7 @@ namespace Rococo::Animatrix
 			Apparel::IDollDresser* dresser = nullptr;
 			bool dresserBodyGiven = false;
 			AutoFree<IArmourRig> armour;
+			AutoFree<IButtonRig> buttons;
 
 			CombatFighterEquipment appliedEquip;
 			bool hasAppliedEquip = false;
@@ -404,6 +405,7 @@ namespace Rococo::Animatrix
 					rf.dresserBodyGiven = false;
 				}
 				if (rf.armour) rf.armour->Destroy();
+				if (rf.buttons) rf.buttons->Destroy();
 				Deprecate(rf.customHairEntityId);
 				rf.customHairActive = false;
 				Deprecate(rf.weaponId);
@@ -735,6 +737,27 @@ namespace Rococo::Animatrix
 					rf.armour->Destroy();
 				}
 
+				const ArmourSettings::ButtonSettings& btn = eq.armourSettings.buttons;
+				if (btn.sleeveEnds || btn.shirtFront || btn.collar || btn.halterTop)
+				{
+					if (!rf.buttons)
+					{
+						char prefix[64] = {};
+						SafeFormat(prefix, "animatrix.analysis.buttons.%d", idx);
+						rf.buttons = CreateButtonRig(platform, prefix);
+					}
+					ButtonGarment garment;
+					garment.showShirt = eq.showShirt;
+					garment.shirt = eq.shirtSettings;
+					garment.showBodywear = eq.showBodywear;
+					garment.bodywear = eq.bodywearSettings;
+					rf.buttons->Build(rf.bodyId, config.doll, eq.armourSettings, garment);
+				}
+				else if (rf.buttons)
+				{
+					rf.buttons->Destroy();
+				}
+
 				rf.appliedEquip = eq;
 				rf.hasAppliedEquip = true;
 			}
@@ -793,6 +816,7 @@ namespace Rococo::Animatrix
 						if (rf.armour->EntityId()) sb.AddDynamicObject(rf.armour->EntityId());
 						if (rf.armour->MailEntityId()) sb.AddDynamicObject(rf.armour->MailEntityId());
 					}
+					if (rf.buttons && rf.buttons->EntityId()) sb.AddDynamicObject(rf.buttons->EntityId());
 					if (rf.weaponId) sb.AddDynamicObject(rf.weaponId);
 				}
 			}
@@ -983,6 +1007,10 @@ namespace Rococo::Animatrix
 					if (rf.armour)
 					{
 						rf.armour->Update(rf.bodyId);
+					}
+					if (rf.buttons)
+					{
+						rf.buttons->Update(rf.bodyId);
 					}
 				}
 

@@ -263,6 +263,15 @@ namespace Rococo::Animatrix
 			b.AddAtomicAttribute("ShowGauntlets", eq.armourSettings.showGauntlets);
 			b.AddAtomicAttribute("ShowSabatons", eq.armourSettings.showSabatons);
 			b.AddAtomicAttribute("MailType", (int32)eq.armourSettings.mailType);
+			b.AddAtomicAttribute("ButtonsSleeveEnds", eq.armourSettings.buttons.sleeveEnds);
+			b.AddAtomicAttribute("ButtonsShirtFront", eq.armourSettings.buttons.shirtFront);
+			b.AddAtomicAttribute("ButtonsCollar", eq.armourSettings.buttons.collar);
+			b.AddAtomicAttribute("ButtonsHalterTop", eq.armourSettings.buttons.halterTop);
+			AppendFloatAttr(b, "ButtonSizeMm", eq.armourSettings.buttons.sizeMm);
+			AppendFloatAttr(b, "ButtonSpacingMm", eq.armourSettings.buttons.spacingMm);
+			b.AddAtomicAttribute("ButtonRed", (int32)eq.armourSettings.buttons.colour.red);
+			b.AddAtomicAttribute("ButtonGreen", (int32)eq.armourSettings.buttons.colour.green);
+			b.AddAtomicAttribute("ButtonBlue", (int32)eq.armourSettings.buttons.colour.blue);
 
 			b.AddAtomicAttribute("ShirtColour", (int32)eq.shirtSettings.bodyColour);
 			AppendFloatAttr(b, "ShirtLength", eq.shirtSettings.lengthBelowWaist);
@@ -366,6 +375,15 @@ namespace Rococo::Animatrix
 			eq.armourSettings.showGauntlets = ParseBoolAttr(d, "ShowGauntlets", false);
 			eq.armourSettings.showSabatons = ParseBoolAttr(d, "ShowSabatons", false);
 			eq.armourSettings.mailType = (ArmourSettings::EMailType)ParseIntAttr(d, "MailType", 0);
+		eq.armourSettings.buttons.sleeveEnds = ParseBoolAttr(d, "ButtonsSleeveEnds", false);
+		eq.armourSettings.buttons.shirtFront = ParseBoolAttr(d, "ButtonsShirtFront", false);
+		eq.armourSettings.buttons.collar = ParseBoolAttr(d, "ButtonsCollar", false);
+		eq.armourSettings.buttons.halterTop = ParseBoolAttr(d, "ButtonsHalterTop", false);
+		eq.armourSettings.buttons.sizeMm = clamp(ParseFloatAttr(d, "ButtonSizeMm", eq.armourSettings.buttons.sizeMm), 4.0f, 30.0f);
+		eq.armourSettings.buttons.spacingMm = clamp(ParseFloatAttr(d, "ButtonSpacingMm", eq.armourSettings.buttons.spacingMm), 6.0f, 80.0f);
+		eq.armourSettings.buttons.colour.red = (uint8)clamp(ParseIntAttr(d, "ButtonRed", eq.armourSettings.buttons.colour.red), 0, 255);
+		eq.armourSettings.buttons.colour.green = (uint8)clamp(ParseIntAttr(d, "ButtonGreen", eq.armourSettings.buttons.colour.green), 0, 255);
+		eq.armourSettings.buttons.colour.blue = (uint8)clamp(ParseIntAttr(d, "ButtonBlue", eq.armourSettings.buttons.colour.blue), 0, 255);
 
 			eq.shirtSettings.bodyColour = (EGarmentColour)ParseIntAttr(d, "ShirtColour", (int32)eq.shirtSettings.bodyColour);
 			eq.shirtSettings.lengthBelowWaist = ParseFloatAttr(d, "ShirtLength", eq.shirtSettings.lengthBelowWaist);

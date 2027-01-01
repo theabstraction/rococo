@@ -2886,6 +2886,14 @@ namespace
 			case EAnimatrixAction::MailNone:
 			case EAnimatrixAction::MailChainmail:
 			case EAnimatrixAction::MailScale:
+		case EAnimatrixAction::ButtonsSleeveOff:
+		case EAnimatrixAction::ButtonsSleeveOn:
+		case EAnimatrixAction::ButtonsShirtOff:
+		case EAnimatrixAction::ButtonsShirtOn:
+		case EAnimatrixAction::ButtonsCollarOff:
+		case EAnimatrixAction::ButtonsCollarOn:
+		case EAnimatrixAction::ButtonsHalterOff:
+		case EAnimatrixAction::ButtonsHalterOn:
 				{
 					StageTelemetry t{};
 					ReadApparelTelemetry(t);
@@ -2918,6 +2926,14 @@ namespace
 					case EAnimatrixAction::MailNone: ar.mailType = ArmourSettings::EMailType::None; break;
 					case EAnimatrixAction::MailChainmail: ar.mailType = ArmourSettings::EMailType::Chainmail; break;
 					case EAnimatrixAction::MailScale: ar.mailType = ArmourSettings::EMailType::Scale; break;
+				case EAnimatrixAction::ButtonsSleeveOff: ar.buttons.sleeveEnds = false; break;
+				case EAnimatrixAction::ButtonsSleeveOn: ar.buttons.sleeveEnds = true; break;
+				case EAnimatrixAction::ButtonsShirtOff: ar.buttons.shirtFront = false; break;
+				case EAnimatrixAction::ButtonsShirtOn: ar.buttons.shirtFront = true; break;
+				case EAnimatrixAction::ButtonsCollarOff: ar.buttons.collar = false; break;
+				case EAnimatrixAction::ButtonsCollarOn: ar.buttons.collar = true; break;
+				case EAnimatrixAction::ButtonsHalterOff: ar.buttons.halterTop = false; break;
+				case EAnimatrixAction::ButtonsHalterOn: ar.buttons.halterTop = true; break;
 					default: break;
 					}
 					ApplyArmourSettings(ar);
@@ -4400,6 +4416,15 @@ namespace
 				ApplyArmourSettings(ar);
 				return;
 			}
+			if (part == 29)
+			{
+				StageTelemetry t{};
+				ReadApparelTelemetry(t);
+				ArmourSettings ar = t.armour;
+				ar.buttons.colour = rgb;
+				ApplyArmourSettings(ar);
+				return;
+			}
 			if (part == 28)
 			{
 				StageTelemetry t{};
@@ -5125,6 +5150,8 @@ namespace
 				case EAnimatrixSetting::ArmourShieldFaceGloss: ar.shieldFaceGloss = clamp(value, 0.0f, 1.0f); break;
 				case EAnimatrixSetting::ArmourMailSize: ar.mailSize = clamp(value, 0.006f, 0.040f); break;
 				case EAnimatrixSetting::ArmourMailDensity: ar.mailDensity = clamp(value, 0.4f, 2.5f); break;
+				case EAnimatrixSetting::ButtonSize: ar.buttons.sizeMm = clamp(value, 4.0f, 30.0f); break;
+				case EAnimatrixSetting::ButtonSpacing: ar.buttons.spacingMm = clamp(value, 6.0f, 80.0f); break;
 				default: break;
 				}
 				ApplyArmourSettings(ar);

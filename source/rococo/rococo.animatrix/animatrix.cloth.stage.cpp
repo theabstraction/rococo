@@ -350,6 +350,7 @@ namespace
 		bool showTrousers = false;
 		AutoFree<ISkinnedTrousersDebug> trousers = CreateSkinnedTrousersDebug("animatrix.cloth");
 		AutoFree<IArmourRig> armour;
+		AutoFree<IButtonRig> buttons;
 		ArmourSettings armourSettings;
 		bool showSoles = false;
 		ShoeSettings solesSettings;
@@ -486,6 +487,7 @@ namespace
 			isDiagOverlayInScene = false;
 			trousers->Destroy(platform);
 			if (armour) armour->Destroy();
+			if (buttons) buttons->Destroy();
 			ReleaseDollDresser();
 			DestroyDoll();
 			hasShirt = false;
@@ -1042,6 +1044,8 @@ namespace
 
 			trousers->Update(platform, dollBodyId);
 			if (armour) armour->Update(dollBodyId);
+			RebuildButtons();
+			if (buttons) buttons->Update(dollBodyId);
 			FollowDollModel(dollBodyId, trousers->LinkDebugEntityId());
 			// The shirt's wireframe and debug draws are in world space on identity matrices, as her body was before the lift, so they are raised by the lift
 			float lift = dresser->SoleLift();
@@ -1174,6 +1178,10 @@ namespace
 					{
 						sb.AddDynamicObject(armour->MailEntityId());
 					}
+				}
+				if (buttons && buttons->EntityId())
+				{
+					sb.AddDynamicObject(buttons->EntityId());
 				}
 				if (isShirtOn && hasShirt && isWireframe && shirtDrawing.wireBodyId)
 				{
@@ -1554,12 +1562,28 @@ namespace
 			else armour->Destroy();
 		}
 
+		void RebuildButtons()
+		{
+			if (!buttons) buttons = CreateButtonRig(platform, "animatrix.cloth");
+			if (hasDoll && dollBodyId)
+			{
+				ButtonGarment garment;
+				garment.showShirt = isShirtOn;
+				garment.shirt = shirtSettings;
+				garment.showBodywear = showBodywear;
+				garment.bodywear = bodywearSettings;
+				buttons->Build(dollBodyId, doll, armourSettings, garment);
+			}
+			else if (buttons) buttons->Destroy();
+		}
+
 		void SetArmourSettings(const ArmourSettings& settings) override
 		{
 			armourSettings = settings;
 			if (hasDoll && dollBodyId)
 			{
 				RebuildArmour();
+				RebuildButtons();
 				if (isActive) RebuildSceneList();
 			}
 		}

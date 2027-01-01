@@ -628,321 +628,807 @@ namespace
 		if (lighting.shadowBiasClamp < 0 || lighting.shadowBiasClamp > 0.1f) ThrowSex(d.S(), "ShadowBiasClamp must be 0 to 0.1");
 	}
 
+	// Attribute names read by ParseClothing. A set of attributes that share one handler maps to one key.
+	enum class EClothingKey
+	{
+		ShirtGloss,
+		TrouserGloss,
+		SoleGloss,
+		UpperGloss,
+		ClothGloss,
+		Upper,
+		BootHeight,
+		HeelSlope,
+		WellingtonToeCap,
+		WellingtonToeCapThickness,
+		TightsSheerness,
+		TightsGloss,
+		TightsBandHeightMm,
+		TightsBandThicknessMm,
+		BodywearSheerness,
+		BodywearGloss,
+		BodywearVCutAngleDegrees,
+		BodywearStyle,
+		BodywearBriefHeight,
+		BodywearBackCurve,
+		BodywearCupRadius,
+		BodywearMeshTop,
+		BodywearMeshTopSheerness,
+		BodywearMeshColours,
+		BodywearMeshCollarSheerness,
+		BodywearMeshCollarHeightMm,
+		ModelMorphWaistNipPercent,
+		ModelMorphWaistAbove,
+		ModelMorphWaistBelow,
+		ModelMorphUpperLeg,
+		ModelMorphLowerLeg,
+		ModelMorphBulk,
+		ModelMorphTorsoLength,
+		ModelMorphArmSize,
+		ModelMorphHeadSize,
+		ModelMorphLegSize,
+		ModelMorphTShape,
+		HeadwearType,
+		HeadwearScale,
+		HeadwearClearance,
+		HeadwearVerticalOffset,
+		HeadwearTilt,
+		HeadwearThickness,
+		HeadwearCrownHeight,
+		HeadwearBrimWidth,
+		HeadwearBrimCurl,
+		HeadwearCrownFlare,
+		HeadwearRingCount,
+		HeadwearEyeSlotHeight,
+		HeadwearEyeSlotAngle,
+		HeadwearVisorProjection,
+		HeadwearCrownPoint,
+		HeadwearNasalLength,
+		HeadwearNasalWidth,
+		HeadwearNasalProjection,
+		HeadwearBonnetBrimDepth,
+		HeadwearBonnetBrimFlare,
+		HeadwearBonnetCrownHeight,
+		HeadwearBonnetRibbonLength,
+		HeadwearGloss,
+		ArmourCuirass,
+		ArmourShoulderStraps,
+		ArmourCuirassClearance,
+		ArmourCuirassThickness,
+		ArmourCuirassLowerTrim,
+		ArmourCuirassUpperTrim,
+		ArmourStrapWidth,
+		ArmourStrapThickness,
+		ArmourCuisse,
+		ArmourPoleyn,
+		ArmourGreave,
+		ArmourLegRingCount,
+		ArmourLegClearance,
+		ArmourLegThickness,
+		ArmourPoleynRadius,
+		ArmourRerebrace,
+		ArmourCouter,
+		ArmourVambrace,
+		ArmourArmRingCount,
+		ArmourArmClearance,
+		ArmourArmThickness,
+		ArmourCouterRadius,
+		ArmourGauntlets,
+		ArmourGauntletClearance,
+		ArmourGauntletThickness,
+		ArmourFingerStrapWidth,
+		ArmourFingerStrapThickness,
+		ArmourMetalGloss,
+		ArmourSabatons,
+		ArmourSabatonLameCount,
+		ArmourSabatonLameThickness,
+		ArmourSabatonCuffHeight,
+		ArmourSabatonToePoint,
+		ArmourShieldType,
+		ArmourShieldScale,
+		ArmourShieldThickness,
+		ArmourShieldCurvature,
+		ArmourShieldBossRadius,
+		ArmourShieldFaceGloss,
+		ArmourMailSize,
+		ArmourMailDensity,
+		ArmourMailType,
+		HeadwearAndArmourColours,
+		ButtonsSleeveEnds,
+		ButtonsShirtFront,
+		ButtonsCollar,
+		ButtonsHalterTop,
+		ButtonSizeMm,
+		ButtonSpacingMm,
+		ButtonColour,
+		BodywearLeotardSleeve,
+		BodywearMeshBodysuit,
+		BodywearMeshBodysuitSleeves,
+		BodywearMeshBodysuitSheerness,
+		BodywearMeshBodysuitGloss,
+		BodywearMeshBodysuitThickness,
+		BodywearLeotardNeckline,
+		BodywearExtrusionMm,
+		ShirtFront,
+		ShirtBoning,
+		ShirtBoningStiffness,
+		ShirtSeamDepth,
+		TrouserBoningSeams,
+		TrouserBoningPockets,
+		Unknown
+	};
+
+	struct ClothingKeyName
+	{
+		cstr name;
+		EClothingKey key;
+	};
+
+	// Sorted by name in byte order, as strcmp orders them, for the binary search in LookupClothingKey
+	static const ClothingKeyName clothingKeys[] =
+	{
+		{ "ArmourArmClearance", EClothingKey::ArmourArmClearance },
+		{ "ArmourArmRingCount", EClothingKey::ArmourArmRingCount },
+		{ "ArmourArmThickness", EClothingKey::ArmourArmThickness },
+		{ "ArmourCouter", EClothingKey::ArmourCouter },
+		{ "ArmourCouterRadius", EClothingKey::ArmourCouterRadius },
+		{ "ArmourCuirass", EClothingKey::ArmourCuirass },
+		{ "ArmourCuirassClearance", EClothingKey::ArmourCuirassClearance },
+		{ "ArmourCuirassLowerTrim", EClothingKey::ArmourCuirassLowerTrim },
+		{ "ArmourCuirassThickness", EClothingKey::ArmourCuirassThickness },
+		{ "ArmourCuirassUpperTrim", EClothingKey::ArmourCuirassUpperTrim },
+		{ "ArmourCuisse", EClothingKey::ArmourCuisse },
+		{ "ArmourFingerStrapThickness", EClothingKey::ArmourFingerStrapThickness },
+		{ "ArmourFingerStrapWidth", EClothingKey::ArmourFingerStrapWidth },
+		{ "ArmourGauntletClearance", EClothingKey::ArmourGauntletClearance },
+		{ "ArmourGauntletThickness", EClothingKey::ArmourGauntletThickness },
+		{ "ArmourGauntlets", EClothingKey::ArmourGauntlets },
+		{ "ArmourGreave", EClothingKey::ArmourGreave },
+		{ "ArmourLegClearance", EClothingKey::ArmourLegClearance },
+		{ "ArmourLegRingCount", EClothingKey::ArmourLegRingCount },
+		{ "ArmourLegThickness", EClothingKey::ArmourLegThickness },
+		{ "ArmourMailColour", EClothingKey::HeadwearAndArmourColours },
+		{ "ArmourMailDensity", EClothingKey::ArmourMailDensity },
+		{ "ArmourMailSize", EClothingKey::ArmourMailSize },
+		{ "ArmourMailType", EClothingKey::ArmourMailType },
+		{ "ArmourMetalColour", EClothingKey::HeadwearAndArmourColours },
+		{ "ArmourMetalGloss", EClothingKey::ArmourMetalGloss },
+		{ "ArmourPoleyn", EClothingKey::ArmourPoleyn },
+		{ "ArmourPoleynRadius", EClothingKey::ArmourPoleynRadius },
+		{ "ArmourRerebrace", EClothingKey::ArmourRerebrace },
+		{ "ArmourSabatonCuffHeight", EClothingKey::ArmourSabatonCuffHeight },
+		{ "ArmourSabatonLameCount", EClothingKey::ArmourSabatonLameCount },
+		{ "ArmourSabatonLameThickness", EClothingKey::ArmourSabatonLameThickness },
+		{ "ArmourSabatonToePoint", EClothingKey::ArmourSabatonToePoint },
+		{ "ArmourSabatons", EClothingKey::ArmourSabatons },
+		{ "ArmourShieldBossRadius", EClothingKey::ArmourShieldBossRadius },
+		{ "ArmourShieldCurvature", EClothingKey::ArmourShieldCurvature },
+		{ "ArmourShieldFaceColour", EClothingKey::HeadwearAndArmourColours },
+		{ "ArmourShieldFaceGloss", EClothingKey::ArmourShieldFaceGloss },
+		{ "ArmourShieldScale", EClothingKey::ArmourShieldScale },
+		{ "ArmourShieldThickness", EClothingKey::ArmourShieldThickness },
+		{ "ArmourShieldType", EClothingKey::ArmourShieldType },
+		{ "ArmourShoulderStraps", EClothingKey::ArmourShoulderStraps },
+		{ "ArmourStrapColour", EClothingKey::HeadwearAndArmourColours },
+		{ "ArmourStrapThickness", EClothingKey::ArmourStrapThickness },
+		{ "ArmourStrapWidth", EClothingKey::ArmourStrapWidth },
+		{ "ArmourVambrace", EClothingKey::ArmourVambrace },
+		{ "BodywearBackCurve", EClothingKey::BodywearBackCurve },
+		{ "BodywearBriefHeight", EClothingKey::BodywearBriefHeight },
+		{ "BodywearCupRadius", EClothingKey::BodywearCupRadius },
+		{ "BodywearExtrusionMm", EClothingKey::BodywearExtrusionMm },
+		{ "BodywearGloss", EClothingKey::BodywearGloss },
+		{ "BodywearLeotardNeckline", EClothingKey::BodywearLeotardNeckline },
+		{ "BodywearLeotardSleeve", EClothingKey::BodywearLeotardSleeve },
+		{ "BodywearMeshBodysuit", EClothingKey::BodywearMeshBodysuit },
+		{ "BodywearMeshBodysuitColour", EClothingKey::BodywearMeshColours },
+		{ "BodywearMeshBodysuitGloss", EClothingKey::BodywearMeshBodysuitGloss },
+		{ "BodywearMeshBodysuitSheerness", EClothingKey::BodywearMeshBodysuitSheerness },
+		{ "BodywearMeshBodysuitSleeves", EClothingKey::BodywearMeshBodysuitSleeves },
+		{ "BodywearMeshBodysuitThickness", EClothingKey::BodywearMeshBodysuitThickness },
+		{ "BodywearMeshCollarColour", EClothingKey::BodywearMeshColours },
+		{ "BodywearMeshCollarHeightMm", EClothingKey::BodywearMeshCollarHeightMm },
+		{ "BodywearMeshCollarSheerness", EClothingKey::BodywearMeshCollarSheerness },
+		{ "BodywearMeshTop", EClothingKey::BodywearMeshTop },
+		{ "BodywearMeshTopColour", EClothingKey::BodywearMeshColours },
+		{ "BodywearMeshTopSheerness", EClothingKey::BodywearMeshTopSheerness },
+		{ "BodywearSheerness", EClothingKey::BodywearSheerness },
+		{ "BodywearStyle", EClothingKey::BodywearStyle },
+		{ "BodywearVCutAngleDegrees", EClothingKey::BodywearVCutAngleDegrees },
+		{ "BootHeight", EClothingKey::BootHeight },
+		{ "ButtonColour", EClothingKey::ButtonColour },
+		{ "ButtonSizeMm", EClothingKey::ButtonSizeMm },
+		{ "ButtonSpacingMm", EClothingKey::ButtonSpacingMm },
+		{ "ButtonsCollar", EClothingKey::ButtonsCollar },
+		{ "ButtonsHalterTop", EClothingKey::ButtonsHalterTop },
+		{ "ButtonsShirtFront", EClothingKey::ButtonsShirtFront },
+		{ "ButtonsSleeveEnds", EClothingKey::ButtonsSleeveEnds },
+		{ "ClothGloss", EClothingKey::ClothGloss },
+		{ "HeadwearBonnetBrimDepth", EClothingKey::HeadwearBonnetBrimDepth },
+		{ "HeadwearBonnetBrimFlare", EClothingKey::HeadwearBonnetBrimFlare },
+		{ "HeadwearBonnetCrownHeight", EClothingKey::HeadwearBonnetCrownHeight },
+		{ "HeadwearBonnetRibbonLength", EClothingKey::HeadwearBonnetRibbonLength },
+		{ "HeadwearBrimCurl", EClothingKey::HeadwearBrimCurl },
+		{ "HeadwearBrimWidth", EClothingKey::HeadwearBrimWidth },
+		{ "HeadwearClearance", EClothingKey::HeadwearClearance },
+		{ "HeadwearColour", EClothingKey::HeadwearAndArmourColours },
+		{ "HeadwearCrownFlare", EClothingKey::HeadwearCrownFlare },
+		{ "HeadwearCrownHeight", EClothingKey::HeadwearCrownHeight },
+		{ "HeadwearCrownPoint", EClothingKey::HeadwearCrownPoint },
+		{ "HeadwearEyeSlotAngle", EClothingKey::HeadwearEyeSlotAngle },
+		{ "HeadwearEyeSlotHeight", EClothingKey::HeadwearEyeSlotHeight },
+		{ "HeadwearGloss", EClothingKey::HeadwearGloss },
+		{ "HeadwearNasalLength", EClothingKey::HeadwearNasalLength },
+		{ "HeadwearNasalProjection", EClothingKey::HeadwearNasalProjection },
+		{ "HeadwearNasalWidth", EClothingKey::HeadwearNasalWidth },
+		{ "HeadwearRingCount", EClothingKey::HeadwearRingCount },
+		{ "HeadwearScale", EClothingKey::HeadwearScale },
+		{ "HeadwearThickness", EClothingKey::HeadwearThickness },
+		{ "HeadwearTilt", EClothingKey::HeadwearTilt },
+		{ "HeadwearTrimColour", EClothingKey::HeadwearAndArmourColours },
+		{ "HeadwearType", EClothingKey::HeadwearType },
+		{ "HeadwearVerticalOffset", EClothingKey::HeadwearVerticalOffset },
+		{ "HeadwearVisorProjection", EClothingKey::HeadwearVisorProjection },
+		{ "HeelSlope", EClothingKey::HeelSlope },
+		{ "ModelMorphArmSize", EClothingKey::ModelMorphArmSize },
+		{ "ModelMorphBulk", EClothingKey::ModelMorphBulk },
+		{ "ModelMorphHeadSize", EClothingKey::ModelMorphHeadSize },
+		{ "ModelMorphLegSize", EClothingKey::ModelMorphLegSize },
+		{ "ModelMorphLowerLeg", EClothingKey::ModelMorphLowerLeg },
+		{ "ModelMorphTShape", EClothingKey::ModelMorphTShape },
+		{ "ModelMorphTorsoLength", EClothingKey::ModelMorphTorsoLength },
+		{ "ModelMorphUpperLeg", EClothingKey::ModelMorphUpperLeg },
+		{ "ModelMorphWaistAbove", EClothingKey::ModelMorphWaistAbove },
+		{ "ModelMorphWaistBelow", EClothingKey::ModelMorphWaistBelow },
+		{ "ModelMorphWaistNipPercent", EClothingKey::ModelMorphWaistNipPercent },
+		{ "ShirtBoning", EClothingKey::ShirtBoning },
+		{ "ShirtBoningStiffness", EClothingKey::ShirtBoningStiffness },
+		{ "ShirtFront", EClothingKey::ShirtFront },
+		{ "ShirtGloss", EClothingKey::ShirtGloss },
+		{ "ShirtSeamDepth", EClothingKey::ShirtSeamDepth },
+		{ "SoleGloss", EClothingKey::SoleGloss },
+		{ "TightsBandHeightMm", EClothingKey::TightsBandHeightMm },
+		{ "TightsBandThicknessMm", EClothingKey::TightsBandThicknessMm },
+		{ "TightsGloss", EClothingKey::TightsGloss },
+		{ "TightsSheerness", EClothingKey::TightsSheerness },
+		{ "TrouserBoningPockets", EClothingKey::TrouserBoningPockets },
+		{ "TrouserBoningSeams", EClothingKey::TrouserBoningSeams },
+		{ "TrouserGloss", EClothingKey::TrouserGloss },
+		{ "Upper", EClothingKey::Upper },
+		{ "UpperGloss", EClothingKey::UpperGloss },
+		{ "WellingtonToeCap", EClothingKey::WellingtonToeCap },
+		{ "WellingtonToeCapThickness", EClothingKey::WellingtonToeCapThickness },
+	};
+
+	EClothingKey LookupClothingKey(cstr name)
+	{
+		int32 lo = 0;
+		int32 hi = (int32)(sizeof(clothingKeys) / sizeof(clothingKeys[0])) - 1;
+		while (lo <= hi)
+		{
+			int32 mid = lo + (hi - lo) / 2;
+			int32 order = strcmp(name, clothingKeys[mid].name);
+			if (order == 0) return clothingKeys[mid].key;
+			if (order < 0) hi = mid - 1;
+			else lo = mid + 1;
+		}
+
+		return EClothingKey::Unknown;
+	}
+
 	void ParseClothing(const ISEXMLDirective& d, Animatrix::ClothingGlossSettings& clothing)
 	{
 		for (size_t i = 0; i < d.NumberOfAttributes(); i++)
 		{
 			auto& a = d.GetAttributeByIndex(i);
-			if (Eq(a.Name(), "ShirtGloss")) clothing.shirt = clamp(GetFloat(a), 0.0f, 1.0f);
-			else if (Eq(a.Name(), "TrouserGloss")) clothing.trousers = clamp(GetFloat(a), 0.0f, 1.0f);
-			else if (Eq(a.Name(), "SoleGloss")) clothing.sole = clamp(GetFloat(a), 0.0f, 1.0f);
-			else if (Eq(a.Name(), "UpperGloss")) clothing.upper = clamp(GetFloat(a), 0.0f, 1.0f);
-			else if (Eq(a.Name(), "ClothGloss")) clothing.cloth = clamp(GetFloat(a), 0.0f, 1.0f);
-			else if (Eq(a.Name(), "Upper"))
+			switch (LookupClothingKey(a.Name()))
 			{
-				cstr style = GetString(a);
-				if (Eq(style, "None")) clothing.upperStyle = Animatrix::EShoeUpperStyle::None;
-				else if (Eq(style, "Shoe")) clothing.upperStyle = Animatrix::EShoeUpperStyle::Shoe;
-				else if (Eq(style, "OpenToe") || Eq(style, "Open-Toe")) clothing.upperStyle = Animatrix::EShoeUpperStyle::OpenToe;
-				else if (Eq(style, "Sandal")) clothing.upperStyle = Animatrix::EShoeUpperStyle::Sandal;
-				else if (Eq(style, "Boot")) clothing.upperStyle = Animatrix::EShoeUpperStyle::Boot;
-				else if (Eq(style, "HeeledShoe") || Eq(style, "Heeled-Shoe")) clothing.upperStyle = Animatrix::EShoeUpperStyle::HeeledShoe;
-				else if (Eq(style, "Wellington")) clothing.upperStyle = Animatrix::EShoeUpperStyle::Wellington;
-				else ThrowSex(d.S(), "Upper must be None, Shoe, OpenToe, Sandal, Boot, HeeledShoe or Wellington");
-				clothing.hasUpperStyle = true;
-			}
-			else if (Eq(a.Name(), "BootHeight"))
-			{
-				clothing.bootHeight = clamp(GetFloat(a), 0.08f, 0.42f);
-				clothing.hasBootHeight = true;
-			}
-			else if (Eq(a.Name(), "HeelSlope"))
-			{
-				clothing.heelSlope = clamp(GetFloat(a), 5.0f, 45.0f);
-				clothing.hasHeelSlope = true;
-			}
-			else if (Eq(a.Name(), "WellingtonToeCap"))
-			{
-				clothing.wellingtonToeCap = GetBool(a);
-				clothing.hasWellingtonToeCap = true;
-			}
-			else if (Eq(a.Name(), "WellingtonToeCapThickness"))
-			{
-				clothing.wellingtonToeCapThickness = clamp(GetFloat(a), 0.001f, 0.003f);
-				clothing.hasWellingtonToeCapThickness = true;
-			}
-			else if (Eq(a.Name(), "TightsSheerness"))
-			{
-				clothing.tightsSheerness = clamp(GetFloat(a), 0.0f, 1.0f);
-				clothing.hasTightsSheerness = true;
-			}
-			else if (Eq(a.Name(), "TightsGloss"))
-			{
-				clothing.tightsGloss = clamp(GetFloat(a), 0.0f, 1.0f);
-				clothing.hasTightsGloss = true;
-			}
-			else if (Eq(a.Name(), "TightsBandHeightMm"))
-			{
-				clothing.tightsBandHeightMm = clamp(GetFloat(a), 10.0f, 60.0f);
-				clothing.hasTightsBandHeightMm = true;
-			}
-			else if (Eq(a.Name(), "TightsBandThicknessMm"))
-			{
-				clothing.tightsBandThicknessMm = clamp(GetFloat(a), 0.5f, 5.0f);
-				clothing.hasTightsBandThicknessMm = true;
-			}
-			else if (Eq(a.Name(), "BodywearSheerness"))
-			{
-				clothing.bodywearSheerness = clamp(GetFloat(a), 0.0f, 1.0f);
-				clothing.hasBodywearSheerness = true;
-			}
-			else if (Eq(a.Name(), "BodywearGloss"))
-			{
-				clothing.bodywearGloss = clamp(GetFloat(a), 0.0f, 1.0f);
-				clothing.hasBodywearGloss = true;
-			}
-			else if (Eq(a.Name(), "BodywearVCutAngleDegrees"))
-			{
-				clothing.bodywearVCutAngleDegrees = clamp(GetFloat(a), 30.0f, 60.0f);
-				clothing.hasBodywearVCutAngle = true;
-			}
-			else if (Eq(a.Name(), "BodywearStyle"))
-			{
-				cstr style = GetString(a);
-				if (Eq(style, "VCutBriefs") || Eq(style, "V cut briefs")) clothing.bodywearStyle = Animatrix::EBodywearStyle::VCutBriefs;
-				else if (Eq(style, "VCutSwimsuit") || Eq(style, "V cut swimsuit")) clothing.bodywearStyle = Animatrix::EBodywearStyle::VCutSwimsuit;
-				else if (Eq(style, "Leotard")) clothing.bodywearStyle = Animatrix::EBodywearStyle::Leotard;
-				else ThrowSex(d.S(), "BodywearStyle must be VCutBriefs, VCutSwimsuit or Leotard");
-				clothing.hasBodywearStyle = true;
-			}
-			else if (Eq(a.Name(), "BodywearBriefHeight"))
-			{
-				clothing.bodywearBriefHeight = clamp(GetFloat(a), 0.45f, 1.15f);
-				clothing.hasBodywearBriefHeight = true;
-			}
-			else if (Eq(a.Name(), "BodywearBackCurve"))
-			{
-				clothing.bodywearBackCurve = clamp(GetFloat(a), 0.0f, 1.0f);
-				clothing.hasBodywearBackCurve = true;
-			}
-			else if (Eq(a.Name(), "BodywearCupRadius"))
-			{
-				clothing.bodywearCupRadius = clamp(GetFloat(a), 0.1f, 0.35f);
-				clothing.hasBodywearCupRadius = true;
-			}
-			else if (Eq(a.Name(), "BodywearMeshTop"))
-			{
-				cstr mt = GetString(a);
-				if (Eq(mt, "None") || Eq(mt, "Off")) clothing.bodywearMeshTop = Animatrix::ESwimsuitMeshTop::None;
-				else if (Eq(mt, "Sleeveless")) clothing.bodywearMeshTop = Animatrix::ESwimsuitMeshTop::Sleeveless;
-				else if (Eq(mt, "Sleeved")) clothing.bodywearMeshTop = Animatrix::ESwimsuitMeshTop::Sleeved;
-				else if (Eq(mt, "Underbust") || Eq(mt, "UnderbustTurtleneck")) clothing.bodywearMeshTop = Animatrix::ESwimsuitMeshTop::UnderbustTurtleneck;
-				else ThrowSex(d.S(), "BodywearMeshTop must be None, Sleeveless, Sleeved or Underbust");
-				clothing.hasBodywearMeshTop = true;
-			}
-			else if (Eq(a.Name(), "BodywearMeshTopSheerness"))
-			{
-				clothing.bodywearMeshTopSheerness = clamp(GetFloat(a), 0.0f, 1.0f);
-				clothing.hasBodywearMeshTopSheerness = true;
-			}
-			else if (Eq(a.Name(), "BodywearMeshTopColour") || Eq(a.Name(), "BodywearMeshCollarColour") || Eq(a.Name(), "BodywearMeshBodysuitColour"))
-			{
-				cstr hex = GetString(a);
-				if (hex[0] == '#') hex++;
-				auto hexNib = [](char ch) -> int32
+				case EClothingKey::ShirtGloss: clothing.shirt = clamp(GetFloat(a), 0.0f, 1.0f); break;
+				case EClothingKey::TrouserGloss: clothing.trousers = clamp(GetFloat(a), 0.0f, 1.0f); break;
+				case EClothingKey::SoleGloss: clothing.sole = clamp(GetFloat(a), 0.0f, 1.0f); break;
+				case EClothingKey::UpperGloss: clothing.upper = clamp(GetFloat(a), 0.0f, 1.0f); break;
+				case EClothingKey::ClothGloss: clothing.cloth = clamp(GetFloat(a), 0.0f, 1.0f); break;
+				case EClothingKey::Upper:
 				{
-					if (ch >= '0' && ch <= '9') return ch - '0';
-					if (ch >= 'a' && ch <= 'f') return 10 + (ch - 'a');
-					if (ch >= 'A' && ch <= 'F') return 10 + (ch - 'A');
-					return -1;
-				};
-				int32 nibs[6] = { -1, -1, -1, -1, -1, -1 };
-				bool valid = true;
-				for (int ni = 0; ni < 6; ni++)
-				{
-					if (hex[ni] == 0) { valid = false; break; }
-					nibs[ni] = hexNib(hex[ni]);
-					if (nibs[ni] < 0) { valid = false; break; }
+					cstr style = GetString(a);
+					if (Eq(style, "None")) clothing.upperStyle = Animatrix::EShoeUpperStyle::None;
+					else if (Eq(style, "Shoe")) clothing.upperStyle = Animatrix::EShoeUpperStyle::Shoe;
+					else if (Eq(style, "OpenToe") || Eq(style, "Open-Toe")) clothing.upperStyle = Animatrix::EShoeUpperStyle::OpenToe;
+					else if (Eq(style, "Sandal")) clothing.upperStyle = Animatrix::EShoeUpperStyle::Sandal;
+					else if (Eq(style, "Boot")) clothing.upperStyle = Animatrix::EShoeUpperStyle::Boot;
+					else if (Eq(style, "HeeledShoe") || Eq(style, "Heeled-Shoe")) clothing.upperStyle = Animatrix::EShoeUpperStyle::HeeledShoe;
+					else if (Eq(style, "Wellington")) clothing.upperStyle = Animatrix::EShoeUpperStyle::Wellington;
+					else ThrowSex(d.S(), "Upper must be None, Shoe, OpenToe, Sandal, Boot, HeeledShoe or Wellington");
+					clothing.hasUpperStyle = true;
 				}
-				if (!valid || hex[6] != 0) ThrowSex(d.S(), "%s must be a #RRGGBB hex colour", a.Name());
-				RGBAb col((uint8)((nibs[0] << 4) | nibs[1]), (uint8)((nibs[2] << 4) | nibs[3]), (uint8)((nibs[4] << 4) | nibs[5]), 255);
-				if (Eq(a.Name(), "BodywearMeshTopColour"))
+				break;
+				case EClothingKey::BootHeight:
 				{
-					clothing.bodywearMeshTopColour = col;
-					clothing.hasBodywearMeshTopColour = true;
+					clothing.bootHeight = clamp(GetFloat(a), 0.08f, 0.42f);
+					clothing.hasBootHeight = true;
 				}
-				else if (Eq(a.Name(), "BodywearMeshBodysuitColour"))
+				break;
+				case EClothingKey::HeelSlope:
 				{
-					clothing.bodywearMeshBodysuitColour = col;
-					clothing.hasBodywearMeshBodysuitColour = true;
+					clothing.heelSlope = clamp(GetFloat(a), 5.0f, 45.0f);
+					clothing.hasHeelSlope = true;
 				}
-				else
+				break;
+				case EClothingKey::WellingtonToeCap:
 				{
-					clothing.bodywearMeshCollarColour = col;
-					clothing.hasBodywearMeshCollarColour = true;
+					clothing.wellingtonToeCap = GetBool(a);
+					clothing.hasWellingtonToeCap = true;
 				}
-			}
-			else if (Eq(a.Name(), "BodywearMeshCollarSheerness"))
-			{
-				clothing.bodywearMeshCollarSheerness = clamp(GetFloat(a), 0.0f, 1.0f);
-				clothing.hasBodywearMeshCollarSheerness = true;
-			}
-			else if (Eq(a.Name(), "BodywearMeshCollarHeightMm"))
-			{
-				clothing.bodywearMeshCollarHeightMm = clamp(GetFloat(a), 10.0f, 30.0f);
-				clothing.hasBodywearMeshCollarHeightMm = true;
-			}
-			else if (Eq(a.Name(), "ModelMorphWaistNipPercent"))
-			{
-				clothing.modelMorphWaistNipPercent = clamp(GetFloat(a), 0.0f, 10.0f);
-				clothing.hasModelMorphWaistNipPercent = true;
-			}
-			else if (Eq(a.Name(), "ModelMorphWaistAbove"))
-			{
-				clothing.modelMorphWaistAbove = clamp(GetFloat(a), 0.02f, 0.30f);
-				clothing.hasModelMorphWaistAbove = true;
-			}
-			else if (Eq(a.Name(), "ModelMorphWaistBelow"))
-			{
-				clothing.modelMorphWaistBelow = clamp(GetFloat(a), 0.02f, 0.30f);
-				clothing.hasModelMorphWaistBelow = true;
-			}
-			else if (Eq(a.Name(), "ModelMorphUpperLeg"))
-			{
-				clothing.modelMorphUpperLeg = clamp(GetFloat(a), 0.0f, 0.5f);
-				clothing.hasModelMorphUpperLeg = true;
-			}
-			else if (Eq(a.Name(), "ModelMorphLowerLeg"))
-			{
-				clothing.modelMorphLowerLeg = clamp(GetFloat(a), 0.0f, 0.5f);
-				clothing.hasModelMorphLowerLeg = true;
-			}
-			else if (Eq(a.Name(), "ModelMorphBulk"))
-			{
-				clothing.modelMorphBulk = clamp(GetFloat(a), 0.75f, 2.0f);
-				clothing.hasModelMorphBulk = true;
-			}
-			else if (Eq(a.Name(), "ModelMorphTorsoLength"))
-			{
-				clothing.modelMorphTorsoLength = clamp(GetFloat(a), 0.75f, 1.25f);
-				clothing.hasModelMorphTorsoLength = true;
-			}
-			else if (Eq(a.Name(), "ModelMorphArmSize"))
-			{
-				clothing.modelMorphArmSize = clamp(GetFloat(a), 0.75f, 3.0f);
-				clothing.hasModelMorphArmSize = true;
-			}
-			else if (Eq(a.Name(), "ModelMorphHeadSize"))
-			{
-				clothing.modelMorphHeadSize = clamp(GetFloat(a), 1.0f, 1.2f);
-				clothing.hasModelMorphHeadSize = true;
-			}
-			else if (Eq(a.Name(), "ModelMorphLegSize"))
-			{
-				clothing.modelMorphLegSize = clamp(GetFloat(a), 0.8f, 1.5f);
-				clothing.hasModelMorphLegSize = true;
-			}
-			else if (Eq(a.Name(), "ModelMorphTShape"))
-			{
-				clothing.modelMorphTShape = clamp(GetFloat(a), 0.0f, 0.25f);
-				clothing.hasModelMorphTShape = true;
-			}
-			else if (Eq(a.Name(), "HeadwearType"))
-			{
-				cstr hw = GetString(a);
-				if (Eq(hw, "None")) clothing.armour.headwear.type = Animatrix::EHeadwearType::None;
-				else if (Eq(hw, "Bowler")) clothing.armour.headwear.type = Animatrix::EHeadwearType::Bowler;
-				else if (Eq(hw, "TopHat")) clothing.armour.headwear.type = Animatrix::EHeadwearType::TopHat;
-				else if (Eq(hw, "Armet")) clothing.armour.headwear.type = Animatrix::EHeadwearType::Armet;
-				else if (Eq(hw, "Bascinet")) clothing.armour.headwear.type = Animatrix::EHeadwearType::Bascinet;
-				else if (Eq(hw, "PokeBonnet")) clothing.armour.headwear.type = Animatrix::EHeadwearType::PokeBonnet;
-				else if (Eq(hw, "SpoonBonnet")) clothing.armour.headwear.type = Animatrix::EHeadwearType::SpoonBonnet;
-				else if (Eq(hw, "CapoteBonnet")) clothing.armour.headwear.type = Animatrix::EHeadwearType::CapoteBonnet;
-				else ThrowSex(d.S(), "Unknown HeadwearType %s", hw);
-				clothing.hasArmour = true;
-			}
-			else if (Eq(a.Name(), "HeadwearScale")) { clothing.armour.headwear.scale = clamp(GetFloat(a), 0.70f, 1.40f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "HeadwearClearance")) { clothing.armour.headwear.clearance = clamp(GetFloat(a), 0.0f, 0.030f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "HeadwearVerticalOffset")) { clothing.armour.headwear.verticalOffset = clamp(GetFloat(a), -0.06f, 0.06f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "HeadwearTilt")) { clothing.armour.headwear.tiltDegrees = clamp(GetFloat(a), -25.0f, 25.0f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "HeadwearThickness")) { clothing.armour.headwear.thickness = clamp(GetFloat(a), 0.001f, 0.015f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "HeadwearCrownHeight")) { clothing.armour.headwear.crownHeight = clamp(GetFloat(a), 0.06f, 0.30f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "HeadwearBrimWidth")) { clothing.armour.headwear.brimWidth = clamp(GetFloat(a), 0.01f, 0.12f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "HeadwearBrimCurl")) { clothing.armour.headwear.brimCurl = clamp(GetFloat(a), 0.0f, 1.0f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "HeadwearCrownFlare")) { clothing.armour.headwear.crownFlare = clamp(GetFloat(a), -0.15f, 0.25f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "HeadwearRingCount")) { clothing.armour.headwear.ringCount = clamp((int32)(GetFloat(a) + 0.5f), 6, 20); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "HeadwearEyeSlotHeight")) { clothing.armour.headwear.eyeSlotHeight = clamp(GetFloat(a), 0.006f, 0.035f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "HeadwearEyeSlotAngle")) { clothing.armour.headwear.eyeSlotAngleDeg = clamp(GetFloat(a), 25.0f, 90.0f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "HeadwearVisorProjection")) { clothing.armour.headwear.visorProjection = clamp(GetFloat(a), 0.0f, 0.08f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "HeadwearCrownPoint")) { clothing.armour.headwear.crownPoint = clamp(GetFloat(a), 0.0f, 0.12f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "HeadwearNasalLength")) { clothing.armour.headwear.nasalLength = clamp(GetFloat(a), 0.03f, 0.14f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "HeadwearNasalWidth")) { clothing.armour.headwear.nasalWidth = clamp(GetFloat(a), 0.006f, 0.035f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "HeadwearNasalProjection")) { clothing.armour.headwear.nasalProjection = clamp(GetFloat(a), 0.004f, 0.045f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "HeadwearBonnetBrimDepth")) { clothing.armour.headwear.bonnetBrimDepth = clamp(GetFloat(a), 0.03f, 0.20f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "HeadwearBonnetBrimFlare")) { clothing.armour.headwear.bonnetBrimFlare = clamp(GetFloat(a), -0.20f, 0.80f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "HeadwearBonnetCrownHeight")) { clothing.armour.headwear.bonnetCrownHeight = clamp(GetFloat(a), 0.0f, 0.12f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "HeadwearBonnetRibbonLength")) { clothing.armour.headwear.bonnetRibbonLength = clamp(GetFloat(a), 0.0f, 0.35f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "HeadwearGloss")) { clothing.armour.headwear.gloss = clamp(GetFloat(a), 0.0f, 1.0f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourCuirass")) { clothing.armour.showCuirass = GetBool(a); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourShoulderStraps")) { clothing.armour.showShoulderStraps = GetBool(a); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourCuirassClearance")) { clothing.armour.cuirassClearance = clamp(GetFloat(a), 0.002f, 0.030f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourCuirassThickness")) { clothing.armour.cuirassThickness = clamp(GetFloat(a), 0.001f, 0.015f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourCuirassLowerTrim")) { clothing.armour.cuirassLowerTrim = clamp(GetFloat(a), 0.0f, 0.55f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourCuirassUpperTrim")) { clothing.armour.cuirassUpperTrim = clamp(GetFloat(a), 0.55f, 1.0f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourStrapWidth")) { clothing.armour.strapWidth = clamp(GetFloat(a), 0.010f, 0.070f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourStrapThickness")) { clothing.armour.strapThickness = clamp(GetFloat(a), 0.001f, 0.012f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourCuisse")) { clothing.armour.showCuisse = GetBool(a); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourPoleyn")) { clothing.armour.showPoleyn = GetBool(a); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourGreave")) { clothing.armour.showGreave = GetBool(a); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourLegRingCount")) { clothing.armour.legRingCount = clamp((int32)(GetFloat(a) + 0.5f), 3, 14); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourLegClearance")) { clothing.armour.legClearance = clamp(GetFloat(a), 0.002f, 0.025f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourLegThickness")) { clothing.armour.legThickness = clamp(GetFloat(a), 0.001f, 0.012f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourPoleynRadius")) { clothing.armour.poleynRadius = clamp(GetFloat(a), 0.004f, 0.045f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourRerebrace")) { clothing.armour.showRerebrace = GetBool(a); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourCouter")) { clothing.armour.showCouter = GetBool(a); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourVambrace")) { clothing.armour.showVambrace = GetBool(a); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourArmRingCount")) { clothing.armour.armRingCount = clamp((int32)(GetFloat(a) + 0.5f), 3, 12); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourArmClearance")) { clothing.armour.armClearance = clamp(GetFloat(a), 0.002f, 0.025f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourArmThickness")) { clothing.armour.armThickness = clamp(GetFloat(a), 0.001f, 0.012f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourCouterRadius")) { clothing.armour.couterRadius = clamp(GetFloat(a), 0.004f, 0.035f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourGauntlets")) { clothing.armour.showGauntlets = GetBool(a); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourGauntletClearance")) { clothing.armour.gauntletClearance = clamp(GetFloat(a), 0.001f, 0.012f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourGauntletThickness")) { clothing.armour.gauntletThickness = clamp(GetFloat(a), 0.001f, 0.008f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourFingerStrapWidth")) { clothing.armour.fingerStrapWidth = clamp(GetFloat(a), 0.003f, 0.016f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourFingerStrapThickness")) { clothing.armour.fingerStrapThickness = clamp(GetFloat(a), 0.001f, 0.006f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourMetalGloss")) { clothing.armour.metalGloss = clamp(GetFloat(a), 0.0f, 1.0f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourSabatons")) { clothing.armour.showSabatons = GetBool(a); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourSabatonLameCount")) { clothing.armour.sabatonLameCount = clamp((int32)GetFloat(a), 3, 10); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourSabatonLameThickness")) { clothing.armour.sabatonLameThickness = clamp(GetFloat(a), 0.002f, 0.008f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourSabatonCuffHeight")) { clothing.armour.sabatonCuffHeight = clamp(GetFloat(a), 0.08f, 0.24f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourSabatonToePoint")) { clothing.armour.sabatonToePoint = clamp(GetFloat(a), 0.0f, 0.045f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourShieldType"))
-			{
-				cstr st = GetString(a);
-				if (Eq(st, "None")) clothing.armour.shieldType = Animatrix::ArmourSettings::EShieldType::None;
-				else if (Eq(st, "Buckler")) clothing.armour.shieldType = Animatrix::ArmourSettings::EShieldType::Buckler;
-				else if (Eq(st, "Heater")) clothing.armour.shieldType = Animatrix::ArmourSettings::EShieldType::Heater;
-				else if (Eq(st, "Kite")) clothing.armour.shieldType = Animatrix::ArmourSettings::EShieldType::Kite;
-				else if (Eq(st, "Round")) clothing.armour.shieldType = Animatrix::ArmourSettings::EShieldType::Round;
-				clothing.hasArmour = true;
-			}
-			else if (Eq(a.Name(), "ArmourShieldScale")) { clothing.armour.shieldScale = clamp(GetFloat(a), 0.6f, 1.6f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourShieldThickness")) { clothing.armour.shieldThickness = clamp(GetFloat(a), 0.005f, 0.030f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourShieldCurvature")) { clothing.armour.shieldCurvature = clamp(GetFloat(a), 0.0f, 1.0f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourShieldBossRadius")) { clothing.armour.shieldBossRadius = clamp(GetFloat(a), 0.025f, 0.140f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourShieldFaceGloss")) { clothing.armour.shieldFaceGloss = clamp(GetFloat(a), 0.0f, 1.0f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourMailSize")) { clothing.armour.mailSize = clamp(GetFloat(a), 0.006f, 0.040f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourMailDensity")) { clothing.armour.mailDensity = clamp(GetFloat(a), 0.4f, 2.5f); clothing.hasArmour = true; }
-			else if (Eq(a.Name(), "ArmourMailType"))
-			{
-				cstr mt = GetString(a);
-				if (Eq(mt, "Chainmail")) clothing.armour.mailType = Animatrix::ArmourSettings::EMailType::Chainmail;
-				else if (Eq(mt, "Scale") || Eq(mt, "ScaleMail")) clothing.armour.mailType = Animatrix::ArmourSettings::EMailType::Scale;
-				else clothing.armour.mailType = Animatrix::ArmourSettings::EMailType::None;
-				clothing.hasArmour = true;
-			}
-			else if (Eq(a.Name(), "HeadwearColour") || Eq(a.Name(), "HeadwearTrimColour") || Eq(a.Name(), "ArmourMetalColour") || Eq(a.Name(), "ArmourStrapColour") || Eq(a.Name(), "ArmourShieldFaceColour") || Eq(a.Name(), "ArmourMailColour"))
-			{
+				break;
+				case EClothingKey::WellingtonToeCapThickness:
+				{
+					clothing.wellingtonToeCapThickness = clamp(GetFloat(a), 0.001f, 0.003f);
+					clothing.hasWellingtonToeCapThickness = true;
+				}
+				break;
+				case EClothingKey::TightsSheerness:
+				{
+					clothing.tightsSheerness = clamp(GetFloat(a), 0.0f, 1.0f);
+					clothing.hasTightsSheerness = true;
+				}
+				break;
+				case EClothingKey::TightsGloss:
+				{
+					clothing.tightsGloss = clamp(GetFloat(a), 0.0f, 1.0f);
+					clothing.hasTightsGloss = true;
+				}
+				break;
+				case EClothingKey::TightsBandHeightMm:
+				{
+					clothing.tightsBandHeightMm = clamp(GetFloat(a), 10.0f, 60.0f);
+					clothing.hasTightsBandHeightMm = true;
+				}
+				break;
+				case EClothingKey::TightsBandThicknessMm:
+				{
+					clothing.tightsBandThicknessMm = clamp(GetFloat(a), 0.5f, 5.0f);
+					clothing.hasTightsBandThicknessMm = true;
+				}
+				break;
+				case EClothingKey::BodywearSheerness:
+				{
+					clothing.bodywearSheerness = clamp(GetFloat(a), 0.0f, 1.0f);
+					clothing.hasBodywearSheerness = true;
+				}
+				break;
+				case EClothingKey::BodywearGloss:
+				{
+					clothing.bodywearGloss = clamp(GetFloat(a), 0.0f, 1.0f);
+					clothing.hasBodywearGloss = true;
+				}
+				break;
+				case EClothingKey::BodywearVCutAngleDegrees:
+				{
+					clothing.bodywearVCutAngleDegrees = clamp(GetFloat(a), 30.0f, 60.0f);
+					clothing.hasBodywearVCutAngle = true;
+				}
+				break;
+				case EClothingKey::BodywearStyle:
+				{
+					cstr style = GetString(a);
+					if (Eq(style, "VCutBriefs") || Eq(style, "V cut briefs")) clothing.bodywearStyle = Animatrix::EBodywearStyle::VCutBriefs;
+					else if (Eq(style, "VCutSwimsuit") || Eq(style, "V cut swimsuit")) clothing.bodywearStyle = Animatrix::EBodywearStyle::VCutSwimsuit;
+					else if (Eq(style, "Leotard")) clothing.bodywearStyle = Animatrix::EBodywearStyle::Leotard;
+					else ThrowSex(d.S(), "BodywearStyle must be VCutBriefs, VCutSwimsuit or Leotard");
+					clothing.hasBodywearStyle = true;
+				}
+				break;
+				case EClothingKey::BodywearBriefHeight:
+				{
+					clothing.bodywearBriefHeight = clamp(GetFloat(a), 0.45f, 1.15f);
+					clothing.hasBodywearBriefHeight = true;
+				}
+				break;
+				case EClothingKey::BodywearBackCurve:
+				{
+					clothing.bodywearBackCurve = clamp(GetFloat(a), 0.0f, 1.0f);
+					clothing.hasBodywearBackCurve = true;
+				}
+				break;
+				case EClothingKey::BodywearCupRadius:
+				{
+					clothing.bodywearCupRadius = clamp(GetFloat(a), 0.1f, 0.35f);
+					clothing.hasBodywearCupRadius = true;
+				}
+				break;
+				case EClothingKey::BodywearMeshTop:
+				{
+					cstr mt = GetString(a);
+					if (Eq(mt, "None") || Eq(mt, "Off")) clothing.bodywearMeshTop = Animatrix::ESwimsuitMeshTop::None;
+					else if (Eq(mt, "Sleeveless")) clothing.bodywearMeshTop = Animatrix::ESwimsuitMeshTop::Sleeveless;
+					else if (Eq(mt, "Sleeved")) clothing.bodywearMeshTop = Animatrix::ESwimsuitMeshTop::Sleeved;
+					else if (Eq(mt, "Underbust") || Eq(mt, "UnderbustTurtleneck")) clothing.bodywearMeshTop = Animatrix::ESwimsuitMeshTop::UnderbustTurtleneck;
+					else ThrowSex(d.S(), "BodywearMeshTop must be None, Sleeveless, Sleeved or Underbust");
+					clothing.hasBodywearMeshTop = true;
+				}
+				break;
+				case EClothingKey::BodywearMeshTopSheerness:
+				{
+					clothing.bodywearMeshTopSheerness = clamp(GetFloat(a), 0.0f, 1.0f);
+					clothing.hasBodywearMeshTopSheerness = true;
+				}
+				break;
+				case EClothingKey::BodywearMeshColours:
+				{
+					cstr hex = GetString(a);
+					if (hex[0] == '#') hex++;
+					auto hexNib = [](char ch) -> int32
+					{
+						if (ch >= '0' && ch <= '9') return ch - '0';
+						if (ch >= 'a' && ch <= 'f') return 10 + (ch - 'a');
+						if (ch >= 'A' && ch <= 'F') return 10 + (ch - 'A');
+						return -1;
+					};
+					int32 nibs[6] = { -1, -1, -1, -1, -1, -1 };
+					bool valid = true;
+					for (int ni = 0; ni < 6; ni++)
+					{
+						if (hex[ni] == 0) { valid = false; break; }
+						nibs[ni] = hexNib(hex[ni]);
+						if (nibs[ni] < 0) { valid = false; break; }
+					}
+					if (!valid || hex[6] != 0) ThrowSex(d.S(), "%s must be a #RRGGBB hex colour", a.Name());
+					RGBAb col((uint8)((nibs[0] << 4) | nibs[1]), (uint8)((nibs[2] << 4) | nibs[3]), (uint8)((nibs[4] << 4) | nibs[5]), 255);
+					if (Eq(a.Name(), "BodywearMeshTopColour"))
+					{
+						clothing.bodywearMeshTopColour = col;
+						clothing.hasBodywearMeshTopColour = true;
+					}
+					else if (Eq(a.Name(), "BodywearMeshBodysuitColour"))
+					{
+						clothing.bodywearMeshBodysuitColour = col;
+						clothing.hasBodywearMeshBodysuitColour = true;
+					}
+					else
+					{
+						clothing.bodywearMeshCollarColour = col;
+						clothing.hasBodywearMeshCollarColour = true;
+					}
+				}
+				break;
+				case EClothingKey::BodywearMeshCollarSheerness:
+				{
+					clothing.bodywearMeshCollarSheerness = clamp(GetFloat(a), 0.0f, 1.0f);
+					clothing.hasBodywearMeshCollarSheerness = true;
+				}
+				break;
+				case EClothingKey::BodywearMeshCollarHeightMm:
+				{
+					clothing.bodywearMeshCollarHeightMm = clamp(GetFloat(a), 10.0f, 30.0f);
+					clothing.hasBodywearMeshCollarHeightMm = true;
+				}
+				break;
+				case EClothingKey::ModelMorphWaistNipPercent:
+				{
+					clothing.modelMorphWaistNipPercent = clamp(GetFloat(a), 0.0f, 10.0f);
+					clothing.hasModelMorphWaistNipPercent = true;
+				}
+				break;
+				case EClothingKey::ModelMorphWaistAbove:
+				{
+					clothing.modelMorphWaistAbove = clamp(GetFloat(a), 0.02f, 0.30f);
+					clothing.hasModelMorphWaistAbove = true;
+				}
+				break;
+				case EClothingKey::ModelMorphWaistBelow:
+				{
+					clothing.modelMorphWaistBelow = clamp(GetFloat(a), 0.02f, 0.30f);
+					clothing.hasModelMorphWaistBelow = true;
+				}
+				break;
+				case EClothingKey::ModelMorphUpperLeg:
+				{
+					clothing.modelMorphUpperLeg = clamp(GetFloat(a), 0.0f, 0.5f);
+					clothing.hasModelMorphUpperLeg = true;
+				}
+				break;
+				case EClothingKey::ModelMorphLowerLeg:
+				{
+					clothing.modelMorphLowerLeg = clamp(GetFloat(a), 0.0f, 0.5f);
+					clothing.hasModelMorphLowerLeg = true;
+				}
+				break;
+				case EClothingKey::ModelMorphBulk:
+				{
+					clothing.modelMorphBulk = clamp(GetFloat(a), 0.75f, 2.0f);
+					clothing.hasModelMorphBulk = true;
+				}
+				break;
+				case EClothingKey::ModelMorphTorsoLength:
+				{
+					clothing.modelMorphTorsoLength = clamp(GetFloat(a), 0.75f, 1.25f);
+					clothing.hasModelMorphTorsoLength = true;
+				}
+				break;
+				case EClothingKey::ModelMorphArmSize:
+				{
+					clothing.modelMorphArmSize = clamp(GetFloat(a), 0.75f, 3.0f);
+					clothing.hasModelMorphArmSize = true;
+				}
+				break;
+				case EClothingKey::ModelMorphHeadSize:
+				{
+					clothing.modelMorphHeadSize = clamp(GetFloat(a), 1.0f, 1.2f);
+					clothing.hasModelMorphHeadSize = true;
+				}
+				break;
+				case EClothingKey::ModelMorphLegSize:
+				{
+					clothing.modelMorphLegSize = clamp(GetFloat(a), 0.8f, 1.5f);
+					clothing.hasModelMorphLegSize = true;
+				}
+				break;
+				case EClothingKey::ModelMorphTShape:
+				{
+					clothing.modelMorphTShape = clamp(GetFloat(a), 0.0f, 0.25f);
+					clothing.hasModelMorphTShape = true;
+				}
+				break;
+				case EClothingKey::HeadwearType:
+				{
+					cstr hw = GetString(a);
+					if (Eq(hw, "None")) clothing.armour.headwear.type = Animatrix::EHeadwearType::None;
+					else if (Eq(hw, "Bowler")) clothing.armour.headwear.type = Animatrix::EHeadwearType::Bowler;
+					else if (Eq(hw, "TopHat")) clothing.armour.headwear.type = Animatrix::EHeadwearType::TopHat;
+					else if (Eq(hw, "Armet")) clothing.armour.headwear.type = Animatrix::EHeadwearType::Armet;
+					else if (Eq(hw, "Bascinet")) clothing.armour.headwear.type = Animatrix::EHeadwearType::Bascinet;
+					else if (Eq(hw, "PokeBonnet")) clothing.armour.headwear.type = Animatrix::EHeadwearType::PokeBonnet;
+					else if (Eq(hw, "SpoonBonnet")) clothing.armour.headwear.type = Animatrix::EHeadwearType::SpoonBonnet;
+					else if (Eq(hw, "CapoteBonnet")) clothing.armour.headwear.type = Animatrix::EHeadwearType::CapoteBonnet;
+					else ThrowSex(d.S(), "Unknown HeadwearType %s", hw);
+					clothing.hasArmour = true;
+				}
+				break;
+				case EClothingKey::HeadwearScale:
+				{ clothing.armour.headwear.scale = clamp(GetFloat(a), 0.70f, 1.40f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::HeadwearClearance:
+				{ clothing.armour.headwear.clearance = clamp(GetFloat(a), 0.0f, 0.030f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::HeadwearVerticalOffset:
+				{ clothing.armour.headwear.verticalOffset = clamp(GetFloat(a), -0.06f, 0.06f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::HeadwearTilt:
+				{ clothing.armour.headwear.tiltDegrees = clamp(GetFloat(a), -25.0f, 25.0f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::HeadwearThickness:
+				{ clothing.armour.headwear.thickness = clamp(GetFloat(a), 0.001f, 0.015f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::HeadwearCrownHeight:
+				{ clothing.armour.headwear.crownHeight = clamp(GetFloat(a), 0.06f, 0.30f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::HeadwearBrimWidth:
+				{ clothing.armour.headwear.brimWidth = clamp(GetFloat(a), 0.01f, 0.12f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::HeadwearBrimCurl:
+				{ clothing.armour.headwear.brimCurl = clamp(GetFloat(a), 0.0f, 1.0f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::HeadwearCrownFlare:
+				{ clothing.armour.headwear.crownFlare = clamp(GetFloat(a), -0.15f, 0.25f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::HeadwearRingCount:
+				{ clothing.armour.headwear.ringCount = clamp((int32)(GetFloat(a) + 0.5f), 6, 20); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::HeadwearEyeSlotHeight:
+				{ clothing.armour.headwear.eyeSlotHeight = clamp(GetFloat(a), 0.006f, 0.035f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::HeadwearEyeSlotAngle:
+				{ clothing.armour.headwear.eyeSlotAngleDeg = clamp(GetFloat(a), 25.0f, 90.0f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::HeadwearVisorProjection:
+				{ clothing.armour.headwear.visorProjection = clamp(GetFloat(a), 0.0f, 0.08f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::HeadwearCrownPoint:
+				{ clothing.armour.headwear.crownPoint = clamp(GetFloat(a), 0.0f, 0.12f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::HeadwearNasalLength:
+				{ clothing.armour.headwear.nasalLength = clamp(GetFloat(a), 0.03f, 0.14f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::HeadwearNasalWidth:
+				{ clothing.armour.headwear.nasalWidth = clamp(GetFloat(a), 0.006f, 0.035f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::HeadwearNasalProjection:
+				{ clothing.armour.headwear.nasalProjection = clamp(GetFloat(a), 0.004f, 0.045f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::HeadwearBonnetBrimDepth:
+				{ clothing.armour.headwear.bonnetBrimDepth = clamp(GetFloat(a), 0.03f, 0.20f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::HeadwearBonnetBrimFlare:
+				{ clothing.armour.headwear.bonnetBrimFlare = clamp(GetFloat(a), -0.20f, 0.80f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::HeadwearBonnetCrownHeight:
+				{ clothing.armour.headwear.bonnetCrownHeight = clamp(GetFloat(a), 0.0f, 0.12f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::HeadwearBonnetRibbonLength:
+				{ clothing.armour.headwear.bonnetRibbonLength = clamp(GetFloat(a), 0.0f, 0.35f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::HeadwearGloss:
+				{ clothing.armour.headwear.gloss = clamp(GetFloat(a), 0.0f, 1.0f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourCuirass:
+				{ clothing.armour.showCuirass = GetBool(a); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourShoulderStraps:
+				{ clothing.armour.showShoulderStraps = GetBool(a); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourCuirassClearance:
+				{ clothing.armour.cuirassClearance = clamp(GetFloat(a), 0.002f, 0.030f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourCuirassThickness:
+				{ clothing.armour.cuirassThickness = clamp(GetFloat(a), 0.001f, 0.015f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourCuirassLowerTrim:
+				{ clothing.armour.cuirassLowerTrim = clamp(GetFloat(a), 0.0f, 0.55f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourCuirassUpperTrim:
+				{ clothing.armour.cuirassUpperTrim = clamp(GetFloat(a), 0.55f, 1.0f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourStrapWidth:
+				{ clothing.armour.strapWidth = clamp(GetFloat(a), 0.010f, 0.070f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourStrapThickness:
+				{ clothing.armour.strapThickness = clamp(GetFloat(a), 0.001f, 0.012f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourCuisse:
+				{ clothing.armour.showCuisse = GetBool(a); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourPoleyn:
+				{ clothing.armour.showPoleyn = GetBool(a); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourGreave:
+				{ clothing.armour.showGreave = GetBool(a); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourLegRingCount:
+				{ clothing.armour.legRingCount = clamp((int32)(GetFloat(a) + 0.5f), 3, 14); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourLegClearance:
+				{ clothing.armour.legClearance = clamp(GetFloat(a), 0.002f, 0.025f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourLegThickness:
+				{ clothing.armour.legThickness = clamp(GetFloat(a), 0.001f, 0.012f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourPoleynRadius:
+				{ clothing.armour.poleynRadius = clamp(GetFloat(a), 0.004f, 0.045f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourRerebrace:
+				{ clothing.armour.showRerebrace = GetBool(a); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourCouter:
+				{ clothing.armour.showCouter = GetBool(a); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourVambrace:
+				{ clothing.armour.showVambrace = GetBool(a); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourArmRingCount:
+				{ clothing.armour.armRingCount = clamp((int32)(GetFloat(a) + 0.5f), 3, 12); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourArmClearance:
+				{ clothing.armour.armClearance = clamp(GetFloat(a), 0.002f, 0.025f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourArmThickness:
+				{ clothing.armour.armThickness = clamp(GetFloat(a), 0.001f, 0.012f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourCouterRadius:
+				{ clothing.armour.couterRadius = clamp(GetFloat(a), 0.004f, 0.035f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourGauntlets:
+				{ clothing.armour.showGauntlets = GetBool(a); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourGauntletClearance:
+				{ clothing.armour.gauntletClearance = clamp(GetFloat(a), 0.001f, 0.012f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourGauntletThickness:
+				{ clothing.armour.gauntletThickness = clamp(GetFloat(a), 0.001f, 0.008f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourFingerStrapWidth:
+				{ clothing.armour.fingerStrapWidth = clamp(GetFloat(a), 0.003f, 0.016f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourFingerStrapThickness:
+				{ clothing.armour.fingerStrapThickness = clamp(GetFloat(a), 0.001f, 0.006f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourMetalGloss:
+				{ clothing.armour.metalGloss = clamp(GetFloat(a), 0.0f, 1.0f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourSabatons:
+				{ clothing.armour.showSabatons = GetBool(a); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourSabatonLameCount:
+				{ clothing.armour.sabatonLameCount = clamp((int32)GetFloat(a), 3, 10); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourSabatonLameThickness:
+				{ clothing.armour.sabatonLameThickness = clamp(GetFloat(a), 0.002f, 0.008f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourSabatonCuffHeight:
+				{ clothing.armour.sabatonCuffHeight = clamp(GetFloat(a), 0.08f, 0.24f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourSabatonToePoint:
+				{ clothing.armour.sabatonToePoint = clamp(GetFloat(a), 0.0f, 0.045f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourShieldType:
+				{
+					cstr st = GetString(a);
+					if (Eq(st, "None")) clothing.armour.shieldType = Animatrix::ArmourSettings::EShieldType::None;
+					else if (Eq(st, "Buckler")) clothing.armour.shieldType = Animatrix::ArmourSettings::EShieldType::Buckler;
+					else if (Eq(st, "Heater")) clothing.armour.shieldType = Animatrix::ArmourSettings::EShieldType::Heater;
+					else if (Eq(st, "Kite")) clothing.armour.shieldType = Animatrix::ArmourSettings::EShieldType::Kite;
+					else if (Eq(st, "Round")) clothing.armour.shieldType = Animatrix::ArmourSettings::EShieldType::Round;
+					clothing.hasArmour = true;
+				}
+				break;
+				case EClothingKey::ArmourShieldScale:
+				{ clothing.armour.shieldScale = clamp(GetFloat(a), 0.6f, 1.6f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourShieldThickness:
+				{ clothing.armour.shieldThickness = clamp(GetFloat(a), 0.005f, 0.030f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourShieldCurvature:
+				{ clothing.armour.shieldCurvature = clamp(GetFloat(a), 0.0f, 1.0f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourShieldBossRadius:
+				{ clothing.armour.shieldBossRadius = clamp(GetFloat(a), 0.025f, 0.140f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourShieldFaceGloss:
+				{ clothing.armour.shieldFaceGloss = clamp(GetFloat(a), 0.0f, 1.0f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourMailSize:
+				{ clothing.armour.mailSize = clamp(GetFloat(a), 0.006f, 0.040f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourMailDensity:
+				{ clothing.armour.mailDensity = clamp(GetFloat(a), 0.4f, 2.5f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ArmourMailType:
+				{
+					cstr mt = GetString(a);
+					if (Eq(mt, "Chainmail")) clothing.armour.mailType = Animatrix::ArmourSettings::EMailType::Chainmail;
+					else if (Eq(mt, "Scale") || Eq(mt, "ScaleMail")) clothing.armour.mailType = Animatrix::ArmourSettings::EMailType::Scale;
+					else clothing.armour.mailType = Animatrix::ArmourSettings::EMailType::None;
+					clothing.hasArmour = true;
+				}
+				break;
+				case EClothingKey::HeadwearAndArmourColours:
+				{
+					cstr hex = GetString(a);
+					if (hex[0] == '#') hex++;
+					auto hexNib = [](char ch) -> int32 { if (ch >= '0' && ch <= '9') return ch - '0'; if (ch >= 'a' && ch <= 'f') return 10 + ch - 'a'; if (ch >= 'A' && ch <= 'F') return 10 + ch - 'A'; return -1; };
+					int32 nibs[6] = { 0 };
+					bool valid = true;
+					for (int32 ni = 0; ni < 6; ni++) { nibs[ni] = hexNib(hex[ni]); if (nibs[ni] < 0) { valid = false; break; } }
+					if (!valid || hex[6] != 0) ThrowSex(d.S(), "%s must be a #RRGGBB hex colour", a.Name());
+					RGBAb col((uint8)((nibs[0] << 4) | nibs[1]), (uint8)((nibs[2] << 4) | nibs[3]), (uint8)((nibs[4] << 4) | nibs[5]), 255);
+					if (Eq(a.Name(), "HeadwearColour")) clothing.armour.headwear.colour = col;
+					else if (Eq(a.Name(), "HeadwearTrimColour")) clothing.armour.headwear.trimColour = col;
+					else if (Eq(a.Name(), "ArmourMetalColour")) clothing.armour.metalColour = col;
+					else if (Eq(a.Name(), "ArmourStrapColour")) clothing.armour.strapColour = col;
+					else if (Eq(a.Name(), "ArmourShieldFaceColour")) clothing.armour.shieldFaceColour = col;
+					else clothing.armour.mailColour = col;
+					clothing.hasArmour = true;
+				}
+				break;
+				case EClothingKey::ButtonsSleeveEnds:
+				{ clothing.armour.buttons.sleeveEnds = Eq(GetString(a), "true"); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ButtonsShirtFront:
+				{ clothing.armour.buttons.shirtFront = Eq(GetString(a), "true"); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ButtonsCollar:
+				{ clothing.armour.buttons.collar = Eq(GetString(a), "true"); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ButtonsHalterTop:
+				{ clothing.armour.buttons.halterTop = Eq(GetString(a), "true"); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ButtonSizeMm:
+				{ clothing.armour.buttons.sizeMm = clamp(GetFloat(a), 4.0f, 30.0f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ButtonSpacingMm:
+				{ clothing.armour.buttons.spacingMm = clamp(GetFloat(a), 6.0f, 80.0f); clothing.hasArmour = true; }
+				break;
+				case EClothingKey::ButtonColour:
+				{
 				cstr hex = GetString(a);
 				if (hex[0] == '#') hex++;
 				auto hexNib = [](char ch) -> int32 { if (ch >= '0' && ch <= '9') return ch - '0'; if (ch >= 'a' && ch <= 'f') return 10 + ch - 'a'; if (ch >= 'A' && ch <= 'F') return 10 + ch - 'A'; return -1; };
@@ -950,117 +1436,127 @@ namespace
 				bool valid = true;
 				for (int32 ni = 0; ni < 6; ni++) { nibs[ni] = hexNib(hex[ni]); if (nibs[ni] < 0) { valid = false; break; } }
 				if (!valid || hex[6] != 0) ThrowSex(d.S(), "%s must be a #RRGGBB hex colour", a.Name());
-				RGBAb col((uint8)((nibs[0] << 4) | nibs[1]), (uint8)((nibs[2] << 4) | nibs[3]), (uint8)((nibs[4] << 4) | nibs[5]), 255);
-				if (Eq(a.Name(), "HeadwearColour")) clothing.armour.headwear.colour = col;
-				else if (Eq(a.Name(), "HeadwearTrimColour")) clothing.armour.headwear.trimColour = col;
-				else if (Eq(a.Name(), "ArmourMetalColour")) clothing.armour.metalColour = col;
-				else if (Eq(a.Name(), "ArmourStrapColour")) clothing.armour.strapColour = col;
-				else if (Eq(a.Name(), "ArmourShieldFaceColour")) clothing.armour.shieldFaceColour = col;
-				else clothing.armour.mailColour = col;
+				clothing.armour.buttons.colour = RGBAb((uint8)((nibs[0] << 4) | nibs[1]), (uint8)((nibs[2] << 4) | nibs[3]), (uint8)((nibs[4] << 4) | nibs[5]), 255);
 				clothing.hasArmour = true;
 			}
-			else if (Eq(a.Name(), "BodywearLeotardSleeve"))
-			{
-				cstr sl = GetString(a);
-				if (Eq(sl, "Sleeveless")) clothing.bodywearLeotardSleeve = Animatrix::ELeotardSleeve::Sleeveless;
-				else if (Eq(sl, "Cap")) clothing.bodywearLeotardSleeve = Animatrix::ELeotardSleeve::Cap;
-				else if (Eq(sl, "Short")) clothing.bodywearLeotardSleeve = Animatrix::ELeotardSleeve::Short;
-				else if (Eq(sl, "Long")) clothing.bodywearLeotardSleeve = Animatrix::ELeotardSleeve::Long;
-				else if (Eq(sl, "MeshBodysuit"))
+				break;
+				case EClothingKey::BodywearLeotardSleeve:
 				{
-					clothing.bodywearLeotardSleeve = Animatrix::ELeotardSleeve::Long;
-					clothing.bodywearMeshBodysuit = true;
+					cstr sl = GetString(a);
+					if (Eq(sl, "Sleeveless")) clothing.bodywearLeotardSleeve = Animatrix::ELeotardSleeve::Sleeveless;
+					else if (Eq(sl, "Cap")) clothing.bodywearLeotardSleeve = Animatrix::ELeotardSleeve::Cap;
+					else if (Eq(sl, "Short")) clothing.bodywearLeotardSleeve = Animatrix::ELeotardSleeve::Short;
+					else if (Eq(sl, "Long")) clothing.bodywearLeotardSleeve = Animatrix::ELeotardSleeve::Long;
+					else if (Eq(sl, "MeshBodysuit"))
+					{
+						clothing.bodywearLeotardSleeve = Animatrix::ELeotardSleeve::Long;
+						clothing.bodywearMeshBodysuit = true;
+						clothing.hasBodywearMeshBodysuit = true;
+					}
+					else ThrowSex(d.S(), "BodywearLeotardSleeve must be Sleeveless, Cap, Short, Long or MeshBodysuit");
+					clothing.hasBodywearLeotardSleeve = true;
+				}
+				break;
+				case EClothingKey::BodywearMeshBodysuit:
+				{
+					clothing.bodywearMeshBodysuit = GetBool(a);
 					clothing.hasBodywearMeshBodysuit = true;
 				}
-				else ThrowSex(d.S(), "BodywearLeotardSleeve must be Sleeveless, Cap, Short, Long or MeshBodysuit");
-				clothing.hasBodywearLeotardSleeve = true;
+				break;
+				case EClothingKey::BodywearMeshBodysuitSleeves:
+				{
+					cstr sl = GetString(a);
+					if (Eq(sl, "Sleeveless")) clothing.bodywearMeshBodysuitSleeves = Apparel::EMeshBodysuitSleeves::Sleeveless;
+					else if (Eq(sl, "Sleeved")) clothing.bodywearMeshBodysuitSleeves = Apparel::EMeshBodysuitSleeves::Sleeved;
+					else ThrowSex(d.S(), "BodywearMeshBodysuitSleeves must be Sleeveless or Sleeved");
+					clothing.hasBodywearMeshBodysuitSleeves = true;
+				}
+				break;
+				case EClothingKey::BodywearMeshBodysuitSheerness:
+				{
+					clothing.bodywearMeshBodysuitSheerness = clamp(GetFloat(a), 0.0f, 1.0f);
+					clothing.hasBodywearMeshBodysuitSheerness = true;
+				}
+				break;
+				case EClothingKey::BodywearMeshBodysuitGloss:
+				{
+					clothing.bodywearMeshBodysuitGloss = clamp(GetFloat(a), 0.0f, 1.0f);
+					clothing.hasBodywearMeshBodysuitGloss = true;
+				}
+				break;
+				case EClothingKey::BodywearMeshBodysuitThickness:
+				{
+					clothing.bodywearMeshBodysuitThicknessMm = clamp(GetFloat(a), 0.0f, 5.0f);
+				}
+				break;
+				case EClothingKey::BodywearLeotardNeckline:
+				{
+					cstr nl = GetString(a);
+					if (Eq(nl, "Scoop")) clothing.bodywearLeotardNeckline = Animatrix::ELeotardNeckline::Scoop;
+					else if (Eq(nl, "Crew")) clothing.bodywearLeotardNeckline = Animatrix::ELeotardNeckline::Crew;
+					else if (Eq(nl, "VNeck") || Eq(nl, "V-neck")) clothing.bodywearLeotardNeckline = Animatrix::ELeotardNeckline::VNeck;
+					else if (Eq(nl, "Square")) clothing.bodywearLeotardNeckline = Animatrix::ELeotardNeckline::Square;
+					else if (Eq(nl, "Sweetheart")) clothing.bodywearLeotardNeckline = Animatrix::ELeotardNeckline::Sweetheart;
+					else if (Eq(nl, "Halter")) clothing.bodywearLeotardNeckline = Animatrix::ELeotardNeckline::Halter;
+					else if (Eq(nl, "Turtleneck")) clothing.bodywearLeotardNeckline = Animatrix::ELeotardNeckline::Turtleneck;
+					else ThrowSex(d.S(), "BodywearLeotardNeckline must be Scoop, Crew, VNeck, Square, Sweetheart, Halter or Turtleneck");
+					clothing.hasBodywearLeotardNeckline = true;
+				}
+				break;
+				case EClothingKey::BodywearExtrusionMm:
+				{
+					clothing.bodywearExtrusionMm = clamp(GetFloat(a), 0.0f, 3.0f);
+					clothing.hasBodywearExtrusionMm = true;
+				}
+				break;
+				case EClothingKey::ShirtFront:
+				{
+					cstr frontName = GetString(a);
+					if (Eq(frontName, "Closed")) clothing.shirtFront = Animatrix::EShirtFront::Closed;
+					else if (Eq(frontName, "Open")) clothing.shirtFront = Animatrix::EShirtFront::Open;
+					else ThrowSex(d.S(), "ShirtFront must be Closed or Open");
+					clothing.hasShirtFront = true;
+				}
+				break;
+				case EClothingKey::ShirtBoning:
+				{
+					cstr boningName = GetString(a);
+					if (Eq(boningName, "None")) clothing.shirtBoning = Animatrix::EShirtBoning::None;
+					else if (Eq(boningName, "Seams")) clothing.shirtBoning = Animatrix::EShirtBoning::Seams;
+					else if (Eq(boningName, "Princess") || Eq(boningName, "Vertical")) clothing.shirtBoning = Animatrix::EShirtBoning::Princess;
+					else if (Eq(boningName, "Horizontal")) clothing.shirtBoning = Animatrix::EShirtBoning::Horizontal;
+					else if (Eq(boningName, "Chevron")) clothing.shirtBoning = Animatrix::EShirtBoning::Chevron;
+					else if (Eq(boningName, "Diamond")) clothing.shirtBoning = Animatrix::EShirtBoning::Diamond;
+					else ThrowSex(d.S(), "ShirtBoning must be None, Seams, Princess, Horizontal, Chevron or Diamond");
+					clothing.hasShirtBoning = true;
+				}
+				break;
+				case EClothingKey::ShirtBoningStiffness:
+				{
+					clothing.shirtBoningStiffness = clamp(GetFloat(a), 0.0f, 1.0f);
+					clothing.hasShirtBoningStiffness = true;
+				}
+				break;
+				case EClothingKey::ShirtSeamDepth:
+				{
+					clothing.shirtSeamDepth = clamp(GetFloat(a), 0.0f, 0.006f);
+					clothing.hasShirtSeamDepth = true;
+				}
+				break;
+				case EClothingKey::TrouserBoningSeams:
+				{
+					clothing.trouserBoningSeams = GetBool(a);
+					clothing.hasTrouserBoningSeams = true;
+				}
+				break;
+				case EClothingKey::TrouserBoningPockets:
+				{
+					clothing.trouserBoningPockets = GetBool(a);
+					clothing.hasTrouserBoningPockets = true;
+				}
+				break;
+				default: ThrowUnknown(d, a); break;
 			}
-			else if (Eq(a.Name(), "BodywearMeshBodysuit"))
-			{
-				clothing.bodywearMeshBodysuit = GetBool(a);
-				clothing.hasBodywearMeshBodysuit = true;
-			}
-			else if (Eq(a.Name(), "BodywearMeshBodysuitSleeves"))
-			{
-				cstr sl = GetString(a);
-				if (Eq(sl, "Sleeveless")) clothing.bodywearMeshBodysuitSleeves = Apparel::EMeshBodysuitSleeves::Sleeveless;
-				else if (Eq(sl, "Sleeved")) clothing.bodywearMeshBodysuitSleeves = Apparel::EMeshBodysuitSleeves::Sleeved;
-				else ThrowSex(d.S(), "BodywearMeshBodysuitSleeves must be Sleeveless or Sleeved");
-				clothing.hasBodywearMeshBodysuitSleeves = true;
-			}
-			else if (Eq(a.Name(), "BodywearMeshBodysuitSheerness"))
-			{
-				clothing.bodywearMeshBodysuitSheerness = clamp(GetFloat(a), 0.0f, 1.0f);
-				clothing.hasBodywearMeshBodysuitSheerness = true;
-			}
-			else if (Eq(a.Name(), "BodywearMeshBodysuitGloss"))
-			{
-				clothing.bodywearMeshBodysuitGloss = clamp(GetFloat(a), 0.0f, 1.0f);
-				clothing.hasBodywearMeshBodysuitGloss = true;
-			}
-			else if (Eq(a.Name(), "BodywearMeshBodysuitThickness"))
-			{
-				clothing.bodywearMeshBodysuitThicknessMm = clamp(GetFloat(a), 0.0f, 5.0f);
-			}
-			else if (Eq(a.Name(), "BodywearLeotardNeckline"))
-			{
-				cstr nl = GetString(a);
-				if (Eq(nl, "Scoop")) clothing.bodywearLeotardNeckline = Animatrix::ELeotardNeckline::Scoop;
-				else if (Eq(nl, "Crew")) clothing.bodywearLeotardNeckline = Animatrix::ELeotardNeckline::Crew;
-				else if (Eq(nl, "VNeck") || Eq(nl, "V-neck")) clothing.bodywearLeotardNeckline = Animatrix::ELeotardNeckline::VNeck;
-				else if (Eq(nl, "Square")) clothing.bodywearLeotardNeckline = Animatrix::ELeotardNeckline::Square;
-				else if (Eq(nl, "Sweetheart")) clothing.bodywearLeotardNeckline = Animatrix::ELeotardNeckline::Sweetheart;
-				else if (Eq(nl, "Halter")) clothing.bodywearLeotardNeckline = Animatrix::ELeotardNeckline::Halter;
-				else if (Eq(nl, "Turtleneck")) clothing.bodywearLeotardNeckline = Animatrix::ELeotardNeckline::Turtleneck;
-				else ThrowSex(d.S(), "BodywearLeotardNeckline must be Scoop, Crew, VNeck, Square, Sweetheart, Halter or Turtleneck");
-				clothing.hasBodywearLeotardNeckline = true;
-			}
-			else if (Eq(a.Name(), "BodywearExtrusionMm"))
-			{
-				clothing.bodywearExtrusionMm = clamp(GetFloat(a), 0.0f, 3.0f);
-				clothing.hasBodywearExtrusionMm = true;
-			}
-			else if (Eq(a.Name(), "ShirtFront"))
-			{
-				cstr frontName = GetString(a);
-				if (Eq(frontName, "Closed")) clothing.shirtFront = Animatrix::EShirtFront::Closed;
-				else if (Eq(frontName, "Open")) clothing.shirtFront = Animatrix::EShirtFront::Open;
-				else ThrowSex(d.S(), "ShirtFront must be Closed or Open");
-				clothing.hasShirtFront = true;
-			}
-			else if (Eq(a.Name(), "ShirtBoning"))
-			{
-				cstr boningName = GetString(a);
-				if (Eq(boningName, "None")) clothing.shirtBoning = Animatrix::EShirtBoning::None;
-				else if (Eq(boningName, "Seams")) clothing.shirtBoning = Animatrix::EShirtBoning::Seams;
-				else if (Eq(boningName, "Princess") || Eq(boningName, "Vertical")) clothing.shirtBoning = Animatrix::EShirtBoning::Princess;
-				else if (Eq(boningName, "Horizontal")) clothing.shirtBoning = Animatrix::EShirtBoning::Horizontal;
-				else if (Eq(boningName, "Chevron")) clothing.shirtBoning = Animatrix::EShirtBoning::Chevron;
-				else if (Eq(boningName, "Diamond")) clothing.shirtBoning = Animatrix::EShirtBoning::Diamond;
-				else ThrowSex(d.S(), "ShirtBoning must be None, Seams, Princess, Horizontal, Chevron or Diamond");
-				clothing.hasShirtBoning = true;
-			}
-			else if (Eq(a.Name(), "ShirtBoningStiffness"))
-			{
-				clothing.shirtBoningStiffness = clamp(GetFloat(a), 0.0f, 1.0f);
-				clothing.hasShirtBoningStiffness = true;
-			}
-			else if (Eq(a.Name(), "ShirtSeamDepth"))
-			{
-				clothing.shirtSeamDepth = clamp(GetFloat(a), 0.0f, 0.006f);
-				clothing.hasShirtSeamDepth = true;
-			}
-			else if (Eq(a.Name(), "TrouserBoningSeams"))
-			{
-				clothing.trouserBoningSeams = GetBool(a);
-				clothing.hasTrouserBoningSeams = true;
-			}
-			else if (Eq(a.Name(), "TrouserBoningPockets"))
-			{
-				clothing.trouserBoningPockets = GetBool(a);
-				clothing.hasTrouserBoningPockets = true;
-			}
-			else ThrowUnknown(d, a);
 		}
 	}
 
@@ -2192,6 +2688,8 @@ namespace Rococo::Animatrix
 	{ "Bodysuit sheer", "How sheer the leotard mesh bodysuit is (0 opaque to 100% sheer). Sheer fabric shows plain skin, never the underwear painted on the body texture." },
 	{ "Bodysuit gloss", "Gloss of the leotard mesh bodysuit fabric (0 matte to 1 glossy, default 0.16)." },
 	{ "Bodysuit thickness", "Outward thickness of the mesh bodysuit (0 to 5 mm, default 0). At 0 the bodysuit matches and replaces the body triangles exactly." },
+	{ "Button size", "Diameter of the garment buttons (4 to 30 mm, default 11)." },
+	{ "Button spacing", "Centre spacing of neighbouring garment buttons (6 to 80 mm, default 28)." },
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");
@@ -2839,6 +3337,18 @@ namespace Rococo::Animatrix
 			SafeFormat(arHex, "#%02X%02X%02X", ar.mailColour.red, ar.mailColour.green, ar.mailColour.blue);
 			b.AddStringLiteral("ArmourMailColour", arHex);
 		}
+		{
+			const auto& btn = config.clothing.armour.buttons;
+		b.AddAtomicAttribute("ButtonsSleeveEnds", btn.sleeveEnds ? "true" : "false");
+		b.AddAtomicAttribute("ButtonsShirtFront", btn.shirtFront ? "true" : "false");
+		b.AddAtomicAttribute("ButtonsCollar", btn.collar ? "true" : "false");
+		b.AddAtomicAttribute("ButtonsHalterTop", btn.halterTop ? "true" : "false");
+		AppendNumber(b, "ButtonSizeMm", btn.sizeMm);
+		AppendNumber(b, "ButtonSpacingMm", btn.spacingMm);
+		char btnHex[16];
+		SafeFormat(btnHex, "#%02X%02X%02X", btn.colour.red, btn.colour.green, btn.colour.blue);
+		b.AddStringLiteral("ButtonColour", btnHex);
+	}
 		b.AddAtomicAttribute("BodywearLeotardSleeve", Apparel::LeotardSleeveName(config.clothing.bodywearLeotardSleeve));
 		b.AddAtomicAttribute("BodywearMeshBodysuit", config.clothing.bodywearMeshBodysuit ? "true" : "false");
 		b.AddAtomicAttribute("BodywearMeshBodysuitSleeves", config.clothing.bodywearMeshBodysuitSleeves == Apparel::EMeshBodysuitSleeves::Sleeveless ? "Sleeveless" : "Sleeved");

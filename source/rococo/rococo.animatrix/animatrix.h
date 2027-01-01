@@ -567,6 +567,19 @@ namespace Rococo::Animatrix
 		RGBAb strapColour{ 92, 58, 36, 255 };
 		float metalGloss = 0.78f;
 
+		// Garment buttons, drawn as sprite quads like chainmail. Each placement is off until it is chosen.
+		struct ButtonSettings
+		{
+			bool sleeveEnds = false; // A short row along the cuff or hem of shirt sleeves and leotard sleeves
+			bool shirtFront = false; // Down the front placket of a shirt
+			bool collar = false;     // Collar points of a lapel, or along the collar band of a shirt collar
+			bool halterTop = false;  // Along the top of a halter collar, at the back and the sides of the neck
+			RGBAb colour{ 232, 226, 210, 255 }; // Button colour, applied as the vertex colour. The button image itself is greyscale
+			float sizeMm = 11.0f;    // Button diameter, millimetres
+			float spacingMm = 28.0f; // Centre spacing of neighbouring buttons, millimetres
+		};
+		ButtonSettings buttons;
+
 		[[nodiscard]] bool AnyEnabled() const
 		{
 			return headwear.type != EHeadwearType::None || showCuirass || showCuisse || showPoleyn || showGreave || showRerebrace || showCouter || showVambrace || showGauntlets || showSabatons || shieldType != EShieldType::None || mailType != EMailType::None;
@@ -2581,7 +2594,15 @@ namespace Rococo::Animatrix
 		BraidApplyTexture,                   // Braid Editor: View combo, Fibres
 		BraidClearTexture,                   // Braid Editor: View combo, Tubes
 		BraidViewReset,                      // Braid Editor: reset the orbit camera to frame the tubes
-		BodywearMeshBodysuitSleeveless      // Mesh bodysuit cut at the armholes; BodywearMeshBodysuitOn is the sleeved mesh
+		BodywearMeshBodysuitSleeveless,     // Mesh bodysuit cut at the armholes; BodywearMeshBodysuitOn is the sleeved mesh
+		ButtonsSleeveOff,
+		ButtonsSleeveOn,
+		ButtonsShirtOff,
+		ButtonsShirtOn,
+		ButtonsCollarOff,
+		ButtonsCollarOn,
+		ButtonsHalterOff,
+		ButtonsHalterOn
 	};
 
 	// The values the panel's sliders set
@@ -2780,7 +2801,9 @@ namespace Rococo::Animatrix
 		BodywearMeshBodysuitSheerness = 190, // 0 to 1, how sheer the leotard mesh bodysuit is facing the camera
 		BodywearMeshBodysuitGloss = 191,     // 0 to 1, fabric gloss of the leotard mesh bodysuit
 		BodywearMeshBodysuitThickness = 192, // 0 to 5 mm outward thickness of the mesh bodysuit; 0 replaces the body exactly
-		Count = 193
+		ButtonSize = 193,                    // 4 to 30 mm, diameter of a garment button
+		ButtonSpacing = 194,                 // 6 to 80 mm, centre spacing of neighbouring garment buttons
+		Count = 195
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range
