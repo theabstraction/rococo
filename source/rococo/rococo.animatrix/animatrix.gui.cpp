@@ -1067,7 +1067,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		IGRWidgetComboBox* hairStyleCombo = nullptr;
 		IGRWidgetEditBox* hairStyleNameEdit = nullptr;
 		IGRWidgetText* hairStyleStateText = nullptr;
-		enum { MAX_TROUSER_ROWS = 20, MAX_CLOTH_ONLY_ROWS = 4, MAX_HEEL_SLOPE_ROWS = 8, MAX_WELLINGTON_ROWS = 16, MAX_SWIMSUIT_ROWS = 24, MAX_MESH_TOP_ROWS = 20, MAX_UNDERBUST_MESH_ROWS = 8, MAX_LEOTARD_ROWS = 20 };
+		enum { MAX_TROUSER_ROWS = 20, MAX_CLOTH_ONLY_ROWS = 4, MAX_HEEL_SLOPE_ROWS = 8, MAX_WELLINGTON_ROWS = 16, MAX_SWIMSUIT_ROWS = 24, MAX_MESH_TOP_ROWS = 20, MAX_UNDERBUST_MESH_ROWS = 8, MAX_LEOTARD_ROWS = 20, MAX_MESH_BODYSUIT_PARAM_ROWS = 12 };
 		IGRWidgetDivision* trouserRows[MAX_TROUSER_ROWS] = { nullptr }; // The trousers, on show in every mode
 		int32 trouserRowCount = 0;
 		int32 trouserRowsFighter[96] = { 0 }; // Which fighter each of those rows belongs to
@@ -1090,6 +1090,9 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		int32 underbustMeshRowCount = 0;
 		int32 underbustMeshRowsFighter[96] = { 0 }; // Which fighter each of those rows belongs to
 		IGRWidgetDivision* leotardRows[MAX_LEOTARD_ROWS] = { nullptr }; // Shown for Leotard only
+		IGRWidgetDivision* meshBodysuitParamRows[MAX_MESH_BODYSUIT_PARAM_ROWS] = { nullptr }; // Colour, sheerness and gloss of the mesh bodysuit: shown for Leotard with the mesh bodysuit on
+		int32 meshBodysuitParamRowCount = 0;
+		int32 meshBodysuitParamRowsFighter[96] = { 0 };
 		int32 leotardRowCount = 0;
 		int32 leotardRowsFighter[96] = { 0 }; // Which fighter each of those rows belongs to
 		enum { MAX_HEADWEAR_ROWS = 24 };
@@ -1126,6 +1129,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		IGRPanel* oppositionHeaderRow = nullptr;
 		static constexpr cstr OPPONENT_APPAREL_META = "OpponentApparel"; // stringData of the buttons and combo boxes of the opposition's apparel
 		static constexpr int32 OPPONENT_COLOUR_OFFSET = 32; // Colour picker slots of the opposition's apparel: slot OPPONENT_COLOUR_OFFSET + part
+		static constexpr int32 MESH_BODYSUIT_COLOUR_PART = 28; // Colour picker slot of the leotard mesh bodysuit (60 for the opposition)
 		bool isBuildingClothing = false;
 
 		// Which garment each row of the clothing panel belongs to, so a design screen can lock the rows of the other garments
@@ -1421,7 +1425,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			SetColour(headerRow.Panel(), EGRSchemeColourSurface::CONTAINER_BACKGROUND, STRIP_COLOUR);
 			auto& headerBtn = CreateButton(headerRow.Widget());
 			headerBtn.SetFontId(boldFontId, false);
-			headerBtn.SetAlignment(LeftAndVCentred(), { TEXT_INDENT, 0 });
+			headerBtn.SetAlignment(LeftAndVCentred(), { fighterContainer ? TEXT_INDENT + 12 : TEXT_INDENT, 0 });
 			headerBtn.Subscribe(*this);
 			headerBtn.Panel().Remove(EGRPanelFlags::AcceptsFocus);
 			headerBtn.Panel().SetExpandToParentHorizontally().SetExpandToParentVertically();
@@ -1449,16 +1453,20 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			EndClothingSection();
 			EClothingGroup savedGroup = buildingClothingGroup;
 			buildingClothingGroup = EClothingGroup::None;
+			// The header and the body are siblings: inside Clothing or Armour, directly inside the fighter (Model morph), or at the top level (FX)
+			IGRWidget* sectionParent = sectionContainer ? sectionContainer : fighterContainer ? fighterContainer : clothingContent ? clothingContent : &clothingPanel->Widget();
+			rowParent = sectionParent;
 			auto& headerRow = AddRowDivision(HEADER_HEIGHT);
 			SetColour(headerRow.Panel(), EGRSchemeColourSurface::CONTAINER_BACKGROUND, STRIP_COLOUR);
 			auto& headerBtn = CreateButton(headerRow.Widget());
 			headerBtn.SetFontId(boldFontId, false);
-			headerBtn.SetAlignment(LeftAndVCentred(), { sectionContainer ? TEXT_INDENT + 10 : TEXT_INDENT, 0 });
+			int32 sectionIndent = sectionContainer ? TEXT_INDENT + 24 : fighterContainer ? TEXT_INDENT + 12 : TEXT_INDENT;
+			headerBtn.SetAlignment(LeftAndVCentred(), { sectionIndent, 0 });
 			headerBtn.Subscribe(*this);
 			headerBtn.Panel().Remove(EGRPanelFlags::AcceptsFocus);
 			headerBtn.Panel().SetExpandToParentHorizontally().SetExpandToParentVertically();
 
-			auto& body = CreateDivision(sectionContainer ? *sectionContainer : clothingContent ? *clothingContent : clothingPanel->Widget());
+			auto& body = CreateDivision(*sectionParent);
 			body.Panel().SetExpandToParentHorizontally().SetFitChildrenVertically().SetLayoutDirection(ELayoutDirection::TopToBottom);
 			MakeBackgroundTransparent(body.Panel());
 
@@ -1559,7 +1567,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		// A row of the clothing panel: a name, the colour picker of a part, and optionally a button such as Match
 		void AddColourRow(cstr name, int32 part, cstr buttonTitle, EAnimatrixAction buttonAction)
 		{
-			if (buildingApparelFighter == 1 && part >= 0 && part <= 24) part += OPPONENT_COLOUR_OFFSET;
+			if (buildingApparelFighter == 1 && ((part >= 0 && part <= 24) || part == MESH_BODYSUIT_COLOUR_PART)) part += OPPONENT_COLOUR_OFFSET;
 			auto& valueCell = AddRow(name, ERowKind::Choice);
 			auto& picker = CreateColourPicker(valueCell.Widget(), fontId);
 			picker.Panel().SetExpandToParentVertically();
@@ -1587,7 +1595,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			if (part < 0) return;
 			int32 slot = part;
 			int32 fighter = 0;
-			if (part >= OPPONENT_COLOUR_OFFSET && part <= OPPONENT_COLOUR_OFFSET + 24)
+			if (part >= OPPONENT_COLOUR_OFFSET && (part <= OPPONENT_COLOUR_OFFSET + 24 || part == OPPONENT_COLOUR_OFFSET + MESH_BODYSUIT_COLOUR_PART))
 			{
 				fighter = 1;
 				part -= OPPONENT_COLOUR_OFFSET;
@@ -1814,6 +1822,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			ShowColour(16 + offset, bw.meshTopColour);
 			ShowColour(17 + offset, bw.meshCollarColour);
 			ShowColour(18 + offset, bw.meshCollarColour);
+			ShowColour(MESH_BODYSUIT_COLOUR_PART + offset, bw.meshBodysuitColour);
 			ShowColour(19 + offset, t.armour.headwear.colour);
 			ShowColour(20 + offset, t.armour.headwear.trimColour);
 			ShowColour(21 + offset, t.armour.metalColour);
@@ -2658,6 +2667,16 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				ButtonSpec{ "On", EAnimatrixAction::BodywearMeshBodysuitOn }
 			});
 			if (leotardRowCount < MAX_LEOTARD_ROWS) leotardRows[leotardRowCount++] = lastRow;
+			if (leotardRowCount > 0 && leotardRowCount <= 96) leotardRowsFighter[leotardRowCount - 1] = buildingApparelFighter;
+			AddColourRow("Bodysuit colour", MESH_BODYSUIT_COLOUR_PART, "Match skin", EAnimatrixAction::BodywearMeshBodysuitMatchSkin);
+			if (meshBodysuitParamRowCount < MAX_MESH_BODYSUIT_PARAM_ROWS) meshBodysuitParamRows[meshBodysuitParamRowCount++] = lastRow;
+			if (meshBodysuitParamRowCount > 0 && meshBodysuitParamRowCount <= 96) meshBodysuitParamRowsFighter[meshBodysuitParamRowCount - 1] = buildingApparelFighter;
+			AddSlider("Bodysuit sheer", EAnimatrixSetting::BodywearMeshBodysuitSheerness, 0.0, 100.0, 1.0, 0.01, "%.0f%%");
+			if (meshBodysuitParamRowCount < MAX_MESH_BODYSUIT_PARAM_ROWS) meshBodysuitParamRows[meshBodysuitParamRowCount++] = lastRow;
+			if (meshBodysuitParamRowCount > 0 && meshBodysuitParamRowCount <= 96) meshBodysuitParamRowsFighter[meshBodysuitParamRowCount - 1] = buildingApparelFighter;
+			AddSlider("Bodysuit gloss", EAnimatrixSetting::BodywearMeshBodysuitGloss, 0.0, 1.0, 0.01, 1.0, "%.2f");
+			if (meshBodysuitParamRowCount < MAX_MESH_BODYSUIT_PARAM_ROWS) meshBodysuitParamRows[meshBodysuitParamRowCount++] = lastRow;
+			if (meshBodysuitParamRowCount > 0 && meshBodysuitParamRowCount <= 96) meshBodysuitParamRowsFighter[meshBodysuitParamRowCount - 1] = buildingApparelFighter;
 			if (leotardRowCount > 0 && leotardRowCount <= 96) leotardRowsFighter[leotardRowCount - 1] = buildingApparelFighter;
 			AddComboRow("Neckline", {
 				ButtonSpec{ "Scoop", EAnimatrixAction::BodywearLeotardNecklineScoop }, ButtonSpec{ "Crew", EAnimatrixAction::BodywearLeotardNecklineCrew }, ButtonSpec{ "V-neck", EAnimatrixAction::BodywearLeotardNecklineVNeck }, ButtonSpec{ "Square", EAnimatrixAction::BodywearLeotardNecklineSquare },
@@ -4569,7 +4588,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case 3: return EClothingGroup::Trousers;
 			case 4: case 5: case 6: case 7: case 8: return EClothingGroup::Shoes;
 			case 9: case 10: case 11: return EClothingGroup::Tights;
-			case 12: case 13: case 14: case 15: case 16: case 17: case 18: return EClothingGroup::Bodywear;
+			case 12: case 13: case 14: case 15: case 16: case 17: case 18: case MESH_BODYSUIT_COLOUR_PART: return EClothingGroup::Bodywear;
 			default: return EClothingGroup::None;
 			}
 		}
@@ -5128,6 +5147,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixSetting::BodywearExtrusionMm: return clamp(t.bodywear.extrusionMm, 0.0f, 3.0f);
 			case EAnimatrixSetting::BodywearMeshCollarSheerness: return clamp(t.bodywear.meshCollarSheerness, 0.0f, 1.0f);
 			case EAnimatrixSetting::BodywearMeshCollarHeightMm: return clamp(t.bodywear.meshCollarHeightMm, 10.0f, 30.0f);
+			case EAnimatrixSetting::BodywearMeshBodysuitSheerness: return clamp(t.bodywear.meshBodysuitSheerness, 0.0f, 1.0f);
+			case EAnimatrixSetting::BodywearMeshBodysuitGloss: return clamp(t.bodywear.meshBodysuitGloss, 0.0f, 1.0f);
 			case EAnimatrixSetting::ModelMorphWaistAbove: return clamp(t.modelMorph.waistNipAbove, 0.02f, 0.30f);
 			case EAnimatrixSetting::ModelMorphWaistBelow: return clamp(t.modelMorph.waistNipBelow, 0.02f, 0.30f);
 			case EAnimatrixSetting::ModelMorphUpperLeg: return clamp(t.modelMorph.upperLegLengthen, 0.0f, 0.5f);
@@ -5251,6 +5272,12 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			{
 				const StageTelemetry& a = ApparelTelemetry(leotardRowsFighter[i], t);
 				if (leotardRows[i]) leotardRows[i]->Panel().SetCollapsed(a.bodywear.style != EBodywearStyle::Leotard);
+			}
+			for (int32 i = 0; i < meshBodysuitParamRowCount; i++)
+			{
+				const StageTelemetry& a = ApparelTelemetry(meshBodysuitParamRowsFighter[i], t);
+				bool showBodysuitParams = a.bodywear.style == EBodywearStyle::Leotard && a.bodywear.leotardMeshBodysuit;
+				if (meshBodysuitParamRows[i]) meshBodysuitParamRows[i]->Panel().SetCollapsed(!showBodysuitParams);
 			}
 			for (int32 pass = 0; pass < 8; pass++)
 			{

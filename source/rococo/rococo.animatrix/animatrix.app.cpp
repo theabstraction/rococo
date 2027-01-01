@@ -1417,6 +1417,7 @@ namespace
 		}
 
 		// Saves beside the preset as <name>.saved.sexml, so the commented presets are never overwritten
+
 		// Applies the clothing gloss of a loaded config to the shirt, trousers and shoes of every stage, and to the hanging cloth
 		void ApplyClothingGloss()
 		{
@@ -1478,12 +1479,31 @@ namespace
 			if (config.clothing.hasBodywearMeshCollarHeightMm) bodywear.meshCollarHeightMm = clamp(config.clothing.bodywearMeshCollarHeightMm, 10.0f, 30.0f);
 			if (config.clothing.hasBodywearLeotardSleeve) bodywear.leotardSleeve = config.clothing.bodywearLeotardSleeve;
 			if (config.clothing.hasBodywearMeshBodysuit) bodywear.leotardMeshBodysuit = config.clothing.bodywearMeshBodysuit;
+			meshBodysuitColourChosen[0] = config.clothing.hasBodywearMeshBodysuitColour;
+			if (config.clothing.hasBodywearMeshBodysuitColour) bodywear.meshBodysuitColour = config.clothing.bodywearMeshBodysuitColour;
+			EnsureNeckSkinSampled();
+			if (!config.clothing.hasBodywearMeshBodysuitColour && hasSampledNeckSkin)
+			{
+				bodywear.meshBodysuitColour = sampledNeckSkin;
+			}
+			if (config.clothing.hasBodywearMeshBodysuitSheerness) bodywear.meshBodysuitSheerness = clamp(config.clothing.bodywearMeshBodysuitSheerness, 0.0f, 1.0f);
+			if (config.clothing.hasBodywearMeshBodysuitGloss) bodywear.meshBodysuitGloss = clamp(config.clothing.bodywearMeshBodysuitGloss, 0.0f, 1.0f);
 			if (config.clothing.hasBodywearLeotardNeckline) bodywear.leotardNeckline = config.clothing.bodywearLeotardNeckline;
 			if (config.clothing.hasBodywearExtrusionMm) bodywear.extrusionMm = clamp(config.clothing.bodywearExtrusionMm, 0.0f, 3.0f);
 			stage->SetBodywearSettings(bodywear, false);
 			weaponStage->SetBodywearSettings(bodywear, false);
 			clothStage->SetBodywearSettings(bodywear, false);
 			for (int32 i = 0; i < (int32)Apparel::EGarmentStudioKind::Count; i++) garmentStages[i]->SetBodywearSettings(bodywear);
+			if (hasSampledNeckSkin && !meshBodysuitColourChosen[1] && weaponStage)
+			{
+				StageTelemetry opp{};
+				weaponStage->GetFighterApparel(1, opp);
+				BodywearSettings obw = opp.bodywear;
+				obw.meshBodysuitColour = sampledNeckSkin;
+				weaponStage->SetApparelToOpponent(true);
+				weaponStage->SetBodywearSettings(obw, false);
+				weaponStage->SetApparelToOpponent(false);
+			}
 			clothStage->SetClothGloss(config.clothing.cloth);
 
 			DollMorphSettings morph = t.modelMorph;
@@ -2446,6 +2466,34 @@ namespace
 		}
 
 		int32 apparelEditFighter = 0; // 1 while the left panel's opposition apparel is being edited
+		RGBAb sampledNeckSkin{ 26, 26, 30, 255 }; // Average of 10 neck texels of the face colour map, computed once per doll texture
+		bool hasSampledNeckSkin = false;
+		char sampledNeckTexture[260] = { 0 }; // Ping path the cached neck sample came from
+
+		void EnsureNeckSkinSampled()
+		{
+			cstr tex = NeckColourTexture(config);
+			if (!tex || !tex[0])
+			{
+				hasSampledNeckSkin = false;
+				sampledNeckTexture[0] = 0;
+				return;
+			}
+			if (hasSampledNeckSkin && Eq(sampledNeckTexture, tex)) return;
+			RGBAb neckSkin{ 26, 26, 30, 255 };
+			if (TrySampleNeckSkinColour(platform, tex, OUT neckSkin))
+			{
+				sampledNeckSkin = neckSkin;
+				hasSampledNeckSkin = true;
+				SafeFormat(sampledNeckTexture, sizeof(sampledNeckTexture), "%s", tex);
+			}
+			else
+			{
+				hasSampledNeckSkin = false;
+				sampledNeckTexture[0] = 0;
+			}
+		}
+		bool meshBodysuitColourChosen[2] = { false, false }; // True once that fighter's bodysuit colour was saved or picked
 
 		void SetApparelEditFighter(int32 fighter) override
 		{
@@ -2740,6 +2788,20 @@ namespace
 					ApplyBodywearSettings(bw, mode != EAnimatrixMode::BodywearDesign);
 				}
 				break;
+			case EAnimatrixAction::BodywearMeshBodysuitMatchSkin:
+			{
+				EnsureNeckSkinSampled();
+				if (hasSampledNeckSkin)
+				{
+					StageTelemetry t{};
+					ReadApparelTelemetry(t);
+					BodywearSettings bw = t.bodywear;
+					bw.meshBodysuitColour = sampledNeckSkin;
+					meshBodysuitColourChosen[EditingOpponentApparel() ? 1 : 0] = false;
+					ApplyBodywearSettings(bw, mode != EAnimatrixMode::BodywearDesign);
+				}
+				break;
+			}
 			case EAnimatrixAction::BodywearLeotardNecklineScoop:
 			case EAnimatrixAction::BodywearLeotardNecklineCrew:
 			case EAnimatrixAction::BodywearLeotardNecklineVNeck:
@@ -4194,6 +4256,12 @@ namespace
 			config.clothing.hasBodywearLeotardSleeve = true;
 			config.clothing.bodywearMeshBodysuit = bw.leotardMeshBodysuit;
 			config.clothing.hasBodywearMeshBodysuit = true;
+			config.clothing.bodywearMeshBodysuitColour = bw.meshBodysuitColour;
+			config.clothing.hasBodywearMeshBodysuitColour = true;
+			config.clothing.bodywearMeshBodysuitSheerness = clamp(bw.meshBodysuitSheerness, 0.0f, 1.0f);
+			config.clothing.hasBodywearMeshBodysuitSheerness = true;
+			config.clothing.bodywearMeshBodysuitGloss = clamp(bw.meshBodysuitGloss, 0.0f, 1.0f);
+			config.clothing.hasBodywearMeshBodysuitGloss = true;
 			config.clothing.bodywearLeotardNeckline = bw.leotardNeckline;
 			config.clothing.hasBodywearLeotardNeckline = true;
 			config.clothing.bodywearExtrusionMm = clamp(bw.extrusionMm, 0.0f, 3.0f);
@@ -4320,6 +4388,16 @@ namespace
 				else if (part == 23) ar.shieldFaceColour = rgb;
 				else ar.mailColour = rgb;
 				ApplyArmourSettings(ar);
+				return;
+			}
+			if (part == 28)
+			{
+				StageTelemetry t{};
+				ReadApparelTelemetry(t);
+				BodywearSettings bw = t.bodywear;
+				bw.meshBodysuitColour = rgb;
+				meshBodysuitColourChosen[EditingOpponentApparel() ? 1 : 0] = true;
+				ApplyBodywearSettings(bw, mode != EAnimatrixMode::BodywearDesign);
 				return;
 			}
 			if (part == 10)
@@ -4878,6 +4956,8 @@ namespace
 			case EAnimatrixSetting::BodywearExtrusionMm:
 			case EAnimatrixSetting::BodywearMeshCollarSheerness:
 			case EAnimatrixSetting::BodywearMeshCollarHeightMm:
+			case EAnimatrixSetting::BodywearMeshBodysuitSheerness:
+			case EAnimatrixSetting::BodywearMeshBodysuitGloss:
 			{
 				StageTelemetry t{};
 				ReadApparelTelemetry(t);
@@ -4892,6 +4972,8 @@ namespace
 				else if (setting == EAnimatrixSetting::BodywearExtrusionMm) bw.extrusionMm = clamp(value, 0.0f, 3.0f);
 				else if (setting == EAnimatrixSetting::BodywearMeshCollarSheerness) bw.meshCollarSheerness = clamp(value, 0.0f, 1.0f);
 				else if (setting == EAnimatrixSetting::BodywearMeshCollarHeightMm) bw.meshCollarHeightMm = clamp(value, 10.0f, 30.0f);
+				else if (setting == EAnimatrixSetting::BodywearMeshBodysuitSheerness) bw.meshBodysuitSheerness = clamp(value, 0.0f, 1.0f);
+				else if (setting == EAnimatrixSetting::BodywearMeshBodysuitGloss) bw.meshBodysuitGloss = clamp(value, 0.0f, 1.0f);
 				ApplyBodywearSettings(bw, mode != EAnimatrixMode::BodywearDesign);
 				break;
 			}

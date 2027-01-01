@@ -317,6 +317,33 @@ namespace Rococo::Animatrix
 		{
 			Platform& platform;
 			AnimatrixConfig config;
+			RGBAb sampledNeckSkin{ 26, 26, 30, 255 };
+			bool hasSampledNeckSkin = false;
+			char sampledNeckTexture[260] = { 0 };
+
+			void EnsureNeckSkinSampled()
+			{
+				cstr tex = NeckColourTexture(config);
+				if (!tex || !tex[0])
+				{
+					hasSampledNeckSkin = false;
+					sampledNeckTexture[0] = 0;
+					return;
+				}
+				if (hasSampledNeckSkin && Strings::Eq(sampledNeckTexture, tex)) return;
+				RGBAb neckSkin{ 26, 26, 30, 255 };
+				if (TrySampleNeckSkinColour(platform, tex, OUT neckSkin))
+				{
+					sampledNeckSkin = neckSkin;
+					hasSampledNeckSkin = true;
+					SafeFormat(sampledNeckTexture, sizeof(sampledNeckTexture), "%s", tex);
+				}
+				else
+				{
+					hasSampledNeckSkin = false;
+					sampledNeckTexture[0] = 0;
+				}
+			}
 			bool isActive = false;
 
 			ROID floorId;
@@ -669,8 +696,13 @@ namespace Rococo::Animatrix
 					}
 					if (rf.dresser)
 					{
+						BodywearSettings replayBodywear = eq.bodywearSettings;
+						if (!eq.hasMeshBodysuitColour && hasSampledNeckSkin)
+						{
+							replayBodywear.meshBodysuitColour = sampledNeckSkin;
+						}
 						rf.dresser->SetOutfit(MakeDressedOutfit(
-							eq.shirtSettings, eq.trousersSettings, eq.solesSettings, eq.tightsSettings, eq.bodywearSettings,
+							eq.shirtSettings, eq.trousersSettings, eq.solesSettings, eq.tightsSettings, replayBodywear,
 							eq.showShirt, eq.showTrousers, eq.showSoles, eq.showTights, eq.showBodywear,
 							Apparel::EShirtKind::Skinned));
 					}
@@ -1045,6 +1077,7 @@ namespace Rococo::Animatrix
 			void Build(const AnimatrixConfig& cfg) override
 			{
 				config = cfg;
+				EnsureNeckSkinSampled();
 				if (isActive)
 				{
 					Deactivate();

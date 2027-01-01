@@ -745,7 +745,7 @@ namespace
 				clothing.bodywearMeshTopSheerness = clamp(GetFloat(a), 0.0f, 1.0f);
 				clothing.hasBodywearMeshTopSheerness = true;
 			}
-			else if (Eq(a.Name(), "BodywearMeshTopColour") || Eq(a.Name(), "BodywearMeshCollarColour"))
+			else if (Eq(a.Name(), "BodywearMeshTopColour") || Eq(a.Name(), "BodywearMeshCollarColour") || Eq(a.Name(), "BodywearMeshBodysuitColour"))
 			{
 				cstr hex = GetString(a);
 				if (hex[0] == '#') hex++;
@@ -770,6 +770,11 @@ namespace
 				{
 					clothing.bodywearMeshTopColour = col;
 					clothing.hasBodywearMeshTopColour = true;
+				}
+				else if (Eq(a.Name(), "BodywearMeshBodysuitColour"))
+				{
+					clothing.bodywearMeshBodysuitColour = col;
+					clothing.hasBodywearMeshBodysuitColour = true;
 				}
 				else
 				{
@@ -974,6 +979,16 @@ namespace
 			{
 				clothing.bodywearMeshBodysuit = GetBool(a);
 				clothing.hasBodywearMeshBodysuit = true;
+			}
+			else if (Eq(a.Name(), "BodywearMeshBodysuitSheerness"))
+			{
+				clothing.bodywearMeshBodysuitSheerness = clamp(GetFloat(a), 0.0f, 1.0f);
+				clothing.hasBodywearMeshBodysuitSheerness = true;
+			}
+			else if (Eq(a.Name(), "BodywearMeshBodysuitGloss"))
+			{
+				clothing.bodywearMeshBodysuitGloss = clamp(GetFloat(a), 0.0f, 1.0f);
+				clothing.hasBodywearMeshBodysuitGloss = true;
 			}
 			else if (Eq(a.Name(), "BodywearLeotardNeckline"))
 			{
@@ -2162,6 +2177,8 @@ namespace Rococo::Animatrix
 	{ "Clumps", "Clumps per braid bundle in the fibre view (10 to 20, default 14)." },
 	{ "Clump tightness", "How strongly braid fibres are pulled toward their clump centre (0 none to 1 full, default 0.6)." },
 	{ "Flatness", "How flat a plait is from front to back, for the plait patterns (0 keeps the earlier depth swing of half the sideways swing, 1 is nearly flat, default 0.65)." },
+	{ "Bodysuit sheer", "How sheer the leotard mesh bodysuit is (0 opaque to 100% sheer). Sheer fabric shows plain skin, never the underwear painted on the body texture." },
+	{ "Bodysuit gloss", "Gloss of the leotard mesh bodysuit fabric (0 matte to 1 glossy, default 0.16)." },
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");
@@ -2811,6 +2828,13 @@ namespace Rococo::Animatrix
 		}
 		b.AddAtomicAttribute("BodywearLeotardSleeve", Apparel::LeotardSleeveName(config.clothing.bodywearLeotardSleeve));
 		b.AddAtomicAttribute("BodywearMeshBodysuit", config.clothing.bodywearMeshBodysuit ? "true" : "false");
+		{
+			char bodysuitHex[16];
+			SafeFormat(bodysuitHex, "#%02X%02X%02X", config.clothing.bodywearMeshBodysuitColour.red, config.clothing.bodywearMeshBodysuitColour.green, config.clothing.bodywearMeshBodysuitColour.blue);
+			b.AddStringLiteral("BodywearMeshBodysuitColour", bodysuitHex);
+		}
+		AppendNumber(b, "BodywearMeshBodysuitSheerness", clamp(config.clothing.bodywearMeshBodysuitSheerness, 0.0f, 1.0f));
+		AppendNumber(b, "BodywearMeshBodysuitGloss", clamp(config.clothing.bodywearMeshBodysuitGloss, 0.0f, 1.0f));
 		{
 			cstr nlName = "Scoop";
 			switch (config.clothing.bodywearLeotardNeckline)

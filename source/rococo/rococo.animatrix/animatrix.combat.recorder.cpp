@@ -297,6 +297,11 @@ namespace Rococo::Animatrix
 			AppendFloatAttr(b, "BodywearMeshSheerness", bw.meshTopSheerness);
 			b.AddAtomicAttribute("LeotardSleeve", (int32)bw.leotardSleeve);
 			b.AddAtomicAttribute("LeotardMeshBodysuit", bw.leotardMeshBodysuit ? 1 : 0);
+			b.AddAtomicAttribute("MeshBodysuitRed", (int32)bw.meshBodysuitColour.red);
+			b.AddAtomicAttribute("MeshBodysuitGreen", (int32)bw.meshBodysuitColour.green);
+			b.AddAtomicAttribute("MeshBodysuitBlue", (int32)bw.meshBodysuitColour.blue);
+			AppendFloatAttr(b, "MeshBodysuitSheerness", bw.meshBodysuitSheerness);
+			AppendFloatAttr(b, "MeshBodysuitGloss", bw.meshBodysuitGloss);
 			b.AddAtomicAttribute("LeotardNeckline", (int32)bw.leotardNeckline);
 			AppendFloatAttr(b, "BodywearExtrusionMm", bw.extrusionMm);
 
@@ -398,6 +403,10 @@ namespace Rococo::Animatrix
 				bw.leotardSleeve = (ELeotardSleeve)clamp(rawSleeve, 0, (int32)ELeotardSleeve::Count - 1);
 			}
 			bw.leotardMeshBodysuit = ParseIntAttr(d, "LeotardMeshBodysuit", bw.leotardMeshBodysuit ? 1 : 0) != 0;
+			eq.hasMeshBodysuitColour = d.FindAttributeByName("MeshBodysuitRed") != nullptr;
+			bw.meshBodysuitColour = RGBAb{ (uint8)clamp(ParseIntAttr(d, "MeshBodysuitRed", bw.meshBodysuitColour.red), 0, 255), (uint8)clamp(ParseIntAttr(d, "MeshBodysuitGreen", bw.meshBodysuitColour.green), 0, 255), (uint8)clamp(ParseIntAttr(d, "MeshBodysuitBlue", bw.meshBodysuitColour.blue), 0, 255), 255 };
+			bw.meshBodysuitSheerness = clamp(ParseFloatAttr(d, "MeshBodysuitSheerness", bw.meshBodysuitSheerness), 0.0f, 1.0f);
+			bw.meshBodysuitGloss = clamp(ParseFloatAttr(d, "MeshBodysuitGloss", bw.meshBodysuitGloss), 0.0f, 1.0f);
 			bw.leotardNeckline = (ELeotardNeckline)clamp(ParseIntAttr(d, "LeotardNeckline", (int32)bw.leotardNeckline), 0, (int32)ELeotardNeckline::Count - 1);
 			bw.extrusionMm = clamp(ParseFloatAttr(d, "BodywearExtrusionMm", bw.extrusionMm), 0.0f, 3.0f);
 

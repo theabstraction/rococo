@@ -639,6 +639,12 @@ namespace Rococo::Animatrix
 		ELeotardSleeve bodywearLeotardSleeve = ELeotardSleeve::Sleeveless;
 		bool hasBodywearMeshBodysuit = false;
 		bool bodywearMeshBodysuit = false;
+		bool hasBodywearMeshBodysuitColour = false;
+		RGBAb bodywearMeshBodysuitColour{ 26, 26, 30, 255 };
+		bool hasBodywearMeshBodysuitSheerness = false;
+		float bodywearMeshBodysuitSheerness = 0.0f;
+		bool hasBodywearMeshBodysuitGloss = false;
+		float bodywearMeshBodysuitGloss = 0.16f;
 		bool hasBodywearLeotardNeckline = false;
 		ELeotardNeckline bodywearLeotardNeckline = ELeotardNeckline::Scoop;
 		bool hasBodywearExtrusionMm = false;
@@ -2414,6 +2420,7 @@ namespace Rococo::Animatrix
 		BodywearLeotardSleeveLong,
 		BodywearMeshBodysuitOff,
 		BodywearMeshBodysuitOn,
+		BodywearMeshBodysuitMatchSkin, // Re-apply the neck-sampled skin colour to the mesh bodysuit
 		BodywearLeotardNecklineScoop,
 		BodywearLeotardNecklineCrew,
 		BodywearLeotardNecklineVNeck,
@@ -2766,7 +2773,9 @@ namespace Rococo::Animatrix
 		BraidClumps = 187,                   // 10 to 20 clumps per braid bundle
 		BraidClumpTightness = 188,           // 0 to 1 pull of each fibre toward its clump centre
 		BraidFlatness = 189,                 // 0 to 1 plait flatness: front-to-back swing and bundle thickness against the sideways swing
-		Count = 190
+		BodywearMeshBodysuitSheerness = 190, // 0 to 1, how sheer the leotard mesh bodysuit is facing the camera
+		BodywearMeshBodysuitGloss = 191,     // 0 to 1, fabric gloss of the leotard mesh bodysuit
+		Count = 192
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range

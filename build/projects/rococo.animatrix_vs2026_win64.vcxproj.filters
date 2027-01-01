@@ -36,5 +36,6 @@
   <ItemGroup>
     <ClInclude Include="..\..\source\rococo\rococo.animatrix\animatrix.h" />
     <ClInclude Include="..\..\source\rococo\rococo.animatrix\animatrix.impl.h" />
+    <ClInclude Include="..\..\source\rococo\rococo.animatrix\bcdec.h" />
   </ItemGroup>
 </Project>

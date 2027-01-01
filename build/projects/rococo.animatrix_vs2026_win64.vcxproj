@@ -236,9 +236,11 @@
   <ItemGroup>
     <ClInclude Include="..\..\source\rococo\rococo.animatrix\animatrix.h" />
     <ClInclude Include="..\..\source\rococo\rococo.animatrix\animatrix.impl.h" />
+    <ClInclude Include="..\..\source\rococo\rococo.animatrix\bcdec.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.analysis.stage.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.neckskin.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.app.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.apparel.input.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.armour.cpp" />

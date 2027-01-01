@@ -211,7 +211,8 @@ namespace Rococo::Apparel
 			Base = 0,
 			MeshTop = 1,
 			MeshOverSwimsuit = 2,
-			MeshCollar = 3
+			MeshCollar = 3,
+			MeshBodysuit = 4 // The mesh bodysuit layer under the leotard, with its own colour, sheerness and gloss
 		};
 
 		struct TriMeta
@@ -250,6 +251,7 @@ namespace Rococo::Apparel
 
 		bool nudeBodysuit = false;
 		std::vector<int32> skinTrimBodyTris;
+		std::vector<int32> bodysuitFabricBodyTris; // Body triangle of each fabric triangle, or -1 when it is not mesh bodysuit fabric
 		std::vector<uint8> excludedNudeTriangles;
 		std::vector<StoredCorner> neckTrimCorners;
 		std::vector<Vec3> posedNeckTrimPositions;
@@ -330,12 +332,22 @@ namespace Rococo::Apparel
 					: settings.meshTopColour;
 				return;
 			}
+			case EBodywearFabricZone::MeshBodysuit:
+				outRgb = settings.meshBodysuitColour;
+				outSheer = clamp(settings.meshBodysuitSheerness, 0.0f, 1.0f);
+				return;
 			case EBodywearFabricZone::Base:
 			default:
 				outRgb = baseMat.colour;
 				outSheer = clamp(settings.sheerness, 0.0f, 1.0f);
 				return;
 			}
+		}
+
+		static float FabricGloss(EBodywearFabricZone zone, const BodywearSettings& settings, const GarmentMaterial& baseMat)
+		{
+			if (zone == EBodywearFabricZone::MeshBodysuit) return clamp(settings.meshBodysuitGloss, 0.0f, 1.0f);
+			return baseMat.gloss;
 		}
 
 		static RGBAb PackSheerColour(RGBAb rgb, float sheer, bool sheerShader)
@@ -381,6 +393,7 @@ namespace Rococo::Apparel
 			fabricCorners.clear();
 			skinTrimCorners.clear();
 			triMeta.clear();
+			bodysuitFabricBodyTris.clear();
 			triLayers.clear();
 			coveredBodyTriangles.clear();
 			fullyCoveredTriangles.clear();
@@ -2140,8 +2153,10 @@ namespace Rococo::Apparel
 				}
 			}
 
-			// Mesh bodysuit: the nude overlay that replaces the body below the neck becomes bodywear fabric,
-			// from the feet up to the leotard neckline and down the arms to the wrists. Hands, and skin outside the neckline, stay skin.
+			// Mesh bodysuit: a layer under the leotard. The nude overlay that replaces the body below the neck becomes bodysuit fabric,
+			// from the feet and legs up to the base of the neck (a high neck edge, independent of the leotard neckline) and down the arms to the wrists.
+			// Hands stay skin. Where the leotard covers, the nude overlay was already left out, so the bodysuit is culled there and the leotard,
+			// offset outward over the nude surface, is drawn as the leotard with its own colour, sheerness and gloss.
 			if (nudeBodysuit && isLeotard && settings.leotardMeshBodysuit)
 			{
 				auto wristS = [&](int side) -> float
@@ -2170,12 +2185,6 @@ namespace Rococo::Apparel
 					}
 					return false;
 				};
-				auto outsideNeckline = [&](cr_vec3 p, uint32 reg) -> bool
-				{
-					if ((reg & (Tailor::BodyRegionMask::LeftArm | Tailor::BodyRegionMask::RightArm | Tailor::BodyRegionMask::LeftLeg | Tailor::BodyRegionMask::RightLeg | Tailor::BodyRegionMask::Pelvis)) != 0) return false;
-					return evalLeotardNecklineSdf(p) < 0.0f;
-				};
-
 				std::vector<StoredCorner> keptSkin;
 				std::vector<int32> keptSkinTris;
 				size_t nSkinTris = skinTrimCorners.size() / 3;
@@ -2190,7 +2199,7 @@ namespace Rococo::Apparel
 					uint32 reg = Tailor::BodyRegionMask::Any;
 					int32 bodyTri = t < skinTrimBodyTris.size() ? skinTrimBodyTris[t] : -1;
 					if (bodyTri >= 0 && (size_t)bodyTri < regions.size()) reg = regions[(size_t)bodyTri];
-					bool keepSkin = isHand(mid, reg) || outsideNeckline(mid, reg);
+					bool keepSkin = isHand(mid, reg);
 					if (keepSkin)
 					{
 						keptSkin.push_back(a);
@@ -2204,12 +2213,14 @@ namespace Rococo::Apparel
 					fabricCorners.push_back(c);
 					TriMeta meta;
 					meta.layer = EBodywearLayer::Fabric;
-					meta.zone = EBodywearFabricZone::Base;
+					meta.zone = EBodywearFabricZone::MeshBodysuit;
 					meta.bindCentroid = mid;
 					meta.bindNormal = a.normal;
 					meta.bindHeight = Dot(mid, upAxis);
 					triMeta.push_back(meta);
 					triLayers.push_back((uint8)EBodywearLayer::Fabric);
+					while (bodysuitFabricBodyTris.size() + 1 < triMeta.size()) bodysuitFabricBodyTris.push_back(-1);
+					bodysuitFabricBodyTris.push_back(bodyTri);
 				}
 				skinTrimCorners.swap(keptSkin);
 				skinTrimBodyTris.swap(keptSkinTris);
@@ -2223,19 +2234,12 @@ namespace Rococo::Apparel
 						const StoredCorner& a = out.nude[t * 3];
 						const StoredCorner& b = out.nude[t * 3 + 1];
 						const StoredCorner& c = out.nude[t * 3 + 2];
-						Vec3 mid = (a.position + b.position + c.position) * (1.0f / 3.0f);
-						if (evalLeotardNecklineSdf(mid) < 0.0f)
-						{
-							keptNude.push_back(a);
-							keptNude.push_back(b);
-							keptNude.push_back(c);
-							continue;
-						}
+						// The appendage nude overlay is already cut at the base of the neck, so all of it becomes bodysuit fabric
 						out.fabric.push_back(a);
 						out.fabric.push_back(b);
 						out.fabric.push_back(c);
 						out.fabricIsRim.push_back(0);
-						out.fabricZone.push_back((uint8)EBodywearFabricZone::Base);
+						out.fabricZone.push_back((uint8)EBodywearFabricZone::MeshBodysuit);
 					}
 					out.nude.swap(keptNude);
 				}
@@ -2317,7 +2321,25 @@ namespace Rococo::Apparel
 		}
 
 		int32 TriangleCount() const override { return (int32)triMeta.size(); }
-		int32 CornerCount() const override { return (int32)fabricCorners.size(); }
+		bool IsBodysuitTriUnderTights(size_t triIndex) const
+		{
+			if (excludedNudeTriangles.empty() || triIndex >= bodysuitFabricBodyTris.size()) return false;
+			if (triIndex >= triMeta.size() || triMeta[triIndex].zone != EBodywearFabricZone::MeshBodysuit) return false;
+			int32 bodyTri = bodysuitFabricBodyTris[triIndex];
+			return bodyTri >= 0 && (size_t)bodyTri < excludedNudeTriangles.size() && excludedNudeTriangles[(size_t)bodyTri] != 0;
+		}
+
+		int32 CornerCount() const override
+		{
+			if (excludedNudeTriangles.empty() || bodysuitFabricBodyTris.empty()) return (int32)fabricCorners.size();
+			int32 kept = 0;
+			size_t nTris = fabricCorners.size() / 3;
+			for (size_t t = 0; t < nTris; t++)
+			{
+				if (!IsBodysuitTriUnderTights(t)) kept++;
+			}
+			return kept * 3;
+		}
 		bool IsSkinTrimTriExcluded(size_t triIndex) const
 		{
 			if (!nudeBodysuit || excludedNudeTriangles.empty() || triIndex >= skinTrimBodyTris.size()) return false;
@@ -2339,7 +2361,7 @@ namespace Rococo::Apparel
 
 		void WriteSkinnedCorners(const BodywearSettings& settings, bool sheerShader, bool overTights, OUT CoveredBodyCorner* corners, int32 capacity) const override
 		{
-			int32 nCorners = (int32)fabricCorners.size();
+			int32 nCorners = CornerCount();
 			if (nCorners == 0) return;
 			if (!corners || capacity < nCorners)
 			{
@@ -2349,19 +2371,23 @@ namespace Rococo::Apparel
 			GarmentMaterial baseMat = BodywearMaterial(settings);
 			float offset = overTights ? BODYWEAR_OVER_TIGHTS_CLEARANCE : (nudeBodysuit ? BODYWEAR_OVER_NUDE_CLEARANCE : 0.0f);
 			int32 nTris = (int32)triMeta.size();
+			int32 outIdx = 0;
 			for (int32 t = 0; t < nTris; t++)
 			{
+				if (IsBodysuitTriUnderTights((size_t)t)) continue;
 				RGBAb col = CornerColourForTriangle(t, settings, baseMat, sheerShader);
+				EBodywearFabricZone zone = (size_t)t < triMeta.size() ? triMeta[(size_t)t].zone : EBodywearFabricZone::Base;
+				float fabricGloss = FabricGloss(zone, settings, baseMat);
 				for (int32 k = 0; k < 3; k++)
 				{
 					int32 ci = 3 * t + k;
 					const auto& sc = fabricCorners[(size_t)ci];
-					auto& dst = corners[ci];
+					auto& dst = corners[outIdx++];
 					dst.position = offset != 0.0f ? (sc.position + sc.pushNormal * offset) : sc.position;
 					dst.normal = sc.normal;
 					dst.uv = sc.uv;
 					dst.colour = col;
-					dst.gloss = baseMat.gloss;
+					dst.gloss = fabricGloss;
 					dst.boneWeights = sc.boneWeights;
 				}
 			}
@@ -2402,10 +2428,11 @@ namespace Rococo::Apparel
 			int32 nTris = (int32)triMeta.size();
 			for (int32 t = 0; t < nTris; t++)
 			{
+				if (IsBodysuitTriUnderTights((size_t)t)) continue;
 				RGBAb col = CornerColourForTriangle(t, settings, baseMat, sheerShader);
 				GarmentMaterial m;
 				m.colour = col;
-				m.gloss = baseMat.gloss;
+				m.gloss = FabricGloss(triMeta[(size_t)t].zone, settings, baseMat);
 				m.keepsTextures = sheerShader;
 				GarmentDrawCorner c[3];
 				for (int32 k = 0; k < 3; k++)
@@ -2553,7 +2580,7 @@ namespace Rococo::Apparel
 				dst.normal = sc.normal;
 				dst.uv = sc.uv;
 				dst.colour = PackSheerColour(rgb, sheer, sheerShader);
-				dst.gloss = baseMat.gloss;
+				dst.gloss = FabricGloss(zone, settings, baseMat);
 				dst.boneWeights = sc.boneWeights;
 			}
 		}

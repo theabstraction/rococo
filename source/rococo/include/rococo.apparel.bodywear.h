@@ -112,13 +112,16 @@ namespace Rococo::Apparel
 		ESwimsuitMeshTop swimsuitMeshTop = ESwimsuitMeshTop::None; // Sheer turtle-neck mesh top added to VCutSwimsuit
 		float meshTopSheerness = 0.65f;        // 0 opaque to 1 sheerest facing camera for the swimsuit mesh top
 		ELeotardSleeve leotardSleeve = ELeotardSleeve::Sleeveless; // Sleeve length for EBodywearStyle::Leotard
-		bool leotardMeshBodysuit = false; // Skin-tight mesh bodysuit from the feet up to the leotard neckline and down the arms to the wrists, independent of sleeve choice
+		bool leotardMeshBodysuit = false; // Skin-tight mesh bodysuit layer under the leotard, from the feet up to the base of the neck and down the arms to the wrists, independent of sleeve choice
 		ELeotardNeckline leotardNeckline = ELeotardNeckline::Scoop; // Neckline cut for EBodywearStyle::Leotard
 		float extrusionMm = 0.0f;              // 0 to 3 mm outward extrusion with inward boundary rim (leotard and V-cut briefs)
 		RGBAb meshTopColour{ 26, 26, 30, 255 };    // Mesh fabric colour for ESwimsuitMeshTop::UnderbustTurtleneck
 		RGBAb meshCollarColour{ 26, 26, 30, 255 }; // Turtleneck collar colour for all active swimsuit mesh top options
 		float meshCollarSheerness = 0.0f;      // 0 opaque to 1 sheerest facing camera for the swimsuit turtleneck collar
 		float meshCollarHeightMm = 20.0f;      // 10 to 30 mm vertical height of the upright swimsuit turtleneck collar
+		RGBAb meshBodysuitColour{ 26, 26, 30, 255 }; // Fabric colour of the mesh bodysuit layer under the leotard. The leotard keeps its own colour
+		float meshBodysuitSheerness = 0.0f;    // 0 opaque to 1 sheerest facing camera for the mesh bodysuit, as meshTopSheerness for the swimsuit mesh
+		float meshBodysuitGloss = 0.16f;       // Fabric gloss of the mesh bodysuit, 0 matte to 1 mirror
 	};
 
 	// Form-fitting tights (and future bodies/leotards) reusing the character's LOD 0 skinned leg and lower-torso mesh with an extruded banded waist.

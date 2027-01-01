@@ -705,6 +705,11 @@ namespace Rococo::Animatrix
 		Quat localRot{ { 0.0f, 0.0f, 0.0f }, 1.0f };
 	};
 
+	// Neck skin of the doll's face colour map (section 0 of the face appendage, else the body), the default mesh bodysuit colour.
+	// Average of 10 fixed raw albedo texels, averaged in linear space when the texture is sRGB. Reads the DDS once per call.
+	bool TrySampleNeckSkinColour(Platform& platform, cstr pingPath, OUT RGBAb& colour);
+	cstr NeckColourTexture(const AnimatrixConfig& config);
+
 	struct CombatFighterEquipment
 	{
 		char dollName[128] = { 0 };
@@ -721,6 +726,7 @@ namespace Rococo::Animatrix
 		ShoeSettings solesSettings;
 		TightsSettings tightsSettings;
 		BodywearSettings bodywearSettings;
+		bool hasMeshBodysuitColour = false; // False when the combat log predates the saved bodysuit colour
 		ArmourSettings armourSettings;
 		DollMorphSettings morphSettings;
 		char morphName[64] = { 0 };    // The saved morph chosen for her from a morph combo, or empty

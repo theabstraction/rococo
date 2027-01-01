@@ -1594,7 +1594,7 @@ namespace
 			for (int32 ai = 0; ai < MAX_DOLL_APPENDAGES; ai++)
 			{
 				auto& overlay = appendageOverlays[ai];
-				if (overlay.entityId && geometry && geometry->AppendageFabricCornerCount(ai) > 0)
+				if (overlay.entityId && geometry && (geometry->AppendageFabricCornerCount(ai) > 0 || geometry->AppendageBodysuitCornerCount(ai) > 0 || geometry->AppendageNeckTrimCornerCount(ai) > 0))
 				{
 					BuildAppendageOverlayMesh(ai, overlay.meshName.c_str());
 					if (auto ovBody = Components::API::ForIBodyComponent::Get(overlay.entityId)) ovBody->SetMeshByName(to_fstring(overlay.meshName.c_str()));
