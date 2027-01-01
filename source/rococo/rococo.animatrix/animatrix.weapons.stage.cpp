@@ -11587,6 +11587,24 @@ namespace
 				}
 			}
 
+			// Unarmed, the strafe's walk swings her arms down by her sides, which left her in an A pose inside strike range.
+			// Hold her guard hands where the guard motion has them, as the guard pose does, so the strafe keeps her guard.
+			// Out of range the guard motion holds the relaxed arms, so she still walks with her arms down there
+			if (!weapon && IsUnarmed() && unarmedMotion.isStarted)
+			{
+				for (int32 i = 0; i < 2; i++)
+				{
+					if (shoulderBones[i] < 0 || shoulderBones[i] >= pose->BoneCount()) continue;
+					Vec3 shoulder = (model * pose->GetBoneWorld(shoulderBones[i])).GetPosition();
+					Vec3 sideAxis{ 0.0f, i == 0 ? 1.0f : -1.0f, 0.0f };
+					Vec3 handTarget = shoulder + unarmedMotion.posedDesired[i];
+					Vec3 elbowPole = (shoulder + handTarget) * 0.5f + sideAxis * 0.16f + Vec3{ 0.0f, 0.0f, -0.28f };
+					rig->Limbs().SetLimbTarget(ArmOf((EWeaponHand)i), handTarget, elbowPole, 1.0f);
+					poseLogHandTarget[i] = handTarget;
+					poseLogHandTargetValid[i] = true;
+				}
+			}
+
 			AimHead(*pose, model, 1.0f);
 			IK::DollSurroundings surroundings;
 			rig->Solve(*pose, model, dt, surroundings);

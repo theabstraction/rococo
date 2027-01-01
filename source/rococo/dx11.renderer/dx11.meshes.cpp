@@ -309,10 +309,15 @@ struct DX11Meshes : public IDX11Meshes
 		}
 
 		auto& vertices = i->second;
+		if (vertices.size() < nVertices)
+		{
+			Throw(0, "%s: the dynamic copy of mesh %llu has %llu vertices, fewer than the %u given", __ROCOCO_FUNCTION__, (unsigned long long) id.value, (unsigned long long) vertices.size(), nVertices);
+		}
+		ObjectVertex* vertexPtr = vertices.data();
 		for (uint32 k = 0; k < nVertices; k++)
 		{
-			vertices[k].position = positions[k];
-			vertices[k].normal = normals[k];
+			vertexPtr[k].position = positions[k];
+			vertexPtr[k].normal = normals[k];
 		}
 
 		m.vertexBuffer->CopyDataToBuffer(vertices.data(), sizeof(ObjectVertex) * nVertices);

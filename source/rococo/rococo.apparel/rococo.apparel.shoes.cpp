@@ -14,6 +14,8 @@
 #include <unordered_set>
 #include <unordered_map>
 #include <math.h>
+#include <float.h>
+#include <string.h>
 
 // Procedural shoe soles, shoes, sandals and boots (rococo.apparel), behind IShoeGeometry (rococo.apparel.h).
 //
@@ -373,6 +375,15 @@ namespace Rococo::Apparel
 		std::vector<uint8> hiddenFootTriangles;
 		std::vector<Vec3> posedCorners;
 		std::vector<Vec3> posedNormals;
+
+		// Per-frame posing reuses these until the shoe is cleared: corners with the same bind data are posed once, and only the bones the shoe uses are read
+		bool shoePosePlanReady = false;
+		bool shoePoseCacheValid = false;
+		std::vector<size_t> shoePoseSource;       // Earlier corner with exactly the same bind position, normal and skinning, or the corner itself
+		std::vector<int32> shoePoseBones;         // Bones with a positive weight on an upper corner
+		std::vector<Matrix4x4> shoePoseMatrices;  // Skin matrix of each bone index at the last pose; only shoePoseBones are read
+		Matrix4x4 shoePoseLastFeet[2] = { Matrix4x4::Identity(), Matrix4x4::Identity() };
+		bool shoePoseLastRigidReady = false;
 
 		// Skinning of each corner, SHOE_INFLUENCES bones per corner. The soles and the lower and front of the uppers are bound to their foot bone alone;
 		// the back of the upper, around the heel and the back of the collar, takes on the bone blend of the nearby heel and ankle skin, so it moves with the
@@ -4655,6 +4666,81 @@ namespace Rococo::Apparel
 			return k;
 		}
 
+
+		// Corners of one foot grouped by position, rebuilt when a lining pass has moved z (the key holds the z bits).
+		// A sorted table replaces the hash map of vectors, which allocated a vector per position on every pass and is slow in Debug.
+		// Within one position the corners stay in corner order, as the hash map stored them.
+		struct ShoePositionTable
+		{
+			struct Entry
+			{
+				PositionKey key;
+				uint32 corner;
+			};
+			std::vector<Entry> entries;
+			std::vector<PositionKey> outerKeys;
+
+			static bool LessKey(const PositionKey& a, const PositionKey& b)
+			{
+				if (a.x != b.x) return a.x < b.x;
+				if (a.y != b.y) return a.y < b.y;
+				return a.z < b.z;
+			}
+
+			void Build(const Vec3* corners, const int32* footOfCorner, const uint8* groupOfCorner, size_t cornerCount, int32 side, uint8 outerGroup)
+			{
+				entries.clear();
+				outerKeys.clear();
+				for (size_t c = 0; c < cornerCount; c++)
+				{
+					if (footOfCorner[c] != side) continue;
+					entries.push_back(Entry{ KeyOf(corners[c]), (uint32)c });
+				}
+				std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b)
+				{
+					if (LessKey(a.key, b.key)) return true;
+					if (LessKey(b.key, a.key)) return false;
+					return a.corner < b.corner;
+				});
+				const Entry* e = entries.data();
+				for (size_t i = 0; i < entries.size(); i++)
+				{
+					if (groupOfCorner[e[i].corner] == outerGroup) outerKeys.push_back(e[i].key);
+				}
+				std::sort(outerKeys.begin(), outerKeys.end(), [](const PositionKey& a, const PositionKey& b) { return LessKey(a, b); });
+				outerKeys.erase(std::unique(outerKeys.begin(), outerKeys.end(), [](const PositionKey& a, const PositionKey& b) { return !LessKey(a, b) && !LessKey(b, a); }), outerKeys.end());
+			}
+
+			bool IsOuter(const PositionKey& key) const
+			{
+				const PositionKey* k = outerKeys.data();
+				size_t lo = 0, hi = outerKeys.size();
+				while (lo < hi)
+				{
+					size_t mid = (lo + hi) / 2;
+					if (LessKey(k[mid], key)) lo = mid + 1;
+					else hi = mid;
+				}
+				return lo < outerKeys.size() && !LessKey(k[lo], key) && !LessKey(key, k[lo]);
+			}
+
+			// Range of entries at key: [begin, end)
+			void Range(const PositionKey& key, size_t& begin, size_t& end) const
+			{
+				const Entry* e = entries.data();
+				size_t lo = 0, hi = entries.size();
+				while (lo < hi)
+				{
+					size_t mid = (lo + hi) / 2;
+					if (LessKey(e[mid].key, key)) lo = mid + 1;
+					else hi = mid;
+				}
+				begin = lo;
+				while (lo < entries.size() && !LessKey(e[lo].key, key) && !LessKey(key, e[lo].key)) lo++;
+				end = lo;
+			}
+		};
+
 		// Safety pass after ShapeClogToeCaps: the lining is built inside the outer upper, but the quartic and concentric linings could be offset the
 		// wrong way on the back slope of the toe dome, and the clog controls move the outer upper and the lining by weights that depend on each
 		// corner's own height, so the lining can end up above the outer upper. Lower every lining vertex, and every point inside a lining triangle,
@@ -4680,29 +4766,24 @@ namespace Rococo::Apparel
 					return outerGrid.HighestAt(cornerPtr, x, y, tri, l, z);
 				};
 
-				std::unordered_map<PositionKey, std::vector<size_t>, PositionKeyHash> cornersAt;
-				std::unordered_set<PositionKey, PositionKeyHash> outerPositions;
+				ShoePositionTable cornersAt;
 				auto mapCorners = [&]()
 				{
-					cornersAt.clear();
-					outerPositions.clear();
-					for (size_t c = 0; c < bindCorners.size(); c++)
-					{
-						if (cornerFoot[c] != side) continue;
-						PositionKey key = KeyOf(bindCorners[c]);
-						cornersAt[key].push_back(c);
-						if (cornerGroup[c] == UPPER_OUTER) outerPositions.insert(key);
-					}
+					cornersAt.Build(bindCorners.data(), cornerFoot.data(), cornerGroup.data(), bindCorners.size(), side, UPPER_OUTER);
 				};
 				auto lowerTo = [&](cr_vec3 p, float newZ)
 				{
 					PositionKey key = KeyOf(p);
-					if (outerPositions.count(key)) return;
-					auto it = cornersAt.find(key);
-					if (it == cornersAt.end()) return;
-					for (size_t c : it->second)
+					if (cornersAt.IsOuter(key)) return;
+					size_t begin = 0, end = 0;
+					cornersAt.Range(key, begin, end);
+					const ShoePositionTable::Entry* e = cornersAt.entries.data();
+					Vec3* cornerPtrZ = bindCorners.data();
+					const uint8* groupPtr = cornerGroup.data();
+					for (size_t i = begin; i < end; i++)
 					{
-						if (cornerGroup[c] == UPPER_INNER || cornerGroup[c] == UPPER_RIM) bindCorners[c].z = min(bindCorners[c].z, newZ);
+						size_t c = e[i].corner;
+						if (groupPtr[c] == UPPER_INNER || groupPtr[c] == UPPER_RIM) cornerPtrZ[c].z = min(cornerPtrZ[c].z, newZ);
 					}
 				};
 
@@ -4773,36 +4854,31 @@ namespace Rococo::Apparel
 				for (auto& q : foot.outline) { minX = min(minX, q.x); maxX = max(maxX, q.x); }
 				float x0 = minX + 0.0015f, span = max(maxX - 0.0015f - x0, 0.01f);
 
-				std::unordered_map<PositionKey, std::vector<size_t>, PositionKeyHash> cornersAt;
-				std::unordered_set<PositionKey, PositionKeyHash> outerPositions;
+				ShoePositionTable cornersAt;
 				auto mapCorners = [&]()
 				{
-					cornersAt.clear();
-					outerPositions.clear();
-					for (size_t c = 0; c < bindCorners.size(); c++)
-					{
-						if (cornerFoot[c] != side) continue;
-						PositionKey key = KeyOf(bindCorners[c]);
-						cornersAt[key].push_back(c);
-						if (cornerGroup[c] == UPPER_OUTER) outerPositions.insert(key);
-					}
+					cornersAt.Build(bindCorners.data(), cornerFoot.data(), cornerGroup.data(), bindCorners.size(), side, UPPER_OUTER);
 				};
 				// Move every lining corner at p, and the rim corners that share its position, to newZ. Outer upper corners never move here
 				auto setLining = [&](cr_vec3 p, float newZ)
 				{
 					PositionKey key = KeyOf(p);
-					if (outerPositions.count(key)) return;
-					auto it = cornersAt.find(key);
-					if (it == cornersAt.end()) return;
-					for (size_t c : it->second)
+					if (cornersAt.IsOuter(key)) return;
+					size_t begin = 0, end = 0;
+					cornersAt.Range(key, begin, end);
+					const ShoePositionTable::Entry* e = cornersAt.entries.data();
+					Vec3* cornerPtrZ = bindCorners.data();
+					const uint8* groupPtr = cornerGroup.data();
+					for (size_t i = begin; i < end; i++)
 					{
-							if (cornerGroup[c] == UPPER_INNER) bindCorners[c].z = newZ;
-							else if (cornerGroup[c] == UPPER_RIM)
-							{
-								// Rim caps on the sole stay on the sole; only rim corners up on the upper follow the lining
-								Vec2 fr = foot.ToFrame(bindCorners[c]);
-								if (bindCorners[c].z > SoleTopZ(foot, clamp(fr.x / max(foot.Length(), 0.01f), 0.0f, 1.0f)) + 0.003f) bindCorners[c].z = newZ;
-							}
+						size_t c = e[i].corner;
+						if (groupPtr[c] == UPPER_INNER) cornerPtrZ[c].z = newZ;
+						else if (groupPtr[c] == UPPER_RIM)
+						{
+							// Rim caps on the sole stay on the sole; only rim corners up on the upper follow the lining
+							Vec2 fr = foot.ToFrame(cornerPtrZ[c]);
+							if (cornerPtrZ[c].z > SoleTopZ(foot, clamp(fr.x / max(foot.Length(), 0.01f), 0.0f, 1.0f)) + 0.003f) cornerPtrZ[c].z = newZ;
+						}
 					}
 				};
 				// The highest triangle of a group over (x, y): its index and barycentric weights. False if none covers the point
@@ -5379,6 +5455,38 @@ namespace Rococo::Apparel
 			std::vector<Vec2> can = ResampleClosedEvenly(dense, 512);
 
 			// Scale each side so that every foot vertex on it, plus the clearance, is inside the curve
+			// Bin the canonical segments by u, so each foot vertex only tests the segments that can cross its u
+			constexpr int32 LAST_BINS = 64;
+			float canMinX = can[0].x, canMaxX = can[0].x;
+			for (const Vec2& q : can) { canMinX = min(canMinX, q.x); canMaxX = max(canMaxX, q.x); }
+			float canSpan = max(canMaxX - canMinX, 1.0e-6f);
+			std::vector<int32> lastBinStart((size_t)LAST_BINS + 1, 0);
+			auto lastBinOf = [&](float x) -> int32
+			{
+				return clamp((int32)floorf((x - canMinX) / canSpan * (float)LAST_BINS), 0, LAST_BINS - 1);
+			};
+			for (size_t i = 0; i < can.size(); i++)
+			{
+				const Vec2& a = can[i];
+				const Vec2& b = can[(i + 1) % can.size()];
+				if (a.x == b.x) continue;
+				int32 ba = lastBinOf(min(a.x, b.x));
+				int32 bb = lastBinOf(max(a.x, b.x));
+				for (int32 bin = ba; bin <= bb; bin++) lastBinStart[(size_t)bin + 1]++;
+			}
+			for (int32 bin = 0; bin < LAST_BINS; bin++) lastBinStart[(size_t)bin + 1] += lastBinStart[(size_t)bin];
+			std::vector<int32> lastBinItems((size_t)lastBinStart[(size_t)LAST_BINS], 0);
+			std::vector<int32> lastBinFill(lastBinStart.begin(), lastBinStart.end() - 1);
+			for (size_t i = 0; i < can.size(); i++)
+			{
+				const Vec2& a = can[i];
+				const Vec2& b = can[(i + 1) % can.size()];
+				if (a.x == b.x) continue;
+				int32 ba = lastBinOf(min(a.x, b.x));
+				int32 bb = lastBinOf(max(a.x, b.x));
+				for (int32 bin = ba; bin <= bb; bin++) lastBinItems[(size_t)lastBinFill[(size_t)bin]++] = (int32)i;
+			}
+
 			float sMed = 0.0f, sLat = 0.0f;
 			for (auto& a : lp)
 			{
@@ -5387,7 +5495,29 @@ namespace Rococo::Apparel
 				{
 					float sign = side == 0 ? 1.0f : -1.0f;
 					if (a.y * sign <= 0.0f) continue;
-					float w = LastHalfWidth(can, u, sign);
+					float w = -1.0f;
+					if (u >= canMinX && u <= canMaxX)
+					{
+						int32 bin = lastBinOf(u);
+						const Vec2* canPtr = can.data();
+						const int32* itemPtr = lastBinItems.data();
+						size_t canN = can.size();
+						for (int32 s = lastBinStart[(size_t)bin]; s < lastBinStart[(size_t)bin + 1]; s++)
+						{
+							size_t i = (size_t)itemPtr[s];
+							const Vec2& p0 = canPtr[i];
+							const Vec2& p1 = canPtr[(i + 1) % canN];
+							if ((p0.x - u) * (p1.x - u) <= 0.0f && p0.x != p1.x)
+							{
+								float m = p0.y + (p1.y - p0.y) * (u - p0.x) / (p1.x - p0.x);
+								if (m * sign >= -1.0e-9f) w = max(w, fabsf(m));
+							}
+						}
+					}
+					else
+					{
+						w = LastHalfWidth(can, u, sign);
+					}
 					if (w < 1.0e-4f) continue;
 					float need = (a.y * sign + LAST_CLEARANCE) / (w * LL);
 					if (side == 0) sMed = max(sMed, need); else sLat = max(sLat, need);
@@ -7025,18 +7155,44 @@ namespace Rococo::Apparel
 			};
 			auto flip = [&](size_t tri) { for (size_t k = 0; k < 3; k++) bindNormals[tri + k] = -bindNormals[tri + k]; };
 
+			// Group the rim triangles by strip once, in rim order, so the largest triangle of a strip is found without scanning every rim triangle per strip
+			std::vector<size_t> rimRoot(rimTris.size());
+			std::vector<size_t> stripOrder(rimTris.size());
+			for (size_t i = 0; i < rimTris.size(); i++)
+			{
+				rimRoot[i] = findRoot(rimTris[i] / 3);
+				stripOrder[i] = i;
+			}
+			std::sort(stripOrder.begin(), stripOrder.end(), [&](size_t a, size_t b)
+			{
+				if (rimRoot[a] != rimRoot[b]) return rimRoot[a] < rimRoot[b];
+				return a < b;
+			});
+			std::vector<int32> stripStart(n / 3 + 1, -1);
+			std::vector<int32> stripCount(n / 3, 0);
+			for (size_t i = 0; i < stripOrder.size();)
+			{
+				size_t j = i + 1;
+				while (j < stripOrder.size() && rimRoot[stripOrder[j]] == rimRoot[stripOrder[i]]) j++;
+				stripStart[rimRoot[stripOrder[i]]] = (int32)i;
+				stripCount[rimRoot[stripOrder[i]]] = (int32)(j - i);
+				i = j;
+			}
+
 			std::vector<uint8> visited(n / 3, 0);
 			for (size_t seed : rimTris)
 			{
 				size_t root = findRoot(seed / 3);
 				if (visited[root]) continue;
 				visited[root] = 1;
-				// Seed: the largest triangle of this strip
+				// Seed: the largest triangle of this strip, the earliest in rim order on equal areas
 				size_t start = seed;
 				float bestArea = -1.0f;
-				for (size_t t : rimTris)
+				int32 from = stripStart[root];
+				int32 count = stripCount[root];
+				for (int32 k = 0; from >= 0 && k < count; k++)
 				{
-					if (findRoot(t / 3) != root) continue;
+					size_t t = rimTris[stripOrder[(size_t)from + (size_t)k]];
 					float area = Length(Cross(bindCorners[t + 1] - bindCorners[t], bindCorners[t + 2] - bindCorners[t]));
 					if (area > bestArea) { bestArea = area; start = t; }
 				}
@@ -7254,6 +7410,85 @@ namespace Rococo::Apparel
 			posedNormals.clear();
 		}
 
+		void PrepareShoePosePlan(bool skinned)
+		{
+			size_t n = bindCorners.size();
+			const Vec3* bind = bindCorners.data();
+			const Vec3* bindN = bindNormals.data();
+			const uint8* upper = cornerUpper.data();
+			const int32* foot = cornerFoot.data();
+			const int32* bones = cornerBones.data();
+			const float* weights = cornerWeights.data();
+
+			shoePoseSource.resize(n);
+			shoePoseBones.clear();
+			size_t* source = shoePoseSource.data();
+			size_t capacity = 16;
+			while (capacity < n * 2) capacity *= 2;
+			std::vector<int32> table(capacity, -1);
+			int32* slots = table.data();
+			size_t mask = capacity - 1;
+
+			for (size_t i = 0; i < n; i++)
+			{
+				source[i] = i;
+				if (i >= n - n % 3) continue;
+				const bool blend = skinned && upper[i] != 0;
+				uint32 h = 2166136261u;   // FNV-1a over the exact bits, so only corners that give the same result are merged
+				auto mix = [&](const void* data, size_t words)
+				{
+					const uint8* bytes = static_cast<const uint8*>(data);
+					for (size_t w = 0; w < words; w++)
+					{
+						uint32 v = 0;
+						memcpy(&v, bytes + w * 4, 4);
+						h = (h ^ v) * 16777619u;
+					}
+				};
+				mix(&bind[i], 3);
+				mix(&bindN[i], 3);
+				int32 footSideNow = foot[i] == 1 ? 1 : 0;
+				mix(&footSideNow, 1);
+				uint32 blendBits = blend ? 1u : 0u;
+				mix(&blendBits, 1);
+				if (blend)
+				{
+					mix(bones + i * SHOE_INFLUENCES, SHOE_INFLUENCES);
+					mix(weights + i * SHOE_INFLUENCES, SHOE_INFLUENCES);
+					for (int32 k = 0; k < SHOE_INFLUENCES; k++)
+					{
+						int32 b = bones[i * SHOE_INFLUENCES + (size_t)k];
+						if (weights[i * SHOE_INFLUENCES + (size_t)k] > 0.0f && b >= 0) shoePoseBones.push_back(b);
+					}
+				}
+				size_t slot = (size_t)(h ^ (h >> 16)) & mask;
+				while (slots[slot] >= 0)
+				{
+					size_t j = (size_t)slots[slot];
+					const bool otherBlend = skinned && upper[j] != 0;
+					bool same = blend == otherBlend && (foot[j] == 1) == (foot[i] == 1)
+						&& memcmp(&bind[i], &bind[j], sizeof(Vec3)) == 0
+						&& memcmp(&bindN[i], &bindN[j], sizeof(Vec3)) == 0;
+					if (same && blend)
+					{
+						same = memcmp(bones + i * SHOE_INFLUENCES, bones + j * SHOE_INFLUENCES, SHOE_INFLUENCES * sizeof(int32)) == 0
+							&& memcmp(weights + i * SHOE_INFLUENCES, weights + j * SHOE_INFLUENCES, SHOE_INFLUENCES * sizeof(float)) == 0;
+					}
+					if (same)
+					{
+						source[i] = j;
+						break;
+					}
+					slot = (slot + 1) & mask;
+				}
+				if (slots[slot] < 0) slots[slot] = (int32)i;
+			}
+			std::sort(shoePoseBones.begin(), shoePoseBones.end());
+			shoePoseBones.erase(std::unique(shoePoseBones.begin(), shoePoseBones.end()), shoePoseBones.end());
+			shoePosePlanReady = true;
+			shoePoseCacheValid = false;
+		}
+
 		void Pose(Dolls::Skinning::ISkeletonPose& dollPose) override
 		{
 			auto* pose = &dollPose;
@@ -7266,51 +7501,128 @@ namespace Rococo::Apparel
 				footPoseSkin[side] = skin[side];
 			}
 			int32 boneCount = pose->BoneCount();
-			std::vector<Matrix4x4> boneSkin((size_t)max(boneCount, 0), Matrix4x4::Identity());
-			for (int32 b = 0; b < boneCount; b++) boneSkin[(size_t)b] = pose->GetSkinMatrix(b);
 			bool skinned = cornerBones.size() == bindCorners.size() * SHOE_INFLUENCES && cornerWeights.size() == cornerBones.size();
 
 			// The mesh holds both sides of every triangle, in the order RebuildMesh added them
 			size_t n = bindCorners.size();
-			posedCorners.assign(2 * n, Vec3{ 0, 0, 0 });
-			posedNormals.assign(2 * n, Vec3{ 0, 0, 1 });
-			for (int32 pass = 0; pass < 2; pass++)
+			if (!shoePosePlanReady || shoePoseSource.size() != n || shoePoseLastRigidReady != !skinned) PrepareShoePosePlan(skinned);
+			shoePoseLastRigidReady = !skinned;
+
+			bool unchanged = shoePoseCacheValid && posedCorners.size() == 2 * n && posedNormals.size() == 2 * n;
+			if (memcmp(shoePoseLastFeet, skin, sizeof(skin)) != 0)
 			{
-				for (size_t tri = 0; tri + 2 < n; tri += 3)
+				unchanged = false;
+				memcpy(shoePoseLastFeet, skin, sizeof(skin));
+			}
+			// Each GetSkinMatrix walks the bone's chain to the root, so read only the bones this shoe uses, not the whole skeleton
+			size_t boneSlots = (size_t)max(boneCount, 0);
+			if (shoePoseMatrices.size() != boneSlots)
+			{
+				shoePoseMatrices.assign(boneSlots, Matrix4x4::Identity());
+				unchanged = false;
+			}
+			Matrix4x4* boneSkin = shoePoseMatrices.data();
+			const int32* usedBones = shoePoseBones.data();
+			for (size_t u = 0; u < shoePoseBones.size(); u++)
+			{
+				int32 b = usedBones[u];
+				if (b >= boneCount) continue;
+				Matrix4x4 m = pose->GetSkinMatrix(b);
+				if (memcmp(&boneSkin[b], &m, sizeof(Matrix4x4)) != 0)
 				{
-					const int32 order[3] = { 0, pass == 0 ? 1 : 2, pass == 0 ? 2 : 1 };
-					for (int32 j = 0; j < 3; j++)
-					{
-						size_t i = tri + (size_t)order[j];
-						size_t o = (size_t)pass * n + tri + (size_t)j;
-						Vec3 posed{ 0, 0, 0 }, posedNormal{ 0, 0, 0 };
-						bool blended = false;
-						if (skinned && cornerUpper[i] != 0)
-						{
-							float sw = 0.0f;
-							for (int32 k = 0; k < SHOE_INFLUENCES; k++)
-							{
-								float w = cornerWeights[i * SHOE_INFLUENCES + (size_t)k];
-								int32 b = cornerBones[i * SHOE_INFLUENCES + (size_t)k];
-								if (w <= 0.0f || b < 0 || b >= boneCount) continue;
-								posed = posed + TransformPosition(boneSkin[(size_t)b], bindCorners[i]) * w;
-								posedNormal = posedNormal + TransformDirection(boneSkin[(size_t)b], bindNormals[i]) * w;
-								sw += w;
-							}
-							blended = sw > 0.5f;
-						}
-						if (!blended)
-						{
-							const Matrix4x4& m = skin[cornerFoot[i] == 1 ? 1 : 0];
-							posed = TransformPosition(m, bindCorners[i]);
-							posedNormal = TransformDirection(m, bindNormals[i]);
-						}
-						posedCorners[o] = posed;
-						Vec3 nn = NormalizeOr(posedNormal, bindNormals[i]);
-						posedNormals[o] = pass == 0 ? nn : -nn;
-					}
+					unchanged = false;
+					boneSkin[b] = m;
 				}
 			}
+			if (unchanged) return;
+
+			if (posedCorners.size() != 2 * n) posedCorners.resize(2 * n);
+			if (posedNormals.size() != 2 * n) posedNormals.resize(2 * n);
+			const Vec3* bind = bindCorners.data();
+			const Vec3* bindN = bindNormals.data();
+			const uint8* upper = cornerUpper.data();
+			const int32* foot = cornerFoot.data();
+			const int32* bones = cornerBones.data();
+			const float* weights = cornerWeights.data();
+			const size_t* source = shoePoseSource.data();
+			Vec3* outPos = posedCorners.data();
+			Vec3* outNrm = posedNormals.data();
+			size_t whole = n - n % 3;
+			for (size_t tri = 0; tri < whole; tri += 3)
+			{
+				for (size_t j = 0; j < 3; j++)
+				{
+					size_t i = tri + j;
+					size_t earlier = source[i];
+					if (earlier != i)
+					{
+						outPos[i] = outPos[earlier];
+						outNrm[i] = outNrm[earlier];
+						continue;
+					}
+					const Vec3 p = bind[i];
+					const Vec3 normal = bindN[i];
+					float px = 0.0f, py = 0.0f, pz = 0.0f;
+					float nx = 0.0f, ny = 0.0f, nz = 0.0f;
+					bool blended = false;
+					if (skinned && upper[i] != 0)
+					{
+						float sw = 0.0f;
+						const int32* cb = bones + i * SHOE_INFLUENCES;
+						const float* cw = weights + i * SHOE_INFLUENCES;
+						for (int32 k = 0; k < SHOE_INFLUENCES; k++)
+						{
+							float w = cw[k];
+							int32 b = cb[k];
+							if (w <= 0.0f || b < 0 || b >= boneCount) continue;
+							const Matrix4x4& m = boneSkin[b];
+							px = px + (m.row0.x * p.x + m.row0.y * p.y + m.row0.z * p.z + m.row0.w) * w;
+							py = py + (m.row1.x * p.x + m.row1.y * p.y + m.row1.z * p.z + m.row1.w) * w;
+							pz = pz + (m.row2.x * p.x + m.row2.y * p.y + m.row2.z * p.z + m.row2.w) * w;
+							nx = nx + (m.row0.x * normal.x + m.row0.y * normal.y + m.row0.z * normal.z) * w;
+							ny = ny + (m.row1.x * normal.x + m.row1.y * normal.y + m.row1.z * normal.z) * w;
+							nz = nz + (m.row2.x * normal.x + m.row2.y * normal.y + m.row2.z * normal.z) * w;
+							sw += w;
+						}
+						blended = sw > 0.5f;
+					}
+					if (!blended)
+					{
+						const Matrix4x4& m = skin[foot[i] == 1 ? 1 : 0];
+						px = m.row0.x * p.x + m.row0.y * p.y + m.row0.z * p.z + m.row0.w;
+						py = m.row1.x * p.x + m.row1.y * p.y + m.row1.z * p.z + m.row1.w;
+						pz = m.row2.x * p.x + m.row2.y * p.y + m.row2.z * p.z + m.row2.w;
+						nx = m.row0.x * normal.x + m.row0.y * normal.y + m.row0.z * normal.z;
+						ny = m.row1.x * normal.x + m.row1.y * normal.y + m.row1.z * normal.z;
+						nz = m.row2.x * normal.x + m.row2.y * normal.y + m.row2.z * normal.z;
+					}
+					outPos[i] = Vec3{ px, py, pz };
+					float lengthSq = nx * nx + ny * ny + nz * nz;
+					if (lengthSq > NORMALIZE_MIN_LENGTH * NORMALIZE_MIN_LENGTH && lengthSq <= FLT_MAX)
+					{
+						float k = 1.0f / sqrtf(lengthSq);
+						outNrm[i] = Vec3{ nx * k, ny * k, nz * k };
+					}
+					else outNrm[i] = normal;
+				}
+				// The back side reverses the winding of the last two corners and turns the normals over
+				size_t back = n + tri;
+				outPos[back] = outPos[tri];
+				outPos[back + 1] = outPos[tri + 2];
+				outPos[back + 2] = outPos[tri + 1];
+				for (size_t j = 0; j < 3; j++)
+				{
+					size_t from = tri + (j == 0 ? 0 : 3 - j);
+					const Vec3 nn = outNrm[from];
+					outNrm[back + j] = Vec3{ -nn.x, -nn.y, -nn.z };
+				}
+			}
+			for (size_t i = whole; i < n; i++)
+			{
+				outPos[i] = outPos[n + i] = Vec3{ 0, 0, 0 };
+				outNrm[i] = outNrm[n + i] = Vec3{ 0, 0, 1 };
+			}
+			shoePoseCacheValid = true;
 		}
 
 		float PoseBindFeetForHeel(Dolls::Skinning::ISkeletonPose& dollPose) const override
@@ -8009,6 +8321,8 @@ namespace Rococo::Apparel
 			posedCorners.clear();
 			posedNormals.clear();
 			cornerBones.clear();
+			shoePosePlanReady = false;
+			shoePoseCacheValid = false;
 			cornerWeights.clear();
 			cornerPaletteWeights.clear();
 			lift = 0;

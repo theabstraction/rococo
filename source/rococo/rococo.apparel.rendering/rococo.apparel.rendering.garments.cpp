@@ -749,7 +749,10 @@ namespace
 		ShoeSettings settings;
 		AutoFree<IShoeGeometry> geometry = CreateShoeGeometry();
 
-		bool UseGpuSkinning() const { return settings.upperStyle == EShoeUpperStyle::Sabaton; }
+		// Every footwear style is skinned on the GPU from the bind-pose corners and the body bone palette, as the sabatons already were.
+		// The per-frame CPU pose and the dynamic mesh upload are then skipped. The weights follow the same rule as Pose: an upper corner
+		// with skin weights summing above 0.5 follows those bones, and every other corner follows its foot bone rigidly.
+		bool UseGpuSkinning() const { return true; }
 
 		void RebuildMesh()
 		{
