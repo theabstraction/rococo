@@ -74,7 +74,8 @@ namespace Rococo::Animatrix
 
 		constexpr float PLAIT_DEPTH_RATIO = 0.50f;          // Front-to-back amplitude as a fraction of the width amplitude, so the braid is about twice as wide as it is deep
 		constexpr float PLAIT_RATIO_AT_ZERO = 1.80f;        // Strand width-to-thickness ratio when Tightness is 0
-		constexpr float PLAIT_RATIO_PER_TIGHTNESS = 2.00f;  // Added ratio per unit of Tightness, so the default 0.35 gives 2.5:1
+		constexpr float PLAIT_RATIO_PER_TIGHTNESS = 2.00f;  // Added ratio per unit of Tightness
+		constexpr float PLAIT_RATIO_CAP = 1.60f;            // Rounder bundles: the width-to-thickness ratio is capped here, so the default tightness is 1.6:1 rather than 2.5:1
 		constexpr float PLAIT_WIDE_OF_SPREAD = 0.58f;       // Wide half-axis of a strand, as a fraction of the lateral spread, so neighbouring strands meet
 		constexpr float PLAIT_CONTACT_TOLERANCE = 0.88f;    // Contact squash, as a fraction of the depth gap. Below 1 the crossing strands compress into each other
 		constexpr float PLAIT_SPREAD_OF_WIDTH = 0.65f;      // Default lateral spread as a fraction of the bundle width (2 * tube radius)
@@ -91,9 +92,17 @@ namespace Rococo::Animatrix
 			return pattern != EBraidPattern::Rope;
 		}
 
+		// Smooth 0 to 1 ramp between edge0 and edge1
+		inline float SmoothBand(float edge0, float edge1, float x)
+		{
+			const float span = edge1 - edge0;
+			const float u = span > 1.0e-8f ? clamp((x - edge0) / span, 0.0f, 1.0f) : (x >= edge1 ? 1.0f : 0.0f);
+			return u * u * (3.0f - 2.0f * u);
+		}
+
 		inline float PlaitFlattenRatio(float tightness)
 		{
-			return PLAIT_RATIO_AT_ZERO + PLAIT_RATIO_PER_TIGHTNESS * tightness;
+			return min(PLAIT_RATIO_CAP, PLAIT_RATIO_AT_ZERO + PLAIT_RATIO_PER_TIGHTNESS * tightness);
 		}
 
 		// Evaluates the 3D centreline position of strand k (0 .. strandCount-1) at height z (0 .. totalLength)
@@ -173,6 +182,9 @@ namespace Rococo::Animatrix
 			std::vector<Vec3> binormals;
 			std::vector<Vec3> allCentres;
 			std::vector<float> sampleT;
+			std::vector<float> sectionWide;
+			std::vector<float> sectionThin;
+			std::vector<float> sectionScratch;
 			std::vector<float> denseWeight;
 			std::vector<HairFibreSample> fibreSamples;
 			std::vector<HairFibreDesc> fibreDescs;
@@ -221,6 +233,8 @@ namespace Rococo::Animatrix
 				settings.radialSegments = clamp(settings.radialSegments, MIN_RADIAL_SEGMENTS, MAX_RADIAL_SEGMENTS);
 				settings.fibresPerBundle = clamp(settings.fibresPerBundle, 50, 5000);
 				settings.strays = clamp(settings.strays, 0.0f, 1.0f);
+				settings.clumps = clamp(settings.clumps, 10, 20);
+				settings.clumpTightness = clamp(settings.clumpTightness, 0.0f, 1.0f);
 			}
 
 			void BuildFloorMesh()
@@ -540,6 +554,102 @@ namespace Rococo::Animatrix
 						pBinormals[i] = NormalizeOr(Cross(tCur, nCur), pBinormals[i - 1]);
 					}
 
+					// Plait sections are sized before the rings are emitted, so the front-to-back contact thickness can be smoothed along the strand
+					if (plait)
+					{
+						sectionWide.resize((size_t)sampleCount);
+						sectionThin.resize((size_t)sampleCount);
+						sectionScratch.resize((size_t)sampleCount);
+						for (int32 i = 0; i <= lenSegs; i++)
+						{
+							const float t = pSampleT[i];
+							const float rBase = max(0.0005f, settings.tubeRadius * (1.0f - settings.taper * t));
+							const Vec3 cPos = pCentres[i];
+							const Vec3 tangent = pTangents[i];
+							Vec3 nVec = pNormals[i];
+							Vec3 bVec = pBinormals[i];
+
+							Vec3 depthAxis{ 0.0f, 1.0f, 0.0f };
+							Vec3 across = Cross(depthAxis, tangent);
+							if (LengthSq(across) < 1.0e-8f)
+							{
+								across = nVec;
+							}
+							Vec3 wideDir = NormalizeOr(across, nVec);
+							if (i > 0 && Dot(wideDir, pNormals[i - 1]) < 0.0f)
+							{
+								wideDir = -wideDir;
+							}
+							Vec3 thinDir = NormalizeOr(Cross(tangent, wideDir), bVec);
+							pNormals[i] = wideDir;
+							pBinormals[i] = thinDir;
+
+							const float spreadAtZ = path.lateralSpread * (1.0f - 0.50f * settings.taper * t);
+							float wide = max(rBase, spreadAtZ * PLAIT_WIDE_OF_SPREAD);
+							float thin = wide / flattenRatio;
+							const Vec3* pAll = allCentres.data();
+
+							for (int32 m = 0; m < N; m++)
+							{
+								if (m == k) continue;
+								const Vec3 delta = pAll[m * sampleCount + i] - cPos;
+								const Vec3 deltaPerp = delta - tangent * Dot(delta, tangent);
+								const float absLat = fabsf(Dot(deltaPerp, wideDir));
+								const float absDep = fabsf(Dot(deltaPerp, thinDir));
+
+								// Close a lateral gap by widening toward the neighbour, faded in over a band so the outline stays continuous
+								const float latIn = SmoothBand(wide * 1.7f, wide * 2.3f, absLat);
+								const float depNear = 1.0f - SmoothBand(thin * 2.4f, thin * 3.6f, absDep);
+								const float gapWeight = latIn * depNear;
+								if (gapWeight > 0.0f)
+								{
+									const float widened = min(absLat * 0.52f, wide * 1.45f);
+									wide = wide + (widened - wide) * gapWeight;
+								}
+							}
+							thin = wide / flattenRatio;
+
+							for (int32 m = 0; m < N; m++)
+							{
+								if (m == k) continue;
+								const Vec3 delta = pAll[m * sampleCount + i] - cPos;
+								const Vec3 deltaPerp = delta - tangent * Dot(delta, tangent);
+								const float absLat = fabsf(Dot(deltaPerp, wideDir));
+								const float absDep = fabsf(Dot(deltaPerp, thinDir));
+
+								// Where strands stack front to back, size the thin axis so they meet. The weight ramps across a band instead of switching on at a threshold
+								const float stackLat = 1.0f - SmoothBand(wide * 1.25f, wide * 1.9f, absLat);
+								const float stackNear = SmoothBand(0.0f, max(thin * 0.35f, 1.0e-5f), absDep);
+								const float stackFar = 1.0f - SmoothBand(wide * 1.5f, wide * 2.2f, absDep);
+								const float stackWeight = stackLat * stackNear * stackFar;
+								if (stackWeight > 0.0f && absDep > 1.0e-5f)
+								{
+									const float halfGap = 0.5f * absDep;
+									const float compress = 1.0f - SmoothBand(thin, thin * 1.25f, halfGap);
+									const float scale = compress * PLAIT_CONTACT_TOLERANCE + (1.0f - compress);
+									const float target = clamp(halfGap * scale, PLAIT_MIN_THIN, wide);
+									thin = thin + (target - thin) * stackWeight;
+								}
+							}
+
+							sectionWide[(size_t)i] = wide;
+							sectionThin[(size_t)i] = thin;
+						}
+
+						// Smooth the contact thickness along the strand so neighbouring rings do not step
+						for (int32 pass = 0; pass < 3; pass++)
+						{
+							for (int32 i = 0; i <= lenSegs; i++)
+							{
+								const float prev = sectionThin[(size_t)max(i - 1, 0)];
+								const float here = sectionThin[(size_t)i];
+								const float next = sectionThin[(size_t)min(i + 1, lenSegs)];
+								sectionScratch[(size_t)i] = 0.25f * prev + 0.5f * here + 0.25f * next;
+							}
+							sectionThin.swap(sectionScratch);
+						}
+					}
+
 					// Rococo front faces are clockwise seen from outside: Cross(b - a, c - a) points against the outward normal.
 					// 4. Emit swept rings and side quads
 					for (int32 i = 0; i <= lenSegs; i++)
@@ -554,71 +664,11 @@ namespace Rococo::Animatrix
 
 						if (plait)
 						{
-							// Wide axis follows the strand: perpendicular to the strand tangent and to the braid depth axis,
-							// so it stays tangent to the braid surface instead of locking to the braid width.
-							const Vec3 tangent = pTangents[i];
-							Vec3 depthAxis{ 0.0f, 1.0f, 0.0f };
-							Vec3 across = Cross(depthAxis, tangent);
-							if (LengthSq(across) < 1.0e-8f)
-							{
-								across = nVec;
-							}
-							Vec3 wideDir = NormalizeOr(across, nVec);
-							if (i > 0 && Dot(wideDir, pNormals[i - 1]) < 0.0f)
-							{
-								wideDir = -wideDir;
-							}
-							Vec3 thinDir = NormalizeOr(Cross(tangent, wideDir), bVec);
-							nVec = wideDir;
-							bVec = thinDir;
-							pNormals[i] = wideDir;
-
-							const float spreadAtZ = path.lateralSpread * (1.0f - 0.50f * settings.taper * t);
-							float wide = max(rBase, spreadAtZ * PLAIT_WIDE_OF_SPREAD);
-							float thin = wide / flattenRatio;
-
-							const Vec3* pAll = allCentres.data();
-							for (int32 m = 0; m < N; m++)
-							{
-								if (m == k) continue;
-								const Vec3 delta = pAll[m * sampleCount + i] - cPos;
-								const Vec3 deltaPerp = delta - tangent * Dot(delta, tangent);
-								const float absLat = fabsf(Dot(deltaPerp, wideDir));
-								const float absDep = fabsf(Dot(deltaPerp, thinDir));
-
-								// Close a lateral gap by widening toward the neighbour
-								if (absLat > wide * 2.0f && absDep < thin * 3.0f)
-								{
-									wide = min(absLat * 0.52f, wide * 1.45f);
-								}
-							}
-							thin = wide / flattenRatio;
-
-							for (int32 m = 0; m < N; m++)
-							{
-								if (m == k) continue;
-								const Vec3 delta = pAll[m * sampleCount + i] - cPos;
-								const Vec3 deltaPerp = delta - tangent * Dot(delta, tangent);
-								const float absLat = fabsf(Dot(deltaPerp, wideDir));
-								const float absDep = fabsf(Dot(deltaPerp, thinDir));
-
-								// Where strands stack front to back, size the thin axis so they meet instead of leaving a depth gap or passing through
-								if (absLat < wide * 1.6f && absDep > 1.0e-5f && absDep < wide * 2.0f)
-								{
-									const float meet = 0.5f * absDep * PLAIT_CONTACT_TOLERANCE;
-									if (absDep < thin * 2.0f)
-									{
-										thin = max(PLAIT_MIN_THIN, min(thin, meet));
-									}
-									else
-									{
-										thin = min(wide, max(thin, 0.5f * absDep));
-									}
-								}
-							}
-
-							rN = wide;
-							rB = thin;
+							// The strand-following frame and the smoothed section were prepared above
+							nVec = pNormals[i];
+							bVec = pBinormals[i];
+							rN = sectionWide[(size_t)i];
+							rB = sectionThin[(size_t)i];
 						}
 
 						{
@@ -784,11 +834,31 @@ namespace Rococo::Animatrix
 						f.shade = FibreHash01(key + 173u);
 						f.fly = FibreHash01(key + 311u);
 						const float strayPick = FibreHash01(key + 509u);
-						f.pad = 0.0f;
+						float stray = 0.0f;
 						if (strayPick < 0.03f)
 						{
-							f.pad = (radius > 0.82f && FibreHash01(key + 701u) > 0.45f) ? 2.0f : 1.0f;
+							stray = (radius > 0.82f && FibreHash01(key + 701u) > 0.45f) ? 2.0f : 1.0f;
 						}
+
+						// Nearest stratified clump centre on the bundle ellipse. The vertex shader rebuilds the same centres from the clump count
+						const int32 clumpCount = clamp(settings.clumps, 10, 20);
+						int32 nearest = 0;
+						float best = 1.0e9f;
+						for (int32 c = 0; c < clumpCount; c++)
+						{
+							const float cr = sqrtf(((float)c + 0.5f) / (float)clumpCount);
+							const float ca = (float)c * golden + (float)bundle * 0.61f;
+							const float dn = f.offsetN - cr * cosf(ca);
+							const float db = f.offsetB - cr * sinf(ca);
+							const float d2 = dn * dn + db * db;
+							if (d2 < best)
+							{
+								best = d2;
+								nearest = c;
+							}
+						}
+						// pad stores the stray kind in 0, 1 or 2, plus 4 times the clump index
+						f.pad = stray + 4.0f * (float)nearest;
 					}
 				}
 
@@ -827,8 +897,8 @@ namespace Rococo::Animatrix
 				params.tipColour = ColourToVec4(cardSettings.tipColour);
 				params.variationColour = ColourToVec4(cardSettings.variationColour);
 				params.strays = clamp(settings.strays, 0.0f, 1.0f);
-				params.pad0 = 0.0f;
-				params.pad1 = 0.0f;
+				params.pad0 = (float)clamp(settings.clumps, 10, 20); // Clumps per bundle
+				params.pad1 = clamp(settings.clumpTightness, 0.0f, 1.0f); // Pull of each fibre toward its clump centre
 				params.pad2 = 0.0f;
 				fibres->Upload(fibreSamples.data(), (int32)fibreSamples.size(), fibreDescs.data(), fibreCount, params);
 			}

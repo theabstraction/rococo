@@ -4325,6 +4325,20 @@ namespace
 				braidStage->SetSettings(bs);
 				break;
 			}
+			case EAnimatrixSetting::BraidClumps:
+			{
+				BraidEditorSettings bs = braidStage->Settings();
+				bs.clumps = (int32)(value + 0.5f);
+				braidStage->SetSettings(bs);
+				break;
+			}
+			case EAnimatrixSetting::BraidClumpTightness:
+			{
+				BraidEditorSettings bs = braidStage->Settings();
+				bs.clumpTightness = clamp(value, 0.0f, 1.0f);
+				braidStage->SetSettings(bs);
+				break;
+			}
 			case EAnimatrixSetting::HairCardLength:
 				hairStage->SetActiveCardLength(value);
 				break;

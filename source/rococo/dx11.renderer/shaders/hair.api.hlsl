@@ -18,6 +18,9 @@ static const float HAIR_TANGENT_STEPS = 2047.0f;
 // without abusing gloss/roughness. Max card code is 2 + 2047*2048 + 2047 = 4,194,305; with this offset the max braid code is 8,388,611 < 2^24 (exact in float32)
 static const float HAIR_BRAID_OFFSET = 4194306.0f;
 static const float HAIR_BRAID_FLAG = 4194305.5f;
+// Second offset marks braid fibres, so the final pass can tighten their white lobe without changing card hair or braided cards
+static const float HAIR_FIBRE_OFFSET = 8388612.0f;
+static const float HAIR_FIBRE_FLAG = 8388611.5f;
 
 float2 HairSignNotZero(float2 v)
 {
@@ -43,6 +46,16 @@ float EncodeBraidHairTangent(float3 t)
     return EncodeHairTangent(t) + HAIR_BRAID_OFFSET;
 }
 
+float EncodeFibreHairTangent(float3 t)
+{
+    return EncodeHairTangent(t) + HAIR_FIBRE_OFFSET;
+}
+
+bool IsFibreHairPixel(float depthY)
+{
+    return depthY >= HAIR_FIBRE_FLAG;
+}
+
 bool IsHairPixel(float depthY)
 {
     return depthY >= HAIR_TANGENT_FLAG;
@@ -56,7 +69,15 @@ bool IsBraidHairPixel(float depthY)
 // The unit strand direction of a hair pixel, from the y of its depth target. The division by 2048 is exact, so the code comes back as it was written
 float3 DecodeHairTangent(float depthY)
 {
-    float adjusted = depthY >= HAIR_BRAID_FLAG ? (depthY - HAIR_BRAID_OFFSET) : depthY;
+    float adjusted = depthY;
+    if (depthY >= HAIR_FIBRE_FLAG)
+    {
+        adjusted = depthY - HAIR_FIBRE_OFFSET;
+    }
+    else if (depthY >= HAIR_BRAID_FLAG)
+    {
+        adjusted = depthY - HAIR_BRAID_OFFSET;
+    }
     float code = adjusted - HAIR_TANGENT_BASE;
     float ix = floor(code / 2048.0f);
     float iy = code - ix * 2048.0f;

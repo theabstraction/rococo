@@ -79,11 +79,39 @@ void FibrePoint(HairFibreDrawParams fp, HairFibreDesc fibre, uint sampleIndex, o
     HairFibreSample s = fibreSamples[index];
     float t = fp.sampleCount > 1 ? (float)sampleIndex / (float)(fp.sampleCount - 1) : 0.0f;
 
+    // pad stores the stray kind (0, 1 or 2) plus 4 times the clump index
+    float clumpIndex = floor(fibre.pad * 0.25f + 0.001f);
+    float strayKind = fibre.pad - 4.0f * clumpIndex;
+
+    float clumpCount = max(fp.pad0, 1.0f);
+    float clumpRadius = sqrt((clumpIndex + 0.5f) / clumpCount);
+    float clumpAngle = clumpIndex * 2.39996323f + (float)fibre.bundle * 0.61f;
+    float clumpN, clumpB;
+    sincos(clumpAngle, clumpB, clumpN);
+    clumpN *= clumpRadius;
+    clumpB *= clumpRadius;
+
+    // Gentle low-frequency lumpiness of this clump along the strand
+    float lump = 1.0f + 0.10f * sin(t * TWO_PI_F * 1.3f + clumpIndex * 1.7f + (float)fibre.bundle);
+    clumpN *= lump;
+    clumpB *= lump;
+
+    float relN = fibre.offsetN - clumpN / max(lump, 1.0e-4f);
+    float relB = fibre.offsetB - clumpB / max(lump, 1.0e-4f);
+    float clumpTwist = 0.45f * sin(t * TWO_PI_F * 0.8f + clumpIndex * 2.3f);
+    float tc, ts;
+    sincos(clumpTwist, ts, tc);
+    float spunN = relN * tc - relB * ts;
+    float spunB = relN * ts + relB * tc;
+    float tightness = saturate(fp.pad1);
+    float baseN = clumpN + spunN * (1.0f - tightness) * lump;
+    float baseB = clumpB + spunB * (1.0f - tightness) * lump;
+
     float twist = fp.twistTurns * TWO_PI_F * t + fibre.seed * TWO_PI_F;
     float c, sn;
     sincos(twist, sn, c);
-    float on = fibre.offsetN * c - fibre.offsetB * sn;
-    float ob = fibre.offsetN * sn + fibre.offsetB * c;
+    float on = baseN * c - baseB * sn;
+    float ob = baseN * sn + baseB * c;
 
     float n1 = sin(t * 9.0f + fibre.seed * 17.0f);
     float n2 = sin(t * 13.0f + fibre.seed * 29.0f);
@@ -97,13 +125,13 @@ void FibrePoint(HairFibreDrawParams fp, HairFibreDesc fibre, uint sampleIndex, o
     ob += fp.flyMetres * tip * tip * sin(flyAngle) / max(s.radiusB, 1.0e-5f);
 
     // pad 1: a stray fibre drifts sideways along its length. pad 2: an outer fibre lifts away and returns, a small loop
-    if (fibre.pad > 0.5f && fibre.pad < 1.5f)
+    if (strayKind > 0.5f && strayKind < 1.5f)
     {
         float drift = fp.strays * 0.0014f;
         on += drift * sin(t * 5.5f + fibre.seed * 21.0f) / max(s.radiusN, 1.0e-5f);
         ob += drift * sin(t * 4.0f + fibre.seed * 13.0f) / max(s.radiusB, 1.0e-5f);
     }
-    else if (fibre.pad > 1.5f)
+    else if (strayKind > 1.5f)
     {
         float loop = sin(3.14159265f * saturate((t - 0.25f) / 0.7f));
         float lift = fp.strays * 0.0035f * loop * loop;
@@ -190,6 +218,9 @@ FibrePixel main(uint vertexId : SV_VertexID)
     // Inner fibres sit deeper in the bundle ellipse, so they are darker
     float radial = saturate(sqrt(fibre.offsetN * fibre.offsetN + fibre.offsetB * fibre.offsetB));
     float shade = fibre.shade * lerp(0.52f, 1.0f, radial);
+    float clumpForShade = floor(fibre.pad * 0.25f + 0.001f);
+    float clumpShade = Hash01(clumpForShade + 1.0f, (float)fibre.bundle + 3.0f);
+    shade *= lerp(0.82f, 1.14f, clumpShade);
 
     // Crossing occlusion: another bundle lying outward of this fibre darkens it
     uint bundles = max(fp.bundleCount, 1u);

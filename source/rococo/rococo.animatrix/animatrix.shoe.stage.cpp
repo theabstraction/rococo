@@ -111,6 +111,21 @@ namespace Rococo::Animatrix
 				isViewPlaced = true;
 			}
 
+			// Moves the camera by as much as the focused foot moved in the rebuild, keeping the user's viewing direction, distance and panning
+			void FollowFocusFoot()
+			{
+				if (!isActive) return;
+				if (isViewPlaced && studio->HasDoll())
+				{
+					Vec3 centre{ 0, 0, 0 };
+					float footLen = 0.0f;
+					studio->GetFocusFoot(OUT centre, OUT footLen);
+					cameraEye = cameraEye + (centre - focusPoint);
+					focusPoint = centre;
+				}
+				UpdateCamera();
+			}
+
 			void UpdateCamera()
 			{
 				if (!isViewPlaced) PlaceDefaultView();
@@ -279,6 +294,7 @@ namespace Rococo::Animatrix
 				solesSettings = settings;
 				studio->SetShoeSettings(settings);
 				SyncAndRebuild();
+				FollowFocusFoot();
 			}
 
 			void OnDollMorphed() override
@@ -287,7 +303,11 @@ namespace Rococo::Animatrix
 				ToDollDescription(config.doll, desc);
 				ClearPick();
 				studio->SetDoll(desc);
-				if (isActive) SyncAndRebuild();
+				if (isActive)
+				{
+					SyncAndRebuild();
+					FollowFocusFoot();
+				}
 			}
 
 			void CycleLayerMode(Apparel::EShoeLayer layer) override
@@ -331,6 +351,7 @@ namespace Rococo::Animatrix
 			{
 				studio->SetFootBend(bend);
 				SyncAndRebuild();
+				FollowFocusFoot();
 			}
 
 			void SetShowWireframeOverlay(bool show) override

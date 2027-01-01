@@ -63,7 +63,7 @@ GBufferOutput main(FibrePixel p)
     GBufferOutput output;
     output.colour = float4(colour, 0.35f);
     output.normal = float4(N, 0.0f);
-    output.depth = float4(p.position.w, EncodeHairTangent(T), 0.0f, 0.0f);
+    output.depth = float4(p.position.w, EncodeFibreHairTangent(T), 0.0f, 0.0f);
     output.position = float4(p.worldPosition, 1.0f);
     return output;
 }

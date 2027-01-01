@@ -350,6 +350,7 @@ namespace Rococo::Apparel
 		ShoeSettings settings;
 		FootGeometry feet[2];
 		float lift = 0;
+		Matrix4x4 footPoseSkin[2] = { Matrix4x4::Identity(), Matrix4x4::Identity() };   // Bind to posed transform of each foot bone as last posed, for the centre of each foot
 
 		// The bind-pose sole mesh, one triangle corner per entry, in bind model space
 		std::vector<Vec3> bindCorners;
@@ -6984,6 +6985,7 @@ namespace Rococo::Apparel
 			for (int32 side = 0; side < 2; side++)
 			{
 				if (feet[side].footBone >= 0 && feet[side].footBone < pose->BoneCount()) skin[side] = pose->GetSkinMatrix(feet[side].footBone);
+				footPoseSkin[side] = skin[side];
 			}
 			int32 boneCount = pose->BoneCount();
 			std::vector<Matrix4x4> boneSkin((size_t)max(boneCount, 0), Matrix4x4::Identity());
@@ -7531,7 +7533,8 @@ namespace Rococo::Apparel
 			{
 				const auto& f = feet[side];
 				float midS = 0.5f * (f.heelS + f.toeS);
-				Vec3 centre = f.forward * midS + f.lateral * f.centreT + f.up * (f.lowestZ + 0.04f);
+				Vec3 bindCentre = f.forward * midS + f.lateral * f.centreT + f.up * (f.lowestZ + 0.04f);
+				Vec3 centre = TransformPosition(footPoseSkin[side], bindCentre);   // Where the foot is drawn, after the heel pitch and the foot bend
 				if (side == 0)
 				{
 					outDiag.leftFootCentre = centre;
@@ -7731,6 +7734,8 @@ namespace Rococo::Apparel
 			cornerWeights.clear();
 			cornerPaletteWeights.clear();
 			lift = 0;
+			footPoseSkin[0] = Matrix4x4::Identity();
+			footPoseSkin[1] = Matrix4x4::Identity();
 		}
 
 		void Free() override { delete this; }
