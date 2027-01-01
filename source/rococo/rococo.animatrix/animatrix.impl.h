@@ -21,6 +21,24 @@ namespace Rococo::Graphics { ROCOCO_INTERFACE IParticles; } // For the combat ef
 
 namespace Rococo::Animatrix
 {
+	// True only while saved files are being hot reloaded. Those edits may keep a status message, so a half-written file can be corrected and saved again
+	inline thread_local bool isHotReloadingDoll = false;
+
+	struct HotReloadDollScope
+	{
+		bool previous;
+		explicit HotReloadDollScope(bool enabled): previous(isHotReloadingDoll)
+		{
+			isHotReloadingDoll = enabled;
+		}
+		~HotReloadDollScope()
+		{
+			isHotReloadingDoll = previous;
+		}
+		HotReloadDollScope(const HotReloadDollScope&) = delete;
+		HotReloadDollScope& operator=(const HotReloadDollScope&) = delete;
+	};
+
 	// ---- The debug draws of the garments that rococo.apparel.rendering makes for the locomotion stage ----
 
 	// The skin link debug draw, the diagnostic overlay and the snapshot of the skinned shirt that the doll dresser of rococo.apparel.rendering owns.

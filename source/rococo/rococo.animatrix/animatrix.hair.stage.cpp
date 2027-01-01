@@ -1178,6 +1178,7 @@ namespace Rococo::Animatrix
 					SafeFormat(msg, "Hair Editor doll error: %s", ex.Message());
 					status = msg;
 					DestroyDoll();
+					if (!isHotReloadingDoll) Throw(ex.ErrorCode(), "%s", msg);
 				}
 			}
 

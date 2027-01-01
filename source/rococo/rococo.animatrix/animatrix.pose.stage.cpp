@@ -1027,6 +1027,7 @@ namespace Rococo::Animatrix
 					SafeFormat(msg, "Pose stage doll error: %s", ex.Message());
 					statusText = msg;
 					DestroyDoll();
+					if (!isHotReloadingDoll) Throw(ex.ErrorCode(), "%s", msg);
 				}
 			}
 

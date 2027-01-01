@@ -1458,6 +1458,7 @@ namespace
 				char msg[512];
 				SafeFormat(msg, "The doll %s was not found", doll.path.c_str());
 				dollError = msg;
+				if (!isHotReloadingDoll) Throw(0, "%s", msg);
 				return;
 			}
 
@@ -1515,6 +1516,7 @@ namespace
 				SafeFormat(msg, "Doll %s: %s", doll.path.c_str(), ex.Message());
 				dollError = msg;
 				DestroyDoll();
+				if (!isHotReloadingDoll) Throw(ex.ErrorCode(), "%s", msg);
 			}
 		}
 

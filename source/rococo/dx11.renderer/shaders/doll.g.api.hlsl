@@ -58,10 +58,10 @@ static const float DOLL_EYE_POSITION_W = 0.875f;
 // A sphere keeps its surface when the eye turns, so these heights stay at the lids as she looks about. Measured on MarySue's bind pose:
 // the upper lid margin is near 0.17 and the lower lid margin near -0.50 over the middle of the eye
 static const float EYE_UPPER_LID_HEIGHT = 0.17f;
-static const float EYE_UPPER_SHADOW_SPAN = 0.26f;    // the upper lid shadow fades to nothing this far below the upper lid margin, in height units
-static const float EYE_UPPER_SHADOW_STRENGTH = 0.45f; // fraction of the light taken away at the upper lid margin by the soft shadow band
-static const float EYE_CONTACT_SPAN = 0.07f;         // the contact darkening of the lid margins reaches this far onto the eyeball, in height units
-static const float EYE_CONTACT_STRENGTH = 0.30f;     // fraction of the light taken away at either lid margin by the contact darkening
+static const float EYE_UPPER_SHADOW_SPAN = 0.12f;    // the upper lid shadow fades to nothing this far below the upper lid margin, in height units
+static const float EYE_UPPER_SHADOW_STRENGTH = 0.18f; // fraction of the light taken away at the upper lid margin by the soft shadow band
+static const float EYE_CONTACT_SPAN = 0.04f;         // the contact darkening of the lid margins reaches this far onto the eyeball, in height units
+static const float EYE_CONTACT_STRENGTH = 0.08f;     // fraction of the light taken away at either lid margin by the contact darkening
 static const float EYE_LOWER_LID_HEIGHT = -0.47f;
 static const float EYE_TEAR_HALF_WIDTH = 0.045f;     // half width of the tear line strip, in height units, about 0.6 mm on a 12.5 mm eyeball
 static const float EYE_CORNER_FADE_START = 0.55f;    // |y| of the direction from the centre, beyond which the tear line fades towards the corners
@@ -76,6 +76,13 @@ float GetEyeLidShadow(float height)
     float lowerContact = 1.0f - smoothstep(0.0f, EYE_CONTACT_SPAN, abs(height - EYE_LOWER_LID_HEIGHT));
     return saturate(band * EYE_UPPER_SHADOW_STRENGTH + max(upperContact, lowerContact) * EYE_CONTACT_STRENGTH);
 }
+
+// The eyeball texture is dull outside the iris. The eyeball UV is centred on the pupil, and the sclera starts outside the dark ring around the iris
+static const float2 EYE_TEXTURE_CENTRE = float2(0.5f, 0.5f); // UV of the centre of the pupil and iris
+static const float EYE_SCLERA_START = 0.135f;    // UV radius where the sclera brightening begins, outside the iris fibres
+static const float EYE_SCLERA_FULL = 0.180f;     // UV radius where the sclera is fully brightened
+static const float EYE_SCLERA_GAIN = 1.8f;       // multiplies the linear sclera colour, keeping its veins, to separate the white of the eye from the iris
+static const float EYE_SCLERA_MAX = 0.75f;       // largest linear albedo, below pure white
 
 // The tear line (meniscus) along the lower lid margin: 1 in the middle of the strip, 0 outside it and towards the corners of the eye
 float GetEyeTearLine(float height, float sideways)
@@ -160,7 +167,10 @@ GBufferOutput main(ObjectPixelVertex p, bool isFrontFace : SV_IsFrontFace)
     // A back face of a two sided section, such as the far side of a hair card, is lit as if it faced the viewer. The normal map frame is built from the turned normal
     N = isFrontFace ? N : -N;
 
-#if DOLL_NORMAL_MAP
+#if DOLL_EYE
+    // The wet cornea is smooth over the iris, so the eye does not sample its normal map
+    float3 normal = N;
+#elif DOLL_NORMAL_MAP
     float3 normal = GetDollBumpedWorldNormal(p, N, uv);
 #else
     float3 normal = N;
@@ -185,6 +195,14 @@ GBufferOutput main(ObjectPixelVertex p, bool isFrontFace : SV_IsFrontFace)
     output.colour = float4(texel.xyz, gloss);
 #endif
     output.normal = float4(normal, metalness);
+#if DOLL_EYE
+    // The smooth cornea keeps the catchlight coherent. The radial fibres of the eye normal map would break it up and spread iris-like streaks over the reflection
+    {
+        float eyeRadius = length(uv - EYE_TEXTURE_CENTRE);
+        float sclera = smoothstep(EYE_SCLERA_START, EYE_SCLERA_FULL, eyeRadius);
+        output.colour.xyz = lerp(output.colour.xyz, min(output.colour.xyz * EYE_SCLERA_GAIN, max(output.colour.xyz, EYE_SCLERA_MAX.xxx)), sclera);
+    }
+#endif
 #if DOLL_HAIR_TANGENT
     // The y of the depth target carries the strand direction instead of a material occlusion, see hair.api.hlsl
 #if DOLL_HAIR_BRAID_RELIEF

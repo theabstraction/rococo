@@ -771,6 +771,7 @@ namespace
 				SafeFormat(text, "doll: %s", ex.Message());
 				dollText = text;
 				DestroyDoll();
+				if (!isHotReloadingDoll) Throw(ex.ErrorCode(), "Cloth stage %s", text);
 			}
 		}
 

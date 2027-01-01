@@ -412,6 +412,7 @@ namespace
 			else if (Eq(name, "AlphaClip")) s.alphaClip = GetBool(a);
 			else if (Eq(name, "Hidden")) s.hidden = GetBool(a);
 			else if (Eq(name, "TwoSided")) s.twoSided = GetBool(a);
+			else if (Eq(name, "Eye")) s.eye = GetBool(a);
 			else ThrowUnknown(d, a);
 		}
 
@@ -3055,6 +3056,7 @@ namespace Rococo::Animatrix
 			b.AddAtomicAttribute("AlphaClip", s.alphaClip);
 			b.AddAtomicAttribute("Hidden", s.hidden);
 			b.AddAtomicAttribute("TwoSided", s.twoSided);
+			if (s.eye) b.AddAtomicAttribute("Eye", s.eye);
 			b.CloseDirective();
 		}
 

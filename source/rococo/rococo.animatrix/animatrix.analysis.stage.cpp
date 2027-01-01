@@ -642,6 +642,7 @@ namespace Rococo::Animatrix
 				{
 					if (warnBuf && warnCap > 0) SafeFormat(warnBuf, warnCap, "Fighter %d doll load error: %s", idx + 1, ex.Message());
 					DestroyFighter(idx);
+					if (!isHotReloadingDoll) Throw(ex.ErrorCode(), "Fighter %d doll load error: %s", idx + 1, ex.Message());
 				}
 			}
 

@@ -531,9 +531,19 @@ namespace
 			host.Execute(EAnimatrixAction::PresetPrevious);
 			Check(!Eq(first, second) && Eq(first.c_str(), host.PresetPingPath()), "Preset > goes to %s and < comes back to %s", second.c_str(), host.PresetPingPath());
 
-			// A preset that cannot be loaded leaves the one on show where it is, and says why
-			bool isLoaded = host.LoadPreset("!animatrix/there.is.no.such.preset.sexml");
-			Check(!isLoaded && Eq(first.c_str(), host.PresetPingPath()) && strstr(host.Status(), "there.is.no.such.preset") != nullptr, "a missing preset is refused, and the status says so: %s", host.Status());
+			// A preset that cannot be loaded throws, and leaves the one on show where it is
+			bool threw = false;
+			HString loadError;
+			try
+			{
+				host.LoadPreset("!animatrix/there.is.no.such.preset.sexml");
+			}
+			catch (IException& ex)
+			{
+				threw = true;
+				loadError = ex.Message();
+			}
+			Check(threw && Eq(first.c_str(), host.PresetPingPath()) && strstr(loadError.c_str(), "there.is.no.such.preset") != nullptr, "a missing preset is refused with an exception: %s", loadError.c_str());
 		}
 
 		// ---- The panel and the keys ----

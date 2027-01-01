@@ -106,14 +106,18 @@ float3 GetSkinSpecular(float3 N, float3 V, float3 L, float roughness, float3 ski
 
 // Eye pixels are marked by doll.g.cn.eye.ps with DOLL_EYE_POSITION_W in the w of the position target. They store the lid shadow in depth.y and the tear line mask in normal.w
 static const float EYE_CORNEA_F0 = 0.025f;            // reflectance of the wet cornea head on, between water and glass
-static const float EYE_CORNEA_ROUGHNESS = 0.06f;      // a tight catchlight, as a wet surface gives
+static const float EYE_CORNEA_ROUGHNESS = 0.10f;      // a tight catchlight, wide enough to cover pixels of a distant eye
 static const float EYE_CORNEA_SPEC_STRENGTH = 1.0f;   // scales the cornea highlight of the scene lights
 static const float EYE_CORNEA_ENV_STRENGTH = 1.0f;    // scales the cornea's reflection of the environment
 static const float EYE_TEAR_F0 = 0.03f;               // reflectance of the tear fluid head on
-static const float EYE_TEAR_ROUGHNESS = 0.04f;        // the tear line is smoother still than the cornea
+static const float EYE_TEAR_ROUGHNESS = 0.08f;        // the tear line is smoother still than the cornea
 static const float EYE_TEAR_SPEC_STRENGTH = 1.5f;     // scales the tear line highlight, brighter than the cornea so the strip reads as wet
 static const float EYE_TEAR_ENV_STRENGTH = 1.5f;      // scales the tear line's reflection of the environment
 static const float EYE_SHADOW_SPEC_SCALE = 0.5f;      // share of the lid shadow that also dims the cornea highlight
+static const float EYE_DIRECT_SHADOW_SCALE = 0.5f;    // share of the lid shadow that dims direct light, which already has the shadow map of the brow and lashes
+static const float EYE_ENV_FRESNEL_GLOSS = 0.15f;     // limits the grazing environment Fresnel to the old value, so the corners of the sclera keep their diffuse colour
+static const float EYE_CATCHLIGHT_TO_VIEW = 0.65f;    // fraction of the way the highlight light is turned towards the viewer, bringing a high key light's catchlight down from under the upper lid
+static const float EYE_FRONT_LIGHT_FADE = 4.0f;       // 1 / N dot L, fades in the catchlight over the first quarter of the front hemisphere
 static const float EYE_MIN_NDOTV = 0.001f;
 
 // One GGX lobe of the wet eye surface, as the skin lobes, times PI so it uses the same light units as the diffuse. Returns the specular with its Fresnel
@@ -278,7 +282,7 @@ float4 main(GPixelSpec spec) : SV_TARGET
     if (isEye)
     {
         F0 = EYE_CORNEA_F0.xxx;
-        Fenv = GetEnvironmentFresnel(dot(normal, -incident), F0, 1.0f - EYE_CORNEA_ROUGHNESS);
+        Fenv = GetEnvironmentFresnel(dot(normal, -incident), F0, EYE_ENV_FRESNEL_GLOSS);
     }
 
     // What is reflected is not diffused
@@ -349,14 +353,23 @@ float4 main(GPixelSpec spec) : SV_TARGET
             float3 L = worldPosition - sceneLights[i].position.xyz;
             float3 Ldir = normalize(L);
             float2 terms = sceneLights[i].direction.w < 0.5f ? GetLegacySceneLightTerms(sceneLights[i], L, Ldir) : GetConeSceneLightTerms(sceneLights[i], L, Ldir);
-            float eyeAttenuation = terms.x * terms.y * clarity * GetTerminatorFade(Ng, Ldir);
-            float3 cornea = EyeGGX(normal, -incident, -Ldir, EYE_CORNEA_ROUGHNESS, EYE_CORNEA_F0) * EYE_CORNEA_SPEC_STRENGTH;
-            float3 tear = EyeGGX(normal, -incident, -Ldir, EYE_TEAR_ROUGHNESS, EYE_TEAR_F0) * EYE_TEAR_SPEC_STRENGTH;
+            // Legacy lights apply their distance falloff to the diffuse light only, as GetSceneLightDiffuseAndSpecularG does for its specular
+            float eyeFalloff = sceneLights[i].direction.w < 0.5f ? 1.0f : terms.y;
+            float eyeAttenuation = terms.x * eyeFalloff * clarity * GetTerminatorFade(Ng, Ldir);
+
+            // The cornea is a separate, more curved cap. Its catchlight from a high light sits lower than a sphere's would, inside the visible eye.
+            // Only a light in front of the eyeball gives this catchlight
+            float3 toLight = -Ldir;
+            float frontLight = saturate(dot(normal, toLight) * EYE_FRONT_LIGHT_FADE);
+            float3 catchDirection = lerp(toLight, -incident, EYE_CATCHLIGHT_TO_VIEW);
+            catchDirection *= rsqrt(max(dot(catchDirection, catchDirection), 1.0e-8f));
+            float3 cornea = EyeGGX(normal, -incident, catchDirection, EYE_CORNEA_ROUGHNESS, EYE_CORNEA_F0) * EYE_CORNEA_SPEC_STRENGTH * frontLight;
+            float3 tear = EyeGGX(normal, -incident, catchDirection, EYE_TEAR_ROUGHNESS, EYE_TEAR_F0) * EYE_TEAR_SPEC_STRENGTH * frontLight;
             specular = lerp(cornea, tear, eyeTear) * eyeAttenuation * (1.0f - eyeLidShadow * EYE_SHADOW_SPEC_SCALE);
         }
 
-        // The upper lid and lash shadow and the contact darkening at the lid margins dim the light that reaches the eyeball, direct light included
-        float3 surfaceDiffuse = (isSkin ? skinDiffuse : diffuseColour * diffuse) * (isEye ? 1.0f - eyeLidShadow : 1.0f);
+        // The upper lid and lash shadow and the contact darkening at the lid margins dim the light that reaches the eyeball, mostly the ambient light
+        float3 surfaceDiffuse = (isSkin ? skinDiffuse : diffuseColour * diffuse) * (isEye ? 1.0f - eyeLidShadow * EYE_DIRECT_SHADOW_SCALE : 1.0f);
         float3 contribution = (surfaceDiffuse + specular) * sceneLights[i].colour.xyz;
         float visibility = i == 0 ? 1.0f - shadowDensity : 1.0f;
         lit += contribution * visibility;

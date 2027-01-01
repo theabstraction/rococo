@@ -1244,8 +1244,8 @@ namespace
 			status = text;
 		}
 
-		// Loads the preset. On an error the config is left as it was and the status says what went wrong and where
-		bool TryLoad(cstr pingPath, AnimatrixConfig& target)
+		// Loads the preset. An error throws, except during an automatic hot reload, which returns false with the status saying what went wrong and where
+		bool TryLoad(cstr pingPath, AnimatrixConfig& target, bool isHotReload = false)
 		{
 			if (dollOverride.length() > 0)
 			{
@@ -1261,6 +1261,7 @@ namespace
 			catch (Sex::ParseException& ex)
 			{
 				SetStatus("%s line %d pos %d: %s", pingPath, ex.Start().y, ex.Start().x, ex.Message());
+				if (!isHotReload) Throw(ex.ErrorCode(), "%s", status.c_str());
 			}
 			catch (IException& ex)
 			{
@@ -1270,6 +1271,7 @@ namespace
 					watchedDoll = target.dollFile;
 				}
 				SetStatus("%s: %s", pingPath, ex.Message());
+				if (!isHotReload) Throw(ex.ErrorCode(), "%s", status.c_str());
 			}
 			return false;
 		}
@@ -1318,10 +1320,11 @@ namespace
 			}
 		}
 
-		void ReloadPreset(cstr why)
+		void ReloadPreset(cstr why, bool isHotReload = false)
 		{
+			HotReloadDollScope hotReload(isHotReload);
 			AnimatrixConfig loaded;
-			if (!TryLoad(presetPing, loaded))
+			if (!TryLoad(presetPing, loaded, isHotReload))
 			{
 				return;
 			}
@@ -1604,15 +1607,9 @@ namespace
 				}
 			}
 
-			// On an error the stage still shows, with the built in defaults and no doll, so the error can be read, and the file fixed and saved, which hot reloads it
+			// A preset or doll file that fails to load throws, so the platform shows the error instead of a scene without a doll
 			AnimatrixConfig loaded;
-			bool isLoaded = TryLoad(ping, loaded);
-			HString keptError = isLoaded ? "" : status.c_str();
-			if (!isLoaded)
-			{
-				// ParseConfig fills the config as it goes, so a failed parse leaves it half done
-				loaded = AnimatrixConfig();
-			}
+			TryLoad(ping, loaded);
 
 			presetPing = ping;
 			config = loaded;
@@ -1625,14 +1622,7 @@ namespace
 			BuildStage();
 			ApplyClothingGloss();
 
-			if (keptError.length() > 0)
-			{
-				status = keptError;
-			}
-			else
-			{
-				ReportDollError("Loaded");
-			}
+			ReportDollError("Loaded");
 		}
 
 		// ---- The performance overlay, top right of the 3D view in every mode: smoothed frame rate, frame time, the CPU time of the scene's update (solve) and of building and presenting the frame (render) ----
@@ -2391,17 +2381,17 @@ namespace
 			if (platform.os.installation.DoPingsMatch(pingName, presetPing))
 			{
 				hotReloads++;
-				ReloadPreset("Hot reload");
+				ReloadPreset("Hot reload", true);
 			}
 			else if (watchedDoll.length() > 0 && platform.os.installation.DoPingsMatch(pingName, watchedDoll))
 			{
 				hotReloads++;
-				ReloadPreset("Hot reload of the doll file");
+				ReloadPreset("Hot reload of the doll file", true);
 			}
 			else if (config.weaponsFile.length() > 0 && platform.os.installation.DoPingsMatch(pingName, config.weaponsFile))
 			{
 				hotReloads++;
-				ReloadPreset("Hot reload of the weapons file");
+				ReloadPreset("Hot reload of the weapons file", true);
 			}
 			else if (EndsWith(pingName, ".sexml"))
 			{
@@ -5291,6 +5281,7 @@ namespace
 				}
 				catch (IException& ex)
 				{
+					if (!isHotReloadingDoll) Throw(ex.ErrorCode(), "Face: %s", ex.Message());
 					SetStatus("Face: %s", ex.Message());
 				}
 			}
