@@ -3862,6 +3862,12 @@ namespace
 
 		void RebuildSceneList()
 		{
+			if (host)
+			{
+				// Only the main stage owns the scene: it adds the floor and both fighters
+				host->RebuildSceneList();
+				return;
+			}
 			auto& sb = platform.graphics.scene.Builder();
 			sb.Clear();
 			if (floorId) sb.AddStatics(floorId);

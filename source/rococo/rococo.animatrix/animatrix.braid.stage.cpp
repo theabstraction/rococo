@@ -78,7 +78,7 @@ namespace Rococo::Animatrix
 		constexpr float PLAIT_WIDE_OF_SPREAD = 0.58f;       // Wide half-axis of a strand, as a fraction of the lateral spread, so neighbouring strands meet
 		constexpr float PLAIT_CONTACT_TOLERANCE = 0.88f;    // Contact squash, as a fraction of the depth gap. Below 1 the crossing strands compress into each other
 		constexpr float PLAIT_SPREAD_OF_WIDTH = 0.65f;      // Default lateral spread as a fraction of the bundle width (2 * tube radius)
-		constexpr float PLAIT_PITCH_OF_WIDTH = 2.0f;        // Default crossing pitch as a multiple of the bundle width
+		constexpr float PLAIT_PITCH_OF_WIDTH = 8.0f;        // Default crossing pitch as a multiple of the bundle width. Pitch is the height of one full figure-eight cycle
 		constexpr float PLAIT_SPREAD_SLIDER_DEFAULT = 0.010f; // Lateral spread slider value that means the derived default
 		constexpr float PLAIT_PITCH_SLIDER_DEFAULT = 0.08f;   // Crossing pitch slider value that means the derived default
 		constexpr int32 BRAID_DENSE_SAMPLES = 4096;          // Dense centreline samples used to place the rendered samples by arc length and curvature
@@ -180,6 +180,7 @@ namespace Rococo::Animatrix
 			int32 fibreSampleCount = 0;
 			int32 fibreBundleCount = 0;
 			float fibreBuildMs = 0.0f;
+			float maxStrandAngleDeg = 0.0f;
 			std::vector<ObjectVertex> prevRing;
 			std::vector<ObjectVertex> curRing;
 
@@ -388,7 +389,8 @@ namespace Rococo::Animatrix
 				const float flattenRatio = PlaitFlattenRatio(settings.tightness);
 
 				// Spread and pitch sliders are multipliers on values derived from the strand width.
-				// At the slider defaults, spread is 0.65 of the bundle width and pitch is twice the bundle width.
+				// At the slider defaults, spread is 0.65 of the bundle width and pitch is 8 times the bundle width.
+				// Pitch is one full figure-eight cycle, so a strand crosses the centre twice per pitch.
 				BraidEditorSettings path = settings;
 				if (plait)
 				{
@@ -552,22 +554,24 @@ namespace Rococo::Animatrix
 
 						if (plait)
 						{
-							// Wide axis lies across the braid width, in the plane perpendicular to the transported tangent
+							// Wide axis follows the strand: perpendicular to the strand tangent and to the braid depth axis,
+							// so it stays tangent to the braid surface instead of locking to the braid width.
 							const Vec3 tangent = pTangents[i];
-							Vec3 across{ 1.0f, 0.0f, 0.0f };
-							across = across - tangent * across.x;
+							Vec3 depthAxis{ 0.0f, 1.0f, 0.0f };
+							Vec3 across = Cross(depthAxis, tangent);
 							if (LengthSq(across) < 1.0e-8f)
 							{
 								across = nVec;
 							}
 							Vec3 wideDir = NormalizeOr(across, nVec);
-							if (wideDir.x < 0.0f)
+							if (i > 0 && Dot(wideDir, pNormals[i - 1]) < 0.0f)
 							{
 								wideDir = -wideDir;
 							}
 							Vec3 thinDir = NormalizeOr(Cross(tangent, wideDir), bVec);
 							nVec = wideDir;
 							bVec = thinDir;
+							pNormals[i] = wideDir;
 
 							const float spreadAtZ = path.lateralSpread * (1.0f - 0.50f * settings.taper * t);
 							float wide = max(rBase, spreadAtZ * PLAIT_WIDE_OF_SPREAD);
@@ -598,10 +602,18 @@ namespace Rococo::Animatrix
 								const float absLat = fabsf(Dot(deltaPerp, wideDir));
 								const float absDep = fabsf(Dot(deltaPerp, thinDir));
 
-								// Where strands stack front to back, squash the thin axis so they touch instead of passing through
-								if (absLat < wide * 1.6f && absDep > 1.0e-5f && absDep < thin * 2.0f)
+								// Where strands stack front to back, size the thin axis so they meet instead of leaving a depth gap or passing through
+								if (absLat < wide * 1.6f && absDep > 1.0e-5f && absDep < wide * 2.0f)
 								{
-									thin = max(PLAIT_MIN_THIN, min(thin, 0.5f * absDep * PLAIT_CONTACT_TOLERANCE));
+									const float meet = 0.5f * absDep * PLAIT_CONTACT_TOLERANCE;
+									if (absDep < thin * 2.0f)
+									{
+										thin = max(PLAIT_MIN_THIN, min(thin, meet));
+									}
+									else
+									{
+										thin = min(wide, max(thin, 0.5f * absDep));
+									}
 								}
 							}
 
@@ -697,6 +709,16 @@ namespace Rococo::Animatrix
 
 				mb.End(false, false);
 				mb.SetShadowCasting(to_fstring(BRAID_TUBES_MESH), true);
+
+				// Strands are phase shifts of one curve, so the last strand's tangents give the maximum angle from the braid axis
+				maxStrandAngleDeg = 0.0f;
+				for (int32 i = 0; i <= lenSegs; i++)
+				{
+					const Vec3 tangent = pTangents[i];
+					const float along = clamp(fabsf(tangent.z), 0.0f, 1.0f);
+					const float angle = acosf(along) * (180.0f / 3.14159265f);
+					if (angle > maxStrandAngleDeg) maxStrandAngleDeg = angle;
+				}
 
 				triangleCount = tris;
 				vertexCount = tris * 3;
@@ -1124,27 +1146,32 @@ namespace Rococo::Animatrix
 				t.vertexCount = vertexCount;
 				t.lastRebuildMs = lastRebuildMs;
 				t.status = status;
-				if (settings.showFibres)
+				char buf[256] = {};
+				if (!settings.showFibres)
 				{
-					char buf[192] = {};
+					SafeFormat(buf, "%s | max strand angle %.1f deg", status.c_str(), maxStrandAngleDeg);
+				}
+				else
+				{
 					IHairFibreRenderer* fibres = platform.graphics.renderer.HairFibres();
 					if (!fibres)
 					{
-						SafeFormat(buf, "%s | no fibre renderer", status.c_str());
+						SafeFormat(buf, "%s | max strand angle %.1f deg | no fibre renderer", status.c_str(), maxStrandAngleDeg);
 					}
 					else
 					{
 						HairFibreDrawStats stats = fibres->DrawStats();
 						cstr shaderState = stats.shadersReady ? "shaders ok" : (stats.shadersTried ? "shaders missing" : "shaders not loaded yet");
-						SafeFormat(buf, "%s | draws %u, verts %u, %s%s",
+						SafeFormat(buf, "%s | max strand angle %.1f deg | draws %u, verts %u, %s%s",
 							status.c_str(),
+							maxStrandAngleDeg,
 							stats.drawsIssued,
 							stats.verticesDrawn,
 							shaderState,
 							stats.visible ? "" : ", hidden");
 					}
-					t.status = buf;
 				}
+				t.status = buf;
 				return t;
 			}
 
