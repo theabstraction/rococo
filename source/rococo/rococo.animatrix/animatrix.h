@@ -904,6 +904,9 @@ namespace Rococo::Animatrix
 		// Puts the stage's own scene back: its lists of what is drawn, its lights and its camera, as another mode's scene replaced them. Its walk, pose and view are as they were left
 		virtual void ActivateScene() = 0;
 
+		// Whether the track's scene is the one on show. While it is not, the stage keeps its clothing settings but does not rebuild the scene list, which belongs to the mode on show
+		virtual void SetSceneListed(bool isListed) = 0;
+
 		// Applies a new config live: the walk settings at once, the stage and doll rebuilt only if they changed. Returns true if the doll had to be rebuilt
 		virtual bool Apply(const AnimatrixConfig& config) = 0;
 
@@ -1256,8 +1259,6 @@ namespace Rococo::Animatrix
 		// The Opponent mode: gives the morph settings to one fighter, hers (toOpponent false) or the opponent's (true), which then keeps them while the Opponent mode lasts.
 		// Both fighters start unmorphed when the Opponent mode is entered. Does nothing outside the Opponent mode
 		virtual void AssignMorph(bool toOpponent, const DollMorphSettings& morph) = 0;
-		// The combat outfit buttons: gives one fighter, hers (toOpponent false) or the opponent's (true), random tights (leotard false) or a random leotard (true), and shows it
-		virtual void RandomiseFighterOutfit(bool toOpponent, bool leotard) = 0;
 		// Applies a morph to one fighter in the combat mode: in the Opponent mode to that fighter alone, otherwise to the shared model. name is the saved morph it came from, or empty
 		virtual void ApplyFighterMorph(int32 fighterIndex, const DollMorphSettings& morph, cstr name) = 0;
 		virtual void SetRecordBufferMB(int32 megabytes) = 0;
@@ -1267,6 +1268,12 @@ namespace Rococo::Animatrix
 		[[nodiscard]] virtual bool IsRecording() const = 0; // True while the combat recorder is logging
 		virtual bool SnapshotRecording(OUT char* outSavedFileName, size_t outFileNameCapacity, OUT char* outStatus, size_t outStatusCapacity) = 0;
 		virtual void GetTelemetry(WeaponTelemetry& telemetry) const = 0;
+
+		// The clothing and armour of one combat fighter, 0 the main combatant and 1 the opposition, in the clothing fields of a StageTelemetry
+		virtual void GetFighterApparel(int32 fighter, StageTelemetry& apparel) const = 0;
+
+		// While on, the apparel setters below change the opposition's costume instead of the main combatant's
+		virtual void SetApparelToOpponent(bool toOpponent) = 0;
 		virtual void Free() = 0;
 	};
 
@@ -2554,10 +2561,6 @@ namespace Rococo::Animatrix
 		HairBraidZoomTangent,
 		FxEnabledOff,                        // Combat effects off
 		FxEnabledOn,                         // Combat effects on
-		MainRandomTights,                    // Combat: random colour, sheen and gloss for her tights
-		MainRandomLeotard,                   // Combat: random material and style for her leotard
-		OpponentRandomTights,                // Combat: random colour, sheen and gloss for the opponent's tights
-		OpponentRandomLeotard,               // Combat: random material and style for the opponent's leotard
 		ModeBraidEditor,                     // Switch to the Braid Editor mode
 		BraidPatternPlain,                   // Braid Editor: plain 3-strand over-under pattern
 		BraidPatternRound4,                  // Braid Editor: 4-strand counter-rotating round pattern
@@ -2783,6 +2786,9 @@ namespace Rococo::Animatrix
 	ROCOCO_INTERFACE IAnimatrixActions
 	{
 		virtual void Execute(EAnimatrixAction action) = 0;
+
+		// Which fighter the next apparel action, setting or colour of the left panel edits: 0 the shared doll and the main combatant, 1 the opposition
+		virtual void SetApparelEditFighter(int32 fighter) = 0;
 		virtual void SetSetting(EAnimatrixSetting setting, float value) = 0;
 
 		// Sets the walk parameter of the tuning live, as its slider does, clamped to the slider's range
@@ -2890,6 +2896,9 @@ namespace Rococo::Animatrix
 		virtual void UpdateFacePage(const FacePageInfo& info) = 0;
 		// Refreshes the Weapons page
 		virtual void UpdateWeaponsPage(const WeaponTelemetry& info) = 0;
+
+		// The clothing and armour of each combat fighter, 0 the main combatant and 1 the opposition, which the left panel's fighter groups show
+		virtual void SetCombatApparel(int32 fighter, const StageTelemetry& apparel) = 0;
 		// Refreshes the Profiling section of the left apparel panel from the clothing profiler
 		virtual void UpdateApparelProfile() = 0;
 

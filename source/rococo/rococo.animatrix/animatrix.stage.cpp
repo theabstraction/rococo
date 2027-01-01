@@ -1803,8 +1803,18 @@ namespace
 		}
 
 		// The scene's lists of what it draws: the track, and the doll's entities if it has one. Rebuilt whole, so an entity that was deprecated, such as a doll that failed to set up, is never left in them
+		// False while another mode's scene, such as the Weapons mode's, is on show. The stages share the one scene builder,
+		// so rebuilding this stage's list then would replace that scene with the track and its doll
+		bool isSceneListed = true;
+
+		void SetSceneListed(bool isListed) override
+		{
+			isSceneListed = isListed;
+		}
+
 		void RebuildSceneList()
 		{
+			if (!isSceneListed) return;
 			// Before the stage is built its track, markers and steps do not exist yet, and settings can arrive before then (the clothing gloss of the config at start)
 			if (!trackId || !markersId || !stepsId) return;
 			auto& sb = platform.graphics.scene.Builder();
@@ -1880,6 +1890,7 @@ namespace
 		// Puts the track's scene, lights and camera back after another scene, the Weapons mode's, has shown. The walk is as it was left
 		void ActivateScene() override
 		{
+			isSceneListed = true;
 			RebuildSceneList();
 			SetLights();
 			isCameraSnapped = false;

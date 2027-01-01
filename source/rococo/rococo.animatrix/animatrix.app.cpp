@@ -2286,6 +2286,14 @@ namespace
 				}
 				gui->UpdateGarmentDesignPage((Apparel::EGarmentStudioKind)i, gt);
 			}
+			if (mode == EAnimatrixMode::Weapons)
+			{
+				StageTelemetry apparel{};
+				weaponStage->GetFighterApparel(0, apparel);
+				gui->SetCombatApparel(0, apparel);
+				weaponStage->GetFighterApparel(1, apparel);
+				gui->SetCombatApparel(1, apparel);
+			}
 			gui->Update(t, walk, name, status);
 			gui->UpdateApparelProfile();
 			UpdateHighlight();
@@ -2423,6 +2431,18 @@ namespace
 			}
 		}
 
+		int32 apparelEditFighter = 0; // 1 while the left panel's opposition apparel is being edited
+
+		void SetApparelEditFighter(int32 fighter) override
+		{
+			apparelEditFighter = fighter == 1 ? 1 : 0;
+		}
+
+		bool EditingOpponentApparel() const
+		{
+			return apparelEditFighter == 1 && mode == EAnimatrixMode::Weapons;
+		}
+
 		void Execute(EAnimatrixAction action) override
 		{
 			if (IsApparelActionLocked(action))
@@ -2477,7 +2497,15 @@ namespace
 				break;
 			case EAnimatrixAction::ToggleStageShirt:
 				// The Shirt button of the clothing panel, which every mode shares: it turns the shirt of the mode on show on or off
-				if (mode == EAnimatrixMode::Weapons)
+				if (EditingOpponentApparel())
+				{
+					StageTelemetry ot{};
+					weaponStage->GetFighterApparel(1, ot);
+					weaponStage->SetApparelToOpponent(true);
+					weaponStage->SetShowShirt(!ot.showShirt);
+					weaponStage->SetApparelToOpponent(false);
+				}
+				else if (mode == EAnimatrixMode::Weapons)
 				{
 					WeaponTelemetry wt{};
 					weaponStage->GetTelemetry(wt);
@@ -2502,7 +2530,7 @@ namespace
 				else
 				{
 					StageTelemetry t;
-					stage->GetTelemetry(t);
+					ReadApparelTelemetry(t);
 					stage->SetShowShirt(!t.showShirt);
 				}
 				break;
@@ -2526,7 +2554,7 @@ namespace
 				else
 				{
 					StageTelemetry t;
-					stage->GetTelemetry(t);
+					ReadApparelTelemetry(t);
 					stage->SetSkinLinkDebug((t.skinLinkDebug + 1) % 3);
 				}
 				break;
@@ -2595,21 +2623,39 @@ namespace
 			case EAnimatrixAction::ToggleStageTrousers:
 				{
 					StageTelemetry t;
-					stage->GetTelemetry(t);
+					ReadApparelTelemetry(t);
 					bool isShown = !t.showTrousers;
-					stage->SetShowTrousers(isShown);
-					weaponStage->SetShowTrousers(isShown);
-					clothStage->SetShowTrousers(isShown);
+					if (EditingOpponentApparel())
+					{
+						weaponStage->SetApparelToOpponent(true);
+						weaponStage->SetShowTrousers(isShown);
+						weaponStage->SetApparelToOpponent(false);
+					}
+					else
+					{
+						stage->SetShowTrousers(isShown);
+						weaponStage->SetShowTrousers(isShown);
+						clothStage->SetShowTrousers(isShown);
+					}
 				}
 				break;
 			case EAnimatrixAction::ToggleStageTights:
 				{
 					StageTelemetry t{};
-					stage->GetTelemetry(t);
+					ReadApparelTelemetry(t);
 					bool isShown = !t.showTights;
-					stage->SetShowTights(isShown);
-					weaponStage->SetShowTights(isShown);
-					clothStage->SetShowTights(isShown);
+					if (EditingOpponentApparel())
+					{
+						weaponStage->SetApparelToOpponent(true);
+						weaponStage->SetShowTights(isShown);
+						weaponStage->SetApparelToOpponent(false);
+					}
+					else
+					{
+						stage->SetShowTights(isShown);
+						weaponStage->SetShowTights(isShown);
+						clothStage->SetShowTights(isShown);
+					}
 				}
 				break;
 			case EAnimatrixAction::TightsColourBlack:
@@ -2621,7 +2667,7 @@ namespace
 			case EAnimatrixAction::TightsColourGold:
 				{
 					StageTelemetry t{};
-					stage->GetTelemetry(t);
+					ReadApparelTelemetry(t);
 					TightsSettings tg = t.tights;
 					tg.useCustomColour = false;
 					tg.colour = action == EAnimatrixAction::TightsColourNavy ? EGarmentColour::Navy : action == EAnimatrixAction::TightsColourRed ? EGarmentColour::Red : action == EAnimatrixAction::TightsColourWhite ? EGarmentColour::White : action == EAnimatrixAction::TightsColourGreen ? EGarmentColour::Green : action == EAnimatrixAction::TightsColourBlue ? EGarmentColour::Blue : action == EAnimatrixAction::TightsColourGold ? EGarmentColour::Gold : EGarmentColour::Black;
@@ -2631,11 +2677,20 @@ namespace
 			case EAnimatrixAction::ToggleStageBodywear:
 				{
 					StageTelemetry t{};
-					stage->GetTelemetry(t);
+					ReadApparelTelemetry(t);
 					bool isShown = !t.showBodywear;
-					stage->SetShowBodywear(isShown);
-					weaponStage->SetShowBodywear(isShown);
-					clothStage->SetShowBodywear(isShown);
+					if (EditingOpponentApparel())
+					{
+						weaponStage->SetApparelToOpponent(true);
+						weaponStage->SetShowBodywear(isShown);
+						weaponStage->SetApparelToOpponent(false);
+					}
+					else
+					{
+						stage->SetShowBodywear(isShown);
+						weaponStage->SetShowBodywear(isShown);
+						clothStage->SetShowBodywear(isShown);
+					}
 				}
 				break;
 			case EAnimatrixAction::BodywearStyleVCutBriefs:
@@ -2643,7 +2698,7 @@ namespace
 			case EAnimatrixAction::BodywearStyleLeotard:
 				{
 					StageTelemetry t{};
-					stage->GetTelemetry(t);
+					ReadApparelTelemetry(t);
 					BodywearSettings bw = t.bodywear;
 					bw.style = action == EAnimatrixAction::BodywearStyleVCutSwimsuit ? EBodywearStyle::VCutSwimsuit : action == EAnimatrixAction::BodywearStyleLeotard ? EBodywearStyle::Leotard : EBodywearStyle::VCutBriefs;
 					ApplyBodywearSettings(bw, mode != EAnimatrixMode::BodywearDesign);
@@ -2655,7 +2710,7 @@ namespace
 			case EAnimatrixAction::BodywearLeotardSleeveLong:
 				{
 					StageTelemetry t{};
-					stage->GetTelemetry(t);
+					ReadApparelTelemetry(t);
 					BodywearSettings bw = t.bodywear;
 					bw.leotardSleeve = action == EAnimatrixAction::BodywearLeotardSleeveCap ? ELeotardSleeve::Cap : action == EAnimatrixAction::BodywearLeotardSleeveShort ? ELeotardSleeve::Short : action == EAnimatrixAction::BodywearLeotardSleeveLong ? ELeotardSleeve::Long : ELeotardSleeve::Sleeveless;
 					ApplyBodywearSettings(bw, mode != EAnimatrixMode::BodywearDesign);
@@ -2670,7 +2725,7 @@ namespace
 			case EAnimatrixAction::BodywearLeotardNecklineTurtleneck:
 				{
 					StageTelemetry t{};
-					stage->GetTelemetry(t);
+					ReadApparelTelemetry(t);
 					BodywearSettings bw = t.bodywear;
 					bw.leotardNeckline =
 						action == EAnimatrixAction::BodywearLeotardNecklineCrew ? ELeotardNeckline::Crew :
@@ -2689,7 +2744,7 @@ namespace
 			case EAnimatrixAction::BodywearMeshTopUnderbust:
 				{
 					StageTelemetry t{};
-					stage->GetTelemetry(t);
+					ReadApparelTelemetry(t);
 					BodywearSettings bw = t.bodywear;
 					bw.swimsuitMeshTop = action == EAnimatrixAction::BodywearMeshTopSleeveless ? ESwimsuitMeshTop::Sleeveless
 						: action == EAnimatrixAction::BodywearMeshTopSleeved ? ESwimsuitMeshTop::Sleeved
@@ -2741,7 +2796,7 @@ namespace
 			case EAnimatrixAction::MailScale:
 				{
 					StageTelemetry t{};
-					stage->GetTelemetry(t);
+					ReadApparelTelemetry(t);
 					ArmourSettings ar = t.armour;
 					switch (action)
 					{
@@ -2785,7 +2840,7 @@ namespace
 			case EAnimatrixAction::BodywearColourGold:
 				{
 					StageTelemetry t{};
-					stage->GetTelemetry(t);
+					ReadApparelTelemetry(t);
 					BodywearSettings bw = t.bodywear;
 					bw.useCustomColour = false;
 					bw.colour = action == EAnimatrixAction::BodywearColourNavy ? EGarmentColour::Navy : action == EAnimatrixAction::BodywearColourRed ? EGarmentColour::Red : action == EAnimatrixAction::BodywearColourWhite ? EGarmentColour::White : action == EAnimatrixAction::BodywearColourGreen ? EGarmentColour::Green : action == EAnimatrixAction::BodywearColourBlue ? EGarmentColour::Blue : action == EAnimatrixAction::BodywearColourGold ? EGarmentColour::Gold : EGarmentColour::Black;
@@ -2801,13 +2856,10 @@ namespace
 			case EAnimatrixAction::ShoeUpperWellington:
 			{
 				StageTelemetry t{};
-				stage->GetTelemetry(t);
+				ReadApparelTelemetry(t);
 				ShoeSettings s = t.soles;
 				s.upperStyle = action == EAnimatrixAction::ShoeUpperNone ? EShoeUpperStyle::None : action == EAnimatrixAction::ShoeUpperShoe ? EShoeUpperStyle::Shoe : action == EAnimatrixAction::ShoeUpperOpenToe ? EShoeUpperStyle::OpenToe : action == EAnimatrixAction::ShoeUpperBoot ? EShoeUpperStyle::Boot : action == EAnimatrixAction::ShoeUpperHeeledShoe ? EShoeUpperStyle::HeeledShoe : action == EAnimatrixAction::ShoeUpperWellington ? EShoeUpperStyle::Wellington : EShoeUpperStyle::Sandal;
-				stage->SetSolesSettings(s);
-				weaponStage->SetSolesSettings(s);
-				clothStage->SetSolesSettings(s);
-				shoeStage->SetSolesSettings(s);
+				ApplySolesSettings(s);
 			}
 			break;
 			case EAnimatrixAction::FootwearNone:
@@ -2819,9 +2871,7 @@ namespace
 					ar.showSabatons = false;
 					ApplyArmourSettings(ar);
 				}
-				stage->SetShowSoles(false);
-				weaponStage->SetShowSoles(false);
-				clothStage->SetShowSoles(false);
+				ApplyShowSoles(false);
 			}
 			break;
 			case EAnimatrixAction::FootwearSolesOnly:
@@ -2840,7 +2890,7 @@ namespace
 					ApplyArmourSettings(ar);
 				}
 				StageTelemetry t{};
-				stage->GetTelemetry(t);
+				ReadApparelTelemetry(t);
 				ShoeSettings s = t.soles;
 				s.upperStyle = action == EAnimatrixAction::FootwearSolesOnly ? EShoeUpperStyle::None
 					: action == EAnimatrixAction::FootwearShoe ? EShoeUpperStyle::Shoe
@@ -2849,15 +2899,10 @@ namespace
 					: action == EAnimatrixAction::FootwearHeeledShoe ? EShoeUpperStyle::HeeledShoe
 					: action == EAnimatrixAction::FootwearWellington ? EShoeUpperStyle::Wellington
 					: EShoeUpperStyle::Sandal;
-				stage->SetSolesSettings(s);
-				weaponStage->SetSolesSettings(s);
-				clothStage->SetSolesSettings(s);
-				shoeStage->SetSolesSettings(s);
+				ApplySolesSettings(s);
 				if (!t.showSoles)
 				{
-					stage->SetShowSoles(true);
-					weaponStage->SetShowSoles(true);
-					clothStage->SetShowSoles(true);
+					ApplyShowSoles(true);
 				}
 			}
 			break;
@@ -2865,57 +2910,66 @@ namespace
 			case EAnimatrixAction::ShoeToeCapConcentric:
 			{
 				StageTelemetry t{};
-				stage->GetTelemetry(t);
+				ReadApparelTelemetry(t);
 				ShoeSettings s = t.soles;
 				s.toeCapMode = action == EAnimatrixAction::ShoeToeCapConcentric ? EShoeToeCapMode::Concentric : EShoeToeCapMode::Quartic;
-				stage->SetSolesSettings(s);
-				weaponStage->SetSolesSettings(s);
-				clothStage->SetSolesSettings(s);
-				shoeStage->SetSolesSettings(s);
+				ApplySolesSettings(s);
 			}
 			break;
 			case EAnimatrixAction::ShoeMatchFootTop:
 			{
 				StageTelemetry t{};
-				stage->GetTelemetry(t);
+				ReadApparelTelemetry(t);
 				ShoeSettings s = t.soles;
 				s.matchFootTop = !s.matchFootTop;
-				stage->SetSolesSettings(s);
-				weaponStage->SetSolesSettings(s);
-				clothStage->SetSolesSettings(s);
-				shoeStage->SetSolesSettings(s);
+				ApplySolesSettings(s);
 			}
 			break;
 			case EAnimatrixAction::ShoeWellingtonToeCap:
 			{
 				StageTelemetry t{};
-				stage->GetTelemetry(t);
+				ReadApparelTelemetry(t);
 				ShoeSettings s = t.soles;
 				s.wellingtonToeCap = !s.wellingtonToeCap;
-				stage->SetSolesSettings(s);
-				weaponStage->SetSolesSettings(s);
-				clothStage->SetSolesSettings(s);
-				shoeStage->SetSolesSettings(s);
+				ApplySolesSettings(s);
 			}
 			break;
 			case EAnimatrixAction::ToggleStageSoles:
 				{
 					StageTelemetry t{};
-					stage->GetTelemetry(t);
+					ReadApparelTelemetry(t);
 					bool isShown = !t.showSoles;
-					stage->SetShowSoles(isShown);
-					weaponStage->SetShowSoles(isShown);
-					clothStage->SetShowSoles(isShown);
+					if (EditingOpponentApparel())
+					{
+						weaponStage->SetApparelToOpponent(true);
+						weaponStage->SetShowSoles(isShown);
+						weaponStage->SetApparelToOpponent(false);
+					}
+					else
+					{
+						stage->SetShowSoles(isShown);
+						weaponStage->SetShowSoles(isShown);
+						clothStage->SetShowSoles(isShown);
+					}
 				}
 				break;
 			case EAnimatrixAction::CycleTrouserSkinLinks:
 				{
 					StageTelemetry t{};
-					stage->GetTelemetry(t);
+					ReadApparelTelemetry(t);
 					int32 next = (t.trouserSkinLinkDebug + 1) % 3;
-					stage->SetTrouserSkinLinkDebug(next);
-					weaponStage->SetTrouserSkinLinkDebug(next);
-					clothStage->SetTrouserSkinLinkDebug(next);
+					if (EditingOpponentApparel())
+					{
+						weaponStage->SetApparelToOpponent(true);
+						weaponStage->SetTrouserSkinLinkDebug(next);
+						weaponStage->SetApparelToOpponent(false);
+					}
+					else
+					{
+						stage->SetTrouserSkinLinkDebug(next);
+						weaponStage->SetTrouserSkinLinkDebug(next);
+						clothStage->SetTrouserSkinLinkDebug(next);
+					}
 				}
 				break;
 			case EAnimatrixAction::TrouserLengthShorts: ApplyTrouserChoice(0, 0); break;
@@ -2936,7 +2990,7 @@ namespace
 			case EAnimatrixAction::TrouserBoningSeams:
 			{
 				StageTelemetry t{};
-				stage->GetTelemetry(t);
+				ReadApparelTelemetry(t);
 				TrousersSettings s = t.trousers;
 				s.boningSeams = !s.boningSeams;
 				ApplyTrousersSettings(s);
@@ -2945,7 +2999,7 @@ namespace
 			case EAnimatrixAction::TrouserBoningPockets:
 			{
 				StageTelemetry t{};
-				stage->GetTelemetry(t);
+				ReadApparelTelemetry(t);
 				TrousersSettings s = t.trousers;
 				s.boningPockets = !s.boningPockets;
 				ApplyTrousersSettings(s);
@@ -3514,16 +3568,6 @@ namespace
 			}
 			case EAnimatrixAction::OpponentWeaponNext: weaponStage->CycleOpponentWeapon(1); break;
 			case EAnimatrixAction::OpponentWeaponPrevious: weaponStage->CycleOpponentWeapon(-1); break;
-			case EAnimatrixAction::MainRandomTights:
-			case EAnimatrixAction::MainRandomLeotard:
-			case EAnimatrixAction::OpponentRandomTights:
-			case EAnimatrixAction::OpponentRandomLeotard:
-			{
-				bool toOpponent = action == EAnimatrixAction::OpponentRandomTights || action == EAnimatrixAction::OpponentRandomLeotard;
-				bool leotard = action == EAnimatrixAction::MainRandomLeotard || action == EAnimatrixAction::OpponentRandomLeotard;
-				weaponStage->RandomiseFighterOutfit(toOpponent, leotard);
-			}
-			break;
 			case EAnimatrixAction::AssignMorphToMain:
 			case EAnimatrixAction::AssignMorphToOpponent:
 			{
@@ -3588,15 +3632,72 @@ namespace
 		}
 
 		// The shirt fit and sleeve colour are kept by the runner's stage, and given to the Cloth and Weapons stages too, so every mode shows the same shirt
+		void ApplySolesSettings(const ShoeSettings& s)
+		{
+			if (EditingOpponentApparel())
+			{
+				weaponStage->SetApparelToOpponent(true);
+				weaponStage->SetSolesSettings(s);
+				weaponStage->SetApparelToOpponent(false);
+				return;
+			}
+			stage->SetSolesSettings(s);
+			weaponStage->SetSolesSettings(s);
+			clothStage->SetSolesSettings(s);
+			shoeStage->SetSolesSettings(s);
+		}
+
+		void ApplyShowSoles(bool isShown)
+		{
+			if (EditingOpponentApparel())
+			{
+				weaponStage->SetApparelToOpponent(true);
+				weaponStage->SetShowSoles(isShown);
+				weaponStage->SetApparelToOpponent(false);
+				return;
+			}
+			stage->SetShowSoles(isShown);
+			weaponStage->SetShowSoles(isShown);
+			clothStage->SetShowSoles(isShown);
+		}
+
+		void ApplyTrousersSettingsKeepShown(const TrousersSettings& s)
+		{
+			if (EditingOpponentApparel())
+			{
+				weaponStage->SetApparelToOpponent(true);
+				weaponStage->SetTrousersSettings(s, false);
+				weaponStage->SetApparelToOpponent(false);
+				return;
+			}
+			stage->SetTrousersSettings(s, false);
+			weaponStage->SetTrousersSettings(s, false);
+			clothStage->SetTrousersSettings(s, false);
+			for (int32 i = 0; i < (int32)Apparel::EGarmentStudioKind::Count; i++) garmentStages[i]->SetTrousersSettings(s);
+		}
+
+		void ReadApparelTelemetry(StageTelemetry& t)
+		{
+			if (EditingOpponentApparel()) weaponStage->GetFighterApparel(1, t);
+			else stage->GetTelemetry(t);
+		}
+
 		ShirtSettings CurrentShirtSettings()
 		{
 			StageTelemetry t{};
-			stage->GetTelemetry(t);
+			ReadApparelTelemetry(t);
 			return t.shirt;
 		}
 
 		void ApplyTrousersSettings(const TrousersSettings& s)
 		{
+			if (EditingOpponentApparel())
+			{
+				weaponStage->SetApparelToOpponent(true);
+				weaponStage->SetTrousersSettings(s, true);
+				weaponStage->SetApparelToOpponent(false);
+				return;
+			}
 			// The trousers are shared by every mode, as the shirt settings are
 			stage->SetTrousersSettings(s, true);
 			weaponStage->SetTrousersSettings(s, true);
@@ -3615,6 +3716,13 @@ namespace
 
 		void ApplyShirtSettings(const ShirtSettings& s)
 		{
+			if (EditingOpponentApparel())
+			{
+				weaponStage->SetApparelToOpponent(true);
+				weaponStage->SetShirtSettings(s, true);
+				weaponStage->SetApparelToOpponent(false);
+				return;
+			}
 			// Only the stage of the mode on show puts its shirt on if it was off; the others keep the settings for when their shirt is next shown
 			stage->SetShirtSettings(s, mode == EAnimatrixMode::Locomotion);
 			clothStage->SetShirtSettings(s, mode == EAnimatrixMode::Cloth);
@@ -3677,7 +3785,7 @@ namespace
 		void ApplyTrouserChoice(int32 kind, int32 value)
 		{
 			StageTelemetry t;
-			stage->GetTelemetry(t);
+			ReadApparelTelemetry(t);
 			TrousersSettings s = t.trousers;
 			switch (kind)
 			{
@@ -3762,6 +3870,13 @@ namespace
 
 		void ApplyTightsSettings(const TightsSettings& tg, bool showIfOff)
 		{
+			if (EditingOpponentApparel())
+			{
+				weaponStage->SetApparelToOpponent(true);
+				weaponStage->SetTightsSettings(tg, showIfOff);
+				weaponStage->SetApparelToOpponent(false);
+				return;
+			}
 			stage->SetTightsSettings(tg, showIfOff);
 			weaponStage->SetTightsSettings(tg, showIfOff);
 			clothStage->SetTightsSettings(tg, showIfOff);
@@ -3863,8 +3978,45 @@ namespace
 		bool savedShowSolesBeforeSabaton = false;
 		ShoeSettings savedSolesBeforeSabaton{};
 
+		void ApplyOpponentArmour(const ArmourSettings& ar)
+		{
+			StageTelemetry before{};
+			weaponStage->GetFighterApparel(1, before);
+			weaponStage->SetApparelToOpponent(true);
+			weaponStage->SetArmourSettings(ar);
+			if (ar.showSabatons)
+			{
+				ShoeSettings sab = before.soles;
+				sab.upperStyle = EShoeUpperStyle::Sabaton;
+				sab.upperColour = ar.metalColour;
+				sab.upperGloss = clamp(ar.metalGloss, 0.0f, 1.0f);
+				sab.colour = RGBAb(
+					(uint8)clamp((int32)(ar.metalColour.red * 0.36f + 0.5f), 0, 255),
+					(uint8)clamp((int32)(ar.metalColour.green * 0.36f + 0.5f), 0, 255),
+					(uint8)clamp((int32)(ar.metalColour.blue * 0.36f + 0.5f), 0, 255),
+					255);
+				sab.soleGloss = clamp(ar.metalGloss * 0.45f, 0.0f, 1.0f);
+				sab.bootHeight = clamp(ar.sabatonCuffHeight, 0.08f, 0.24f);
+				sab.sabatonLameCount = clamp(ar.sabatonLameCount, 3, 10);
+				sab.sabatonLameThickness = clamp(ar.sabatonLameThickness, 0.002f, 0.008f);
+				sab.sabatonToePoint = clamp(ar.sabatonToePoint, 0.0f, 0.045f);
+				weaponStage->SetSolesSettings(sab);
+				weaponStage->SetShowSoles(true);
+			}
+			else if (before.armour.showSabatons && before.soles.upperStyle == EShoeUpperStyle::Sabaton)
+			{
+				weaponStage->SetShowSoles(false);
+			}
+			weaponStage->SetApparelToOpponent(false);
+		}
+
 		void ApplyArmourSettings(const ArmourSettings& ar)
 		{
+			if (EditingOpponentApparel())
+			{
+				ApplyOpponentArmour(ar);
+				return;
+			}
 			stage->SetArmourSettings(ar);
 			weaponStage->SetArmourSettings(ar);
 			clothStage->SetArmourSettings(ar);
@@ -3916,6 +4068,13 @@ namespace
 
 		void ApplyBodywearSettings(const BodywearSettings& bw, bool showIfOff)
 		{
+			if (EditingOpponentApparel())
+			{
+				weaponStage->SetApparelToOpponent(true);
+				weaponStage->SetBodywearSettings(bw, showIfOff);
+				weaponStage->SetApparelToOpponent(false);
+				return;
+			}
 			stage->SetBodywearSettings(bw, showIfOff);
 			weaponStage->SetBodywearSettings(bw, showIfOff);
 			clothStage->SetBodywearSettings(bw, showIfOff);
@@ -4079,7 +4238,7 @@ namespace
 			if (part >= 19 && part <= 24)
 			{
 				StageTelemetry t{};
-				stage->GetTelemetry(t);
+				ReadApparelTelemetry(t);
 				ArmourSettings ar = t.armour;
 				if (part == 19) ar.headwear.colour = rgb;
 				else if (part == 20) ar.headwear.trimColour = rgb;
@@ -4093,7 +4252,7 @@ namespace
 			if (part == 10)
 			{
 				StageTelemetry t{};
-				stage->GetTelemetry(t);
+				ReadApparelTelemetry(t);
 				BodywearSettings bw = t.bodywear;
 				bw.meshCollarColour = rgb;
 				ApplyBodywearSettings(bw, mode != EAnimatrixMode::BodywearDesign);
@@ -4102,7 +4261,7 @@ namespace
 			if (part == 9)
 			{
 				StageTelemetry t{};
-				stage->GetTelemetry(t);
+				ReadApparelTelemetry(t);
 				BodywearSettings bw = t.bodywear;
 				bw.meshTopColour = rgb;
 				ApplyBodywearSettings(bw, mode != EAnimatrixMode::BodywearDesign);
@@ -4111,7 +4270,7 @@ namespace
 			if (part == 8)
 			{
 				StageTelemetry t{};
-				stage->GetTelemetry(t);
+				ReadApparelTelemetry(t);
 				BodywearSettings bw = t.bodywear;
 				bw.useCustomColour = true;
 				bw.customColour = rgb;
@@ -4121,7 +4280,7 @@ namespace
 			if (part == 7)
 			{
 				StageTelemetry t{};
-				stage->GetTelemetry(t);
+				ReadApparelTelemetry(t);
 				TightsSettings tg = t.tights;
 				tg.useCustomColour = true;
 				tg.customColour = rgb;
@@ -4136,31 +4295,25 @@ namespace
 			if (part == 5)
 			{
 				StageTelemetry t{};
-				stage->GetTelemetry(t);
+				ReadApparelTelemetry(t);
 				ShoeSettings s = t.soles;
 				s.upperColour = rgb;
-				stage->SetSolesSettings(s);
-				weaponStage->SetSolesSettings(s);
-				clothStage->SetSolesSettings(s);
-				shoeStage->SetSolesSettings(s);
+				ApplySolesSettings(s);
 				return;
 			}
 			if (part == 4)
 			{
 				StageTelemetry t{};
-				stage->GetTelemetry(t);
+				ReadApparelTelemetry(t);
 				ShoeSettings s = t.soles;
 				s.colour = rgb;
-				stage->SetSolesSettings(s);
-				weaponStage->SetSolesSettings(s);
-				clothStage->SetSolesSettings(s);
-				shoeStage->SetSolesSettings(s);
+				ApplySolesSettings(s);
 				return;
 			}
 			if (part == 3)
 			{
 				StageTelemetry t{};
-				stage->GetTelemetry(t);
+				ReadApparelTelemetry(t);
 				TrousersSettings s = t.trousers;
 				s.useCustomColour = true;
 				s.customColour = rgb;
@@ -4633,7 +4786,7 @@ namespace
 			case EAnimatrixSetting::TightsBandThicknessMm:
 			{
 				StageTelemetry t{};
-				stage->GetTelemetry(t);
+				ReadApparelTelemetry(t);
 				TightsSettings tg = t.tights;
 				if (setting == EAnimatrixSetting::TightsSheerness) tg.sheerness = clamp(value, 0.0f, 1.0f);
 				else if (setting == EAnimatrixSetting::TightsGloss) tg.gloss = clamp(value, 0.0f, 1.0f);
@@ -4654,7 +4807,7 @@ namespace
 			case EAnimatrixSetting::BodywearMeshCollarHeightMm:
 			{
 				StageTelemetry t{};
-				stage->GetTelemetry(t);
+				ReadApparelTelemetry(t);
 				BodywearSettings bw = t.bodywear;
 				if (setting == EAnimatrixSetting::BodywearSheerness) bw.sheerness = clamp(value, 0.0f, 1.0f);
 				else if (setting == EAnimatrixSetting::BodywearGloss) bw.gloss = clamp(value, 0.0f, 1.0f);
@@ -4750,7 +4903,7 @@ namespace
 			case EAnimatrixSetting::ArmourMailDensity:
 			{
 				StageTelemetry t{};
-				stage->GetTelemetry(t);
+				ReadApparelTelemetry(t);
 				ArmourSettings ar = t.armour;
 				switch (setting)
 				{
@@ -4819,7 +4972,7 @@ namespace
 			case EAnimatrixSetting::UpperGloss:
 			{
 				StageTelemetry t{};
-				stage->GetTelemetry(t);
+				ReadApparelTelemetry(t);
 				ShoeSettings s = t.soles;
 				if (setting == EAnimatrixSetting::SoleHeight) s.soleHeight = clamp(value, 0.005f, 0.05f);
 				else if (setting == EAnimatrixSetting::SoleToeRise) s.toeRise = clamp(value, 0.0f, 0.03f);
@@ -4831,10 +4984,7 @@ namespace
 				else if (setting == EAnimatrixSetting::ShoeWellingtonToeCapThickness) s.wellingtonToeCapThickness = clamp(value, 0.001f, 0.003f);
 				else if (setting == EAnimatrixSetting::SoleGloss) s.soleGloss = clamp(value, 0.0f, 1.0f);
 				else s.upperGloss = clamp(value, 0.0f, 1.0f);
-				stage->SetSolesSettings(s);
-				weaponStage->SetSolesSettings(s);
-				clothStage->SetSolesSettings(s);
-				shoeStage->SetSolesSettings(s);
+				ApplySolesSettings(s);
 				break;
 			}
 			case EAnimatrixSetting::ShoeFootBend:
@@ -4850,12 +5000,10 @@ namespace
 			case EAnimatrixSetting::TrouserGloss:
 			{
 				StageTelemetry t{};
-				stage->GetTelemetry(t);
+				ReadApparelTelemetry(t);
 				TrousersSettings s = t.trousers;
 				s.gloss = clamp(value, 0.0f, 1.0f);
-				stage->SetTrousersSettings(s, false);
-				weaponStage->SetTrousersSettings(s, false);
-				clothStage->SetTrousersSettings(s, false);
+				ApplyTrousersSettingsKeepShown(s);
 				for (int32 i = 0; i < (int32)Apparel::EGarmentStudioKind::Count; i++) garmentStages[i]->SetTrousersSettings(s);
 			}
 			break;
@@ -4872,7 +5020,7 @@ namespace
 			case EAnimatrixSetting::ShirtSeamDepth:
 			{
 				StageTelemetry t{};
-				stage->GetTelemetry(t);
+				ReadApparelTelemetry(t);
 				ShirtSettings s = t.shirt;
 				if (setting == EAnimatrixSetting::ShirtNarrowness) s.fit = clamp(value, -1.0f, 1.0f);
 				else if (setting == EAnimatrixSetting::ShirtLength) s.lengthBelowWaist = clamp(value, -0.12f, 1.0f);
@@ -5140,6 +5288,10 @@ namespace
 				braidStage->SetCardSettings(hairStage->CardSettings());
 				braidStage->Activate();
 			}
+
+			// The track's stage and the Face view draw the track's scene. Every other mode has a scene of its own,
+			// and the track's stage must not replace it when a clothing setting changes
+			stage->SetSceneListed(mode == EAnimatrixMode::Locomotion || mode == EAnimatrixMode::Face);
 			UpdateHighlight();
 		}
 
