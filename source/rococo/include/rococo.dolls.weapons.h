@@ -300,7 +300,7 @@ namespace Rococo::Dolls::Weapons
 		float unarmedGuardBlendSeconds = 0.80f; // Unarmed: seconds the eased blend would take to reach a guard in full. She sets off for another guard before then
 		float unarmedGuardSwitchMinShare = 0.10f; // Unarmed: share of the blend toward a guard, 0.10 to 0.99, at which she sets off for another guard, at random between these
 		float unarmedGuardSwitchMaxShare = 0.99f;
-		float unarmedGuardMinSwitchSeconds = 0.30f; // Unarmed: shortest time a guard-hand blend runs before she may set off for another guard, seconds
+		float unarmedGuardMinSwitchSeconds = 0.70f; // Unarmed: shortest time a guard-hand blend runs before she may set off for another guard, seconds
 		float unarmedGuardSpringHz = 1.8f;         // Unarmed: frequency of the critically damped spring that carries her guard hands toward the guard, hertz
 		float unarmedOneTwoChance = 0.35f;         // Unarmed: chance that a jab the AI throws is the first blow of a one-two, the rear-hand cross following it
 		float unarmedOneTwoJabSpeed = 1.35f;       // Unarmed one-two: how much faster the jab is thrown than a plain jab

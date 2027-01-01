@@ -1289,7 +1289,7 @@ namespace Rococo::Animatrix
 					FormatVec3Attr(b, "HandSolvedL", ff.handSolved[0]);
 					FormatVec3Attr(b, "HandTargetR", ff.handTarget[1]);
 					FormatVec3Attr(b, "HandSolvedR", ff.handSolved[1]);
-					if (ff.handStagesLogged)
+					if (ff.handStagesLogged || ff.unarmedMotionLogged)
 					{
 						FormatVec3Attr(b, "HTRawGuardL", ff.handRawGuard[0]);
 						FormatVec3Attr(b, "HTRawGuardR", ff.handRawGuard[1]);

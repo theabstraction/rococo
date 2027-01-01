@@ -8347,7 +8347,7 @@ namespace
 				float blendSeconds = max(0.05f, ai.unarmedGuardBlendSeconds);
 				if (!StrikingOrTaunting()) m.progress = min(1.0f, m.progress + step / blendSeconds);
 
-				float minSwitch = max(0.25f, ai.unarmedGuardMinSwitchSeconds);
+				float minSwitch = max(0.45f, ai.unarmedGuardMinSwitchSeconds);
 				float blendElapsed = max(0.0f, m.clock - m.blendStartClock);
 				if (!m.isRelaxed && IsAIOn() && guardCount > 1 && m.progress >= m.switchAt && blendElapsed >= minSwitch && !isSwinging && !unarmedState.isActive)
 				{
@@ -9045,13 +9045,29 @@ namespace
 							bool handDriven = (unarmedState.isActive && unarmedState.punchArm == i && (unarmedState.punchWeight > 0.02f || unarmedState.jabWeight > 0.02f))
 								|| (tauntState.isActive && tauntState.weight > 0.02f)
 								|| useLowKickKF;
-							poseLogSpringIn[i] = handTarget;
-							poseLogStagesValid[i] = true;
+							if (!preview)
+							{
+								poseLogSpringIn[i] = handTarget;
+								poseLogStagesValid[i] = true;
+							}
 							Vec3 desired = handTarget - shoulder;
-							if (!unarmedMotion.hasShown[i] || handDriven || dt <= 0.0f)
+							if (preview)
+							{
+								// The preview pose only builds the capsules, and it is called with dt 0. Snapping the spring here put the hand on the target before the real pose, so a guard change jumped
+								if (!unarmedMotion.hasShown[i])
+								{
+									unarmedMotion.shown[i] = desired;
+									unarmedMotion.hasShown[i] = true;
+								}
+							}
+							else if (!unarmedMotion.hasShown[i] || handDriven)
 							{
 								unarmedMotion.shown[i] = desired;
 								unarmedMotion.hasShown[i] = true;
+							}
+							else if (dt <= 0.0f)
+							{
+								// A zero-dt repose keeps the spring where it is, unless a live strike is driving this hand
 							}
 							else
 							{
