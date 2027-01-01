@@ -990,6 +990,10 @@ namespace
 				clothing.bodywearMeshBodysuitGloss = clamp(GetFloat(a), 0.0f, 1.0f);
 				clothing.hasBodywearMeshBodysuitGloss = true;
 			}
+			else if (Eq(a.Name(), "BodywearMeshBodysuitThickness"))
+			{
+				clothing.bodywearMeshBodysuitThicknessMm = clamp(GetFloat(a), 0.0f, 5.0f);
+			}
 			else if (Eq(a.Name(), "BodywearLeotardNeckline"))
 			{
 				cstr nl = GetString(a);
@@ -2179,6 +2183,7 @@ namespace Rococo::Animatrix
 	{ "Flatness", "How flat a plait is from front to back, for the plait patterns (0 keeps the earlier depth swing of half the sideways swing, 1 is nearly flat, default 0.65)." },
 	{ "Bodysuit sheer", "How sheer the leotard mesh bodysuit is (0 opaque to 100% sheer). Sheer fabric shows plain skin, never the underwear painted on the body texture." },
 	{ "Bodysuit gloss", "Gloss of the leotard mesh bodysuit fabric (0 matte to 1 glossy, default 0.16)." },
+	{ "Bodysuit thickness", "Outward thickness of the mesh bodysuit (0 to 5 mm, default 0). At 0 the bodysuit matches and replaces the body triangles exactly." },
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");
@@ -2835,6 +2840,7 @@ namespace Rococo::Animatrix
 		}
 		AppendNumber(b, "BodywearMeshBodysuitSheerness", clamp(config.clothing.bodywearMeshBodysuitSheerness, 0.0f, 1.0f));
 		AppendNumber(b, "BodywearMeshBodysuitGloss", clamp(config.clothing.bodywearMeshBodysuitGloss, 0.0f, 1.0f));
+		AppendNumber(b, "BodywearMeshBodysuitThickness", clamp(config.clothing.bodywearMeshBodysuitThicknessMm, 0.0f, 5.0f));
 		{
 			cstr nlName = "Scoop";
 			switch (config.clothing.bodywearLeotardNeckline)

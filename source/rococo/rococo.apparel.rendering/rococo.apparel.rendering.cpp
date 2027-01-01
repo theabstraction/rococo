@@ -243,6 +243,12 @@ namespace
 			bool wellingtonBefore = builtOutfit.isSolesShown && builtOutfit.soles.upperStyle == EShoeUpperStyle::Wellington;
 			bool wellingtonCoverageChanged = (wellingtonNow != wellingtonBefore) || (wellingtonNow && !SameSolesShape(outfit.soles, builtOutfit.soles));
 
+			if (tightsWanted)
+			{
+				const BodywearSettings& bw = outfit.bodywear;
+				bool meshOn = bodywearWanted && bodywear->IsCreated() && bw.style == EBodywearStyle::Leotard && bw.leotardMeshBodysuit;
+				tights->SetBodysuitThickness(meshOn ? clamp(bw.meshBodysuitThicknessMm, 0.0f, 5.0f) * 0.001f : 0.0f);
+			}
 			if (!tightsWanted)
 			{
 				if (tights->IsCreated()) tights->Destroy();

@@ -101,6 +101,7 @@ namespace Rococo::Apparel
 		{
 			Vec3 position{ 0, 0, 0 };
 			Vec3 normal{ 0, 0, 1 };
+			Vec3 pushNormal{ 0, 0, 1 }; // Outward body normal, also for waistband risers whose shading normal is split
 			Vec2 uv{ 0, 0 };
 			CoveredBodyBoneWeights boneWeights;
 		};
@@ -117,6 +118,7 @@ namespace Rococo::Apparel
 		};
 
 		bool isBuilt = false;
+		float bodysuitThickness = 0.0f; // Metres added to every tights corner so the tights clear the mesh bodysuit
 		// PaletteBones()[i] is the doll bone of palette entry i. The bone indices in bindCorners are palette indices, as BuildSubModelSkin writes them for the GPU
 		std::vector<int32> paletteBones;
 		float waistHeight = 0.0f;
@@ -156,7 +158,7 @@ namespace Rococo::Apparel
 			posedUVs.resize(n);
 			for (size_t i = 0; i < n; i++)
 			{
-				posedPositions[i] = bindCorners[i].position;
+				posedPositions[i] = bodysuitThickness != 0.0f ? (bindCorners[i].position + bindCorners[i].pushNormal * bodysuitThickness) : bindCorners[i].position;
 				posedNormals[i] = bindCorners[i].normal;
 				posedUVs[i] = bindCorners[i].uv;
 			}
@@ -484,6 +486,7 @@ namespace Rococo::Apparel
 								StoredCorner sc;
 								sc.position = pc[j]->p + pc[j]->n * TIGHTS_SKIN_CLEARANCE;
 								sc.normal = pc[j]->n;
+								sc.pushNormal = pc[j]->n;
 								sc.uv = pc[j]->uv;
 								sc.boneWeights = pc[j]->w;
 								bindCorners.push_back(sc);
@@ -584,6 +587,7 @@ namespace Rococo::Apparel
 								StoredCorner sc;
 								sc.position = pc[j]->p + pc[j]->n * offset;
 								sc.normal = pc[j]->n;
+								sc.pushNormal = pc[j]->n;
 								sc.uv = pc[j]->uv;
 								sc.boneWeights = pc[j]->w;
 								bindCorners.push_back(sc);
@@ -805,6 +809,7 @@ namespace Rococo::Apparel
 								StoredCorner sc;
 								sc.position = pc[j]->p + pc[j]->n * bandThick;
 								sc.normal = pc[j]->n;
+								sc.pushNormal = pc[j]->n;
 								sc.uv = pc[j]->uv;
 								sc.boneWeights = pc[j]->w;
 								bindCorners.push_back(sc);
@@ -891,6 +896,7 @@ namespace Rococo::Apparel
 						StoredCorner sc;
 						sc.position = pts[k];
 						sc.normal = riserNormal; // Split normal for crisp boned seam
+						sc.pushNormal = smoothNormals[wi[k]];
 						sc.uv = vertices.data[wi[k]].uv;
 						sc.boneWeights = toWeights(weights.data[wi[k]]);
 						bindCorners.push_back(sc);
@@ -928,6 +934,7 @@ namespace Rococo::Apparel
 							StoredCorner sc;
 							sc.position = pts[k];
 							sc.normal = riserNormal; // Split normal for crisp boned seam
+							sc.pushNormal = fs[k] ? es[k]->na : es[k]->nb;
 							sc.uv = fs[k] ? es[k]->uva : es[k]->uvb;
 							sc.boneWeights = fs[k] ? es[k]->wa : es[k]->wb;
 							bindCorners.push_back(sc);
@@ -965,6 +972,7 @@ namespace Rococo::Apparel
 							StoredCorner sc;
 							sc.position = pts[k];
 							sc.normal = riserNormal; // Split normal for crisp boned seam
+							sc.pushNormal = fs[k] ? es[k]->na : es[k]->nb;
 							sc.uv = fs[k] ? es[k]->uva : es[k]->uvb;
 							sc.boneWeights = fs[k] ? es[k]->wa : es[k]->wb;
 							bindCorners.push_back(sc);
@@ -1012,7 +1020,8 @@ namespace Rococo::Apparel
 
 			for (size_t i = 0; i < n; i++)
 			{
-				const auto& sc = bindCorners[i];
+				StoredCorner sc = bindCorners[i];
+				if (bodysuitThickness != 0.0f) sc.position = sc.position + sc.pushNormal * bodysuitThickness;
 				Vec3 pos{ 0, 0, 0 };
 				Vec3 nrm{ 0, 0, 0 };
 				float totalW = 0.0f;
@@ -1046,6 +1055,20 @@ namespace Rococo::Apparel
 		}
 
 		int32 TriangleCount() const override { return (int32)triMeta.size(); }
+		void SetBodysuitThickness(float metres) override
+		{
+			if (bodysuitThickness == metres) return;
+			float delta = metres - bodysuitThickness;
+			bodysuitThickness = metres;
+			size_t n = posedPositions.size() < bindCorners.size() ? posedPositions.size() : bindCorners.size();
+			Vec3* pos = posedPositions.data();
+			const StoredCorner* src = bindCorners.data();
+			for (size_t i = 0; i < n; i++)
+			{
+				pos[i] = pos[i] + src[i].pushNormal * delta;
+			}
+		}
+
 		int32 CornerCount() const override { return (int32)bindCorners.size(); }
 
 		void WriteSkinnedCorners(const TightsSettings& settings, bool sheerShader, OUT CoveredBodyCorner* corners, int32 capacity) const override
@@ -1059,15 +1082,17 @@ namespace Rococo::Apparel
 
 			GarmentMaterial baseMat = TightsMaterial(settings);
 			int32 nTris = (int32)triMeta.size();
+			const StoredCorner* src = bindCorners.data();
+			float lift = bodysuitThickness;
 			for (int32 t = 0; t < nTris; t++)
 			{
 				RGBAb col = CornerColourForTriangle(t, settings, baseMat, sheerShader);
 				for (int32 k = 0; k < 3; k++)
 				{
 					int32 ci = 3 * t + k;
-					const auto& sc = bindCorners[(size_t)ci];
+					const StoredCorner& sc = src[ci];
 					auto& dst = corners[ci];
-					dst.position = sc.position;
+					dst.position = lift != 0.0f ? (sc.position + sc.pushNormal * lift) : sc.position;
 					dst.normal = sc.normal;
 					dst.uv = sc.uv;
 					dst.colour = col;
@@ -1077,7 +1102,7 @@ namespace Rococo::Apparel
 			}
 		}
 
-		void WritePosedDrawCorners(const TightsSettings& settings, bool sheerShader, IApparelDrawSink& sink) const override
+void WritePosedDrawCorners(const TightsSettings& settings, bool sheerShader, IApparelDrawSink& sink) const override
 		{
 			if (!isBuilt || triMeta.empty()) return;
 			GarmentMaterial baseMat = TightsMaterial(settings);

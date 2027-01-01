@@ -663,6 +663,11 @@ namespace Rococo::Apparel
 					}
 				}
 
+				if (builtTights)
+				{
+					bool meshOn = builtBodywear && bodywearSettings.style == EBodywearStyle::Leotard && bodywearSettings.leotardMeshBodysuit;
+					tightsGeometry->SetBodysuitThickness(meshOn ? clamp(bodywearSettings.meshBodysuitThicknessMm, 0.0f, 5.0f) * 0.001f : 0.0f);
+				}
 				ApparelProfileScope studioLayerPoseScope(EApparelProfileSlot::GenStudioLayerPose);
 
 				if (kind == EGarmentStudioKind::Outfit && outfitLayering)

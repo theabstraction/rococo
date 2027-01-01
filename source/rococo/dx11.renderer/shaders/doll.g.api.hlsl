@@ -43,6 +43,9 @@
 // Colour map alpha under this is discarded by the alpha clipped variants
 static const float DOLL_ALPHA_CLIP_THRESHOLD = 0.5f;
 
+// Written to the w of the position target by skin sections, and read by g.final_pass.ps. Below 1, so it is not an emissive value
+static const float DOLL_SKIN_POSITION_W = 0.5f;
+
 // Gloss sets how sharp the specular highlight and the reflection of the environment are, and the Fresnel term how strong, see g.final_pass.ps. This scales the gloss that comes from the SRMF map.
 // At 0.5, a surface with Unreal's default specular of 0.5 and a roughness of 0.5 has a gloss of 0.125, close to the 0.1 that untextured doll sections have.
 static const float DOLL_SRMF_GLOSS_SCALE = 0.5f;
@@ -152,7 +155,19 @@ GBufferOutput main(ObjectPixelVertex p, bool isFrontFace : SV_IsFrontFace)
 #else
     output.depth = float4(p.position.w, 0.0f, 0.0f, 0.0f);
 #endif
+
+#if DOLL_SRMF_MAP && !DOLL_HAIR_TANGENT && !DOLL_HAIR_COLOUR_SCALES
+    // Skin sections are the doll sections that have an SRMF map and are not hair: MarySue's Body and Face, and the nude bodysuit and neck trim that reuse those maps.
+    // The w of the position target marks them with DOLL_SKIN_POSITION_W, which is below 1, so the emissive the final pass reads, max(w - 1, 0), stays 0.
+    // The y of the depth target stores the material occlusion, 1 - cavity, from the unused alpha of the SRMF map. That alpha is the cavity / ambient occlusion of the MetaHuman SRMF export:
+    // pores and creases are darker, and the painted underwear is black. A black alpha is treated as no cavity, so the underwear is not crushed to black.
+    float cavity = srmf.w;
+    float occlusion = cavity < 0.02f ? 0.0f : saturate(1.0f - cavity);
+    output.depth.y = occlusion;
+    output.position = float4(p.worldPosition.xyz, DOLL_SKIN_POSITION_W);
+#else
     // The w of the position target is 1 + the emissive of the instance, see g.final_pass.ps
     output.position = float4(p.worldPosition.xyz, 1.0f + max(instance.emissive, 0.0f));
+#endif
     return output;
 }

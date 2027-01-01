@@ -122,6 +122,7 @@ namespace Rococo::Apparel
 		RGBAb meshBodysuitColour{ 26, 26, 30, 255 }; // Fabric colour of the mesh bodysuit layer under the leotard. The leotard keeps its own colour
 		float meshBodysuitSheerness = 0.0f;    // 0 opaque to 1 sheerest facing camera for the mesh bodysuit, as meshTopSheerness for the swimsuit mesh
 		float meshBodysuitGloss = 0.16f;       // Fabric gloss of the mesh bodysuit, 0 matte to 1 mirror
+		float meshBodysuitThicknessMm = 0.0f;  // 0 to 5 mm outward from the body; 0 replaces the body triangles exactly
 	};
 
 	// Form-fitting tights (and future bodies/leotards) reusing the character's LOD 0 skinned leg and lower-torso mesh with an extruded banded waist.
@@ -139,6 +140,7 @@ namespace Rococo::Apparel
 		// Writes CPU-posed draw corners for inspection/overlays. When sheerShader is false, pre-blends leg colours with a neutral skin tone on the CPU
 		virtual void WritePosedDrawCorners(const TightsSettings& settings, bool sheerShader, IApparelDrawSink& sink) const = 0;
 		virtual void GetPosedDrawMesh(OUT const Vec3*& positions, OUT const Vec3*& normals, OUT const Vec2*& uvs, OUT const uint8*& triLayers, OUT int32& cornerCount) const = 0;
+		virtual void SetBodysuitThickness(float metres) = 0;
 		[[nodiscard]] virtual float WaistHeight() const = 0;
 		virtual void SetPaintedTriangles(const TriangleColourOverride* overrides, int32 count) = 0;
 		[[nodiscard]] virtual int32 CollectPaintFillTriangles(int32 seedTriangle, EShoePaintFillMode fillMode, OUT int32* outTriangles, int32 maxOut) const = 0;
@@ -162,6 +164,8 @@ namespace Rococo::Apparel
 		virtual void Pose(Dolls::Skinning::ISkeletonPose& pose) = 0;
 		[[nodiscard]] virtual int32 TriangleCount() const = 0;
 		[[nodiscard]] virtual int32 CornerCount() const = 0;
+		[[nodiscard]] virtual int32 SkinnedCornerCount(const BodywearSettings& settings) const = 0;
+		[[nodiscard]] virtual int32 AppendageSkinnedFabricCornerCount(int32 appendageIndex, const BodywearSettings& settings) const = 0;
 		[[nodiscard]] virtual int32 SkinTrimCornerCount() const = 0;
 		// Writes bind-pose GPU-skinned fabric corners (3 per triangle). When overTights is true, lifts slightly proud of tights clearance so the cut edge does not z-fight
 		virtual void WriteSkinnedCorners(const BodywearSettings& settings, bool sheerShader, bool overTights, OUT CoveredBodyCorner* corners, int32 capacity) const = 0;

@@ -18,6 +18,8 @@
 #include <unordered_map>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <unordered_set>
 
 namespace Rococo::Apparel
 {
@@ -34,6 +36,52 @@ namespace Rococo::Apparel
 		constexpr float BODYWEAR_RIM_AO_SCALE = 0.72f;            // Subtle ambient-occlusion darkening on the inward boundary rim
 
 		const RGBAb BODYWEAR_FALLBACK_SKIN(222, 184, 160, 0);
+		float MeshBodysuitThickness(bool active, const BodywearSettings& settings)
+		{
+			return active ? clamp(settings.meshBodysuitThicknessMm, 0.0f, 5.0f) * 0.001f : 0.0f;
+		}
+
+		FORCE_INLINE Vec3 OffsetPosition(const Vec3& p, const Vec3& n, float offset)
+		{
+			return offset != 0.0f ? (p + n * offset) : p;
+		}
+
+		struct RimPosition
+		{
+			float x = 0.0f, y = 0.0f, z = 0.0f;
+			bool operator==(const RimPosition& o) const { return x == o.x && y == o.y && z == o.z; }
+		};
+
+		struct RimEdge
+		{
+			RimPosition a, b;
+			bool operator==(const RimEdge& o) const { return a == o.a && b == o.b; }
+		};
+
+		struct RimEdgeHash
+		{
+			size_t operator()(const RimEdge& e) const
+			{
+				size_t h = (size_t)1469598103u;
+				const float v[6] = { e.a.x, e.a.y, e.a.z, e.b.x, e.b.y, e.b.z };
+				for (int i = 0; i < 6; i++)
+				{
+					float f = v[i] == 0.0f ? 0.0f : v[i];
+					uint32 bits = 0;
+					memcpy(&bits, &f, sizeof(bits));
+					h = (h ^ (size_t)bits) * (size_t)16777619u;
+				}
+				return h;
+			}
+		};
+
+		RimEdge ToRimEdge(const Vec3& a, const Vec3& b)
+		{
+			RimEdge e;
+			e.a.x = a.x; e.a.y = a.y; e.a.z = a.z;
+			e.b.x = b.x; e.b.y = b.y; e.b.z = b.z;
+			return e;
+		}
 
 		uint64 MakeUndirectedEdgeKey(int32 a, int32 b)
 		{
@@ -258,6 +306,14 @@ namespace Rococo::Apparel
 		std::vector<Vec3> posedNeckTrimNormals;
 		std::vector<Vec2> posedNeckTrimUVs;
 
+		struct BodysuitRim
+		{
+			StoredCorner outerA, outerB;
+			StoredCorner innerA, innerB;
+			Vec3 normal{ 0, 0, 1 };
+			int32 bodyTri = -1;
+			bool leotard = false; // Wall from the leotard down to the mesh bodysuit; otherwise from the bodysuit down to the body
+		};
 		struct AppendageBodysuit
 		{
 			std::vector<StoredCorner> fabric;
@@ -266,8 +322,119 @@ namespace Rococo::Apparel
 			std::vector<StoredCorner> nude;
 			std::vector<StoredCorner> neckTrim;
 			std::vector<uint8> covered;
+			std::vector<BodysuitRim> rims;
 		};
 		std::vector<AppendageBodysuit> appendageBodysuits;
+		std::vector<BodysuitRim> bodysuitRims;
+		bool meshBodysuitActive = false;
+		float studioThickness = 0.0f;
+		float builtExtrusionMeters = 0.0f;
+
+		void BuildBodysuitRims(const std::vector<StoredCorner>& corners, const std::vector<uint8>& zones, const std::vector<uint8>& rimFlags,
+			const std::vector<int32>* bodyTris, std::vector<BodysuitRim>& out)
+		{
+			struct LeotardEdge
+			{
+				size_t corner = 0;
+				size_t next = 0;
+			};
+			std::unordered_set<RimEdge, RimEdgeHash> bodysuitEdges;
+			std::unordered_map<RimEdge, LeotardEdge, RimEdgeHash> leotardEdges;
+			size_t nTris = corners.size() / 3;
+			const StoredCorner* c = corners.data();
+			bodysuitEdges.reserve(nTris * 3);
+			for (size_t i = 0; i < nTris; i++)
+			{
+				bool isBodysuit = i < zones.size() && zones[i] == (uint8)EBodywearFabricZone::MeshBodysuit;
+				bool isRim = i < rimFlags.size() && rimFlags[i] != 0;
+				if (isRim) continue;
+				for (size_t k = 0; k < 3; k++)
+				{
+					size_t p = i * 3 + k;
+					size_t q = i * 3 + (k + 1) % 3;
+					if (isBodysuit)
+					{
+						bodysuitEdges.insert(ToRimEdge(c[p].position, c[q].position));
+					}
+					else
+					{
+						Vec3 a = OffsetPosition(c[p].position, c[p].pushNormal, -builtExtrusionMeters);
+						Vec3 b = OffsetPosition(c[q].position, c[q].pushNormal, -builtExtrusionMeters);
+						LeotardEdge le;
+						le.corner = p;
+						le.next = q;
+						leotardEdges.emplace(ToRimEdge(a, b), le);
+					}
+				}
+			}
+			for (size_t i = 0; i < nTris; i++)
+			{
+				if (i >= zones.size() || zones[i] != (uint8)EBodywearFabricZone::MeshBodysuit) continue;
+				for (size_t k = 0; k < 3; k++)
+				{
+					size_t p = i * 3 + k;
+					size_t q = i * 3 + (k + 1) % 3;
+					RimEdge reverse = ToRimEdge(c[q].position, c[p].position);
+					if (bodysuitEdges.find(reverse) != bodysuitEdges.end()) continue;
+					BodysuitRim rim;
+					rim.bodyTri = bodyTris && i < bodyTris->size() ? (*bodyTris)[i] : -1;
+					auto le = leotardEdges.find(reverse);
+					Vec3 surfaceNormal = NormalizeOr(c[i * 3].pushNormal + c[i * 3 + 1].pushNormal + c[i * 3 + 2].pushNormal, c[p].pushNormal);
+					if (le != leotardEdges.end())
+					{
+						// Existing extruded leotards already have their own rim
+						if (builtExtrusionMeters > 0.0f)
+						{
+							rim.outerA = c[p]; rim.outerB = c[q];
+							rim.innerA = c[p]; rim.innerB = c[q];
+							rim.leotard = false;
+						}
+						else
+						{
+							rim.outerA = c[le->second.corner];
+							rim.outerB = c[le->second.next];
+							rim.innerA = c[q];
+							rim.innerB = c[p];
+							rim.leotard = true;
+						}
+					}
+					else
+					{
+						rim.outerA = c[p]; rim.outerB = c[q];
+						rim.innerA = c[p]; rim.innerB = c[q];
+					}
+					Vec3 edge = rim.outerB.position - rim.outerA.position;
+					rim.normal = NormalizeOr(Cross(surfaceNormal, edge), surfaceNormal);
+					out.push_back(rim);
+				}
+			}
+		}
+
+		static bool RimDrawn(const BodysuitRim& rim, float thickness)
+		{
+			return rim.leotard || thickness > 0.0f;
+		}
+
+		bool BodyRimDrawn(const BodysuitRim& rim, float thickness) const
+		{
+			if (!RimDrawn(rim, thickness)) return false;
+			if (!rim.leotard && rim.bodyTri >= 0 && (size_t)rim.bodyTri < excludedNudeTriangles.size() && excludedNudeTriangles[(size_t)rim.bodyTri] != 0) return false;
+			return true;
+		}
+
+		static void RimCorners(const BodysuitRim& rim, float thickness, float leotardOffset, OUT StoredCorner out[6])
+		{
+			float outerOffset = rim.leotard ? leotardOffset : thickness;
+			float innerOffset = rim.leotard ? thickness : 0.0f;
+			StoredCorner aOut = rim.outerA, bOut = rim.outerB, aIn = rim.innerA, bIn = rim.innerB;
+			aOut.position = OffsetPosition(aOut.position, aOut.pushNormal, outerOffset);
+			bOut.position = OffsetPosition(bOut.position, bOut.pushNormal, outerOffset);
+			aIn.position = OffsetPosition(aIn.position, aIn.pushNormal, innerOffset);
+			bIn.position = OffsetPosition(bIn.position, bIn.pushNormal, innerOffset);
+			aOut.normal = aIn.normal = bOut.normal = bIn.normal = rim.normal;
+			out[0] = aOut; out[1] = aIn; out[2] = bIn;
+			out[3] = aOut; out[4] = bIn; out[5] = bOut;
+		}
 
 		std::unordered_map<int32, RGBAb> paintedTriangles;
 
@@ -279,7 +446,9 @@ namespace Rococo::Apparel
 			posedUVs.resize(n);
 			for (size_t i = 0; i < n; i++)
 			{
-				posedPositions[i] = fabricCorners[i].position + fabricCorners[i].pushNormal * BODYWEAR_STUDIO_CLEARANCE;
+				bool isBodysuit = meshBodysuitActive && i / 3 < triMeta.size() && triMeta[i / 3].zone == EBodywearFabricZone::MeshBodysuit;
+				float studioOffset = meshBodysuitActive ? (isBodysuit ? studioThickness : BODYWEAR_STUDIO_CLEARANCE + studioThickness) : BODYWEAR_STUDIO_CLEARANCE;
+				posedPositions[i] = OffsetPosition(fabricCorners[i].position, fabricCorners[i].pushNormal, studioOffset);
 				posedNormals[i] = fabricCorners[i].normal;
 				posedUVs[i] = fabricCorners[i].uv;
 			}
@@ -411,6 +580,9 @@ namespace Rococo::Apparel
 			posedNeckTrimNormals.clear();
 			posedNeckTrimUVs.clear();
 			appendageBodysuits.clear();
+			bodysuitRims.clear();
+			meshBodysuitActive = false;
+			builtExtrusionMeters = 0.0f;
 		}
 
 		void Build(const DollApparelSource& doll, cstr foldHelpers, uint32 bonePaletteCapacity, const BodywearSettings& settings) override
@@ -684,6 +856,8 @@ namespace Rococo::Apparel
 			const bool isSwimsuit = (settings.style == EBodywearStyle::VCutSwimsuit);
 			const bool isLeotard = (settings.style == EBodywearStyle::Leotard);
 			const float extrusionMeters = (isBriefs || isLeotard) ? clamp(settings.extrusionMm, 0.0f, 3.0f) * 0.001f : 0.0f;
+			builtExtrusionMeters = extrusionMeters;
+			studioThickness = clamp(settings.meshBodysuitThicknessMm, 0.0f, 5.0f) * 0.001f;
 			const bool isUnderbustMeshTop = isSwimsuit && (settings.swimsuitMeshTop == ESwimsuitMeshTop::UnderbustTurtleneck);
 			const bool hasSwimsuitMeshTop = isSwimsuit && (settings.swimsuitMeshTop != ESwimsuitMeshTop::None);
 			const bool swimsuitMeshSleeved = isSwimsuit && (settings.swimsuitMeshTop == ESwimsuitMeshTop::Sleeved || isUnderbustMeshTop);
@@ -2245,6 +2419,26 @@ namespace Rococo::Apparel
 				}
 			}
 
+			if (nudeBodysuit && isLeotard && settings.leotardMeshBodysuit)
+			{
+				meshBodysuitActive = true;
+				std::vector<uint8> zones(triMeta.size()), rims(triMeta.size());
+				for (size_t i = 0; i < triMeta.size(); i++)
+				{
+					zones[i] = (uint8)triMeta[i].zone;
+					rims[i] = triMeta[i].isRim ? 1 : 0;
+					if (triMeta[i].zone == EBodywearFabricZone::MeshBodysuit && i < bodysuitFabricBodyTris.size())
+					{
+						int32 bodyTri = bodysuitFabricBodyTris[i];
+						if (bodyTri >= 0 && (size_t)bodyTri < coveredBodyTriangles.size()) coveredBodyTriangles[(size_t)bodyTri] = 1;
+					}
+				}
+				BuildBodysuitRims(fabricCorners, zones, rims, &bodysuitFabricBodyTris, bodysuitRims);
+				for (auto& ap : appendageBodysuits)
+				{
+					if (!ap.fabric.empty()) BuildBodysuitRims(ap.fabric, ap.fabricZone, ap.fabricIsRim, nullptr, ap.rims);
+				}
+			}
 			SyncPosedFromBind();
 			isBuilt = true;
 			bodywearPhase.Next(EApparelProfileSlot::GenBodywearOverlay);
@@ -2282,7 +2476,13 @@ namespace Rococo::Apparel
 				for (size_t i = 0; i < n; i++)
 				{
 					const auto& sc = src[i];
-					Vec3 bindP = offset != 0.0f ? (sc.position + sc.pushNormal * offset) : sc.position;
+					float cornerOffset = offset;
+					if (meshBodysuitActive && &src == &fabricCorners)
+					{
+						bool isBodysuit = i / 3 < triMeta.size() && triMeta[i / 3].zone == EBodywearFabricZone::MeshBodysuit;
+						cornerOffset = isBodysuit ? studioThickness : offset + studioThickness;
+					}
+					Vec3 bindP = OffsetPosition(sc.position, sc.pushNormal, cornerOffset);
 					Vec3 pos{ 0, 0, 0 };
 					Vec3 nrm{ 0, 0, 0 };
 					float totalW = 0.0f;
@@ -2320,6 +2520,29 @@ namespace Rococo::Apparel
 			skinArray(neckTrimCorners, 0.0f, posedNeckTrimPositions, posedNeckTrimNormals, posedNeckTrimUVs);
 		}
 
+		int32 SkinnedCornerCount(const BodywearSettings& settings) const override
+		{
+			int32 count = CornerCount();
+			float thickness = MeshBodysuitThickness(meshBodysuitActive, settings);
+			for (size_t i = 0; i < bodysuitRims.size(); i++)
+			{
+				if (BodyRimDrawn(bodysuitRims[i], thickness)) count += 6;
+			}
+			return count;
+		}
+
+		int32 AppendageSkinnedFabricCornerCount(int32 appendageIndex, const BodywearSettings& settings) const override
+		{
+			int32 count = AppendageFabricCornerCount(appendageIndex);
+			if (appendageIndex < 0 || (size_t)appendageIndex >= appendageBodysuits.size()) return count;
+			const auto& rims = appendageBodysuits[(size_t)appendageIndex].rims;
+			float thickness = MeshBodysuitThickness(meshBodysuitActive, settings);
+			for (size_t i = 0; i < rims.size(); i++)
+			{
+				if (RimDrawn(rims[i], thickness)) count += 6;
+			}
+			return count;
+		}
 		int32 TriangleCount() const override { return (int32)triMeta.size(); }
 		bool IsBodysuitTriUnderTights(size_t triIndex) const
 		{
@@ -2361,7 +2584,7 @@ namespace Rococo::Apparel
 
 		void WriteSkinnedCorners(const BodywearSettings& settings, bool sheerShader, bool overTights, OUT CoveredBodyCorner* corners, int32 capacity) const override
 		{
-			int32 nCorners = CornerCount();
+			int32 nCorners = SkinnedCornerCount(settings);
 			if (nCorners == 0) return;
 			if (!corners || capacity < nCorners)
 			{
@@ -2370,8 +2593,11 @@ namespace Rococo::Apparel
 
 			GarmentMaterial baseMat = BodywearMaterial(settings);
 			float offset = overTights ? BODYWEAR_OVER_TIGHTS_CLEARANCE : (nudeBodysuit ? BODYWEAR_OVER_NUDE_CLEARANCE : 0.0f);
+			float thickness = MeshBodysuitThickness(meshBodysuitActive, settings);
+			offset += thickness;
 			int32 nTris = (int32)triMeta.size();
 			int32 outIdx = 0;
+			const StoredCorner* fabric = fabricCorners.data();
 			for (int32 t = 0; t < nTris; t++)
 			{
 				if (IsBodysuitTriUnderTights((size_t)t)) continue;
@@ -2381,14 +2607,37 @@ namespace Rococo::Apparel
 				for (int32 k = 0; k < 3; k++)
 				{
 					int32 ci = 3 * t + k;
-					const auto& sc = fabricCorners[(size_t)ci];
+					const auto& sc = fabric[ci];
 					auto& dst = corners[outIdx++];
-					dst.position = offset != 0.0f ? (sc.position + sc.pushNormal * offset) : sc.position;
+					dst.position = OffsetPosition(sc.position, sc.pushNormal, zone == EBodywearFabricZone::MeshBodysuit ? thickness : offset);
 					dst.normal = sc.normal;
 					dst.uv = sc.uv;
 					dst.colour = col;
 					dst.gloss = fabricGloss;
 					dst.boneWeights = sc.boneWeights;
+				}
+			}
+			for (size_t r = 0; r < bodysuitRims.size(); r++)
+			{
+				const BodysuitRim& rim = bodysuitRims[r];
+				if (!BodyRimDrawn(rim, thickness)) continue;
+				StoredCorner rc[6];
+				RimCorners(rim, thickness, offset, OUT rc);
+				EBodywearFabricZone zone = rim.leotard ? EBodywearFabricZone::Base : EBodywearFabricZone::MeshBodysuit;
+				RGBAb rgb = baseMat.colour;
+				float sheer = 0.0f;
+				ResolveZoneAppearance(zone, settings, baseMat, OUT rgb, OUT sheer);
+				RGBAb col = PackSheerColour(rgb, sheer, sheerShader);
+				float gloss = FabricGloss(zone, settings, baseMat);
+				for (int k = 0; k < 6; k++)
+				{
+					auto& dst = corners[outIdx++];
+					dst.position = rc[k].position;
+					dst.normal = rc[k].normal;
+					dst.uv = rc[k].uv;
+					dst.colour = col;
+					dst.gloss = gloss;
+					dst.boneWeights = rc[k].boneWeights;
 				}
 			}
 		}
@@ -2555,13 +2804,15 @@ namespace Rococo::Apparel
 			if (appendageIndex < 0 || (size_t)appendageIndex >= appendageBodysuits.size()) return;
 			const auto& ap = appendageBodysuits[(size_t)appendageIndex];
 			int32 n = (int32)ap.fabric.size();
+			int32 total = AppendageSkinnedFabricCornerCount(appendageIndex, settings);
 			if (n == 0) return;
-			if (!corners || capacity < n)
+			if (!corners || capacity < total)
 			{
-				Throw(0, "IBodywearGeometry::WriteAppendageFabricSkinnedCorners: need capacity %d, got %d", n, capacity);
+				Throw(0, "IBodywearGeometry::WriteAppendageFabricSkinnedCorners: need capacity %d, got %d", total, capacity);
 			}
 			GarmentMaterial baseMat = BodywearMaterial(settings);
-			float offset = overTights ? BODYWEAR_OVER_TIGHTS_CLEARANCE : BODYWEAR_OVER_NUDE_CLEARANCE;
+			float thickness = MeshBodysuitThickness(meshBodysuitActive, settings);
+			float offset = (overTights ? BODYWEAR_OVER_TIGHTS_CLEARANCE : BODYWEAR_OVER_NUDE_CLEARANCE) + thickness;
 			for (int32 i = 0; i < n; i++)
 			{
 				const auto& sc = ap.fabric[(size_t)i];
@@ -2576,12 +2827,36 @@ namespace Rococo::Apparel
 					rgb = BlendRgb(RGBAb(0, 0, 0, 0), rgb, BODYWEAR_RIM_AO_SCALE);
 				}
 				auto& dst = corners[i];
-				dst.position = sc.position + sc.pushNormal * offset;
+				dst.position = OffsetPosition(sc.position, sc.pushNormal, zone == EBodywearFabricZone::MeshBodysuit ? thickness : offset);
 				dst.normal = sc.normal;
 				dst.uv = sc.uv;
 				dst.colour = PackSheerColour(rgb, sheer, sheerShader);
 				dst.gloss = FabricGloss(zone, settings, baseMat);
 				dst.boneWeights = sc.boneWeights;
+			}
+			int32 outIdx = n;
+			for (size_t r = 0; r < ap.rims.size(); r++)
+			{
+				const BodysuitRim& rim = ap.rims[r];
+				if (!RimDrawn(rim, thickness)) continue;
+				StoredCorner rc[6];
+				RimCorners(rim, thickness, offset, OUT rc);
+				EBodywearFabricZone zone = rim.leotard ? EBodywearFabricZone::Base : EBodywearFabricZone::MeshBodysuit;
+				RGBAb rgb = baseMat.colour;
+				float sheer = 0.0f;
+				ResolveZoneAppearance(zone, settings, baseMat, OUT rgb, OUT sheer);
+				RGBAb col = PackSheerColour(rgb, sheer, sheerShader);
+				float gloss = FabricGloss(zone, settings, baseMat);
+				for (int k = 0; k < 6; k++)
+				{
+					auto& dst = corners[outIdx++];
+					dst.position = rc[k].position;
+					dst.normal = rc[k].normal;
+					dst.uv = rc[k].uv;
+					dst.colour = col;
+					dst.gloss = gloss;
+					dst.boneWeights = rc[k].boneWeights;
+				}
 			}
 		}
 

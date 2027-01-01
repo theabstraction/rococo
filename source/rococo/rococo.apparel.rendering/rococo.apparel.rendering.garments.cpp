@@ -1024,6 +1024,7 @@ namespace
 		AutoFree<ITightsGeometry> geometry = CreateTightsGeometry();
 		TightsSettings settings;
 		bool overNudeBodysuit = false;
+		float bodysuitThickness = 0.0f;
 
 		void RebuildMesh()
 		{
@@ -1164,6 +1165,7 @@ namespace
 				{
 				ApparelProfileScope profileScope28(EApparelProfileSlot::TightsBuildShape);
 					geometry->Build(input, helpers, Graphics::BoneMatrices::BONE_MATRIX_CAPACITY, tightsSettings, excludedBodyTriangles, excludedCount, hiddenFootTriangles, hiddenFootCount);
+					geometry->SetBodysuitThickness(bodysuitThickness);
 				}
 				RebuildMesh();
 				entityId = CreateGarmentEntity(platform, "tights", meshName.c_str(), binding);
@@ -1180,6 +1182,16 @@ namespace
 			}
 		}
 
+		void SetBodysuitThickness(float metres) override
+		{
+			if (!geometry) return;
+			if (bodysuitThickness == metres) return;
+			bodysuitThickness = metres;
+			geometry->SetBodysuitThickness(metres);
+			if (!IsCreated()) return;
+			RebuildMesh();
+			if (auto tightsBody = Components::API::ForIBodyComponent::Get(entityId)) tightsBody->SetMeshByName(to_fstring(meshName.c_str()));
+		}
 		void SetAppearance(const TightsSettings& tightsSettings) override
 		{
 			ApparelProfileScope profileScope29(EApparelProfileSlot::TightsGenerate);
@@ -1267,7 +1279,7 @@ namespace
 			{
 				Throw(0, "The bodywear mesh %s cannot be rebuilt: the bodywear has not been built", meshName.c_str());
 			}
-			int32 fabricCornerCount = geometry->CornerCount();
+			int32 fabricCornerCount = geometry->SkinnedCornerCount(settings);
 			// Keep skin trim at 0.0 mm even over tights: below the waist tights (0.4 mm) cleanly occlude it,
 			// and above the waist (when briefHeight > 100%) it seamlessly fills bare skin outside the top cut.
 			int32 skinTrimCornerCount = geometry->SkinTrimCornerCount();
@@ -1378,7 +1390,7 @@ namespace
 
 		void BuildAppendageOverlayMesh(int32 ai, cstr overlayMeshName)
 		{
-			int32 fabricCount = geometry->AppendageFabricCornerCount(ai);
+			int32 fabricCount = geometry->AppendageSkinnedFabricCornerCount(ai, settings);
 			int32 nudeCount = geometry->AppendageBodysuitCornerCount(ai);
 			int32 neckCount = geometry->AppendageNeckTrimCornerCount(ai);
 			if (fabricCount <= 0 && nudeCount <= 0 && neckCount <= 0) return;

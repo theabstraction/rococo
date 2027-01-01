@@ -2677,6 +2677,9 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddSlider("Bodysuit gloss", EAnimatrixSetting::BodywearMeshBodysuitGloss, 0.0, 1.0, 0.01, 1.0, "%.2f");
 			if (meshBodysuitParamRowCount < MAX_MESH_BODYSUIT_PARAM_ROWS) meshBodysuitParamRows[meshBodysuitParamRowCount++] = lastRow;
 			if (meshBodysuitParamRowCount > 0 && meshBodysuitParamRowCount <= 96) meshBodysuitParamRowsFighter[meshBodysuitParamRowCount - 1] = buildingApparelFighter;
+			AddSlider("Bodysuit thickness", EAnimatrixSetting::BodywearMeshBodysuitThickness, 0.0, 5.0, 0.1, 1.0, "%.1f mm");
+			if (meshBodysuitParamRowCount < MAX_MESH_BODYSUIT_PARAM_ROWS) meshBodysuitParamRows[meshBodysuitParamRowCount++] = lastRow;
+			if (meshBodysuitParamRowCount > 0 && meshBodysuitParamRowCount <= 96) meshBodysuitParamRowsFighter[meshBodysuitParamRowCount - 1] = buildingApparelFighter;
 			if (leotardRowCount > 0 && leotardRowCount <= 96) leotardRowsFighter[leotardRowCount - 1] = buildingApparelFighter;
 			AddComboRow("Neckline", {
 				ButtonSpec{ "Scoop", EAnimatrixAction::BodywearLeotardNecklineScoop }, ButtonSpec{ "Crew", EAnimatrixAction::BodywearLeotardNecklineCrew }, ButtonSpec{ "V-neck", EAnimatrixAction::BodywearLeotardNecklineVNeck }, ButtonSpec{ "Square", EAnimatrixAction::BodywearLeotardNecklineSquare },
@@ -5149,6 +5152,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixSetting::BodywearMeshCollarHeightMm: return clamp(t.bodywear.meshCollarHeightMm, 10.0f, 30.0f);
 			case EAnimatrixSetting::BodywearMeshBodysuitSheerness: return clamp(t.bodywear.meshBodysuitSheerness, 0.0f, 1.0f);
 			case EAnimatrixSetting::BodywearMeshBodysuitGloss: return clamp(t.bodywear.meshBodysuitGloss, 0.0f, 1.0f);
+			case EAnimatrixSetting::BodywearMeshBodysuitThickness: return clamp(t.bodywear.meshBodysuitThicknessMm, 0.0f, 5.0f);
 			case EAnimatrixSetting::ModelMorphWaistAbove: return clamp(t.modelMorph.waistNipAbove, 0.02f, 0.30f);
 			case EAnimatrixSetting::ModelMorphWaistBelow: return clamp(t.modelMorph.waistNipBelow, 0.02f, 0.30f);
 			case EAnimatrixSetting::ModelMorphUpperLeg: return clamp(t.modelMorph.upperLegLengthen, 0.0f, 0.5f);

@@ -1488,6 +1488,7 @@ namespace
 			}
 			if (config.clothing.hasBodywearMeshBodysuitSheerness) bodywear.meshBodysuitSheerness = clamp(config.clothing.bodywearMeshBodysuitSheerness, 0.0f, 1.0f);
 			if (config.clothing.hasBodywearMeshBodysuitGloss) bodywear.meshBodysuitGloss = clamp(config.clothing.bodywearMeshBodysuitGloss, 0.0f, 1.0f);
+			bodywear.meshBodysuitThicknessMm = clamp(config.clothing.bodywearMeshBodysuitThicknessMm, 0.0f, 5.0f);
 			if (config.clothing.hasBodywearLeotardNeckline) bodywear.leotardNeckline = config.clothing.bodywearLeotardNeckline;
 			if (config.clothing.hasBodywearExtrusionMm) bodywear.extrusionMm = clamp(config.clothing.bodywearExtrusionMm, 0.0f, 3.0f);
 			stage->SetBodywearSettings(bodywear, false);
@@ -4262,6 +4263,7 @@ namespace
 			config.clothing.hasBodywearMeshBodysuitSheerness = true;
 			config.clothing.bodywearMeshBodysuitGloss = clamp(bw.meshBodysuitGloss, 0.0f, 1.0f);
 			config.clothing.hasBodywearMeshBodysuitGloss = true;
+			config.clothing.bodywearMeshBodysuitThicknessMm = clamp(bw.meshBodysuitThicknessMm, 0.0f, 5.0f);
 			config.clothing.bodywearLeotardNeckline = bw.leotardNeckline;
 			config.clothing.hasBodywearLeotardNeckline = true;
 			config.clothing.bodywearExtrusionMm = clamp(bw.extrusionMm, 0.0f, 3.0f);
@@ -4958,6 +4960,7 @@ namespace
 			case EAnimatrixSetting::BodywearMeshCollarHeightMm:
 			case EAnimatrixSetting::BodywearMeshBodysuitSheerness:
 			case EAnimatrixSetting::BodywearMeshBodysuitGloss:
+			case EAnimatrixSetting::BodywearMeshBodysuitThickness:
 			{
 				StageTelemetry t{};
 				ReadApparelTelemetry(t);
@@ -4974,6 +4977,7 @@ namespace
 				else if (setting == EAnimatrixSetting::BodywearMeshCollarHeightMm) bw.meshCollarHeightMm = clamp(value, 10.0f, 30.0f);
 				else if (setting == EAnimatrixSetting::BodywearMeshBodysuitSheerness) bw.meshBodysuitSheerness = clamp(value, 0.0f, 1.0f);
 				else if (setting == EAnimatrixSetting::BodywearMeshBodysuitGloss) bw.meshBodysuitGloss = clamp(value, 0.0f, 1.0f);
+				else if (setting == EAnimatrixSetting::BodywearMeshBodysuitThickness) bw.meshBodysuitThicknessMm = clamp(value, 0.0f, 5.0f);
 				ApplyBodywearSettings(bw, mode != EAnimatrixMode::BodywearDesign);
 				break;
 			}

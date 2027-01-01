@@ -302,6 +302,7 @@ namespace Rococo::Animatrix
 			b.AddAtomicAttribute("MeshBodysuitBlue", (int32)bw.meshBodysuitColour.blue);
 			AppendFloatAttr(b, "MeshBodysuitSheerness", bw.meshBodysuitSheerness);
 			AppendFloatAttr(b, "MeshBodysuitGloss", bw.meshBodysuitGloss);
+			AppendFloatAttr(b, "MeshBodysuitThickness", bw.meshBodysuitThicknessMm);
 			b.AddAtomicAttribute("LeotardNeckline", (int32)bw.leotardNeckline);
 			AppendFloatAttr(b, "BodywearExtrusionMm", bw.extrusionMm);
 
@@ -407,6 +408,7 @@ namespace Rococo::Animatrix
 			bw.meshBodysuitColour = RGBAb{ (uint8)clamp(ParseIntAttr(d, "MeshBodysuitRed", bw.meshBodysuitColour.red), 0, 255), (uint8)clamp(ParseIntAttr(d, "MeshBodysuitGreen", bw.meshBodysuitColour.green), 0, 255), (uint8)clamp(ParseIntAttr(d, "MeshBodysuitBlue", bw.meshBodysuitColour.blue), 0, 255), 255 };
 			bw.meshBodysuitSheerness = clamp(ParseFloatAttr(d, "MeshBodysuitSheerness", bw.meshBodysuitSheerness), 0.0f, 1.0f);
 			bw.meshBodysuitGloss = clamp(ParseFloatAttr(d, "MeshBodysuitGloss", bw.meshBodysuitGloss), 0.0f, 1.0f);
+			bw.meshBodysuitThicknessMm = clamp(ParseFloatAttr(d, "MeshBodysuitThickness", 0.0f), 0.0f, 5.0f);
 			bw.leotardNeckline = (ELeotardNeckline)clamp(ParseIntAttr(d, "LeotardNeckline", (int32)bw.leotardNeckline), 0, (int32)ELeotardNeckline::Count - 1);
 			bw.extrusionMm = clamp(ParseFloatAttr(d, "BodywearExtrusionMm", bw.extrusionMm), 0.0f, 3.0f);
 
