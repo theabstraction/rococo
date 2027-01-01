@@ -829,6 +829,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			EAnimatrixAction actions[MAX_COMBO_ITEMS] = { EAnimatrixAction::None };
 			int32 count = 0;
 			int32 fighter = 0; // 1 for a combo box of the opposition's apparel
+			bool halterDisabled = false; // The leotard's Sleeves combo while that fighter wears a halter neckline
 		};
 		ComboRow combos[MAX_COMBOS];
 		int32 comboCount = 0;
@@ -1140,6 +1141,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		{
 			IGRWidgetDivision* row = nullptr;
 			EClothingGroup group = EClothingGroup::None;
+			int32 leotardSleevesCombo = -1; // Index in combos of this row's leotard Sleeves combo, or -1
 		};
 		enum { MAX_CLOTHING_ROWS = 600 };
 		ClothingRow clothingRows[MAX_CLOTHING_ROWS];
@@ -1266,6 +1268,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			{
 				clothingRows[clothingRowCount].row = &row;
 				clothingRows[clothingRowCount].group = buildingClothingGroup;
+				clothingRows[clothingRowCount].leotardSleevesCombo = -1;
 				clothingRowCount++;
 			}
 			row.Panel().SetExpandToParentHorizontally().SetConstantHeight(height).SetLayoutDirection(ELayoutDirection::LeftToRight);
@@ -2662,6 +2665,11 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				ButtonSpec{ "Short", EAnimatrixAction::BodywearLeotardSleeveShort },
 				ButtonSpec{ "Long", EAnimatrixAction::BodywearLeotardSleeveLong }
 			});
+			if (lastRow && comboCount > 0 && clothingRowCount > 0 && clothingRows[clothingRowCount - 1].row == lastRow
+				&& combos[comboCount - 1].actions[0] == EAnimatrixAction::BodywearLeotardSleeveSleeveless)
+			{
+				clothingRows[clothingRowCount - 1].leotardSleevesCombo = comboCount - 1;
+			}
 			if (leotardRowCount < MAX_LEOTARD_ROWS) leotardRows[leotardRowCount++] = lastRow;
 			if (leotardRowCount > 0 && leotardRowCount <= 96) leotardRowsFighter[leotardRowCount - 1] = buildingApparelFighter;
 			AddComboRow("Mesh bodysuit", {
@@ -4568,7 +4576,9 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 
 		bool IsRowLocked(const ClothingRow& cr) const
 		{
-			if (!cr.row || IsGroupAllowed(mode, cr.group)) return false;
+			if (!cr.row) return false;
+			bool halterLocked = cr.leotardSleevesCombo >= 0 && cr.leotardSleevesCombo < comboCount && combos[cr.leotardSleevesCombo].halterDisabled;
+			if (!halterLocked && IsGroupAllowed(mode, cr.group)) return false;
 			if (!clothingPanel || clothingPanel->Panel().IsCollapsed()) return false;
 			return !cr.row->Panel().IsCollapsedOrAncestorCollasped();
 		}
@@ -4857,7 +4867,11 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			int32 comboFighter = 0;
 			for (int32 i = 0; i < comboCount; i++)
 			{
-				if (combos[i].combo == ev.combo) comboFighter = combos[i].fighter;
+				if (combos[i].combo == ev.combo)
+				{
+					if (combos[i].halterDisabled) return;
+					comboFighter = combos[i].fighter;
+				}
 			}
 			actions.SetApparelEditFighter(comboFighter);
 			actions.Execute((EAnimatrixAction)ev.id);
@@ -5686,6 +5700,17 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				auto& row = combos[i];
 				if (!row.combo) continue;
 				int32 selected = -1;
+				if (row.count > 0 && row.actions[0] == EAnimatrixAction::BodywearLeotardSleeveSleeveless)
+				{
+					const auto& sleeveWear = ApparelTelemetry(row.fighter, t).bodywear;
+					row.halterDisabled = sleeveWear.style == Apparel::EBodywearStyle::Leotard && sleeveWear.leotardNeckline == ELeotardNeckline::Halter;
+					if (row.halterDisabled)
+					{
+						if (row.combo->IsDropDownOpen()) row.combo->CloseDropDown();
+						if (row.combo->Selection() != 0) row.combo->SetSelection(0); // Show the sleeveless cut without changing the stored choice
+						continue;
+					}
+				}
 				for (int32 k = 0; k < row.count; k++)
 				{
 					if (IsComboItemSelected(row.actions[k], ApparelTelemetry(row.fighter, t)))

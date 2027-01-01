@@ -42,8 +42,17 @@ GBufferOutput main(ObjectPixelVertex p)
 
     float3 tightsColour = p.colour.xyz;
 
-    // Curvature of the geometric normal, not the skin normal map, so pores do not print as stretch
-    float curvature = (length(ddx(N)) + length(ddy(N))) / max(length(ddx(p.worldPosition.xyz)) + length(ddy(p.worldPosition.xyz)), 1.0e-4f);
+    // Curvature of the geometric normal, not the skin normal map, so pores do not print as stretch.
+    // Only convex curvature stretches the fabric. Concave grooves, such as the spine, the cleavage and the base of the neck, stay unlightened.
+    float3 positionDx = ddx(p.worldPosition.xyz);
+    float3 positionDy = ddy(p.worldPosition.xyz);
+    float3 normalDx = ddx(N);
+    float3 normalDy = ddy(N);
+    float curvature = (length(normalDx) + length(normalDy)) / max(length(positionDx) + length(positionDy), 1.0e-4f);
+    float convexX = dot(normalDx, positionDx) / max(dot(positionDx, positionDx), 1.0e-12f);
+    float convexY = dot(normalDy, positionDy) / max(dot(positionDy, positionDy), 1.0e-12f);
+    float convexCurvature = max(0.0f, 0.5f * (convexX + convexY));
+    curvature = min(curvature, convexCurvature * 2.0f);
     float stretch = saturate(curvature * LEOTARD_STRETCH_SCALE);
     stretch = stretch / (1.0f + stretch);
     float luma = dot(tightsColour, float3(0.2126f, 0.7152f, 0.0722f));

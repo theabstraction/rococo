@@ -2428,6 +2428,7 @@ namespace
 				return 2;
 			case EAnimatrixAction::ToggleStageTights:
 				return 3;
+			case EAnimatrixAction::BodywearMeshBodysuitSleeveless: // Appended after the bodywear action range
 			case EAnimatrixAction::ToggleStageBodywear:
 				return 6;
 			case EAnimatrixAction::ToggleStageSoles:
@@ -2777,6 +2778,7 @@ namespace
 					StageTelemetry t{};
 					ReadApparelTelemetry(t);
 					BodywearSettings bw = t.bodywear;
+					if (bw.style == EBodywearStyle::Leotard && bw.leotardNeckline == ELeotardNeckline::Halter) break; // Halter is always sleeveless; keep the stored choice
 					bw.leotardSleeve = action == EAnimatrixAction::BodywearLeotardSleeveCap ? ELeotardSleeve::Cap : action == EAnimatrixAction::BodywearLeotardSleeveShort ? ELeotardSleeve::Short : action == EAnimatrixAction::BodywearLeotardSleeveLong ? ELeotardSleeve::Long : ELeotardSleeve::Sleeveless;
 					ApplyBodywearSettings(bw, mode != EAnimatrixMode::BodywearDesign);
 				}
