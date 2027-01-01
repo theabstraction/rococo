@@ -24,8 +24,10 @@
 #include <components/rococo.ecs.h>
 #include <components/rococo.components.body.h>
 #include <components/rococo.components.skeleton.h>
+
 #include <vector>
 #include <math.h>
+#include <unordered_map>
 
 using namespace Rococo;
 using namespace Rococo::Apparel;
@@ -987,6 +989,97 @@ namespace
 	constexpr cstr TIGHTS_PIXEL_SHADER = "!shaders/compiled/g.tights.ps";
 	constexpr cstr LEOTARD_PIXEL_SHADER = "!shaders/compiled/g.leotard.ps";
 
+	// Signed curvature of the bodywear surface at each corner, in inverse metres, averaged over the edges that meet at the corner's position.
+	// Along an edge, dot(dn, dp) / dot(dp, dp) is positive where the surface is convex, as on a sphere, and negative in a groove.
+	// Corners are welded by position, to 0.01 mm, so the value is the same on every triangle that meets at a vertex and interpolates smoothly across the fabric.
+	// The screen-space derivatives of the interpolated normal are constant across each triangle, which printed the triangles as patches.
+	struct CurvatureKey
+	{
+		int32 x = 0;
+		int32 y = 0;
+		int32 z = 0;
+		bool operator == (const CurvatureKey& other) const { return x == other.x && y == other.y && z == other.z; }
+	};
+
+	struct CurvatureKeyHash
+	{
+		size_t operator () (const CurvatureKey& k) const
+		{
+			return (size_t)(uint32)k.x * 73856093u ^ (size_t)(uint32)k.y * 19349663u ^ (size_t)(uint32)k.z * 83492791u;
+		}
+	};
+
+	struct CurvatureSum
+	{
+		float sum = 0.0f;
+		int32 count = 0;
+	};
+
+	constexpr float CURVATURE_WELD_SCALE = 100000.0f; // 1 / metres: welds positions that agree to 0.01 mm
+
+	CurvatureKey CurvatureKeyOf(cr_vec3 p)
+	{
+		CurvatureKey k;
+		k.x = (int32)floorf(p.x * CURVATURE_WELD_SCALE + 0.5f);
+		k.y = (int32)floorf(p.y * CURVATURE_WELD_SCALE + 0.5f);
+		k.z = (int32)floorf(p.z * CURVATURE_WELD_SCALE + 0.5f);
+		return k;
+	}
+
+	void ComputeCornerCurvatures(const CoveredBodyCorner* corners, int32 count, std::vector<float>& curvature)
+	{
+		curvature.assign((size_t)max(count, 0), 0.0f);
+		if (!corners || count < 3) return;
+
+		std::unordered_map<CurvatureKey, CurvatureSum, CurvatureKeyHash> welded;
+		welded.reserve((size_t)count);
+
+		const CoveredBodyCorner* c = corners;
+		for (int32 i = 0; i + 2 < count; i += 3)
+		{
+			for (int32 e = 0; e < 3; ++e)
+			{
+				const CoveredBodyCorner& a = c[i + e];
+				const CoveredBodyCorner& b = c[i + (e + 1) % 3];
+				Vec3 dp = b.position - a.position;
+				Vec3 dn = b.normal - a.normal;
+				float len2 = Dot(dp, dp);
+				if (len2 < 1.0e-12f) continue;
+				float k = Dot(dn, dp) / len2;
+				CurvatureSum& sa = welded[CurvatureKeyOf(a.position)];
+				sa.sum += k;
+				sa.count++;
+				CurvatureSum& sb = welded[CurvatureKeyOf(b.position)];
+				sb.sum += k;
+				sb.count++;
+			}
+		}
+
+		float* out = curvature.data();
+		for (int32 i = 0; i < count; ++i)
+		{
+			auto it = welded.find(CurvatureKeyOf(c[i].position));
+			if (it != welded.end() && it->second.count > 0)
+			{
+				out[i] = it->second.sum / (float)it->second.count;
+			}
+		}
+	}
+
+	// g.leotard.ps reads the curvature back from the fraction of the colour texture slice, which is otherwise a whole number, -1 for none or 0 for the body colour.
+	// The fraction stays within 0.45, so the slice test (> -0.5 for a bound texture) and any rounding to a slice are unchanged.
+	constexpr float LEOTARD_CURVATURE_FRACTION = 0.45f;
+
+	Graphics::TextureSliceId EncodeCurvatureInSlice(Graphics::TextureSliceId slice, float signedCurvature)
+	{
+		float base = slice.ToFloat();
+		float compressed = signedCurvature / (1.0f + fabsf(signedCurvature));
+		float encoded = base + LEOTARD_CURVATURE_FRACTION * compressed;
+		if (base < -0.5f) encoded = min(encoded, -0.55f);
+		return Graphics::TextureSliceId(encoded);
+	}
+
+
 	bool TightsAssetExists(Platform& platform, cstr pingPath)
 	{
 		if (!pingPath || *pingPath == 0) return false;
@@ -1322,7 +1415,10 @@ namespace
 				geometry->WriteNeckTrimSkinnedCorners(neckCorners.data(), neckTrimCornerCount);
 			}
 
-			auto toFabricVertex = [txColourId, txNormalId, sheerShader](const CoveredBodyCorner& c)
+			std::vector<float> fabricCurvature;
+			if (sheerShader && fabricCornerCount >= 3) ComputeCornerCurvatures(fabricCorners.data(), fabricCornerCount, fabricCurvature);
+
+			auto toFabricVertex = [txColourId, txNormalId, sheerShader, &fabricCurvature](const CoveredBodyCorner& c, int32 cornerIndex)
 			{
 				Graphics::ObjectVertex v;
 				v.position = c.position;
@@ -1330,7 +1426,7 @@ namespace
 				v.uv = c.uv;
 				v.material = Graphics::MaterialVertexData::Untextured(c.colour, c.gloss);
 				if (sheerShader) v.material.colour.alpha = c.colour.alpha;
-				v.material.txColourId = txColourId;
+				v.material.txColourId = sheerShader && !fabricCurvature.empty() ? EncodeCurvatureInSlice(txColourId, fabricCurvature[(size_t)cornerIndex]) : txColourId;
 				v.material.txNormalId = txNormalId;
 				return v;
 			};
@@ -1360,7 +1456,7 @@ namespace
 			mb.Begin(to_fstring(meshName.c_str()));
 			for (int32 i = 0; i + 2 < fabricCornerCount; i += 3)
 			{
-				mb.AddTriangle(toFabricVertex(fabricCorners[(size_t)i]), toFabricVertex(fabricCorners[(size_t)i + 1]), toFabricVertex(fabricCorners[(size_t)i + 2]));
+				mb.AddTriangle(toFabricVertex(fabricCorners[(size_t)i], i), toFabricVertex(fabricCorners[(size_t)i + 1], i + 1), toFabricVertex(fabricCorners[(size_t)i + 2], i + 2));
 				mb.AddBoneWeights(toBoneWeights(fabricCorners[(size_t)i].boneWeights), toBoneWeights(fabricCorners[(size_t)i + 1].boneWeights), toBoneWeights(fabricCorners[(size_t)i + 2].boneWeights));
 			}
 			for (int32 i = 0; i + 2 < skinTrimCornerCount; i += 3)
@@ -1405,6 +1501,9 @@ namespace
 			if (nudeCount > 0) geometry->WriteAppendageBodysuitSkinnedCorners(ai, corners.data() + fabricCount, nudeCount);
 			if (neckCount > 0) geometry->WriteAppendageNeckTrimSkinnedCorners(ai, corners.data() + fabricCount + nudeCount, neckCount);
 
+			std::vector<float> fabricCurvature;
+			if (sheerShader && fabricCount >= 3) ComputeCornerCurvatures(corners.data(), fabricCount, fabricCurvature);
+
 			auto& mb = platform.graphics.meshes;
 			mb.Begin(to_fstring(overlayMeshName));
 			for (size_t i = 0; i + 2 < corners.size(); i += 3)
@@ -1422,7 +1521,8 @@ namespace
 					if (isFabricTri)
 					{
 						if (sheerShader) v[k].material.colour.alpha = c.colour.alpha;
-						v[k].material.txColourId = Graphics::TextureSliceId(-1);
+						Graphics::TextureSliceId fabricSlice(-1);
+						v[k].material.txColourId = sheerShader && !fabricCurvature.empty() ? EncodeCurvatureInSlice(fabricSlice, fabricCurvature[i + (size_t)k]) : fabricSlice;
 						v[k].material.txNormalId = Graphics::TextureSliceId(-1);
 					}
 					for (int b = 0; b < CoveredBodyBoneWeights::MAX_BONES_PER_VERTEX; b++)

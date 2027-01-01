@@ -10,6 +10,7 @@ static const float TIGHTS_GRAZING_EXPONENT = 2.2f;
 static const float LEOTARD_POSITION_W = 0.25f;
 static const float LEOTARD_STRETCH_SCALE = 0.035f;     // metres: converts surface curvature, in inverse metres, to a stretch estimate
 static const float LEOTARD_STRETCH_LIGHTEN = 0.10f;    // fraction the fabric colour moves towards white where it is stretched most
+static const float LEOTARD_CURVATURE_FRACTION = 0.45f; // largest fraction added to the colour texture slice, which carries the vertex curvature. See EncodeCurvatureInSlice
 
 float3 GetTightsBumpedNormal(ObjectPixelVertex p, float3 N, float2 uv)
 {
@@ -42,17 +43,15 @@ GBufferOutput main(ObjectPixelVertex p)
 
     float3 tightsColour = p.colour.xyz;
 
-    // Curvature of the geometric normal, not the skin normal map, so pores do not print as stretch.
+    // Curvature of the surface at the vertices, computed when the mesh is built and carried in the fraction of the colour texture slice,
+    // so it interpolates smoothly across the fabric. Screen-space derivatives of the interpolated normal are constant across each triangle,
+    // and printed the triangles as patches in locomotion, where this shader draws the leotard.
     // Only convex curvature stretches the fabric. Concave grooves, such as the spine, the cleavage and the base of the neck, stay unlightened.
-    float3 positionDx = ddx(p.worldPosition.xyz);
-    float3 positionDy = ddy(p.worldPosition.xyz);
-    float3 normalDx = ddx(N);
-    float3 normalDy = ddy(N);
-    float curvature = (length(normalDx) + length(normalDy)) / max(length(positionDx) + length(positionDy), 1.0e-4f);
-    float convexX = dot(normalDx, positionDx) / max(dot(positionDx, positionDx), 1.0e-12f);
-    float convexY = dot(normalDy, positionDy) / max(dot(positionDy, positionDy), 1.0e-12f);
-    float convexCurvature = max(0.0f, 0.5f * (convexX + convexY));
-    curvature = min(curvature, convexCurvature * 2.0f);
+    float slice = p.textureIndices.x;
+    float fraction = slice < -0.5f ? slice + 1.0f : slice - round(slice);
+    float compressed = clamp(fraction / LEOTARD_CURVATURE_FRACTION, -1.0f, 1.0f);
+    float signedCurvature = compressed / max(1.0f - abs(compressed), 1.0e-3f);
+    float curvature = max(signedCurvature, 0.0f);
     float stretch = saturate(curvature * LEOTARD_STRETCH_SCALE);
     stretch = stretch / (1.0f + stretch);
     float luma = dot(tightsColour, float3(0.2126f, 0.7152f, 0.0722f));
