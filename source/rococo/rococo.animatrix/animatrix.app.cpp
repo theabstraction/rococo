@@ -4318,6 +4318,13 @@ namespace
 				braidStage->SetSettings(bs);
 				break;
 			}
+			case EAnimatrixSetting::BraidStrays:
+			{
+				BraidEditorSettings bs = braidStage->Settings();
+				bs.strays = clamp(value, 0.0f, 1.0f);
+				braidStage->SetSettings(bs);
+				break;
+			}
 			case EAnimatrixSetting::HairCardLength:
 				hairStage->SetActiveCardLength(value);
 				break;

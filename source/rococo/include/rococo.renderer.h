@@ -542,6 +542,20 @@ namespace Rococo::Graphics
 		Vec4 rootColour;
 		Vec4 tipColour;
 		Vec4 variationColour;
+		float strays; // 0 to 1, amount of stray drift and flyaway lift
+		float pad0;
+		float pad1;
+		float pad2;
+	};
+
+	struct HairFibreDrawStats
+	{
+		bool shadersTried = false;
+		bool shadersReady = false;
+		bool visible = false;
+		uint32 drawsIssued = 0;
+		uint32 verticesDrawn = 0;
+		uint32 vertexCount = 0;
 	};
 
 	// Draws braid fibres expanded on the GPU from uploaded samples and fibre records
@@ -551,6 +565,7 @@ namespace Rococo::Graphics
 		virtual void Upload(const HairFibreSample* samples, int32 sampleCount, const HairFibreDesc* fibres, int32 fibreCount, const HairFibreDrawParams& params) = 0;
 		virtual void SetVisible(bool isVisible) = 0;
 		virtual void Draw() = 0;
+		virtual HairFibreDrawStats DrawStats() const = 0;
 		virtual void Free() = 0;
 	};
 

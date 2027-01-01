@@ -3464,6 +3464,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				ButtonSpec{ "Fibres", EAnimatrixAction::BraidApplyTexture }
 			});
 			AddSlider("Fibres", EAnimatrixSetting::BraidFibreCount, 50.0, 5000.0, 50.0, 1.0, "%.0f");
+			AddSlider("Strays", EAnimatrixSetting::BraidStrays, 0.0, 1.0, 0.05, 1.0, "%.2f");
 
 			AddHeader("Camera");
 			AddButtonRow("View", ERowKind::Choice, {
@@ -4910,6 +4911,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixSetting::BraidLengthSegments: return (float)braidShown.settings.lengthSegments;
 			case EAnimatrixSetting::BraidRadialSegments: return (float)braidShown.settings.radialSegments;
 			case EAnimatrixSetting::BraidFibreCount: return (float)braidShown.settings.fibresPerBundle;
+			case EAnimatrixSetting::BraidStrays: return braidShown.settings.strays;
 			case EAnimatrixSetting::WindSpeed: return clothShown.windSpeed;
 			case EAnimatrixSetting::WindYaw: return clothShown.windYaw.degrees;
 			case EAnimatrixSetting::Gustiness: return clothShown.gustiness;

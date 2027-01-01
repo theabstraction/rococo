@@ -10,6 +10,9 @@
 using namespace Rococo;
 using namespace Rococo::Graphics;
 
+static_assert(TXUNIT_HAIR_FIBRE_DESCS == TXUNIT_HAIR_FIBRE_SAMPLES + 1 && TXUNIT_HAIR_FIBRE_PARAMS == TXUNIT_HAIR_FIBRE_SAMPLES + 2,
+	"The braid fibre structured buffers are bound together as three consecutive vertex shader slots");
+
 namespace ANON
 {
 	struct GpuBuffer
@@ -70,7 +73,7 @@ namespace ANON
 
 		GpuBuffer samples;
 		GpuBuffer fibres;
-		AutoRelease<ID3D11Buffer> constants;
+		GpuBuffer constants; // One HairFibreDrawParams record
 		AutoRelease<ID3D11VertexShader> vs;
 		AutoRelease<ID3D11PixelShader> ps;
 		AutoRelease<ID3D11RasterizerState> noCull;
@@ -79,6 +82,8 @@ namespace ANON
 		bool shadersReady = false;
 		bool visible = false;
 		uint32 vertexCount = 0;
+		uint32 drawsIssued = 0;
+		uint32 verticesDrawn = 0;
 		HairFibreDrawParams params{};
 
 		HairFibres(ID3D11Device& _device, ID3D11DeviceContext& _dc, IO::IInstallation& _installation)
@@ -106,7 +111,8 @@ namespace ANON
 
 		bool EnsureShaders()
 		{
-			if (shadersTried) return shadersReady;
+			if (shadersReady) return true;
+			if (shadersTried) return false;
 			shadersTried = true;
 			if (!LoadShader("!shaders/compiled/hair.fibres.vs", false)) return false;
 			if (!LoadShader("!shaders/compiled/hair.fibres.ps", true)) return false;
@@ -117,11 +123,6 @@ namespace ANON
 			rs.DepthClipEnable = TRUE;
 			if (FAILED(device.CreateRasterizerState(&rs, &noCull))) return false;
 
-			D3D11_BUFFER_DESC cb = {};
-			cb.ByteWidth = sizeof(HairFibreDrawParams);
-			cb.Usage = D3D11_USAGE_DEFAULT;
-			cb.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-			if (FAILED(device.CreateBuffer(&cb, nullptr, &constants))) return false;
 			shadersReady = true;
 			return true;
 		}
@@ -136,6 +137,8 @@ namespace ANON
 			if (!fibres.Ensure(device, sizeof(HairFibreDesc), (uint32)fibreCount, "Animatrix braid fibres")) return;
 			if (!samples.Upload(dc, sampleData, (uint32)sampleCount)) return;
 			if (!fibres.Upload(dc, fibreData, (uint32)fibreCount)) return;
+			if (!constants.Ensure(device, sizeof(HairFibreDrawParams), 1, "Animatrix braid fibre parameters")) return;
+			if (!constants.Upload(dc, &params, 1)) return;
 			vertexCount = (uint32)fibreCount * params.lengthSegments * 6u;
 			visible = vertexCount > 0;
 		}
@@ -150,7 +153,6 @@ namespace ANON
 			if (!visible || vertexCount == 0) return;
 			if (!EnsureShaders()) return;
 
-			dc.UpdateSubresource(constants, 0, nullptr, &params, 0, 0);
 			dc.IASetInputLayout(nullptr);
 			dc.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 			ID3D11Buffer* noVB = nullptr;
@@ -159,19 +161,31 @@ namespace ANON
 			dc.VSSetShader(vs, nullptr, 0);
 			dc.GSSetShader(nullptr, nullptr, 0);
 			dc.PSSetShader(ps, nullptr, 0);
-			ID3D11Buffer* cb = constants;
-			dc.VSSetConstantBuffers(14, 1, &cb);
-			dc.PSSetConstantBuffers(14, 1, &cb);
-			ID3D11ShaderResourceView* views[2] = { samples.srv, fibres.srv };
-			dc.VSSetShaderResources(31, 2, views);
+			// All constant-buffer slots b0 to b13 belong to the pipeline, so the fibre parameters are a structured buffer
+			ID3D11ShaderResourceView* views[3] = { samples.srv, fibres.srv, constants.srv };
+			dc.VSSetShaderResources(TXUNIT_HAIR_FIBRE_SAMPLES, 3, views);
+			ID3D11ShaderResourceView* paramView = constants.srv;
+			dc.PSSetShaderResources(TXUNIT_HAIR_FIBRE_PARAMS, 1, &paramView);
 			dc.RSSetState(noCull);
 			dc.Draw(vertexCount, 0);
+			drawsIssued++;
+			verticesDrawn += vertexCount;
 
-			ID3D11ShaderResourceView* nullViews[2] = {};
-			dc.VSSetShaderResources(31, 2, nullViews);
-			ID3D11Buffer* nullCb = nullptr;
-			dc.VSSetConstantBuffers(14, 1, &nullCb);
-			dc.PSSetConstantBuffers(14, 1, &nullCb);
+			ID3D11ShaderResourceView* nullViews[3] = {};
+			dc.VSSetShaderResources(TXUNIT_HAIR_FIBRE_SAMPLES, 3, nullViews);
+			dc.PSSetShaderResources(TXUNIT_HAIR_FIBRE_PARAMS, 1, nullViews);
+		}
+
+		HairFibreDrawStats DrawStats() const override
+		{
+			HairFibreDrawStats stats{};
+			stats.shadersTried = shadersTried;
+			stats.shadersReady = shadersReady;
+			stats.visible = visible;
+			stats.drawsIssued = drawsIssued;
+			stats.verticesDrawn = verticesDrawn;
+			stats.vertexCount = vertexCount;
+			return stats;
 		}
 
 		void Free() override { delete this; }

@@ -2147,6 +2147,7 @@ namespace Rococo::Animatrix
 	{ "Boning stiff", "Stiffness of the 1 cm boning band and along-seam bone chords during cloth settle (0 off to 1 stiff)." },
 	{ "Seam depth", "Depth of the valley-and-puff seam relief along active shirt boning seams (0 flat to 6 mm)." },
 	{ "Fibres", "Fibres per braid bundle in the Braid Editor fibre view (50 to 5000, default 1000)." },
+	{ "Strays", "How strongly a few braid fibres drift or lift away from the bundle (0 none to 1 full, default 0.35)." },
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");

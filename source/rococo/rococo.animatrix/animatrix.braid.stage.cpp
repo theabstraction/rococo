@@ -76,7 +76,13 @@ namespace Rococo::Animatrix
 		constexpr float PLAIT_RATIO_AT_ZERO = 1.80f;        // Strand width-to-thickness ratio when Tightness is 0
 		constexpr float PLAIT_RATIO_PER_TIGHTNESS = 2.00f;  // Added ratio per unit of Tightness, so the default 0.35 gives 2.5:1
 		constexpr float PLAIT_WIDE_OF_SPREAD = 0.58f;       // Wide half-axis of a strand, as a fraction of the lateral spread, so neighbouring strands meet
-		constexpr float PLAIT_CONTACT_TOLERANCE = 1.02f;    // Allowed overlap of touching strands, as a fraction of the depth gap
+		constexpr float PLAIT_CONTACT_TOLERANCE = 0.88f;    // Contact squash, as a fraction of the depth gap. Below 1 the crossing strands compress into each other
+		constexpr float PLAIT_SPREAD_OF_WIDTH = 0.65f;      // Default lateral spread as a fraction of the bundle width (2 * tube radius)
+		constexpr float PLAIT_PITCH_OF_WIDTH = 2.0f;        // Default crossing pitch as a multiple of the bundle width
+		constexpr float PLAIT_SPREAD_SLIDER_DEFAULT = 0.010f; // Lateral spread slider value that means the derived default
+		constexpr float PLAIT_PITCH_SLIDER_DEFAULT = 0.08f;   // Crossing pitch slider value that means the derived default
+		constexpr int32 BRAID_DENSE_SAMPLES = 4096;          // Dense centreline samples used to place the rendered samples by arc length and curvature
+		constexpr float BRAID_CURVATURE_WEIGHT = 0.012f;   // Metres. Curvature weight, so samples bunch where the centreline turns
 		constexpr float PLAIT_MIN_THIN = 0.0004f;           // Metres, smallest thin half-axis after contact squash
 		constexpr float FISHTAIL_CROSS_POWER = 0.62f;       // Below 1, so a fishtail strand stays near its side and crosses the middle quickly
 
@@ -166,6 +172,8 @@ namespace Rococo::Animatrix
 			std::vector<Vec3> normals;
 			std::vector<Vec3> binormals;
 			std::vector<Vec3> allCentres;
+			std::vector<float> sampleT;
+			std::vector<float> denseWeight;
 			std::vector<HairFibreSample> fibreSamples;
 			std::vector<HairFibreDesc> fibreDescs;
 			int32 fibreCount = 0;
@@ -211,6 +219,7 @@ namespace Rococo::Animatrix
 				settings.lengthSegments = clamp(settings.lengthSegments, MIN_LENGTH_SEGMENTS, MAX_LENGTH_SEGMENTS);
 				settings.radialSegments = clamp(settings.radialSegments, MIN_RADIAL_SEGMENTS, MAX_RADIAL_SEGMENTS);
 				settings.fibresPerBundle = clamp(settings.fibresPerBundle, 50, 5000);
+				settings.strays = clamp(settings.strays, 0.0f, 1.0f);
 			}
 
 			void BuildFloorMesh()
@@ -343,10 +352,10 @@ namespace Rococo::Animatrix
 				const Time::ticks t0 = Time::TickCount();
 
 				const int32 N = settings.strandCount;
-				const int32 lenSegs = settings.lengthSegments;
+				int32 lenSegs = settings.lengthSegments;
 				const int32 radSegs = settings.radialSegments;
 				const int32 ringStride = radSegs + 1;
-				const int32 sampleCount = lenSegs + 1;
+				int32 sampleCount = lenSegs + 1;
 
 				centres.resize((size_t)sampleCount);
 				tangents.resize((size_t)sampleCount);
@@ -373,11 +382,85 @@ namespace Rococo::Animatrix
 					ringSin[j] = sinf(a);
 				}
 
-				const float invLenSegs = 1.0f / (float)lenSegs;
 				const bool plait = IsPlaitPattern(settings.pattern);
 				const float flatMajor = plait ? 1.0f : (1.0f + 0.15f * settings.tightness);
 				const float flatMinor = plait ? 1.0f : (1.0f - 0.25f * settings.tightness);
 				const float flattenRatio = PlaitFlattenRatio(settings.tightness);
+
+				// Spread and pitch sliders are multipliers on values derived from the strand width.
+				// At the slider defaults, spread is 0.65 of the bundle width and pitch is twice the bundle width.
+				BraidEditorSettings path = settings;
+				if (plait)
+				{
+					const float bundleWidth = 2.0f * max(0.0005f, settings.tubeRadius);
+					path.lateralSpread = (settings.lateralSpread / PLAIT_SPREAD_SLIDER_DEFAULT) * PLAIT_SPREAD_OF_WIDTH * bundleWidth;
+					path.crossingPitch = (settings.crossingPitch / PLAIT_PITCH_SLIDER_DEFAULT) * PLAIT_PITCH_OF_WIDTH * bundleWidth;
+					path.lateralSpread = max(0.0005f, path.lateralSpread);
+					path.crossingPitch = max(0.002f, path.crossingPitch);
+					const float cycles = settings.totalLength / path.crossingPitch;
+					const int32 needed = (int32)(cycles * 64.0f + 0.5f);
+					lenSegs = min(2048, max(lenSegs, needed));
+					sampleCount = lenSegs + 1;
+					centres.resize((size_t)sampleCount);
+					tangents.resize((size_t)sampleCount);
+					normals.resize((size_t)sampleCount);
+					binormals.resize((size_t)sampleCount);
+					pCentres = centres.data();
+					pTangents = tangents.data();
+					pNormals = normals.data();
+					pBinormals = binormals.data();
+				}
+
+				sampleT.resize((size_t)sampleCount);
+				float* pSampleT = sampleT.data();
+				{
+					const int32 dense = BRAID_DENSE_SAMPLES;
+					denseWeight.resize((size_t)dense + 1);
+					float* pWeight = denseWeight.data();
+					pWeight[0] = 0.0f;
+					Vec3 prev{};
+					Vec3 prevTan{};
+					bool havePrev = false;
+					bool haveTan = false;
+					for (int32 j = 0; j <= dense; j++)
+					{
+						const float td = (float)j / (float)dense;
+						const float zd = td * settings.totalLength;
+						Vec3 pos = EvalStrandPoint(path, 0, zd, td);
+						float kappa = 0.0f;
+						if (havePrev)
+						{
+							const Vec3 d = pos - prev;
+							const float ds = Length(d);
+							const Vec3 tan = NormalizeOr(d, Vec3{ 0.0f, 0.0f, 1.0f });
+							if (haveTan && ds > 1.0e-8f)
+							{
+								const float c = clamp(Dot(prevTan, tan), -1.0f, 1.0f);
+								kappa = acosf(c) / ds;
+							}
+							// Other strands share the same curve up to a phase, so strand 0 is enough for the shared sample grid
+							pWeight[j] = pWeight[j - 1] + ds * (1.0f + kappa * BRAID_CURVATURE_WEIGHT * 40.0f);
+							prevTan = tan;
+							haveTan = true;
+						}
+						prev = pos;
+						havePrev = true;
+					}
+					const float totalW = pWeight[dense];
+					int32 cursor = 0;
+					for (int32 i = 0; i <= lenSegs; i++)
+					{
+						const float target = totalW * (float)i / (float)lenSegs;
+						while (cursor < dense && pWeight[cursor + 1] < target) cursor++;
+						const float w0 = pWeight[cursor];
+						const float w1 = pWeight[min(cursor + 1, dense)];
+						const float u = (w1 > w0) ? (target - w0) / (w1 - w0) : 0.0f;
+						const float td = ((float)cursor + clamp(u, 0.0f, 1.0f)) / (float)dense;
+						pSampleT[i] = clamp(td, 0.0f, 1.0f);
+					}
+					pSampleT[0] = 0.0f;
+					pSampleT[lenSegs] = 1.0f;
+				}
 
 				if (plait)
 				{
@@ -395,8 +478,8 @@ namespace Rococo::Animatrix
 					{
 						for (int32 i = 0; i <= lenSegs; i++)
 						{
-							const float t = (float)i * invLenSegs;
-							pAll[strand * sampleCount + i] = EvalStrandPoint(settings, strand, t * settings.totalLength, t);
+							const float t = pSampleT[i];
+							pAll[strand * sampleCount + i] = EvalStrandPoint(path, strand, t * settings.totalLength, t);
 						}
 					}
 				}
@@ -413,9 +496,9 @@ namespace Rococo::Animatrix
 					// 1. Sample centreline points
 					for (int32 i = 0; i <= lenSegs; i++)
 					{
-						const float t = (float)i * invLenSegs;
+						const float t = pSampleT[i];
 						const float z = t * settings.totalLength;
-						pCentres[i] = EvalStrandPoint(settings, k, z, t);
+						pCentres[i] = EvalStrandPoint(path, k, z, t);
 					}
 
 					// 2. Unit tangents by central differences (one-sided at ends)
@@ -459,7 +542,7 @@ namespace Rococo::Animatrix
 					// 4. Emit swept rings and side quads
 					for (int32 i = 0; i <= lenSegs; i++)
 					{
-						const float t = (float)i * invLenSegs;
+						const float t = pSampleT[i];
 						const float rBase = max(0.0005f, settings.tubeRadius * (1.0f - settings.taper * t));
 						float rN = rBase * flatMajor;
 						float rB = rBase * flatMinor;
@@ -486,7 +569,7 @@ namespace Rococo::Animatrix
 							nVec = wideDir;
 							bVec = thinDir;
 
-							const float spreadAtZ = settings.lateralSpread * (1.0f - 0.50f * settings.taper * t);
+							const float spreadAtZ = path.lateralSpread * (1.0f - 0.50f * settings.taper * t);
 							float wide = max(rBase, spreadAtZ * PLAIT_WIDE_OF_SPREAD);
 							float thin = wide / flattenRatio;
 
@@ -675,10 +758,15 @@ namespace Rococo::Animatrix
 						f.offsetB = radius * sinf(angle);
 						const uint32 key = (uint32)(bundle * 10007 + i * 9176 + 17);
 						f.seed = FibreHash01(key);
-						f.variation = FibreHash01(key + 91u) * 0.45f;
-						f.shade = 0.78f + 0.28f * FibreHash01(key + 173u);
+						f.variation = FibreHash01(key + 91u);
+						f.shade = FibreHash01(key + 173u);
 						f.fly = FibreHash01(key + 311u);
+						const float strayPick = FibreHash01(key + 509u);
 						f.pad = 0.0f;
+						if (strayPick < 0.03f)
+						{
+							f.pad = (radius > 0.82f && FibreHash01(key + 701u) > 0.45f) ? 2.0f : 1.0f;
+						}
 					}
 				}
 
@@ -716,6 +804,10 @@ namespace Rococo::Animatrix
 				params.rootColour = ColourToVec4(cardSettings.rootColour);
 				params.tipColour = ColourToVec4(cardSettings.tipColour);
 				params.variationColour = ColourToVec4(cardSettings.variationColour);
+				params.strays = clamp(settings.strays, 0.0f, 1.0f);
+				params.pad0 = 0.0f;
+				params.pad1 = 0.0f;
+				params.pad2 = 0.0f;
 				fibres->Upload(fibreSamples.data(), (int32)fibreSamples.size(), fibreDescs.data(), fibreCount, params);
 			}
 
@@ -1032,6 +1124,27 @@ namespace Rococo::Animatrix
 				t.vertexCount = vertexCount;
 				t.lastRebuildMs = lastRebuildMs;
 				t.status = status;
+				if (settings.showFibres)
+				{
+					char buf[192] = {};
+					IHairFibreRenderer* fibres = platform.graphics.renderer.HairFibres();
+					if (!fibres)
+					{
+						SafeFormat(buf, "%s | no fibre renderer", status.c_str());
+					}
+					else
+					{
+						HairFibreDrawStats stats = fibres->DrawStats();
+						cstr shaderState = stats.shadersReady ? "shaders ok" : (stats.shadersTried ? "shaders missing" : "shaders not loaded yet");
+						SafeFormat(buf, "%s | draws %u, verts %u, %s%s",
+							status.c_str(),
+							stats.drawsIssued,
+							stats.verticesDrawn,
+							shaderState,
+							stats.visible ? "" : ", hidden");
+					}
+					t.status = buf;
+				}
 				return t;
 			}
 

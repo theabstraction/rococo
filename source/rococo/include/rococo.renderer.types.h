@@ -33,7 +33,8 @@ namespace Rococo::Graphics
 		CBUFFER_INDEX_SCENE_LIGHTS = 10,
 		CBUFFER_INDEX_FOG = 11,
 		CBUFFER_INDEX_ANTI_ALIASING = 12,
-		CBUFFER_INDEX_SHADOWS = 13
+		CBUFFER_INDEX_SHADOWS = 13,
+		CBUFFER_INDEX_COUNT = 14             // Number of constant-buffer slots. D3D11 allows only b0 to b13, so a new slot cannot be added beyond this
 	};
 
 	// Sampler slots beyond those that share the index of a TXUNIT. The value must match the sNN register in mplat.types.hlsl
@@ -98,7 +99,18 @@ namespace Rococo::Graphics
 		TXUNIT_DOLL_HAIR_PALETTE = 29,
 
 		// Per-frame Phong tessellation control points (positions, smooth normals, shading normals) bound as a structured buffer SRV to the vertex shader
-		TXUNIT_PHONG_CONTROL_POINTS = 30
+		TXUNIT_PHONG_CONTROL_POINTS = 30,
+
+		// The centreline samples and frames of the Braid Editor bundles, bound as a structured buffer to the vertex shader hair.fibres.vs
+		TXUNIT_HAIR_FIBRE_SAMPLES = 31,
+
+		// The per-fibre offsets and variation of the Braid Editor, bound as a structured buffer to the vertex shader hair.fibres.vs
+		TXUNIT_HAIR_FIBRE_DESCS = 32,
+
+		// One HairFibreDrawParams record for the Braid Editor fibres, read by hair.fibres.vs and hair.fibres.ps. A structured buffer because every constant-buffer slot is in use
+		TXUNIT_HAIR_FIBRE_PARAMS = 33,
+
+		TXUNIT_COUNT = 34                    // Number of texture unit slots reserved up to the last TXUNIT
 	};
 
 	namespace Fonts

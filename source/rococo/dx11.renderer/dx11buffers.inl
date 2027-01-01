@@ -1,7 +1,10 @@
 #include <limits>
+#include <rococo.renderer.types.h>
 
 namespace Rococo::DX11
 {
+	static_assert(Rococo::Graphics::CBUFFER_INDEX_COUNT <= D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT, "CBUFFER_INDEX has more constant-buffer slots than Direct3D 11 allows");
+	static_assert(Rococo::Graphics::TXUNIT_COUNT <= D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT, "TXUNIT has more shader resource slots than Direct3D 11 allows");
 	inline void CopyStructureToBuffer(ID3D11DeviceContext& dc, ID3D11Buffer* dest, const void* src, size_t nBytes)
 	{
 		D3D11_MAPPED_SUBRESOURCE bufferMap;
@@ -125,18 +128,29 @@ namespace Rococo::DX11
 			NameDX11Object(dx11Buffer, debugName);
 		}
 
+		static void CheckConstantBufferIndex(int constantIndex)
+		{
+			if (constantIndex < 0 || constantIndex >= D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT)
+			{
+				Throw(E_INVALIDARG, "Constant buffer slot %d is out of range. Direct3D 11 allows slots 0 to %d", constantIndex, D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT - 1);
+			}
+		}
+
 		void AssignToPS(int constantIndex) override
 		{
+			CheckConstantBufferIndex(constantIndex);
 			dc.PSSetConstantBuffers(constantIndex, 1, &dx11Buffer);
 		}
 
 		void AssignToGS(int constantIndex) override
 		{
+			CheckConstantBufferIndex(constantIndex);
 			dc.GSSetConstantBuffers(constantIndex, 1, &dx11Buffer);
 		}
 
 		void AssignToVS(int constantIndex) override
 		{
+			CheckConstantBufferIndex(constantIndex);
 			dc.VSSetConstantBuffers(constantIndex, 1, &dx11Buffer);
 		}
 

@@ -28,10 +28,10 @@ struct HairFibreDesc
     float pad;
 };
 
-StructuredBuffer<HairFibreSample> fibreSamples : register(t31);
-StructuredBuffer<HairFibreDesc> fibreDescs : register(t32);
+StructuredBuffer<HairFibreSample> fibreSamples : register(t31); // TXUNIT_HAIR_FIBRE_SAMPLES
+StructuredBuffer<HairFibreDesc> fibreDescs : register(t32);   // TXUNIT_HAIR_FIBRE_DESCS
 
-cbuffer HairFibreParams : register(b14)
+struct HairFibreDrawParams
 {
     uint sampleCount;
     uint lengthSegments;
@@ -44,7 +44,14 @@ cbuffer HairFibreParams : register(b14)
     float4 rootColour;
     float4 tipColour;
     float4 variationColour;
+    float strays;
+    float pad0;
+    float pad1;
+    float pad2;
 };
+
+// t33 is TXUNIT_HAIR_FIBRE_PARAMS. One record, read by both fibre shaders
+StructuredBuffer<HairFibreDrawParams> fibreParams : register(t33);
 
 struct FibrePixel
 {
@@ -55,6 +62,7 @@ struct FibrePixel
     float along : TEXCOORD3;
     nointerpolation float variation : TEXCOORD4;
     nointerpolation float shade : TEXCOORD5;
+    nointerpolation float coverage : TEXCOORD6;
 };
 
 static const float TWO_PI_F = 6.28318530718f;
@@ -65,13 +73,13 @@ float Hash01(float seed, float salt)
     return frac(x);
 }
 
-void FibrePoint(HairFibreDesc fibre, uint sampleIndex, out float3 world, out float3 tangent, out float3 outward)
+void FibrePoint(HairFibreDrawParams fp, HairFibreDesc fibre, uint sampleIndex, out float3 world, out float3 tangent, out float3 outward)
 {
-    uint index = fibre.bundle * sampleCount + sampleIndex;
+    uint index = fibre.bundle * fp.sampleCount + sampleIndex;
     HairFibreSample s = fibreSamples[index];
-    float t = sampleCount > 1 ? (float)sampleIndex / (float)(sampleCount - 1) : 0.0f;
+    float t = fp.sampleCount > 1 ? (float)sampleIndex / (float)(fp.sampleCount - 1) : 0.0f;
 
-    float twist = twistTurns * TWO_PI_F * t + fibre.seed * TWO_PI_F;
+    float twist = fp.twistTurns * TWO_PI_F * t + fibre.seed * TWO_PI_F;
     float c, sn;
     sincos(twist, sn, c);
     float on = fibre.offsetN * c - fibre.offsetB * sn;
@@ -85,10 +93,25 @@ void FibrePoint(HairFibreDesc fibre, uint sampleIndex, out float3 world, out flo
 
     float tip = smoothstep(0.72f, 1.0f, t);
     float flyAngle = fibre.fly * TWO_PI_F;
-    on += flyMetres * tip * tip * cos(flyAngle) / max(s.radiusN, 1.0e-5f);
-    ob += flyMetres * tip * tip * sin(flyAngle) / max(s.radiusB, 1.0e-5f);
+    on += fp.flyMetres * tip * tip * cos(flyAngle) / max(s.radiusN, 1.0e-5f);
+    ob += fp.flyMetres * tip * tip * sin(flyAngle) / max(s.radiusB, 1.0e-5f);
 
-    float3 offset = s.normal * (on * s.radiusN + noiseMetres * n1) + s.binormal * (ob * s.radiusB + noiseMetres * n2);
+    // pad 1: a stray fibre drifts sideways along its length. pad 2: an outer fibre lifts away and returns, a small loop
+    if (fibre.pad > 0.5f && fibre.pad < 1.5f)
+    {
+        float drift = fp.strays * 0.0014f;
+        on += drift * sin(t * 5.5f + fibre.seed * 21.0f) / max(s.radiusN, 1.0e-5f);
+        ob += drift * sin(t * 4.0f + fibre.seed * 13.0f) / max(s.radiusB, 1.0e-5f);
+    }
+    else if (fibre.pad > 1.5f)
+    {
+        float loop = sin(3.14159265f * saturate((t - 0.25f) / 0.7f));
+        float lift = fp.strays * 0.0035f * loop * loop;
+        on += lift * cos(flyAngle) / max(s.radiusN, 1.0e-5f);
+        ob += lift * sin(flyAngle) / max(s.radiusB, 1.0e-5f);
+    }
+
+    float3 offset = s.normal * (on * s.radiusN + fp.noiseMetres * n1) + s.binormal * (ob * s.radiusB + fp.noiseMetres * n2);
     world = s.centre + offset;
     tangent = s.tangent;
     float3 radial = offset;
@@ -97,23 +120,24 @@ void FibrePoint(HairFibreDesc fibre, uint sampleIndex, out float3 world, out flo
 
 FibrePixel main(uint vertexId : SV_VertexID)
 {
+    HairFibreDrawParams fp = fibreParams[0];
     uint vertsPerSegment = 6;
-    uint segments = max(lengthSegments, 1u);
+    uint segments = max(fp.lengthSegments, 1u);
     uint vertsPerFibre = segments * vertsPerSegment;
     uint fibreIndex = vertexId / vertsPerFibre;
     uint local = vertexId - fibreIndex * vertsPerFibre;
     uint segment = local / vertsPerSegment;
     uint corner = local - segment * vertsPerSegment;
 
-    HairFibreDesc fibre = fibreDescs[min(fibreIndex, max(fibreCount, 1u) - 1u)];
+    HairFibreDesc fibre = fibreDescs[min(fibreIndex, max(fp.fibreCount, 1u) - 1u)];
 
     uint sampleA = segment;
-    uint sampleB = min(segment + 1, sampleCount - 1);
+    uint sampleB = min(segment + 1, fp.sampleCount - 1);
 
     float3 p0, t0, n0;
     float3 p1, t1, n1;
-    FibrePoint(fibre, sampleA, p0, t0, n0);
-    FibrePoint(fibre, sampleB, p1, t1, n1);
+    FibrePoint(fp, fibre, sampleA, p0, t0, n0);
+    FibrePoint(fp, fibre, sampleB, p1, t1, n1);
 
     bool atEnd = (corner == 2 || corner == 5);
     bool positiveSide = (corner == 1 || corner == 4 || corner == 5);
@@ -124,20 +148,87 @@ FibrePixel main(uint vertexId : SV_VertexID)
     float3 p = atEnd ? p1 : p0;
     float3 tangent = normalize(atEnd ? t1 : t0);
     float3 outward = atEnd ? n1 : n0;
+    HairFibreSample selfSample = fibreSamples[fibre.bundle * fp.sampleCount + (atEnd ? sampleB : sampleA)];
+    float sRadius = max(selfSample.radiusN, selfSample.radiusB);
 
     float3 toEye = global.eye.xyz - p;
     float3 side = cross(tangent, toEye);
     float sideLen = length(side);
     side = sideLen > 1.0e-8f ? side / sideLen : normalize(cross(tangent, float3(0, 0, 1)) + float3(1, 0, 0));
-    p += side * (positiveSide ? ribbonHalfWidth : -ribbonHalfWidth);
+    // Keep a ribbon at least about 0.6 pixel wide in screen space. A 0.08 mm fibre is otherwise sub-pixel and misses pixel centres.
+    float halfWidth = fp.ribbonHalfWidth;
+    float coverage = 1.0f;
+    float4 clipCentre = Project_World_To_Screen(float4(p, 1.0f));
+    float4 clipSide = Project_World_To_Screen(float4(p + side * fp.ribbonHalfWidth, 1.0f));
+    if (clipCentre.w > 1.0e-5f && clipSide.w > 1.0e-5f)
+    {
+        float2 ndcCentre = clipCentre.xy / clipCentre.w;
+        float2 ndcSide = clipSide.xy / clipSide.w;
+        float2 pixelDelta = (ndcSide - ndcCentre) * float2(0.5f / max(global.guiScale.OOScreenWidth, 1.0e-6f), 0.5f / max(global.guiScale.OOScreenHeight, 1.0e-6f));
+        float pixelHalf = length(pixelDelta);
+        const float minHalfPixels = 0.6f;
+        if (pixelHalf < minHalfPixels)
+        {
+            float scale = pixelHalf > 1.0e-5f ? minHalfPixels / pixelHalf : 8.0f;
+            scale = min(scale, 8.0f);
+            halfWidth *= scale;
+            coverage = saturate(pixelHalf / minHalfPixels);
+        }
+    }
+
+    p += side * (positiveSide ? halfWidth : -halfWidth);
 
     FibrePixel o;
     o.position = Project_World_To_Screen(float4(p, 1.0f));
+    o.coverage = coverage;
     o.worldPosition = p;
     o.tangent = tangent;
     o.normal = outward;
-    o.along = sampleCount > 1 ? (float)(atEnd ? sampleB : sampleA) / (float)(sampleCount - 1) : 0.0f;
+    o.along = fp.sampleCount > 1 ? (float)(atEnd ? sampleB : sampleA) / (float)(fp.sampleCount - 1) : 0.0f;
     o.variation = fibre.variation;
-    o.shade = fibre.shade;
+
+    // Inner fibres sit deeper in the bundle ellipse, so they are darker
+    float radial = saturate(sqrt(fibre.offsetN * fibre.offsetN + fibre.offsetB * fibre.offsetB));
+    float shade = fibre.shade * lerp(0.52f, 1.0f, radial);
+
+    // Crossing occlusion: another bundle lying outward of this fibre darkens it
+    uint bundles = max(fp.bundleCount, 1u);
+    uint here = atEnd ? sampleB : sampleA;
+    for (uint ob = 0; ob < bundles; ob++)
+    {
+        if (ob == fibre.bundle) continue;
+        float best = 1.0e9f;
+        float3 bestCentre = p;
+        float bestRadius = 0.0f;
+        int j0 = (int)here - 3;
+        int j1 = (int)here + 3;
+        for (int j = j0; j <= j1; j++)
+        {
+            uint jj = (uint)clamp(j, 0, (int)fp.sampleCount - 1);
+            HairFibreSample other = fibreSamples[ob * fp.sampleCount + jj];
+            float3 d = other.centre - p;
+            float dist2 = dot(d, d);
+            if (dist2 < best)
+            {
+                best = dist2;
+                bestCentre = other.centre;
+                bestRadius = max(other.radiusN, other.radiusB);
+            }
+        }
+        float dist = sqrt(best);
+        float reach = max(bestRadius + max(sRadius, 1.0e-5f), 1.0e-4f) * 1.35f;
+        if (dist < reach && dist > 1.0e-6f)
+        {
+            float3 toward = (bestCentre - p) / dist;
+            float align = dot(toward, outward);
+            if (align > 0.05f)
+            {
+                float closeness = saturate(1.0f - dist / reach);
+                shade *= lerp(1.0f, 0.42f, closeness * saturate(align));
+            }
+        }
+    }
+
+    o.shade = shade;
     return o;
 }

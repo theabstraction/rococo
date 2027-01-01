@@ -102,6 +102,10 @@ float3 GetHairSheen(float3 T, float3 N, float3 incident, float3 Ldir, float3 alb
 
     // A wrapped N.L, so the sheen fades across the card rather than stopping at its silhouette, and is dark on the side away from the light
     float wrap = saturate((0.5f - dot(N, Ldir)) / 1.5f);
+    // Small stable sparkle on the coloured lobe, from the strand direction, so neighbouring fibres glint differently
+    float sparkle = frac(sin(dot(T, float3(12.9898f, 78.233f, 37.719f))) * 43758.5453f);
+    secondary *= lerp(0.82f, 1.22f, sparkle);
+
     return sheen.x * wrap * (primary * primaryTint + 0.5f * secondary * albedo);
 }
 

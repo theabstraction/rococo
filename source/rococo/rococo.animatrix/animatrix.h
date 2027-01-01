@@ -2023,6 +2023,7 @@ namespace Rococo::Animatrix
 		int32 radialSegments = 12;     // 6 .. 24 sides around each tube circumference
 		int32 fibresPerBundle = 1000;  // 50 .. 5000 fibres distributed over each bundle ellipse
 		bool showFibres = true;        // true draws GPU fibres, false keeps the flat tube debug view
+		float strays = 0.35f;          // 0 .. 1 amount of stray drift and flyaway lift. Not saved
 	};
 
 	struct BraidEditorTelemetry
@@ -2751,7 +2752,8 @@ namespace Rococo::Animatrix
 		ShirtBoningStiffness = 183,          // 0 to 1, solver stiffness of the ~1 cm boning band along active shirt seams
 		ShirtSeamDepth = 184,                // 0 to 0.006 m (0 to 6 mm), valley-and-puff relief along active shirt boning seams
 		BraidFibreCount = 185,               // 50 to 5000 fibres per braid bundle
-		Count = 186
+		BraidStrays = 186,                   // 0 to 1 stray drift and flyaway lift
+		Count = 187
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range

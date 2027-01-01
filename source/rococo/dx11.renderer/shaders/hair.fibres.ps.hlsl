@@ -4,7 +4,7 @@
 #include "mplat.api.hlsl"
 #include "hair.api.hlsl"
 
-cbuffer HairFibreParams : register(b14)
+struct HairFibreDrawParams
 {
     uint sampleCount;
     uint lengthSegments;
@@ -17,7 +17,14 @@ cbuffer HairFibreParams : register(b14)
     float4 rootColour;
     float4 tipColour;
     float4 variationColour;
+    float strays;
+    float pad0;
+    float pad1;
+    float pad2;
 };
+
+// t33 is TXUNIT_HAIR_FIBRE_PARAMS. One record, read by both fibre shaders
+StructuredBuffer<HairFibreDrawParams> fibreParams : register(t33);
 
 struct FibrePixel
 {
@@ -28,12 +35,22 @@ struct FibrePixel
     float along : TEXCOORD3;
     nointerpolation float variation : TEXCOORD4;
     nointerpolation float shade : TEXCOORD5;
+    nointerpolation float coverage : TEXCOORD6;
 };
 
 GBufferOutput main(FibrePixel p)
 {
-    float3 along = lerp(rootColour.rgb, tipColour.rgb, saturate(p.along));
-    float3 colour = lerp(along, variationColour.rgb, saturate(p.variation)) * p.shade;
+    HairFibreDrawParams fp = fibreParams[0];
+    // Widened sub-pixel fibres keep their density by dropping pixels in a stable screen dither
+    float dither = frac(52.9829189f * frac(dot(p.position.xy, float2(0.06711056f, 0.00583715f))));
+    if (p.coverage < 0.999f && dither > p.coverage) discard;
+
+    // Gentle root-to-tip gradient, plus a small per-fibre hue and value jitter. variation and shade are hashes in 0..1
+    float3 colour = lerp(fp.rootColour.rgb, fp.tipColour.rgb, saturate(p.along));
+    float hue = (p.variation - 0.5f) * 0.10f;
+    colour.r *= 1.0f + hue;
+    colour.b *= 1.0f - hue;
+    colour *= lerp(0.94f, 1.06f, saturate(p.shade));
 
     float3 N = p.normal;
     float3 toEye = global.eye.xyz - p.worldPosition;
