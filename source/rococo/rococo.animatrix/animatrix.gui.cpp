@@ -4613,8 +4613,30 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			return !cr.row->Panel().IsCollapsedOrAncestorCollasped();
 		}
 
+		// The visible part of the scrolling clothing panel. Rows scrolled out of it keep their rectangles above or below it,
+		// but the viewport clips them, so neither their dimming nor their input blocking may reach the toolbar or the title
+		GuiRect ClothingClipRect() const
+		{
+			if (clothingViewport)
+			{
+				GuiRect clip = clothingViewport->Panel().AbsRect();
+				IGRPanel* clipPanel = clothingViewport->ClientArea().Panel().Parent();
+				if (clipPanel)
+				{
+					const GuiRect inner = clipPanel->AbsRect();
+					clip.left = max(clip.left, inner.left);
+					clip.top = max(clip.top, inner.top);
+					clip.right = min(clip.right, inner.right);
+					clip.bottom = min(clip.bottom, inner.bottom);
+				}
+				return clip;
+			}
+			return clothingPanel ? clothingPanel->Panel().AbsRect() : GuiRect{ 0, 0, 0, 0 };
+		}
+
 		bool IsOverLockedClothing(Vec2i p) const
 		{
+			if (!IsInside(ClothingClipRect(), p)) return false;
 			for (int32 i = 0; i < clothingRowCount; i++)
 			{
 				if (IsRowLocked(clothingRows[i]) && IsInside(clothingRows[i].row->Panel().AbsRect(), p))
@@ -5992,12 +6014,18 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			if (!any) return;
 
 			g.SetNormalBitmapRendering();
+			const GuiRect clip = ClothingClipRect();
 			RGBAb dim(16, 16, 20, 150);
 			Graphics::SpriteVertexData sprite{ 1.0f, 0, 0, 0 }; // The vertex colour, not a bitmap
 			for (int32 i = 0; i < clothingRowCount; i++)
 			{
 				if (!IsRowLocked(clothingRows[i])) continue;
 				GuiRect r = clothingRows[i].row->Panel().AbsRect();
+				r.left = max(r.left, clip.left);
+				r.top = max(r.top, clip.top);
+				r.right = min(r.right, clip.right);
+				r.bottom = min(r.bottom, clip.bottom);
+				if (r.right <= r.left || r.bottom <= r.top) continue;
 				float x0 = (float)r.left, y0 = (float)r.top, x1 = (float)r.right, y1 = (float)r.bottom;
 				Graphics::GuiVertex quad[6] =
 				{
