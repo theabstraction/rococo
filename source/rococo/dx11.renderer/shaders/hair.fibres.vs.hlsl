@@ -48,6 +48,7 @@ struct HairFibreDrawParams
     float pad0;
     float pad1;
     float pad2;
+    uint drawStart; // Added to SV_VertexID, because D3D11 Draw leaves SV_VertexID starting at 0 whatever StartVertexLocation is
 };
 
 // t33 is TXUNIT_HAIR_FIBRE_PARAMS. One record, read by both fibre shaders
@@ -64,6 +65,11 @@ struct FibrePixel
     nointerpolation float shade : TEXCOORD5;
     nointerpolation float coverage : TEXCOORD6;
     nointerpolation float detail : TEXCOORD7;
+    float across : TEXCOORD8;                          // -1 to 1 across the ribbon, for the soft edge
+    nointerpolation float pixelHalf : TEXCOORD9;       // Geometric half width of the fibre, pixels
+    nointerpolation float drawnHalf : TEXCOORD10;      // Half width actually drawn, pixels, including the soft margin
+    nointerpolation float strayFade : TEXCOORD11;      // 1 for ordinary fibres, falling toward 0 along a stray
+    nointerpolation float passMode : TEXCOORD12;       // 1 opaque dithered path, 2 opaque cores, 3 blended edges
 };
 
 static const float TWO_PI_F = 6.28318530718f;
@@ -86,7 +92,7 @@ float Hash01(float seed, float salt)
     return frac(x);
 }
 
-void FibrePoint(HairFibreDrawParams fp, HairFibreDesc fibre, uint sampleIndex, out float3 world, out float3 tangent, out float3 outward)
+void FibrePoint(HairFibreDrawParams fp, HairFibreDesc fibre, uint sampleIndex, out float3 world, out float3 tangent, out float3 outward, out float strayLift, out float strayKindOut)
 {
     uint index = fibre.bundle * fp.sampleCount + sampleIndex;
     HairFibreSample s = fibreSamples[index];
@@ -95,6 +101,7 @@ void FibrePoint(HairFibreDrawParams fp, HairFibreDesc fibre, uint sampleIndex, o
     // pad stores the stray kind (0, 1 or 2) plus 4 times the clump index
     float clumpIndex = floor(fibre.pad * 0.25f + 0.001f);
     float strayKind = fibre.pad - 4.0f * clumpIndex;
+    strayKindOut = strayKind; // Not reset below, unlike strayLift
 
     float clumpCount = max(fp.pad0, 1.0f);
     float clumpRadius = sqrt((clumpIndex + 0.5f) / clumpCount);
@@ -136,41 +143,102 @@ void FibrePoint(HairFibreDrawParams fp, HairFibreDesc fibre, uint sampleIndex, o
 
     float tip = smoothstep(0.72f, 1.0f, t);
     float flyAngle = fibre.fly * TWO_PI_F;
+    strayLift = 0.0f; // Metres a stray has moved away from its place in the bundle, used to fade it
     on += fp.flyMetres * tip * tip * cos(flyAngle) / max(s.radiusN, 1.0e-5f);
     ob += fp.flyMetres * tip * tip * sin(flyAngle) / max(s.radiusB, 1.0e-5f);
 
-    // pad 1: a stray fibre drifts sideways along its length. pad 2: an outer fibre lifts away and returns, a small loop
+    // Strays stay close to the bundle, at most about 1.5 mm from where they would otherwise lie, and are short.
+    // pad 1: a stray fibre drifts slightly sideways. pad 2: an outer fibre lifts away and settles back over a short stretch, not a long loop
     if (strayKind > 0.5f && strayKind < 1.5f)
     {
-        float drift = fp.strays * 0.0014f;
-        on += drift * sin(t * 5.5f + fibre.seed * 21.0f) / max(s.radiusN, 1.0e-5f);
-        ob += drift * sin(t * 4.0f + fibre.seed * 13.0f) / max(s.radiusB, 1.0e-5f);
+        float drift = fp.strays * 0.0008f;
+        float dn = drift * sin(t * 11.0f + fibre.seed * 21.0f);
+        float db = drift * sin(t * 9.0f + fibre.seed * 13.0f);
+        strayLift = length(float2(dn, db));
+        on += dn / max(s.radiusN, 1.0e-5f);
+        ob += db / max(s.radiusB, 1.0e-5f);
     }
     else if (strayKind > 1.5f)
     {
-        float loop = sin(3.14159265f * saturate((t - 0.25f) / 0.7f));
-        float lift = fp.strays * 0.0035f * loop * loop;
+        float centre = 0.15f + 0.7f * fibre.fly;
+        float u = saturate(1.0f - abs(t - centre) / 0.09f);
+        float bump = u * u * (3.0f - 2.0f * u);
+        float lift = fp.strays * 0.0015f * bump;
+        strayLift = lift;
         on += lift * cos(flyAngle) / max(s.radiusN, 1.0e-5f);
         ob += lift * sin(flyAngle) / max(s.radiusB, 1.0e-5f);
     }
 
+    // Camera-facing side of this bundle along its depth axis, and how far this fibre lies toward that side
+    float3 toEyeHere = global.eye.xyz - s.centre;
+    float depthFacing = dot(s.binormal, toEyeHere);
+    float camSign = depthFacing >= 0.0f ? 1.0f : -1.0f;
+
+    // Clumps on the camera-facing side of the bundle are drawn together along the depth axis, so the shadowed bundle behind
+    // shows through fewer gaps. The lateral edges keep their separation, which carries the texture there
+    if (s.pad1 > 0.5f && strayKind < 0.5f)
+    {
+        const float FIBRE_OUTER_CLUMP_PULL = 0.40f; // Fraction of the depth offset removed at the camera-facing surface
+        float camSide = saturate(ob * camSign);
+        float lateralEdge = smoothstep(0.55f, 0.95f, abs(on));
+        ob *= 1.0f - FIBRE_OUTER_CLUMP_PULL * camSide * (1.0f - lateralEdge);
+    }
+
+    // Crisp tucks. pad0 is a signed crossing weight from the CPU: its size grows smoothly toward a crossing, and its sign
+    // says which side of the overlapping neighbour this bundle lies on (+1 on the +y side of it).
+    // The bundle behind the neighbour, seen from the eye, is compressed along the depth axis so all its fibres tuck together.
+    // The bundle in front is left full
+    float overWeight = 0.0f;
+    if (s.pad1 > 0.5f)
+    {
+        const float FIBRE_TUCK_DEPTH_SCALE = 0.28f; // Depth spread kept by the under-going bundle at the middle of a crossing
+        float crossing = abs(s.pad0);
+        float eyeSide = global.eye.y - s.centre.y; // Positive when the eye is on the +y side of the braid
+        bool onPlusY = s.pad0 > 0.0f;
+        bool eyeOnPlusY = eyeSide > 0.0f;
+        bool behind = onPlusY != eyeOnPlusY; // On the +y side while the eye is on -y, or the reverse, means farther from the eye
+        if (behind)
+        {
+            ob *= lerp(1.0f, FIBRE_TUCK_DEPTH_SCALE, crossing);
+        }
+        else
+        {
+            overWeight = crossing;
+        }
+    }
+
     float3 offset = s.normal * (on * s.radiusN + fp.noiseMetres * n1) + s.binormal * (ob * s.radiusB + fp.noiseMetres * n2);
     world = s.centre + offset;
+
+    // The overlying bundle lifts slightly toward the eye along the depth axis, so it visibly presses over the tuck
+    if (overWeight > 0.0f)
+    {
+        const float FIBRE_OVER_LIFT = 0.00045f; // Metres, lift of the overlying bundle toward the eye at the middle of a crossing
+        float eyeDepth = global.eye.y - s.centre.y;
+        world.y += (eyeDepth >= 0.0f ? 1.0f : -1.0f) * FIBRE_OVER_LIFT * overWeight;
+    }
     tangent = s.tangent;
     float3 radial = offset;
     outward = dot(radial, radial) > 1.0e-12f ? normalize(radial) : s.normal;
 }
 
-FibrePixel main(uint vertexId : SV_VertexID)
+FibrePixel main(uint rawVertexId : SV_VertexID)
 {
     HairFibreDrawParams fp = fibreParams[0];
+    uint vertexId = rawVertexId + fp.drawStart;
+    // Vertices are laid out by bundle, then segment, then fibre, so the renderer can draw one bundle's fibres over a range of segments
+    // with Draw(count, start). That lets it draw the bundles of each stretch back to front
     uint vertsPerSegment = 6;
     uint segments = max(fp.lengthSegments, 1u);
-    uint vertsPerFibre = segments * vertsPerSegment;
-    uint fibreIndex = vertexId / vertsPerFibre;
-    uint local = vertexId - fibreIndex * vertsPerFibre;
-    uint segment = local / vertsPerSegment;
-    uint corner = local - segment * vertsPerSegment;
+    uint bundleTotal = max(fp.bundleCount, 1u);
+    uint fibresPerBundle = max(fp.fibreCount / bundleTotal, 1u);
+    uint vertsPerBundleSegment = fibresPerBundle * vertsPerSegment;
+    uint bundleOfVertex = vertexId / (vertsPerBundleSegment * segments);
+    uint local = vertexId - bundleOfVertex * vertsPerBundleSegment * segments;
+    uint segment = local / vertsPerBundleSegment;
+    uint inSegment = local - segment * vertsPerBundleSegment;
+    uint fibreIndex = bundleOfVertex * fibresPerBundle + inSegment / vertsPerSegment;
+    uint corner = inSegment - (inSegment / vertsPerSegment) * vertsPerSegment;
 
     HairFibreDesc fibre = fibreDescs[min(fibreIndex, max(fp.fibreCount, 1u) - 1u)];
 
@@ -179,14 +247,19 @@ FibrePixel main(uint vertexId : SV_VertexID)
 
     float3 p0, t0, n0;
     float3 p1, t1, n1;
-    FibrePoint(fp, fibre, sampleA, p0, t0, n0);
-    FibrePoint(fp, fibre, sampleB, p1, t1, n1);
+    float liftA, liftB;
+    float kindA, kindB;
+    FibrePoint(fp, fibre, sampleA, p0, t0, n0, liftA, kindA);
+    FibrePoint(fp, fibre, sampleB, p1, t1, n1, liftB, kindB);
 
     bool atEnd = (corner == 2 || corner == 5);
     bool positiveSide = (corner == 1 || corner == 4 || corner == 5);
     // corners: 0 start-, 1 start+, 2 end-, 3 end-, 4 start+, 5 end+
     if (corner == 3) atEnd = true;
     if (corner == 3) positiveSide = false;
+
+    float strayLift = atEnd ? liftB : liftA;
+    float strayKind = atEnd ? kindB : kindA;
 
     float3 p = atEnd ? p1 : p0;
     float3 tangent = normalize(atEnd ? t1 : t0);
@@ -198,9 +271,10 @@ FibrePixel main(uint vertexId : SV_VertexID)
     float3 side = cross(tangent, toEye);
     float sideLen = length(side);
     side = sideLen > 1.0e-8f ? side / sideLen : normalize(cross(tangent, float3(0, 0, 1)) + float3(1, 0, 0));
-    // Keep a ribbon at least about 0.6 pixel wide in screen space. A 0.08 mm fibre is otherwise sub-pixel and misses pixel centres.
+    // Screen size of the fibre. A 0.08 mm fibre is usually sub-pixel, so the ribbon is drawn wider, with a margin for a soft edge,
+    // and the pixel shader turns the true width into coverage alpha
     float halfWidth = fp.ribbonHalfWidth;
-    float coverage = 1.0f;
+    float pixelHalf = 1.0f;
     float4 clipCentre = Project_World_To_Screen(float4(p, 1.0f));
     float4 clipSide = Project_World_To_Screen(float4(p + side * fp.ribbonHalfWidth, 1.0f));
     if (clipCentre.w > 1.0e-5f && clipSide.w > 1.0e-5f)
@@ -208,14 +282,27 @@ FibrePixel main(uint vertexId : SV_VertexID)
         float2 ndcCentre = clipCentre.xy / clipCentre.w;
         float2 ndcSide = clipSide.xy / clipSide.w;
         float2 pixelDelta = (ndcSide - ndcCentre) * float2(0.5f / max(global.guiScale.OOScreenWidth, 1.0e-6f), 0.5f / max(global.guiScale.OOScreenHeight, 1.0e-6f));
-        float pixelHalf = length(pixelDelta);
+        pixelHalf = length(pixelDelta);
+    }
+    float drawnHalf = max(pixelHalf + 0.65f, 1.0f);
+    {
+        float scale = pixelHalf > 1.0e-5f ? drawnHalf / pixelHalf : 12.0f;
+        scale = clamp(scale, 1.0f, 12.0f);
+        halfWidth *= scale;
+        drawnHalf = pixelHalf * scale;
+    }
+
+    // Pass mode from pad2: the upload holds 0 for the blended generator view and 1 for the opaque path. The renderer writes 2 or 3 for the two blended passes
+    float passMode = fp.pad2 < 0.5f ? 2.0f : fp.pad2;
+    if (passMode < 1.5f)
+    {
+        // Opaque path: keep the earlier minimum width of 0.6 pixel half-width, and let the pixel shader dither
         const float minHalfPixels = 0.6f;
         if (pixelHalf < minHalfPixels)
         {
             float scale = pixelHalf > 1.0e-5f ? minHalfPixels / pixelHalf : 8.0f;
             scale = min(scale, 8.0f);
-            halfWidth *= scale;
-            coverage = saturate(pixelHalf / minHalfPixels);
+            halfWidth = fp.ribbonHalfWidth * scale;
         }
     }
 
@@ -223,7 +310,20 @@ FibrePixel main(uint vertexId : SV_VertexID)
 
     FibrePixel o;
     o.position = Project_World_To_Screen(float4(p, 1.0f));
-    o.coverage = coverage;
+    o.coverage = passMode < 1.5f ? saturate(pixelHalf / 0.6f) : 1.0f;
+    o.across = positiveSide ? 1.0f : -1.0f;
+    o.pixelHalf = pixelHalf;
+    o.drawnHalf = max(drawnHalf, 1.0e-3f);
+    o.passMode = passMode;
+    // A stray fades toward its tip, and fades where it lifts away, so it reads as a soft flyaway rather than a wire
+    float strayFade = 1.0f;
+    if (strayKind > 0.5f)
+    {
+        float alongHere = fp.sampleCount > 1 ? (float)(atEnd ? sampleB : sampleA) / (float)(fp.sampleCount - 1) : 0.0f;
+        strayFade = 1.0f - 0.8f * smoothstep(0.45f, 1.0f, alongHere);
+        strayFade *= 1.0f - 0.6f * saturate(strayLift / 0.0015f);
+    }
+    o.strayFade = strayFade;
     o.worldPosition = p;
     o.tangent = tangent;
     o.normal = outward;
@@ -232,7 +332,7 @@ FibrePixel main(uint vertexId : SV_VertexID)
 
     // Inner fibres sit deeper in the bundle ellipse, so they are darker
     float radial = saturate(sqrt(fibre.offsetN * fibre.offsetN + fibre.offsetB * fibre.offsetB));
-    float shade = fibre.shade * lerp(0.52f, 1.0f, radial);
+    float shade = fibre.shade * lerp(0.62f, 1.0f, radial);
     float clumpForShade = floor(fibre.pad * 0.25f + 0.001f);
     float clumpShade = Hash01(clumpForShade + 1.0f, (float)fibre.bundle + 3.0f);
 
@@ -243,18 +343,17 @@ FibrePixel main(uint vertexId : SV_VertexID)
     sincos(clumpForShade * 2.39996323f + (float)fibre.bundle * 0.61f, centreSin, centreCos);
     float2 fromClump = float2(fibre.offsetN, fibre.offsetB) - float2(centreCos, centreSin) * centreRadius;
     float clumpDistance = length(fromClump) * sqrt(clumpTotal);
-    float creaseDepth = lerp(0.25f, 0.50f, saturate(fp.pad1));
+    float creaseDepth = lerp(0.14f, 0.30f, saturate(fp.pad1));
     float crease = 1.0f - creaseDepth * smoothstep(0.20f, 1.05f, clumpDistance);
-    float grain = lerp(0.70f, 1.24f, FibreGrain01(fibreIndex));
-    o.detail = crease * grain * lerp(0.92f, 1.08f, clumpShade);
+    float grain = lerp(0.85f, 1.12f, FibreGrain01(fibreIndex));
+    o.detail = crease * grain * lerp(0.95f, 1.05f, clumpShade);
 
-    float innerOcclusion = lerp(0.52f, 1.0f, radial);
+    float innerOcclusion = lerp(0.62f, 1.0f, radial);
     float crossingOcclusion = 1.0f;
 
     // Crossing occlusion: another bundle lying outward of this fibre darkens it
-    uint bundles = max(fp.bundleCount, 1u);
     uint here = atEnd ? sampleB : sampleA;
-    for (uint ob = 0; ob < bundles; ob++)
+    for (uint ob = 0; ob < bundleTotal; ob++)
     {
         if (ob == fibre.bundle) continue;
         float best = 1.0e9f;
@@ -291,7 +390,8 @@ FibrePixel main(uint vertexId : SV_VertexID)
         }
     }
 
-    o.detail *= lerp(0.78f, 1.0f, (innerOcclusion - 0.52f) / 0.48f) * lerp(1.0f, crossingOcclusion, 0.55f);
+    // Ease the inner and crossing shade slightly to lift the mid-tones. The clump creases above keep their strength
+    o.detail *= lerp(0.92f, 1.0f, (innerOcclusion - 0.62f) / 0.38f) * lerp(1.0f, crossingOcclusion, 0.40f);
     o.shade = shade;
     return o;
 }

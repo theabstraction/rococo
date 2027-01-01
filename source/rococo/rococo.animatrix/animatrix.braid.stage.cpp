@@ -72,19 +72,47 @@ namespace Rococo::Animatrix
 			RGBAb(188, 158, 128, 255)
 		};
 
-		constexpr float PLAIT_DEPTH_RATIO = 0.50f;          // Front-to-back amplitude as a fraction of the width amplitude, so the braid is about twice as wide as it is deep
 		constexpr float PLAIT_RATIO_AT_ZERO = 1.00f;        // Strand width-to-thickness ratio when Tightness is 0: a round bundle
 		constexpr float PLAIT_RATIO_CAP = 1.60f;            // Strand width-to-thickness ratio when Tightness is 1, the flattest a plait bundle gets
 		constexpr float PLAIT_ROUNDNESS_RESTORE = 0.65f;    // Fraction of contact compression undone for fully round bundles, less for flatter ones
 		constexpr float PLAIT_WIDE_OF_SPREAD = 0.58f;       // Wide half-axis of a strand, as a fraction of the lateral spread, so neighbouring strands meet
 		constexpr float PLAIT_CONTACT_TOLERANCE = 0.88f;    // Contact squash, as a fraction of the depth gap. Below 1 the crossing strands compress into each other
-		constexpr float PLAIT_SPREAD_OF_WIDTH = 0.65f;      // Default lateral spread as a fraction of the bundle width (2 * tube radius)
-		constexpr float PLAIT_PITCH_OF_WIDTH = 8.0f;        // Default crossing pitch as a multiple of the bundle width. Pitch is the height of one full figure-eight cycle
+		constexpr float PLAIT_SPREAD_OF_WIDTH = 0.50f;      // Default lateral spread as a fraction of the bundle width (2 * tube radius). Half the bundle width puts neighbouring bundles in contact
+		constexpr float PLAIT_PITCH_OF_WIDTH = 4.0f;        // Default crossing pitch as a multiple of the bundle width. Pitch is the height of one full figure-eight cycle
+		constexpr float PLAIT_LOBE_CENTRE_WIDE = 0.92f;     // Wide-axis scale where a strand crosses the middle and tucks under its neighbour
+		constexpr float PLAIT_LOBE_OUTER_WIDE = 0.28f;      // Extra wide-axis scale added toward the outside, so the exposed lobe widens
+		constexpr float PLAIT_LOBE_EDGE_PINCH = 0.10f;      // Fraction of the wide axis removed at the lateral edge, where the bundle folds under
+		constexpr float PLAIT_LOBE_EDGE_ROUND = 0.70f;      // Fraction of the way the thin axis is restored toward the wide axis at that fold, so the fold is rounded
+		constexpr float PLAIT_LOBE_OUTWARD_START = 0.05f;   // Lateral fraction, |x| / spread, where the lobe starts widening toward the outside
+		constexpr float PLAIT_LOBE_OUTWARD_END = 0.82f;     // Lateral fraction where the lobe reaches its full outer width
+		constexpr float PLAIT_LOBE_EDGE_START = 0.86f;      // Lateral fraction where the edge fold starts to pinch and round
 		constexpr float PLAIT_SPREAD_SLIDER_DEFAULT = 0.010f; // Lateral spread slider value that means the derived default
 		constexpr float PLAIT_PITCH_SLIDER_DEFAULT = 0.08f;   // Crossing pitch slider value that means the derived default
 		constexpr int32 BRAID_DENSE_SAMPLES = 4096;          // Dense centreline samples used to place the rendered samples by arc length and curvature
 		constexpr float BRAID_CURVATURE_WEIGHT = 0.012f;   // Metres. Curvature weight, so samples bunch where the centreline turns
 		constexpr float PLAIT_MIN_THIN = 0.0004f;           // Metres, smallest thin half-axis after contact squash
+		constexpr float PLAIT_DEPTH_RATIO_ROUND = 0.50f;    // Depth swing as a fraction of the lateral swing when Flatness is 0, the earlier braid
+		constexpr float PLAIT_DEPTH_RATIO_FLAT = 0.08f;     // Depth swing as a fraction of the lateral swing when Flatness is 1
+		constexpr float PLAIT_SECTION_DEPTH_FLAT = 0.55f;   // Fraction of the front-to-back half-thickness kept when Flatness is 1, so flat plaits have flatter bundles too
+		constexpr float PLAIT_FILL_OF_SPREAD = 1.00f;       // Least wide half-axis of a plait bundle, as a fraction of the lateral spread at that height, so taper cannot open gaps toward the tip
+		constexpr float PLAIT_TUCK_WIDEN = 0.12f;           // Extra wide-axis fraction where a strand crosses the middle and tucks under its neighbour
+		constexpr float PLAIT_CROSS_LATERAL_NEAR = 0.35f;   // Lateral centre separation, in wide half-axes, within which two bundles fully overlap at a crossing
+		constexpr float PLAIT_CROSS_LATERAL_FAR = 1.30f;    // Lateral centre separation, in wide half-axes, beyond which two bundles no longer overlap
+		constexpr float PLAIT_CROSS_DEPTH_NEAR = 0.25f;     // Depth separation of the centres, in thin half-axes, below which neither bundle is clearly over the other
+		constexpr float PLAIT_CROSS_DEPTH_FAR = 0.90f;      // Depth separation of the centres, in thin half-axes, from which one bundle is fully over the other
+
+		// Front-to-back swing of a plait strand, as a fraction of its sideways swing. Lower Flatness keeps the earlier, rounder braid
+		inline float PlaitDepthRatioFor(float flatness)
+		{
+			const float f = clamp(flatness, 0.0f, 1.0f);
+			return PLAIT_DEPTH_RATIO_ROUND + (PLAIT_DEPTH_RATIO_FLAT - PLAIT_DEPTH_RATIO_ROUND) * f;
+		}
+
+		// Scale on the front-to-back half-thickness of a plait bundle for the Flatness slider
+		inline float PlaitSectionDepthScale(float flatness)
+		{
+			return 1.0f + (PLAIT_SECTION_DEPTH_FLAT - 1.0f) * clamp(flatness, 0.0f, 1.0f);
+		}
 		constexpr float FISHTAIL_CROSS_POWER = 0.62f;       // Below 1, so a fishtail strand stays near its side and crosses the middle quickly
 
 		inline bool IsPlaitPattern(EBraidPattern pattern)
@@ -113,7 +141,7 @@ namespace Rococo::Animatrix
 			const float phi = TWO_PI_F * z / s.crossingPitch;
 			// Narrow the lateral spread gently toward the tip so tapered tubes stay snug rather than drifting apart
 			const float spreadAtZ = s.lateralSpread * (1.0f - 0.50f * s.taper * t);
-			const float depthAmp = spreadAtZ * PLAIT_DEPTH_RATIO;
+			const float depthAmp = spreadAtZ * PlaitDepthRatioFor(s.flatness);
 
 			float x = 0.0f;
 			float y = 0.0f;
@@ -235,6 +263,7 @@ namespace Rococo::Animatrix
 				settings.strays = clamp(settings.strays, 0.0f, 1.0f);
 				settings.clumps = clamp(settings.clumps, 10, 20);
 				settings.clumpTightness = clamp(settings.clumpTightness, 0.0f, 1.0f);
+				settings.flatness = clamp(settings.flatness, 0.0f, 1.0f);
 			}
 
 			void BuildFloorMesh()
@@ -403,7 +432,8 @@ namespace Rococo::Animatrix
 				const float flattenRatio = PlaitFlattenRatio(settings.tightness);
 
 				// Spread and pitch sliders are multipliers on values derived from the strand width.
-				// At the slider defaults, spread is 0.65 of the bundle width and pitch is 8 times the bundle width.
+				// At the slider defaults, spread is 0.50 of the bundle width and pitch is 5.2 times the bundle width.
+				// The bundle is then about half the overall braid width, and the shorter pitch gives more crossings per length.
 				// Pitch is one full figure-eight cycle, so a strand crosses the centre twice per pitch.
 				BraidEditorSettings path = settings;
 				if (plait)
@@ -585,7 +615,15 @@ namespace Rococo::Animatrix
 							pBinormals[i] = thinDir;
 
 							const float spreadAtZ = path.lateralSpread * (1.0f - 0.50f * settings.taper * t);
-							float wide = max(rBase, spreadAtZ * PLAIT_WIDE_OF_SPREAD);
+							// Taper shrinks the tube radius faster than the spread, which opened gaps toward the tip. Keep the bundle at least as wide as the spread there
+							float wide = max(max(rBase, spreadAtZ * PLAIT_WIDE_OF_SPREAD), spreadAtZ * PLAIT_FILL_OF_SPREAD);
+							// Lobe profile: narrower where the strand crosses the middle, wider toward the outside, then a small pinch at the lateral edge
+							const float lateral = clamp(fabsf(cPos.x) / max(spreadAtZ, 1.0e-5f), 0.0f, 1.0f);
+							const float outward = SmoothBand(PLAIT_LOBE_OUTWARD_START, PLAIT_LOBE_OUTWARD_END, lateral);
+							const float edgeFold = SmoothBand(PLAIT_LOBE_EDGE_START, 1.0f, lateral);
+							wide *= (PLAIT_LOBE_CENTRE_WIDE + PLAIT_LOBE_OUTER_WIDE * outward) * (1.0f - PLAIT_LOBE_EDGE_PINCH * edgeFold);
+							// Tuck: where the strand crosses the middle it passes under its neighbour, so widen it a little there to fill the crossing
+							wide *= 1.0f + PLAIT_TUCK_WIDEN * (1.0f - SmoothBand(0.0f, 0.45f, lateral));
 							float thin = wide / flattenRatio;
 							const Vec3* pAll = allCentres.data();
 
@@ -658,6 +696,32 @@ namespace Rococo::Animatrix
 							const float thin = pThin[i];
 							const float roundThin = max(thin, pWide[i]);
 							pThin[i] = thin + (roundThin - thin) * restore;
+						}
+
+						// At each lateral edge the bundle turns under, so round that fold after contact has set the thickness
+						for (int32 i = 0; i <= lenSegs; i++)
+						{
+							const float t = pSampleT[i];
+							const float spreadAtZ = path.lateralSpread * (1.0f - 0.50f * settings.taper * t);
+							const float lateral = clamp(fabsf(pCentres[i].x) / max(spreadAtZ, 1.0e-5f), 0.0f, 1.0f);
+							const float edgeFold = SmoothBand(PLAIT_LOBE_EDGE_START, 1.0f, lateral);
+							if (edgeFold > 0.0f)
+							{
+								const float wide = pWide[i];
+								const float thin = pThin[i];
+								const float roundThin = max(thin, wide);
+								pThin[i] = thin + (roundThin - thin) * (PLAIT_LOBE_EDGE_ROUND * edgeFold);
+							}
+						}
+
+						// Flatness also flattens the bundle section front to back, so the plait is wider than it is deep
+						{
+							const float depthScale = PlaitSectionDepthScale(settings.flatness);
+							float* pThinFlat = sectionThin.data();
+							for (int32 i = 0; i <= lenSegs; i++)
+							{
+								pThinFlat[i] = max(PLAIT_MIN_THIN, pThinFlat[i] * depthScale);
+							}
 						}
 					}
 
@@ -765,6 +829,37 @@ namespace Rococo::Animatrix
 						}
 
 						std::swap(pPrev, pCur);
+					}
+				}
+
+				// Plait crossings, for the fibre vertex shader. pad0 is a signed weight, -1 to 1: its size is how strongly this bundle
+				// overlaps another front to back, and its sign says which side of that neighbour this bundle lies on (+1 on the +y side).
+				// The weight falls smoothly with the lateral separation of the centres, which grows with the distance from the crossing along the phase.
+				// pad1 is 1 for a plait, so the shader leaves rope braids alone. The shader decides from the eye which side is behind
+				if (IsPlaitPattern(settings.pattern) && !fibreSamples.empty() && sectionWide.size() >= (size_t)sampleCount && sectionThin.size() >= (size_t)sampleCount)
+				{
+					for (int32 k = 0; k < N; k++)
+					{
+						for (int32 i = 0; i < sampleCount; i++)
+						{
+							HairFibreSample& fs = fibreSamples[(size_t)k * (size_t)sampleCount + (size_t)i];
+							const float wide = max(sectionWide[(size_t)i], 0.0005f);
+							const float thin = max(sectionThin[(size_t)i], 0.0002f);
+							float best = 0.0f;
+							for (int32 m = 0; m < N; m++)
+							{
+								if (m == k) continue;
+								const HairFibreSample& other = fibreSamples[(size_t)m * (size_t)sampleCount + (size_t)i];
+								const float lateral = fabsf(other.centre.x - fs.centre.x);
+								const float depth = fs.centre.y - other.centre.y;
+								const float overlap = 1.0f - SmoothBand(PLAIT_CROSS_LATERAL_NEAR * wide, PLAIT_CROSS_LATERAL_FAR * wide, lateral);
+								const float stacked = SmoothBand(PLAIT_CROSS_DEPTH_NEAR * thin, PLAIT_CROSS_DEPTH_FAR * thin, fabsf(depth));
+								const float w = overlap * stacked;
+								if (w > fabsf(best)) best = depth >= 0.0f ? w : -w;
+							}
+							fs.pad0 = best;
+							fs.pad1 = 1.0f;
+						}
 					}
 				}
 
@@ -903,14 +998,14 @@ namespace Rococo::Animatrix
 				params.ribbonHalfWidth = 0.00004f; // 0.08 mm wide ribbon
 				params.noiseMetres = 0.00025f;
 				params.twistTurns = 0.12f;
-				params.flyMetres = 0.0018f;
+				params.flyMetres = 0.0010f; // Metres, tip flyaway of ordinary fibres, kept within about 1 mm
 				params.rootColour = ColourToVec4(cardSettings.rootColour);
 				params.tipColour = ColourToVec4(cardSettings.tipColour);
 				params.variationColour = ColourToVec4(cardSettings.variationColour);
 				params.strays = clamp(settings.strays, 0.0f, 1.0f);
 				params.pad0 = (float)clamp(settings.clumps, 10, 20); // Clumps per bundle
 				params.pad1 = clamp(settings.clumpTightness, 0.0f, 1.0f); // Pull of each fibre toward its clump centre
-				params.pad2 = 0.0f;
+				params.pad2 = 0.0f; // 0 draws the generator view with alpha blended fibre edges. 1 keeps the opaque dithered path for a later bake
 				fibres->Upload(fibreSamples.data(), (int32)fibreSamples.size(), fibreDescs.data(), fibreCount, params);
 			}
 
@@ -1203,6 +1298,7 @@ namespace Rococo::Animatrix
 				if (!isActive || !settings.showFibres) return;
 				if (IHairFibreRenderer* fibres = platform.graphics.renderer.HairFibres())
 				{
+					fibres->SetEye(focusPoint + OrbitOffset());
 					fibres->Draw();
 				}
 			}
@@ -1227,29 +1323,44 @@ namespace Rococo::Animatrix
 				t.vertexCount = vertexCount;
 				t.lastRebuildMs = lastRebuildMs;
 				t.status = status;
+				float lobesPer10cm = 0.0f;
+				if (IsPlaitPattern(settings.pattern))
+				{
+					const float bundleWidth = 2.0f * max(0.0005f, settings.tubeRadius);
+					const float pitch = max(0.002f, (settings.crossingPitch / PLAIT_PITCH_SLIDER_DEFAULT) * PLAIT_PITCH_OF_WIDTH * bundleWidth);
+					// Each strand reaches each side once per cycle, so a cycle shows two side lobes per strand
+					const float lobes = 2.0f * (float)settings.strandCount;
+					lobesPer10cm = lobes * 0.10f / pitch;
+				}
+
+				const float depthRatio = IsPlaitPattern(settings.pattern) ? PlaitDepthRatioFor(settings.flatness) : 1.0f;
+
 				char buf[256] = {};
 				if (!settings.showFibres)
 				{
-					SafeFormat(buf, "%s | max strand angle %.1f deg", status.c_str(), maxStrandAngleDeg);
+					SafeFormat(buf, "%s | max strand angle %.1f deg | lobes/10cm %.1f | depth/width swing %.2f", status.c_str(), maxStrandAngleDeg, lobesPer10cm, depthRatio);
 				}
 				else
 				{
 					IHairFibreRenderer* fibres = platform.graphics.renderer.HairFibres();
 					if (!fibres)
 					{
-						SafeFormat(buf, "%s | max strand angle %.1f deg | no fibre renderer", status.c_str(), maxStrandAngleDeg);
+						SafeFormat(buf, "%s | max strand angle %.1f deg | lobes/10cm %.1f | depth/width swing %.2f | no fibre renderer", status.c_str(), maxStrandAngleDeg, lobesPer10cm, depthRatio);
 					}
 					else
 					{
 						HairFibreDrawStats stats = fibres->DrawStats();
 						cstr shaderState = stats.shadersReady ? "shaders ok" : (stats.shadersTried ? "shaders missing" : "shaders not loaded yet");
-						SafeFormat(buf, "%s | max strand angle %.1f deg | draws %u, verts %u, %s%s",
+						SafeFormat(buf, "%s | max strand angle %.1f deg | lobes/10cm %.1f | depth/width swing %.2f | draws %u, verts %u, %s%s%s",
 							status.c_str(),
 							maxStrandAngleDeg,
+							lobesPer10cm,
+							depthRatio,
 							stats.drawsIssued,
 							stats.verticesDrawn,
 							shaderState,
-							stats.visible ? "" : ", hidden");
+							stats.visible ? "" : ", hidden",
+							stats.rangesCoverAll ? "" : ", fibre ranges incomplete");
 					}
 				}
 				t.status = buf;

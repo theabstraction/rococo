@@ -36,10 +36,24 @@ float4 main(GPixelSpec spec) : SV_TARGET
     }
 
     float gloss = rawColourWithGloss.w;
+    // Braid fibres store a per-fibre glint in position.w (hair.fibres.ps), because colour.w carries the coverage alpha of the blended fibre edges. All other pixels keep their gloss
+    float fibreGlint = 1.0f;
+    bool isFibrePixel = IsFibreHairPixel(depthY);
+    if (isFibrePixel)
+    {
+        gloss = 0.35f;
+    }
     // The w of the position target is 1 + the emissive of the object, see g.object.ps. 1 means no emission, which is also the clear value
-    float4 positionAndEmission = tx_GBuffer_Position.Sample(spriteSampler, spec.uv);
+    // Loaded, not sampled: the G-buffer is one texel per pixel, and a filtered position would pull in neighbours, whose w is a fibre glint on braid fibres
+    float4 positionAndEmission = tx_GBuffer_Position.Load(int3(spec.position.xy, 0));
     float3 worldPosition = positionAndEmission.xyz;
     float emissive = max(positionAndEmission.w - 1.0f, 0.0f);
+    if (isFibrePixel)
+    {
+        // Loaded, not sampled, so a neighbouring pixel's glint is never filtered in. Fibre pixels do not emit
+        fibreGlint = lerp(0.55f, 1.15f, saturate(tx_GBuffer_Position.Load(int3(spec.position.xy, 0)).w));
+        emissive = 0.0f;
+    }
     float4 normalAndMetalness = tx_GBuffer_Normal.Sample(spriteSampler, spec.uv);
     float3 normal = normalize(normalAndMetalness.xyz);   // bumped
     float metalness = saturate(normalAndMetalness.w);
@@ -97,7 +111,7 @@ float4 main(GPixelSpec spec) : SV_TARGET
             // Fibre pixels have their own bright, narrow white band. Card hair and braided cards keep hairSheen
             if (IsFibreHairPixel(depthY))
             {
-                specular = GetSceneLightFibreSheenG(sceneLights[i], strand, normal, worldPosition, incident, albedo, hairSheen, clarity);
+                specular = GetSceneLightFibreSheenG(sceneLights[i], strand, normal, worldPosition, incident, albedo, hairSheen, clarity, fibreGlint);
             }
             else
             {
@@ -111,10 +125,12 @@ float4 main(GPixelSpec spec) : SV_TARGET
 
     // The environment is added, not blended: it is the light reflected from the surroundings, which the shadow of the light does not block
     float3 reflected = SampleEnvironment(incident, normal, gloss) * Fenv * reflectionScale;
-    // Reduce the broad grey environment reflection on braid fibres, leaving their narrow hair highlight dominant
+    // Braid fibres reflect little of the environment, and what remains takes the colour of the hair rather than the grey of the sky
     if (IsFibreHairPixel(depthY))
     {
-        reflected *= 0.5f;
+        float reflectedLuma = dot(reflected, float3(0.2126f, 0.7152f, 0.0722f));
+        float3 fibreHue = GetFibreHairHue(albedo);
+        reflected = reflectedLuma * fibreHue * 0.10f;
     }
 
     float3 ambient = light.ambient.xyz * diffuseColour * GetAmbientScale(normal, Ng) * ambientScale;

@@ -2028,6 +2028,7 @@ namespace Rococo::Animatrix
 		float strays = 0.35f;          // 0 .. 1 amount of stray drift and flyaway lift. Not saved
 		int32 clumps = 14;             // 10 .. 20 clumps per braid bundle. Not saved
 		float clumpTightness = 0.6f;   // 0 .. 1 pull of each fibre toward its clump centre. Not saved
+		float flatness = 0.65f;        // 0 .. 1 plait flatness. 0 is the earlier depth swing of half the sideways swing, 1 is nearly flat. Not saved
 	};
 
 	struct BraidEditorTelemetry
@@ -2759,7 +2760,8 @@ namespace Rococo::Animatrix
 		BraidStrays = 186,                   // 0 to 1 stray drift and flyaway lift
 		BraidClumps = 187,                   // 10 to 20 clumps per braid bundle
 		BraidClumpTightness = 188,           // 0 to 1 pull of each fibre toward its clump centre
-		Count = 189
+		BraidFlatness = 189,                 // 0 to 1 plait flatness: front-to-back swing and bundle thickness against the sideways swing
+		Count = 190
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range

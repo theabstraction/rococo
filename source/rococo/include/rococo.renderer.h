@@ -546,6 +546,7 @@ namespace Rococo::Graphics
 		float pad0;
 		float pad1;
 		float pad2;
+		uint32 drawStart = 0; // Added to SV_VertexID. D3D11 Draw does not add StartVertexLocation to SV_VertexID, so a range start is passed here
 	};
 
 	struct HairFibreDrawStats
@@ -556,6 +557,7 @@ namespace Rococo::Graphics
 		uint32 drawsIssued = 0;
 		uint32 verticesDrawn = 0;
 		uint32 vertexCount = 0;
+		bool rangesCoverAll = true; // False if the last draw's ranges did not add up to vertexCount in a pass, and everything was drawn in one call instead
 	};
 
 	// Draws braid fibres expanded on the GPU from uploaded samples and fibre records
@@ -563,6 +565,7 @@ namespace Rococo::Graphics
 	{
 		virtual ~IHairFibreRenderer() = default;
 		virtual void Upload(const HairFibreSample* samples, int32 sampleCount, const HairFibreDesc* fibres, int32 fibreCount, const HairFibreDrawParams& params) = 0;
+		virtual void SetEye(cr_vec3 viewEye) = 0; // Eye position used to draw braid fibre bundles back to front
 		virtual void SetVisible(bool isVisible) = 0;
 		virtual void Draw() = 0;
 		virtual HairFibreDrawStats DrawStats() const = 0;

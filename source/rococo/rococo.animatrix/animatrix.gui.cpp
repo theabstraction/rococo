@@ -3452,6 +3452,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddSlider("Tube radius", EAnimatrixSetting::BraidTubeRadius, 0.3, 3.5, 0.05, 0.01, "%.2f cm");
 			AddSlider("Taper", EAnimatrixSetting::BraidTaper, 0.0, 0.95, 0.01, 1.0, "%.2f");
 			AddSlider("Tightness", EAnimatrixSetting::BraidTightness, 0.0, 1.0, 0.01, 1.0, "%.2f");
+			AddSlider("Flatness", EAnimatrixSetting::BraidFlatness, 0.0, 1.0, 0.01, 1.0, "%.2f");
 			AddSlider("Total length", EAnimatrixSetting::BraidTotalLength, 10.0, 120.0, 1.0, 0.01, "%.0f cm");
 
 			AddHeader("Resolution");
@@ -4916,6 +4917,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixSetting::BraidStrays: return braidShown.settings.strays;
 			case EAnimatrixSetting::BraidClumps: return (float)braidShown.settings.clumps;
 			case EAnimatrixSetting::BraidClumpTightness: return braidShown.settings.clumpTightness;
+			case EAnimatrixSetting::BraidFlatness: return braidShown.settings.flatness;
 			case EAnimatrixSetting::WindSpeed: return clothShown.windSpeed;
 			case EAnimatrixSetting::WindYaw: return clothShown.windYaw.degrees;
 			case EAnimatrixSetting::Gustiness: return clothShown.gustiness;

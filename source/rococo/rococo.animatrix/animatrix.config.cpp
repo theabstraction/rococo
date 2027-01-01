@@ -2150,6 +2150,7 @@ namespace Rococo::Animatrix
 	{ "Strays", "How strongly a few braid fibres drift or lift away from the bundle (0 none to 1 full, default 0.35)." },
 	{ "Clumps", "Clumps per braid bundle in the fibre view (10 to 20, default 14)." },
 	{ "Clump tightness", "How strongly braid fibres are pulled toward their clump centre (0 none to 1 full, default 0.6)." },
+	{ "Flatness", "How flat a plait is from front to back, for the plait patterns (0 keeps the earlier depth swing of half the sideways swing, 1 is nearly flat, default 0.65)." },
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");
