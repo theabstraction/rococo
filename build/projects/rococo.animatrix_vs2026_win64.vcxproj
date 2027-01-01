@@ -274,6 +274,11 @@
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
   <ItemGroup>
+    <ProjectReference Include="dx11.hlsl.compiler_vs2026_win64.vcxproj">
+      <Project>{416C9C25-5A3F-11F6-55F7-D89CE0106116}</Project>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <LinkLibraryDependencies>false</LinkLibraryDependencies>
+    </ProjectReference>
     <ProjectReference Include="rococo.graphics_vs2026_win64.vcxproj">
       <Project>{01DD25EE-BA89-FB61-557E-93F45E915B75}</Project>
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>

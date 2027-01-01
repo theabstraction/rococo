@@ -59,18 +59,24 @@ int main(int argc, char* argv[])
 
 
 	bool isInteractive = true;
+	bool forceCompile = false;
 
 	for (int i = 0; i < argc; ++i)
 	{
 		cstr switchString = argv[i];
 		if (Eq(switchString, "-?"))
 		{
-			printf("Usage: %s. Optional switches are:\n\t-? to show this help and\n\t-A for automatic mode (Q does not quit)\n", argv[0]);
+			printf("Usage: %s. Optional switches are:\n\t-? to show this help and\n\t-A for automatic mode (Q does not quit)\n\t-force to compile every shader, even those whose compiled output is up to date\n", argv[0]);
+			printf("\nWithout -force, a shader is compiled only if its output in the target directory is missing,\nor older than the shader or any file it includes, directly or indirectly.\nThe folders come from the user SEXML monitor.shader.\n");
 			return 0;
 		}
 		if (Eq(switchString, "-A"))
 		{
 			isInteractive = false;
+		}
+		if (Eq(switchString, "-force"))
+		{
+			forceCompile = true;
 		}
 	}
 
@@ -80,6 +86,8 @@ int main(int argc, char* argv[])
 		fprintf(stderr, "Could not create shader monitor.");
 		return -1;
 	}
+
+	monitor->SetForceCompile(forceCompile);
 
 	monitor->CompileDirectory(nullptr);
 
@@ -126,5 +134,9 @@ int main(int argc, char* argv[])
 end:
 	SetConsoleMode(hConsoleIn, oldMode);
 
-	return 0;
+	uint64 errors = monitor->ErrorCount();
+	printf("%llu compiled, %llu up to date, %llu errors%s\n", monitor->CompiledCount(), monitor->UpToDateCount(), errors, forceCompile ? " (-force: every shader compiled)" : "");
+
+	// Non-zero when a shader failed to compile or to be saved, so a caller such as Animatrix can tell
+	return errors != 0 ? 1 : 0;
 }

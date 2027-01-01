@@ -67,6 +67,15 @@ namespace Rococo::IO
 
 		virtual uint64 QueueLength() const = 0;
 
+		// By default CompileDirectory compiles a shader only when its output is missing, or older than the shader or than any file it includes, directly or indirectly.
+		// Setting this makes CompileDirectory compile every shader whatever the timestamps
+		virtual void SetForceCompile(bool forceCompile) = 0;
+
+		// Counts since the monitor was created: shaders compiled and written, shaders CompileDirectory found up to date, and compiles or saves that failed
+		virtual uint64 CompiledCount() const = 0;
+		virtual uint64 UpToDateCount() const = 0;
+		virtual uint64 ErrorCount() const = 0;
+
 		// Delete the shader monitor
 		virtual void Free() = 0;
 	};
