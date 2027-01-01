@@ -928,6 +928,17 @@ namespace Rococo::Animatrix
 		Vec3 handSpringVel[2] = {};               // Spring velocity, metres per second
 		Vec3 drawnSkeleton[2] = {};               // Drawn hand offset from the shoulder, skeleton space
 		Vec3 drawnFacing[2] = {};                 // The same offset turned into facing space by lastModel
+		// Per-arm guard motion, left then right: which guard each arm is moving to, how long it still waits to set off, its arc phase and its spring frequency
+		int32 armChase[2] = { 0, 0 };         // Guard index the arm is moving to, -1 for the relaxed arms
+		float armDelay[2] = { 0.0f, 0.0f };   // Seconds until the arm sets off for the guard motion's target, 0 when it is not waiting
+		float armPhase[2] = { 0.0f, 0.0f };   // 0 when the arm set off, 1 when its arc swing is over
+		float armHz[2] = { 0.0f, 0.0f };      // The arm's spring frequency, hertz
+		Vec3 armTarget[2] = {};               // Target offset the arm is moving to, from its shoulder, facing space, before the arc and the twitch
+		float relaxDelay = 0.0f;             // Seconds this fighter holds back a drop or raise of her arms
+		float relaxPendingFor = -1.0f;       // Seconds the distance has asked for the other relaxed state, -1 when it agrees
+		char tauntKind[16] = "None";          // The taunt under way: None, GloveTap, BoxingBeckon, Beckon, Point, Flourish, OpenChest, LowTip or ShoulderRoll
+		float tauntWeight = 0.0f;            // Weight of the taunt under way, 0 to 1
+		float tauntSince = 0.0f;             // Seconds since her last taunt of any kind started
 		float lastModelYawDeg = 0.0f;        // Yaw of lastModel, degrees
 		int32 comboStep = 0;                 // One-two: 0 none, 1 jab, 2 cross
 		char comboStepName[12] = { 0 };

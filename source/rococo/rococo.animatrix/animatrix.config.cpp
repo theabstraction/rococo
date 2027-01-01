@@ -2078,6 +2078,16 @@ namespace
 			else if (Eq(name, "UnarmedOneTwoOpeningMetres")) f.unarmedOneTwoOpeningMetres = clamp(GetFloat(a), 0.0f, 0.30f);
 			else if (Eq(name, "UnarmedRelaxMargin")) f.unarmedRelaxMargin = clamp(GetFloat(a), 0.0f, 3.0f);
 			else if (Eq(name, "UnarmedRelaxSeconds")) f.unarmedRelaxSeconds = clamp(GetFloat(a), 0.05f, 3.0f);
+			else if (Eq(name, "UnarmedArmLagMinSeconds")) f.unarmedArmLagMinSeconds = clamp(GetFloat(a), 0.0f, 1.0f);
+			else if (Eq(name, "UnarmedArmLagMaxSeconds")) f.unarmedArmLagMaxSeconds = clamp(GetFloat(a), 0.0f, 1.0f);
+			else if (Eq(name, "UnarmedArmSpringSpread")) f.unarmedArmSpringSpread = clamp(GetFloat(a), 0.0f, 0.6f);
+			else if (Eq(name, "UnarmedArmArcForward")) f.unarmedArmArcForward = clamp(GetFloat(a), 0.0f, 0.30f);
+			else if (Eq(name, "UnarmedArmArcInward")) f.unarmedArmArcInward = clamp(GetFloat(a), 0.0f, 0.30f);
+			else if (Eq(name, "UnarmedArmArcSeconds")) f.unarmedArmArcSeconds = clamp(GetFloat(a), 0.05f, 2.0f);
+			else if (Eq(name, "UnarmedFighterRelaxDelayMax")) f.unarmedFighterRelaxDelayMax = clamp(GetFloat(a), 0.0f, 2.0f);
+			else if (Eq(name, "UnarmedFighterRelaxSpread")) f.unarmedFighterRelaxSpread = clamp(GetFloat(a), 0.0f, 0.5f);
+			else if (Eq(name, "UnarmedRelaxKickMargin")) f.unarmedRelaxKickMargin = clamp(GetFloat(a), 0.0f, 3.0f);
+			else if (Eq(name, "UnarmedTauntMinSeconds")) f.unarmedTauntMinSeconds = clamp(GetFloat(a), 0.0f, 600.0f);
 			else if (Eq(name, "UnarmedPunchBlockShare")) f.unarmedPunchBlockShare = clamp(GetFloat(a), 0.0f, 1.0f);
 			else if (Eq(name, "UnarmedPunchSlipShare")) f.unarmedPunchSlipShare = clamp(GetFloat(a), 0.0f, 1.0f);
 			else if (Eq(name, "UnarmedUppercutBlockShare")) f.unarmedUppercutBlockShare = clamp(GetFloat(a), 0.0f, 1.0f);

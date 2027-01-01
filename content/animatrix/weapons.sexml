@@ -289,6 +289,16 @@
 	(UnarmedOneTwoOpeningMetres 0.09) // Unarmed one-two: how far the cross is aimed past a guard arm the jab moved, metres
 	(UnarmedRelaxMargin 0.25) // Unarmed only: metres beyond the guard distance at which she drops her arms relaxed by her sides. She raises them again inside the guard distance
 	(UnarmedRelaxSeconds 0.45) // Unarmed only: seconds to ease the relaxed twitches in or out
+	(UnarmedArmLagMinSeconds 0.06) // Unarmed only: seconds the second arm waits after the first before it follows a guard change, drop or raise, at random between these
+	(UnarmedArmLagMaxSeconds 0.20)
+	(UnarmedArmSpringSpread 0.15) // Unarmed only: how far each arm's spring frequency differs from UnarmedGuardSpringHz, as a share of it
+	(UnarmedArmArcForward 0.06) // Unarmed only: metres a hand swings forward at the middle of a large guard change, drop or raise
+	(UnarmedArmArcInward 0.04) // Unarmed only: metres a hand swings inward at the middle of such a change
+	(UnarmedArmArcSeconds 0.45) // Unarmed only: seconds the arc swing lasts after an arm sets off
+	(UnarmedFighterRelaxDelayMax 0.35) // Unarmed only: seconds, up to this, by which a fighter's own timing holds back dropping or raising her arms, so two fighters do not move together
+	(UnarmedFighterRelaxSpread 0.08) // Unarmed only: metres, up to this, by which a fighter's own timing moves the distances at which she drops and raises her arms
+	(UnarmedRelaxKickMargin 0.70) // Unarmed only: metres beyond the opponent's standing reach at which she may drop her arms relaxed, and taunt. Inside it she keeps her guard
+	(UnarmedTauntMinSeconds 30.0) // Unarmed only: seconds from the start of one taunt to the next, of any kind, at least
 	(UnarmedPunchBlockShare 0.40) // Unarmed defence: chance of blocking a straight punch with a guard arm; the rest slips or dodges
 	(UnarmedPunchSlipShare 0.35)
 	(UnarmedUppercutBlockShare 0.55)

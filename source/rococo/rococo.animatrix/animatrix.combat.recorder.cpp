@@ -1313,6 +1313,25 @@ namespace Rococo::Animatrix
 						FormatVec3Attr(b, "DrawnFacingR", ff.drawnFacing[1]);
 						AppendFloatAttr(b, "LastModelYaw", ff.lastModelYawDeg);
 					}
+					if (ff.unarmedMotionLogged)
+					{
+						// Per-arm guard motion: the guard each arm moves to, its wait, its arc phase, its spring frequency and its target
+						b.AddAtomicAttribute("UAChaseL", ff.armChase[0]);
+						b.AddAtomicAttribute("UAChaseR", ff.armChase[1]);
+						AppendFloatAttr(b, "UADelayL", ff.armDelay[0]);
+						AppendFloatAttr(b, "UADelayR", ff.armDelay[1]);
+						AppendFloatAttr(b, "UAPhaseL", ff.armPhase[0]);
+						AppendFloatAttr(b, "UAPhaseR", ff.armPhase[1]);
+						AppendFloatAttr(b, "UAHzL", ff.armHz[0]);
+						AppendFloatAttr(b, "UAHzR", ff.armHz[1]);
+						FormatVec3Attr(b, "UATargetL", ff.armTarget[0]);
+						FormatVec3Attr(b, "UATargetR", ff.armTarget[1]);
+						AppendFloatAttr(b, "UARelaxDelay", ff.relaxDelay);
+						AppendFloatAttr(b, "UARelaxPending", ff.relaxPendingFor);
+					}
+					b.AddStringLiteral("TauntKind", ff.tauntKind);
+					AppendFloatAttr(b, "TauntWeight", ff.tauntWeight);
+					AppendFloatAttr(b, "TauntSince", ff.tauntSince);
 					b.AddStringLiteral("ComboStep", ff.comboStepName);
 					b.AddAtomicAttribute("ComboStepId", ff.comboStep);
 					b.AddStringLiteral("ComboConfirm", ff.comboConfirm);
@@ -1727,6 +1746,21 @@ namespace Rococo::Animatrix
 									ff.drawnFacing[0] = ParseVec3Attr(pdir, "DrawnFacingL");
 									ff.drawnFacing[1] = ParseVec3Attr(pdir, "DrawnFacingR");
 									ff.lastModelYawDeg = ParseFloatAttr(pdir, "LastModelYaw", 0.0f);
+									ff.armChase[0] = ParseIntAttr(pdir, "UAChaseL", 0);
+									ff.armChase[1] = ParseIntAttr(pdir, "UAChaseR", 0);
+									ff.armDelay[0] = ParseFloatAttr(pdir, "UADelayL", 0.0f);
+									ff.armDelay[1] = ParseFloatAttr(pdir, "UADelayR", 0.0f);
+									ff.armPhase[0] = ParseFloatAttr(pdir, "UAPhaseL", 0.0f);
+									ff.armPhase[1] = ParseFloatAttr(pdir, "UAPhaseR", 0.0f);
+									ff.armHz[0] = ParseFloatAttr(pdir, "UAHzL", 0.0f);
+									ff.armHz[1] = ParseFloatAttr(pdir, "UAHzR", 0.0f);
+									ff.armTarget[0] = ParseVec3Attr(pdir, "UATargetL");
+									ff.armTarget[1] = ParseVec3Attr(pdir, "UATargetR");
+									ff.relaxDelay = ParseFloatAttr(pdir, "UARelaxDelay", 0.0f);
+									ff.relaxPendingFor = ParseFloatAttr(pdir, "UARelaxPending", -1.0f);
+									ParseStrAttr(pdir, "TauntKind", ff.tauntKind, sizeof(ff.tauntKind));
+									ff.tauntWeight = ParseFloatAttr(pdir, "TauntWeight", 0.0f);
+									ff.tauntSince = ParseFloatAttr(pdir, "TauntSince", 0.0f);
 									ParseStrAttr(pdir, "ComboStep", ff.comboStepName, sizeof(ff.comboStepName));
 									ff.comboStep = ParseIntAttr(pdir, "ComboStepId", 0);
 									ParseStrAttr(pdir, "ComboConfirm", ff.comboConfirm, sizeof(ff.comboConfirm));

@@ -562,6 +562,23 @@ namespace
 			bool hasShown[2] = { false, false };
 			float lastStep = 1.0f / 60.0f; // Seconds of the last guard-motion step
 			bool hasPrevDrawnFacing = false;
+
+			// Individual arms: each arm follows a change of guard, or a drop or raise of the arms, in its own time, with its own spring
+			// frequency and on its own arc, and each fighter has her own timing, so the arms and the two fighters do not move in lockstep
+			bool hasPersonality = false;   // The fighter's own timing below has been rolled
+			uint32 personalityRng = 1;     // Her own random sequence for arm timing, apart from attackRng
+			float relaxDelay = 0.0f;       // Seconds she waits after the distance says to drop or raise her arms before she does
+			float relaxOutShift = 0.0f;    // Metres added to the distance beyond which she drops her arms
+			float relaxInShift = 0.0f;     // Metres added to the distance inside which she raises them again
+			float relaxPendingFor = -1.0f; // Seconds the distance has asked for the other relaxed state, or -1 while it agrees with isRelaxed
+			bool relaxWanted = false;      // The relaxed state the distance asks for
+			int32 armChase[2] = { -1, -1 }; // The guard each arm, left then right, is moving to, -1 for the relaxed arms
+			float armDelay[2] = { 0.0f, 0.0f };   // Seconds until each arm sets off for toGuard
+			bool armWaiting[2] = { false, false }; // The arm has not yet set off for toGuard
+			float armArcTime[2] = { 0.0f, 0.0f }; // Seconds since each arm set off
+			float armArcSize[2] = { 0.0f, 0.0f }; // Share of the full arc swing for each arm's current move, from how far its target moved
+			float armHzScale[2] = { 1.0f, 1.0f }; // Each arm's spring frequency as a share of UnarmedGuardSpringHz
+			Vec3 armTarget[2];             // Target offset each arm is moving to, facing space, before the arc and the twitch
 		};
 		UnarmedGuardMotion unarmedMotion;
 
@@ -822,7 +839,7 @@ namespace
 			LowTip,
 			ShoulderRoll,
 			GloveTap,    // Unarmed: her gloves tapped together in front of her chest
-			ArmsSpread,  // Unarmed: both arms spread wide, palms up
+			BoxingBeckon, // Unarmed: the lead glove, palm up, curls "come on" twice while the rear glove stays at the chin. Was ArmsSpread, both arms spread wide
 			Count
 		};
 
@@ -838,6 +855,41 @@ namespace
 		};
 		TauntState tauntState;
 		ETauntType lastTauntType = ETauntType::None; // The last taunt she played, so the next one is another
+		float timeSinceTaunt = 1.0e6f;   // Seconds since her last taunt of any kind started, large while she has not taunted
+
+		// Taunt names, for a taunt chosen by name. The old "ArmsSpread" is now the boxing beckon
+		static ETauntType ParseTauntName(cstr name)
+		{
+			static const struct { cstr name; ETauntType type; } table[] = {
+				{ "None", ETauntType::None }, { "Flourish", ETauntType::Flourish }, { "Point", ETauntType::Point },
+				{ "Beckon", ETauntType::Beckon }, { "OpenChest", ETauntType::OpenChest }, { "LowTip", ETauntType::LowTip },
+				{ "ShoulderRoll", ETauntType::ShoulderRoll }, { "GloveTap", ETauntType::GloveTap },
+				{ "BoxingBeckon", ETauntType::BoxingBeckon }, { "ArmsSpread", ETauntType::BoxingBeckon },
+			};
+			if (!name) return ETauntType::Count;
+			for (const auto& e : table)
+			{
+				if (Eq(e.name, name)) return e.type;
+			}
+			return ETauntType::Count; // Unknown
+		}
+
+		static cstr TauntKindName(ETauntType type)
+		{
+			switch (type)
+			{
+			case ETauntType::None:         return "None";
+			case ETauntType::Flourish:     return "Flourish";
+			case ETauntType::Point:        return "Point";
+			case ETauntType::Beckon:       return "Beckon";
+			case ETauntType::OpenChest:    return "OpenChest";
+			case ETauntType::LowTip:       return "LowTip";
+			case ETauntType::ShoulderRoll: return "ShoulderRoll";
+			case ETauntType::GloveTap:     return "GloveTap";
+			case ETauntType::BoxingBeckon: return "BoxingBeckon";
+			default:                       return "Unknown";
+			}
+		}
 
 		// Sportsmanship: the other fighter has been down in a ragdoll longer than RagdollSportSeconds. The victor walks back at a normal pace to a
 		// safe distance out of both fighters' reach, holds there without attacking, and makes a friendly gesture once if the other is still down.
@@ -938,7 +990,7 @@ namespace
 			case ETauntType::LowTip:       return "Unguarded (low tip)";
 			case ETauntType::ShoulderRoll: return "Taunt (shoulder roll)";
 			case ETauntType::GloveTap:     return "Taunt (glove tap)";
-			case ETauntType::ArmsSpread:   return "Taunt (arms spread)";
+			case ETauntType::BoxingBeckon: return "Taunt (come on)";
 			default:                       return "Taunt";
 			}
 		}
@@ -6989,6 +7041,7 @@ namespace
 			}
 			if (strafeState.cooldown > 0.0f) strafeState.cooldown = max(0.0f, strafeState.cooldown - max(0.0f, dt));
 			if (tauntState.cooldown > 0.0f) tauntState.cooldown = max(0.0f, tauntState.cooldown - max(0.0f, dt));
+			timeSinceTaunt = min(timeSinceTaunt + max(0.0f, dt), 1.0e6f);
 
 			// Check facing error to opponent: if off (e.g. after recovery or circling), strafe to correct direction smoothly, before anything else.
 			// An attack still closing the distance, not yet swung, is given up so that she turns first. Not while the other fighter's strike is coming, so that she can parry or evade it
@@ -7054,6 +7107,7 @@ namespace
 				auto* other = OtherFighter();
 				bool opponentThreat = other && (other->isAttacking || other->IsStrikeComing());
 				float abortDist = min(guardStandOff - 0.12f, WeaponTipAheadAtGuard() + 0.42f);
+				if (IsUnarmed()) abortDist = max(abortDist, KickRangeLimit()); // Unarmed: no taunt inside the opponent's kick range
 				if (opponentThreat || (hasPost && baseDist < abortDist) || fabsf(facingErr) > 0.45f ||
 					isAttacking || isWithdrawing || isSwinging || reactiveDefence.phase != EReactiveDefencePhase::Idle)
 				{
@@ -7233,9 +7287,10 @@ namespace
 					if (otherSafeForRangeAct && !isTooClose && !tauntState.isActive && !isSwinging && (!isGuardTransition || IsUnarmed()) &&
 						reactiveDefence.phase == EReactiveDefencePhase::Idle)
 					{
-						// Unarmed: only out of range, where her arms hang relaxed, and while her guard motion is still blending
-						bool guardSettled = IsUnarmed() ? (isSnapped && unarmedMotion.isRelaxed) : (isGuardActive && !isGuardTransition);
-						if (atRange && tauntState.cooldown <= 0.0f && guardSettled)
+						// Unarmed: in guard, outside the opponent's kick range, and at most once per UnarmedTauntMinSeconds
+						bool guardSettled = IsUnarmed() ? (isSnapped && !unarmedMotion.isRelaxed && hasPost && baseDist > KickRangeLimit()) : (isGuardActive && !isGuardTransition);
+						bool tauntRested = !IsUnarmed() || timeSinceTaunt >= max(0.0f, Weapons().fighter.unarmedTauntMinSeconds);
+						if (atRange && tauntState.cooldown <= 0.0f && guardSettled && tauntRested)
 						{
 							float tauntChance = IsUnarmed() ? clamp(Weapons().fighter.unarmedTauntChance, 0.0f, 1.0f) : 0.30f;
 							if (Random::NextFloat(attackRng, 0.0f, 1.0f) < tauntChance)
@@ -8232,6 +8287,63 @@ namespace
 				return TransformDirection(lastModel, skeletonOffset);
 			}
 
+			// The distance to the opponent's post, less her travel, inside which the opponent could reach her with a kick: the opponent's standing reach
+			// (kicks included) plus UnarmedRelaxKickMargin. She keeps her guard, and does not taunt, inside it
+			float KickRangeLimit() const
+			{
+				auto* other = OtherFighter();
+				float reach = (other && other->measuredReach > 0.0f) ? other->measuredReach : measuredReach;
+				if (reach <= 0.0f) reach = 1.02f; // Metres, a standing reach before it is measured
+				return reach + max(0.0f, Weapons().fighter.unarmedRelaxKickMargin);
+			}
+
+			// The next number, 0 to 1, of her own arm-timing sequence
+			float NextArmRandom(UnarmedGuardMotion& m)
+			{
+				m.personalityRng = m.personalityRng * 1664525u + 1013904223u;
+				return (float)(m.personalityRng >> 8) * (1.0f / 16777216.0f);
+			}
+
+			// Rolls her own timing once: how long she holds back a drop or raise of her arms, how far her relax distances move, and each arm's spring frequency
+			void EnsureArmPersonality(UnarmedGuardMotion& m)
+			{
+				if (m.hasPersonality) return;
+				auto& ai = Weapons().fighter;
+				uint32 seed = ai.seed != 0 ? ai.seed : 0x5EED1234u;
+				if (host) seed += OPPONENT_SEED_OFFSET; // The opponent's timing differs from hers even when the seed is 0
+				m.personalityRng = seed * 2654435761u + 0x9E3779B9u;
+				for (int32 k = 0; k < 4; k++) NextArmRandom(m);
+				m.relaxDelay = max(0.0f, ai.unarmedFighterRelaxDelayMax) * NextArmRandom(m);
+				float spread = max(0.0f, ai.unarmedFighterRelaxSpread);
+				m.relaxOutShift = spread * (2.0f * NextArmRandom(m) - 1.0f);
+				m.relaxInShift = spread * (2.0f * NextArmRandom(m) - 1.0f);
+				float hzSpread = clamp(ai.unarmedArmSpringSpread, 0.0f, 0.6f);
+				// One arm a little quicker than the base frequency and the other a little slower, so the two never settle alike
+				float quicker = 0.5f + 0.5f * NextArmRandom(m);
+				int32 fastArm = NextArmRandom(m) < 0.5f ? 0 : 1;
+				m.armHzScale[fastArm] = 1.0f + hzSpread * quicker;
+				m.armHzScale[1 - fastArm] = 1.0f - hzSpread * quicker;
+				m.hasPersonality = true;
+			}
+
+			// A change of the guard motion's target: each arm sets off for it in its own time. One arm, chosen at random, goes at once or nearly so,
+			// and the other follows after UnarmedArmLagMinSeconds to UnarmedArmLagMaxSeconds
+			void ScheduleArmChanges(UnarmedGuardMotion& m)
+			{
+				auto& ai = Weapons().fighter;
+				float lo = clamp(ai.unarmedArmLagMinSeconds, 0.0f, 1.0f);
+				float hi = clamp(ai.unarmedArmLagMaxSeconds, lo, 1.0f);
+				int32 first = NextArmRandom(m) < 0.5f ? 0 : 1;
+				float firstDelay = 0.5f * lo * NextArmRandom(m);
+				float secondDelay = lo + (hi - lo) * NextArmRandom(m);
+				for (int32 i = 0; i < 2; i++)
+				{
+					if (m.armChase[i] == m.toGuard && !m.armWaiting[i]) continue;
+					m.armDelay[i] = (i == first) ? firstDelay : secondDelay;
+					m.armWaiting[i] = true;
+				}
+			}
+
 			// Retargets her unarmed guard hands toward guard g, or the relaxed arms for -1.
 			// fromDrawn: a punch, kick or taunt placed her hands, so take the spring from where they were drawn, in facing space.
 			// Otherwise the hands stay where the guard motion has them, and keep their velocity, so a guard change does not snap.
@@ -8288,6 +8400,7 @@ namespace
 
 				// Out of range, with hysteresis so the boundary does not flicker: she relaxes beyond the guard distance plus a margin,
 				// and takes her guard again once inside the guard distance
+				EnsureArmPersonality(m);
 				float post = 0.0f;
 				bool hasPost = TryGetTargetPost(OUT post);
 				if (IsAIOn() && hasPost)
@@ -8295,12 +8408,40 @@ namespace
 					float baseDist = post - footwork->Travel();
 					float guardDist = PairGuardStandOffDistance();
 					float margin = max(0.0f, ai.unarmedRelaxMargin);
-					if (!m.isRelaxed && baseDist > guardDist + margin) m.isRelaxed = true;
-					else if (m.isRelaxed && baseDist < guardDist) m.isRelaxed = false;
+					// Her own distances, kept apart so the hysteresis stays
+					float kickLimit = KickRangeLimit();
+					float relaxOut = max(kickLimit, max(guardDist + 0.05f, guardDist + margin + m.relaxOutShift));
+					float relaxIn = clamp(max(guardDist + m.relaxInShift, kickLimit - 0.10f), 0.05f, relaxOut - 0.05f);
+					bool wants = m.isRelaxed;
+					if (!m.isRelaxed && baseDist > relaxOut) wants = true;
+					else if (m.isRelaxed && baseDist < relaxIn) wants = false;
+					// Her own timing holds the change back a little, and drops it if the distance changes its mind first
+					if (wants != m.isRelaxed)
+					{
+						if (m.relaxPendingFor < 0.0f || m.relaxWanted != wants)
+						{
+							m.relaxPendingFor = 0.0f;
+							m.relaxWanted = wants;
+						}
+						else
+						{
+							m.relaxPendingFor += step;
+						}
+						if (m.relaxPendingFor >= m.relaxDelay)
+						{
+							m.isRelaxed = wants;
+							m.relaxPendingFor = -1.0f;
+						}
+					}
+					else
+					{
+						m.relaxPendingFor = -1.0f;
+					}
 				}
 				else
 				{
 					m.isRelaxed = false;
+					m.relaxPendingFor = -1.0f;
 				}
 				float relaxRate = step / max(0.05f, ai.unarmedRelaxSeconds);
 				m.relaxWeight = m.isRelaxed ? min(1.0f, m.relaxWeight + relaxRate) : max(0.0f, m.relaxWeight - relaxRate);
@@ -8326,6 +8467,13 @@ namespace
 					for (int32 k = 0; k < 6; k++) m.twitchPhase[k] = Random::NextFloat(attackRng, 0.0f, 6.2832f);
 					m.blendStartClock = m.clock;
 					m.isStarted = true;
+					for (int32 i = 0; i < 2; i++)
+					{
+						m.armChase[i] = m.toGuard;
+						m.armWaiting[i] = false;
+						m.armDelay[i] = 0.0f;
+						m.armArcSize[i] = 0.0f;
+					}
 				}
 				else if (m.wasStriking && !StrikingOrTaunting())
 				{
@@ -8362,20 +8510,66 @@ namespace
 				}
 
 				bool isLeftLead = stance.lead == EWeaponHand::Left;
+
+				// Each arm follows the target in its own time
+				if (m.armChase[0] != m.toGuard || m.armChase[1] != m.toGuard || m.armWaiting[0] || m.armWaiting[1])
+				{
+					if ((m.armChase[0] != m.toGuard && !m.armWaiting[0]) || (m.armChase[1] != m.toGuard && !m.armWaiting[1]))
+					{
+						ScheduleArmChanges(m);
+					}
+				}
+				constexpr float ARC_FULL_MOVE = 0.30f; // Metres of target movement that gives the full arc swing
 				for (int32 i = 0; i < 2; i++)
 				{
 					Vec3 sideAxis{ 0, i == 0 ? 1.0f : -1.0f, 0 };
 					Vec3 forward{ 1, 0, 0 };
-					Vec3 target = UnarmedGuardOffset(m.toGuard, i, Vec3{ 0, 0, 0 }, forward, sideAxis, isLeftLead);
+					if (m.armWaiting[i])
+					{
+						if (m.armChase[i] == m.toGuard)
+						{
+							m.armWaiting[i] = false;
+						}
+						else
+						{
+							m.armDelay[i] -= step;
+							if (m.armDelay[i] <= 0.0f)
+							{
+								Vec3 armOldTarget = UnarmedGuardOffset(m.armChase[i], i, Vec3{ 0, 0, 0 }, forward, sideAxis, isLeftLead);
+								Vec3 newTarget = UnarmedGuardOffset(m.toGuard, i, Vec3{ 0, 0, 0 }, forward, sideAxis, isLeftLead);
+								m.armChase[i] = m.toGuard;
+								m.armArcSize[i] = clamp(Length(newTarget - armOldTarget) / ARC_FULL_MOVE, 0.0f, 1.0f);
+								m.armArcTime[i] = 0.0f;
+								m.armWaiting[i] = false;
+								m.armDelay[i] = 0.0f;
+							}
+						}
+					}
+					else
+					{
+						m.armArcTime[i] += step;
+					}
+
+					Vec3 target = UnarmedGuardOffset(m.armChase[i], i, Vec3{ 0, 0, 0 }, forward, sideAxis, isLeftLead);
+					m.armTarget[i] = target;
 					// The guard she is moving to. The output spring, on the final hand target, carries the hand there without a jump
 					Vec3 o = target;
+					// An arc: while the arm travels, its target swings forward and inward, most at the middle of the swing, so the hand does not drop or rise in a straight line
+					float arcSeconds = max(0.05f, ai.unarmedArmArcSeconds);
+					if (m.armArcSize[i] > 0.0f && m.armArcTime[i] < arcSeconds)
+					{
+						float u = m.armArcTime[i] / arcSeconds;
+						float swing = sinf(3.14159265f * u) * m.armArcSize[i];
+						o += forward * (max(0.0f, ai.unarmedArmArcForward) * swing);
+						o -= sideAxis * (max(0.0f, ai.unarmedArmArcInward) * swing);
+					}
 					m.offset[i] = o;
 					poseLogRawGuard[i] = o; // Offset before the relaxed twitch; turned into a point when the hand is posed
-					if (m.toGuard < 0 || m.relaxWeight > 0.0f)
+					if (m.armChase[i] < 0 || m.relaxWeight > 0.0f)
 					{
 						// Small twitches of the relaxed hands, a few centimetres, each arm on its own phases
 						constexpr float TWITCH_METRES = 0.025f;
-						float amp = TWITCH_METRES * max(m.relaxWeight, m.toGuard < 0 ? 1.0f : 0.0f);
+						float amp = TWITCH_METRES * max(m.relaxWeight, m.armChase[i] < 0 ? 1.0f : 0.0f);
 						float* ph = m.twitchPhase + i * 3;
 						o.x += amp * sinf(m.clock * 2.3f + ph[0]);
 						o.y += amp * 0.7f * sinf(m.clock * 3.1f + ph[1]);
@@ -8993,13 +9187,23 @@ namespace
 								handTarget = Lerp(handTarget, tapTarget, tw);
 								handPalm = NormalizeOr(Lerp(handPalm, -sideAxis, tw), handPalm);
 							}
-							else if (tauntState.type == ETauntType::ArmsSpread)
+							else if (tauntState.type == ETauntType::BoxingBeckon && isLeadArm)
 							{
-								// Both arms spread wide to the sides, a little ahead, palms turned up
-								Vec3 spreadTarget = shoulder + sideAxis * 0.46f + forward * 0.10f + Vec3{ 0.0f, 0.0f, -0.06f };
-								handTarget = Lerp(handTarget, spreadTarget, tw);
+								// The lead glove comes down and forward a little from the guard, turns palm up, and curls "come on" twice.
+								// The rear glove stays at the chin in its guard, so her guard never drops
+								constexpr float CURL_SECONDS = 0.25f;  // Seconds of one "come on" curl
+								constexpr float CURL_START = 0.30f;    // Seconds into the taunt when the first curl starts, after the glove has turned up
+								float curl = 0.0f;
+								float curlTime = tauntState.elapsed - CURL_START;
+								if (curlTime > 0.0f && curlTime < 2.0f * CURL_SECONDS)
+								{
+									curl = 0.5f - 0.5f * cosf(curlTime * (2.0f * 3.14159265f / CURL_SECONDS));
+								}
+								Vec3 beckonTarget = guardTarget - forward * (0.04f * curl) + Vec3{ 0.0f, 0.0f, -0.10f + 0.05f * curl };
+								handTarget = Lerp(handTarget, beckonTarget, tw);
 								handPalm = NormalizeOr(Lerp(handPalm, Vec3{ 0.0f, 0.0f, 1.0f }, tw), handPalm);
-								handFingers = NormalizeOr(Lerp(handFingers, sideAxis, tw), handFingers);
+								Vec3 curledFingers = NormalizeOr(forward * (1.0f - 0.8f * curl) + Vec3{ 0.0f, 0.0f, 0.9f * curl }, forward);
+								handFingers = NormalizeOr(Lerp(handFingers, curledFingers, tw), handFingers);
 							}
 						}
 						// Unarmed block: the blocking hand moves from her guard to the strike, by the parry weight, and gives a little after a strike lands on her arms
@@ -9071,7 +9275,7 @@ namespace
 							}
 							else
 							{
-								float outHz = clamp(Weapons().fighter.unarmedGuardSpringHz, 0.4f, 6.0f);
+								float outHz = clamp(Weapons().fighter.unarmedGuardSpringHz * unarmedMotion.armHzScale[i], 0.4f, 6.0f);
 								Maths::Physics::StepDampedSpring(unarmedMotion.shown[i].x, unarmedMotion.shownVelocity[i].x, desired.x, outHz, 1.0f, 0.0f, dt);
 								Maths::Physics::StepDampedSpring(unarmedMotion.shown[i].y, unarmedMotion.shownVelocity[i].y, desired.y, outHz, 1.0f, 0.0f, dt);
 								Maths::Physics::StepDampedSpring(unarmedMotion.shown[i].z, unarmedMotion.shownVelocity[i].z, desired.z, outHz, 1.0f, 0.0f, dt);
@@ -10888,7 +11092,7 @@ namespace
 				pool[count++] = ETauntType::Point;
 				pool[count++] = ETauntType::ShoulderRoll;
 				pool[count++] = ETauntType::GloveTap;
-				pool[count++] = ETauntType::ArmsSpread;
+				pool[count++] = ETauntType::BoxingBeckon;
 			}
 			else if (weapon->gripCount <= 1)
 			{
@@ -10915,6 +11119,7 @@ namespace
 				pick = (pick + step) % count;
 			}
 			lastTauntType = pool[pick];
+			timeSinceTaunt = 0.0f;
 			tauntState.isActive = true;
 			tauntState.isAborting = false;
 			tauntState.type = pool[pick];
@@ -10975,10 +11180,20 @@ namespace
 			case ETauntType::GloveTap:
 				headPitch = 0.06f * w;
 				break;
-			case ETauntType::ArmsSpread:
-				spinePitch = -0.08f * w;
-				headPitch = -0.06f * w;
+			case ETauntType::BoxingBeckon:
+			{
+				// A small chin-up nod with each curl
+				constexpr float CURL_SECONDS = 0.25f;
+				constexpr float CURL_START = 0.30f;
+				float curl = 0.0f;
+				float curlTime = tauntState.elapsed - CURL_START;
+				if (curlTime > 0.0f && curlTime < 2.0f * CURL_SECONDS)
+				{
+					curl = 0.5f - 0.5f * cosf(curlTime * (2.0f * 3.14159265f / CURL_SECONDS));
+				}
+				headPitch = -(0.05f + 0.05f * curl) * w;
 				break;
+			}
 			default:
 				return;
 			}
@@ -16614,9 +16829,26 @@ namespace
 					ff.unarmedDistance = post - ((footwork && IsAIOn()) ? footwork->Travel() : 0.0f);
 				}
 				float guardDist = PairGuardStandOffDistance();
-				ff.unarmedRelaxIn = guardDist;
-				ff.unarmedRelaxOut = guardDist + max(0.0f, Weapons().fighter.unarmedRelaxMargin);
+				float kickLimit = KickRangeLimit();
+				float relaxOut = max(kickLimit, max(guardDist + 0.05f, guardDist + max(0.0f, Weapons().fighter.unarmedRelaxMargin) + unarmedMotion.relaxOutShift));
+				ff.unarmedRelaxIn = clamp(max(guardDist + unarmedMotion.relaxInShift, kickLimit - 0.10f), 0.05f, relaxOut - 0.05f);
+				ff.unarmedRelaxOut = relaxOut;
+				float arcSeconds = max(0.05f, Weapons().fighter.unarmedArmArcSeconds);
+				float baseHz = clamp(Weapons().fighter.unarmedGuardSpringHz, 0.4f, 6.0f);
+				for (int32 i = 0; i < 2; i++)
+				{
+					ff.armChase[i] = unarmedMotion.armChase[i];
+					ff.armDelay[i] = unarmedMotion.armWaiting[i] ? max(0.0f, unarmedMotion.armDelay[i]) : 0.0f;
+					ff.armPhase[i] = clamp(unarmedMotion.armArcTime[i] / arcSeconds, 0.0f, 1.0f);
+					ff.armHz[i] = clamp(baseHz * unarmedMotion.armHzScale[i], 0.4f, 6.0f);
+					ff.armTarget[i] = unarmedMotion.armTarget[i];
+				}
+				ff.relaxDelay = unarmedMotion.relaxDelay;
+				ff.relaxPendingFor = unarmedMotion.relaxPendingFor;
 			}
+			CopyFixedText(ff.tauntKind, sizeof(ff.tauntKind), TauntKindName(tauntState.isActive ? tauntState.type : ETauntType::None));
+			ff.tauntWeight = tauntState.isActive ? tauntState.weight : 0.0f;
+			ff.tauntSince = timeSinceTaunt;
 			ff.handStagesLogged = (poseLogStagesValid[0] || poseLogStagesValid[1]) ? 1 : 0;
 			ff.lastModelYawDeg = atan2f(lastModel.row0.y, lastModel.row0.x) * 57.2957795f;
 			for (int32 i = 0; i < 2; i++)

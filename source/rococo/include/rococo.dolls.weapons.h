@@ -312,6 +312,16 @@ namespace Rococo::Dolls::Weapons
 		float unarmedOneTwoOpeningMetres = 0.09f;  // Unarmed one-two: how far the cross is aimed past a guard arm the jab moved, metres
 		float unarmedRelaxMargin = 0.25f;         // Unarmed: metres beyond the guard distance at which she drops her arms to the relaxed hang. She raises them again inside the guard distance
 		float unarmedRelaxSeconds = 0.45f;        // Unarmed: seconds to ease the relaxed twitches in or out
+		float unarmedArmLagMinSeconds = 0.06f;    // Unarmed: seconds the second arm waits after the first before it follows a guard change or a drop or raise of the arms, at random between these
+		float unarmedArmLagMaxSeconds = 0.20f;
+		float unarmedArmSpringSpread = 0.15f;     // Unarmed: how far each arm's spring frequency differs from UnarmedGuardSpringHz, as a share of it, up to this
+		float unarmedArmArcForward = 0.06f;       // Unarmed: metres a hand swings forward at the middle of a large guard change, drop or raise, so it moves on an arc
+		float unarmedArmArcInward = 0.04f;        // Unarmed: metres a hand swings inward, toward her centre line, at the middle of such a change
+		float unarmedArmArcSeconds = 0.45f;       // Unarmed: seconds the arc swing lasts after an arm sets off
+		float unarmedFighterRelaxDelayMax = 0.35f; // Unarmed: seconds, up to this, by which a fighter's own timing holds back dropping or raising her arms out of range, so two fighters do not move together
+		float unarmedFighterRelaxSpread = 0.08f;  // Unarmed: metres, up to this, by which a fighter's own timing moves the distances at which she drops and raises her arms
+		float unarmedRelaxKickMargin = 0.70f;     // Unarmed: metres beyond the opponent's standing reach at which she may drop her arms relaxed, and taunt. Inside it she keeps her guard
+		float unarmedTauntMinSeconds = 30.0f;      // Unarmed: seconds from the start of one taunt to the next, of any kind, at least
 		float unarmedTauntCooldownMin = 14.0f;  // Unarmed: seconds from the end of one taunt to the next taunt being allowed, at random between these
 		float unarmedTauntCooldownMax = 26.0f;
 		float unarmedTauntChance = 0.06f;      // Unarmed: chance, each time the AI reconsiders while at range in guard, of starting a taunt once the cooldown is over. Armed fighters use 0.30
