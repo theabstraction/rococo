@@ -12,6 +12,10 @@
 #include "mplat.api.hlsl"
 #include "hair.api.hlsl"
 
+#ifndef DOLL_EYE
+#define DOLL_EYE 0
+#endif
+
 #ifndef DOLL_HAIR_BRAID_RELIEF
 #define DOLL_HAIR_BRAID_RELIEF 0
 #endif
@@ -45,6 +49,42 @@ static const float DOLL_ALPHA_CLIP_THRESHOLD = 0.5f;
 
 // Written to the w of the position target by skin sections, and read by g.final_pass.ps. Below 1, so it is not an emissive value
 static const float DOLL_SKIN_POSITION_W = 0.5f;
+
+// Written to the w of the position target by the eyeball sections (doll.g.cn.eye.ps), and read by g.final_pass.ps, which lights them as a wet cornea
+static const float DOLL_EYE_POSITION_W = 0.875f;
+
+#if DOLL_EYE
+// Where the lids meet the eyeball, as the z of the unit direction from the centre of the eyeball to the surface point, in the doll's model space (+z up).
+// A sphere keeps its surface when the eye turns, so these heights stay at the lids as she looks about. Measured on MarySue's bind pose:
+// the upper lid margin is near 0.17 and the lower lid margin near -0.50 over the middle of the eye
+static const float EYE_UPPER_LID_HEIGHT = 0.17f;
+static const float EYE_UPPER_SHADOW_SPAN = 0.26f;    // the upper lid shadow fades to nothing this far below the upper lid margin, in height units
+static const float EYE_UPPER_SHADOW_STRENGTH = 0.45f; // fraction of the light taken away at the upper lid margin by the soft shadow band
+static const float EYE_CONTACT_SPAN = 0.07f;         // the contact darkening of the lid margins reaches this far onto the eyeball, in height units
+static const float EYE_CONTACT_STRENGTH = 0.30f;     // fraction of the light taken away at either lid margin by the contact darkening
+static const float EYE_LOWER_LID_HEIGHT = -0.47f;
+static const float EYE_TEAR_HALF_WIDTH = 0.045f;     // half width of the tear line strip, in height units, about 0.6 mm on a 12.5 mm eyeball
+static const float EYE_CORNER_FADE_START = 0.55f;    // |y| of the direction from the centre, beyond which the tear line fades towards the corners
+static const float EYE_CORNER_FADE_END = 0.85f;
+
+// The soft shadow of the upper lid and lashes, with contact darkening at both lid margins. 0 is unshadowed, 1 black
+float GetEyeLidShadow(float height)
+{
+    float belowUpper = EYE_UPPER_LID_HEIGHT - height;
+    float band = 1.0f - smoothstep(0.0f, EYE_UPPER_SHADOW_SPAN, belowUpper);
+    float upperContact = 1.0f - smoothstep(0.0f, EYE_CONTACT_SPAN, abs(belowUpper));
+    float lowerContact = 1.0f - smoothstep(0.0f, EYE_CONTACT_SPAN, abs(height - EYE_LOWER_LID_HEIGHT));
+    return saturate(band * EYE_UPPER_SHADOW_STRENGTH + max(upperContact, lowerContact) * EYE_CONTACT_STRENGTH);
+}
+
+// The tear line (meniscus) along the lower lid margin: 1 in the middle of the strip, 0 outside it and towards the corners of the eye
+float GetEyeTearLine(float height, float sideways)
+{
+    float strip = 1.0f - smoothstep(EYE_TEAR_HALF_WIDTH * 0.5f, EYE_TEAR_HALF_WIDTH, abs(height - EYE_LOWER_LID_HEIGHT));
+    float corner = 1.0f - smoothstep(EYE_CORNER_FADE_START, EYE_CORNER_FADE_END, abs(sideways));
+    return strip * corner;
+}
+#endif
 
 // Gloss sets how sharp the specular highlight and the reflection of the environment are, and the Fresnel term how strong, see g.final_pass.ps. This scales the gloss that comes from the SRMF map.
 // At 0.5, a surface with Unreal's default specular of 0.5 and a roughness of 0.5 has a gloss of 0.125, close to the 0.1 that untextured doll sections have.
@@ -156,7 +196,27 @@ GBufferOutput main(ObjectPixelVertex p, bool isFrontFace : SV_IsFrontFace)
     output.depth = float4(p.position.w, 0.0f, 0.0f, 0.0f);
 #endif
 
-#if DOLL_SRMF_MAP && !DOLL_HAIR_TANGENT && !DOLL_HAIR_COLOUR_SCALES
+#if DOLL_EYE
+    // The tear line mask goes to normal.w, which is metalness for other pixels. The eyeball is not metal, and the final pass reads it only for eye pixels
+    {
+        // The up and left of the doll in the world, from the instance matrix, which takes model space (+z up, +y left) to the world.
+        // So the lids stay put when the doll turns or falls, though not when the head nods on the neck
+        float3 worldNormal = N * rsqrt(max(dot(N, N), 1.0e-8f));
+        float3 up = mul((float3x3) instance.modelToWorldMatrix, float3(0.0f, 0.0f, 1.0f));
+        float3 left = mul((float3x3) instance.modelToWorldMatrix, float3(0.0f, 1.0f, 0.0f));
+        up *= rsqrt(max(dot(up, up), 1.0e-8f));
+        left *= rsqrt(max(dot(left, left), 1.0e-8f));
+        float height = dot(worldNormal, up);
+        float sideways = dot(worldNormal, left);
+        output.normal.w = GetEyeTearLine(height, sideways);
+        output.depth.y = GetEyeLidShadow(height);
+    }
+#endif
+
+#if DOLL_EYE
+    // An eyeball section, marked for the cornea shading of the final pass
+    output.position = float4(p.worldPosition.xyz, instance.emissive > 0.0f ? 1.0f + instance.emissive : DOLL_EYE_POSITION_W);
+#elif DOLL_SRMF_MAP && !DOLL_HAIR_TANGENT && !DOLL_HAIR_COLOUR_SCALES
     // Doll sections with an SRMF map that are not hair are skin. The w of the position target marks non-emissive skin with DOLL_SKIN_POSITION_W.
     // SRMF alpha is the fuzz mask (MetaHuman SRMF: Specular, Roughness, Metallic, Fuzz), not cavity or ambient occlusion, so it is not used to darken the skin.
     output.position = float4(p.worldPosition.xyz, instance.emissive > 0.0f ? 1.0f + instance.emissive : DOLL_SKIN_POSITION_W);

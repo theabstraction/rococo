@@ -45,6 +45,12 @@ namespace Rococo::Dolls
 		// (textures, hair shading, hidden and two sided sections) onto them, so the copy is drawn as the source is. If a doll already has the clone name it is returned as it is.
 		// The copy can then be morphed apart from the source, for a second doll of the same model with a morph of its own. Throws if the source id is invalid
 		virtual IdDollModel CloneUnmorphedDoll(IdDollModel sourceId, const fstring& cloneName) = 0;
+
+		// Draws a textured section of LOD0 of a sub model as an eyeball, for every instance of the doll model: the section is marked as an eye in the G-buffer,
+		// and the final pass lights it with a tight wet cornea highlight, a lid and lash shadow band and a tear line along the lower lid. See doll.g.cn.eye.ps.
+		// The section needs a colour map and a normal map, and neither an SRMF map nor hair shading. With isEye false the section goes back to the shader of its maps.
+		// The setting is kept when SetSectionTextures changes the maps. Throws if the section cannot be drawn as an eye, in which case it is unchanged
+		virtual void SetSectionEyeShading(IdDollModel dollId, const fstring& subModelName, int32 sectionIndex, bool isEye) = 0;
 	};
 
 	// The doll house keeps what is shared by every doll body: the doll models' renderer meshes, the animation loader and the portfolio library.

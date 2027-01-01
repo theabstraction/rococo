@@ -47,8 +47,8 @@
 (Section (SubModel "Face") (Index 0) (Colour "!textures/dolls/MarySue/V1/Head.dds") (Normal "!textures/dolls/MarySue/V1/Head_n.dds") (SRMF "!textures/dolls/MarySue/V1/Head_SRMF.dds"))
 (Section (SubModel "Face") (Index 1) (Colour "!textures/dolls/MarySue/V1/Teeth_Color.dds") (Normal "!textures/dolls/MarySue/V1/Teeth_n.dds"))
 (Section (SubModel "Face") (Index 2) (Hidden true)) // Saliva, translucent
-(Section (SubModel "Face") (Index 3) (Colour "!textures/dolls/MarySue/V1/Eyes.dds") (Normal "!textures/dolls/MarySue/V1/Eyes_n.dds"))
-(Section (SubModel "Face") (Index 4) (Colour "!textures/dolls/MarySue/V1/Eyes.dds") (Normal "!textures/dolls/MarySue/V1/Eyes_n.dds"))
+(Section (SubModel "Face") (Index 3) (Colour "!textures/dolls/MarySue/V1/Eyes.dds") (Normal "!textures/dolls/MarySue/V1/Eyes_n.dds") (Eye true))
+(Section (SubModel "Face") (Index 4) (Colour "!textures/dolls/MarySue/V1/Eyes.dds") (Normal "!textures/dolls/MarySue/V1/Eyes_n.dds") (Eye true))
 (Section (SubModel "Face") (Index 5) (Hidden true)) // Eye shell, translucent
 (Section (SubModel "Face") (Index 6) (Colour "!textures/dolls/MarySue/V1/Eyelashes.dds") (AlphaClip true))
 (Section (SubModel "Face") (Index 7) (Hidden true)) // Eye edge, translucent

@@ -1398,6 +1398,12 @@ namespace
 					dolls.SetSectionTwoSided(dollModelId, subModel, s.index, true);
 				}
 
+				// After SetSectionTextures, which gives the section the maps the eyeball shader samples
+				if (s.eye && s.colour.length() > 0 && AssetExists(s.colour))
+				{
+					platform.world.dollHouseSupervisor.SetSectionEyeShading(dollModelId, subModel, s.index, true);
+				}
+
 				if (s.hidden)
 				{
 					dolls.SetSectionVisible(dollModelId, subModel, s.index, false);

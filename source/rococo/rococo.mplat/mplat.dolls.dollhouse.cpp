@@ -177,10 +177,11 @@ namespace Rococo::Dolls
 			bool isHidden = false;
 			bool isTwoSided = false; // Back faces are drawn too, see RAL::RALMeshSection::isTwoSided
 			bool isAlphaClipped = false; // The colour map alpha clips the section, in the shadow pass too, see RAL::RALMeshSection::isAlphaClipped
+			bool isEye = false; // Drawn with the eyeball shader, see IDollHouseSupervisor::SetSectionEyeShading
 
 			[[nodiscard]] bool IsDefault() const
 			{
-				return !psAmbient && !isHidden && !isTwoSided;
+				return !psAmbient && !isHidden && !isTwoSided && !isEye;
 			}
 		};
 
@@ -3056,6 +3057,11 @@ namespace Rococo::Dolls
 				auto& looks = GetSectionLooks("SetSectionTextures", dollId, subModel, subModelIndex, sectionIndex);
 				look.isHidden = looks[sectionIndex].isHidden;
 				look.isTwoSided = looks[sectionIndex].isTwoSided;
+				look.isEye = looks[sectionIndex].isEye && maps.hasColour && maps.hasNormal && !maps.hasSRMF && !maps.alphaClip && !maps.hasHairTangent;
+				if (look.isEye)
+				{
+					look.psAmbient = renderer.Shaders().CreatePixelShader("!shaders/compiled/doll.g.cn.eye.ps");
+				}
 				looks[sectionIndex] = look;
 
 				ApplySectionLooks(dollId, subModel, subModelIndex, dollName);
@@ -3088,6 +3094,38 @@ namespace Rococo::Dolls
 				catch (IException& ex)
 				{
 					Throw(ex.ErrorCode(), "IDollHouse.SetSectionHairShading(%s, %s, section %d): %s", dollName, subModel.Name(), sectionIndex, ex.Message());
+				}
+
+				looks[sectionIndex] = look;
+
+				ApplySectionLooks(dollId, subModel, subModelIndex, dollName);
+			}
+
+			void SetSectionEyeShading(IdDollModel dollId, const fstring& subModelName, int32 sectionIndex, bool isEye) override
+			{
+				int32 subModelIndex;
+				cstr dollName;
+				const Geometry::ISubModel& subModel = FindSubModel("SetSectionEyeShading", dollId, subModelName, OUT subModelIndex, OUT dollName);
+
+				auto& looks = GetSectionLooks("SetSectionEyeShading", dollId, subModel, subModelIndex, sectionIndex);
+
+				// Everything that can throw is done before the look changes, so a missing shader leaves the section as it was
+				SectionLook look = looks[sectionIndex];
+
+				try
+				{
+					if (isEye && (!look.maps.hasColour || !look.maps.hasNormal || look.maps.hasSRMF || look.maps.alphaClip || look.maps.hasHairTangent))
+					{
+						Throw(0, "an eyeball section needs a colour map and a normal map, and no SRMF map, alpha clipping or hair shading. Call SetSectionTextures first");
+					}
+
+					cstr pixelShader = isEye ? "!shaders/compiled/doll.g.cn.eye.ps" : Texturing::GetSectionPixelShader(look.maps);
+					look.psAmbient = pixelShader ? renderer.Shaders().CreatePixelShader(pixelShader) : ID_PIXEL_SHADER::Invalid();
+					look.isEye = isEye;
+				}
+				catch (IException& ex)
+				{
+					Throw(ex.ErrorCode(), "IDollHouseSupervisor.SetSectionEyeShading(%s, %s, section %d): %s", dollName, subModel.Name(), sectionIndex, ex.Message());
 				}
 
 				looks[sectionIndex] = look;

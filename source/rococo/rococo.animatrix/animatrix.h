@@ -95,6 +95,7 @@ namespace Rococo::Animatrix
 		bool alphaClip = false;
 		bool hidden = false;
 		bool twoSided = false;   // Backs of the faces drawn too, as hair cards want
+		bool eye = false;        // An eyeball, drawn with the wet cornea, lid shadow and tear line shading
 	};
 
 	// The helper bones of a sub model, such as twist and corrective bones that nothing animates, whose skin weights are given to their nearest ancestors that are not helpers (IDollHouse.FoldSkinWeights)

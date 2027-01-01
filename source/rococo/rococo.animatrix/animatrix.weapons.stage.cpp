@@ -606,6 +606,7 @@ namespace
 		Combat::EApproachPhase approachPhase = Combat::EApproachPhase::Idle;
 		Combat::ExchangeCommand exchangeCommand; // What the exchange asked this frame
 		bool isWithdrawing = false;
+		bool restoringGuardSpacing = false; // Between one handed sequences: stepping back out to the wider guard before another attack
 		bool isCrosspieceJab = false; // Combat mode close-quarters crosspiece strike using unarmed StraightJab motion with the sword still in hand
 		float tooCloseSeconds = 0.0f; // Continuous simulation time spent inside PairMinRestDistance()
 		float aggression = -1;      // Set by the panel, kept when the scene is built again. Below 0 is the weapons file's
@@ -1878,7 +1879,7 @@ namespace
 			dummy = CreateAttackDummy(Weapons().dummy);
 			dummyMovedForOneHanded = false;
 			if (dummyDistance >= 0) dummy->SetDistance(dummyDistance);
-			else if (OneHandedGuardMargin() > 0.0f)
+			else if (ArmedGuardMargin() > 0.0f)
 			{
 				dummy->SetDistance(DefaultDummyDistance());
 				dummyMovedForOneHanded = true;
@@ -2506,6 +2507,17 @@ namespace
 		float BehindTravelLimit() const
 		{
 			float maxTravel = Weapons().footwork.maxTravel;
+			float margin = ArmedGuardMargin();
+			if (auto* other = OtherFighter()) margin = max(margin, other->ArmedGuardMargin());
+			if (margin > 0.0f && footwork)
+			{
+				// A strafe may leave her placement close to the opponent: she must still be able to back out to the wider one handed guard, within the arena
+				float post = 0.0f;
+				if (TryGetTargetPost(OUT post))
+				{
+					maxTravel = max(maxTravel, PairGuardOuterDistance() - post);
+				}
+			}
 			Vec3 origin = placement.GetPosition();
 			origin.z = 0.0f;
 			Vec3 backWorld = NormalizeOr(TransformDirection(placement, Vec3{ -1, 0, 0 }), Vec3{ -1, 0, 0 });
@@ -2570,18 +2582,36 @@ namespace
 			return (step > 0.05f ? step : FALLBACK_STEP) * LegStrideScale();
 		}
 
-		// Extra guard distance for a one handed weapon, from the grips of the weapon, metres. Two handed weapons, staffs and fists keep the shared spacing
-		float OneHandedGuardMargin() const
+		// Extra guard distance for an armed weapon, metres. Fists keep the shared spacing. A staff is the wooden weapon; a two handed sword has two grips
+		float ArmedGuardMargin() const
 		{
 			auto* weapon = Weapon();
-			return weapon && !weapon->isUnarmed && weapon->gripCount == 1 ? Weapons().exchange.oneHandedGuardMargin : 0.0f;
+			if (!weapon || weapon->isUnarmed) return 0.0f;
+			if (weapon->material == Dolls::Weapons::EWeaponMaterial::Wood) return Weapons().exchange.staffGuardMargin;
+			if (weapon->gripCount >= 2) return Weapons().exchange.twoHandedGuardMargin;
+			return Weapons().exchange.oneHandedGuardMargin;
+		}
+
+		// Between sequences an armed fight returns to the weapon's guard, unless she is relentless and does not withdraw. Unarmed fighting is unchanged
+		bool KeepArmedSpacing() const
+		{
+			if (!exchange || !IsAIOn()) return false;
+			auto* weapon = Weapon();
+			bool armed = weapon && !weapon->isUnarmed;
+			if (auto* other = OtherFighter())
+			{
+				if (other->isDead) return false;
+				auto* otherWeapon = other->Weapon();
+				armed = armed || (otherWeapon && !otherWeapon->isUnarmed);
+			}
+			return armed && Combat::GetWithdrawalShare(Weapons().exchange, exchange->Aggression()) > 0.0f;
 		}
 
 		// Guard distance of this fighter, paces beyond her measured standing reach, weapon or fists and kicks included, metres.
 		// The reach is to the target spot, as the withdrawal measures to the chest. Until her reach is measured, the authored guard distance
 		float WeaponGuardStandOffDistance(float paces) const
 		{
-			float margin = OneHandedGuardMargin();
+			float margin = ArmedGuardMargin();
 			if (measuredReach > 0.0f) return measuredReach + max(0.0f, paces) * PaceLength() + margin;
 			auto* weapon = Weapon();
 			if (!weapon || weapon->isUnarmed) return max(1.15f, min(Weapons().exchange.standOffDistance, 1.30f));
@@ -2650,7 +2680,7 @@ namespace
 		float DefaultDummyDistance() const
 		{
 			float d = Weapons().dummy.distance;
-			if (OneHandedGuardMargin() > 0.0f)
+			if (ArmedGuardMargin() > 0.0f)
 			{
 				constexpr float START_BEYOND_GUARD = 0.30f; // Metres beyond the nearer edge of the guard band, as OpponentDistance starts
 				d = max(d, PairGuardStandOffDistance() + START_BEYOND_GUARD);
@@ -2669,13 +2699,13 @@ namespace
 			if (!host && dummy && dummyId && dummyDistance < 0.0f)
 			{
 				float d = DefaultDummyDistance();
-				if (fabsf(dummy->Distance() - d) > 0.0001f && (OneHandedGuardMargin() > 0.0f || dummyMovedForOneHanded))
+				if (fabsf(dummy->Distance() - d) > 0.0001f && (ArmedGuardMargin() > 0.0f || dummyMovedForOneHanded))
 				{
 					dummy->SetDistance(d);
 					auto dummyBody = API::ForIBodyComponent::Get(dummyId);
 					if (dummyBody) dummyBody->SetModelMatrix(dummy->DummyToWorld());
 				}
-				dummyMovedForOneHanded = OneHandedGuardMargin() > 0.0f;
+				dummyMovedForOneHanded = ArmedGuardMargin() > 0.0f;
 			}
 		}
 
@@ -5989,6 +6019,7 @@ namespace
 			recoilLunge = recoilSlide = 0;
 			isWithdrawing = false;
 			isCrosspieceJab = false;
+			restoringGuardSpacing = false;
 			tooCloseSeconds = 0.0f;
 			exchangeCommand = Combat::ExchangeCommand();
 			if (footwork) footwork->Reset(Weapons().fighter.startFootwork);
@@ -6615,6 +6646,7 @@ namespace
 			bool isSettled = !footwork->IsBusy() && !isSwinging;
 			float behind = BehindTravelLimit();
 			bool canWithdraw = travel > behind + 0.02f || !isSettled;
+			bool quickWithdrawal = KeepArmedSpacing();
 			exchangeCommand = exchange->Advance(dt, distance, canWithdraw);
 
 			if (exchangeCommand.phase != Combat::EExchangePhase::Withdrawing)
@@ -6625,8 +6657,9 @@ namespace
 			}
 
 			approachPhase = Combat::EApproachPhase::Withdrawing;
-			if (isSettled && travel > behind + 0.02f && canSwitchIntention)
+			if (isSettled && travel > behind + 0.02f && (canSwitchIntention || quickWithdrawal))
 			{
+				if (quickWithdrawal) footwork->SetFootwork(EFootworkSet::Arched);
 				if (footwork->TryStart(EFighterMove::Retreat))
 				{
 					lastMove = EFighterMove::Retreat;
@@ -6646,6 +6679,7 @@ namespace
 				if (isAttacking) EndAttack();
 				if (gaze) gaze->Lock(Combat::TargetSpotIndex::Invalid());
 				isWithdrawing = false;
+				restoringGuardSpacing = false;
 				return;
 			}
 
@@ -6797,9 +6831,49 @@ namespace
 				}
 			}
 
+			// A hit or a parry ends the attack straight into waiting, without the exchange's withdrawal. In armed fighting she still goes back to the weapon's guard,
+			// and does not chase an opponent who is going back. Unarmed fighting keeps its close range
+			bool wasRestoring = restoringGuardSpacing;
+			restoringGuardSpacing = false;
+			if (exchange && hasTarget && hasPost && !isWithdrawing && KeepArmedSpacing())
+			{
+				const auto* other = OtherFighter();
+				bool otherRestoring = other && (other->isWithdrawing || other->restoringGuardSpacing ||
+					(other->exchange && other->exchange->Phase() == Combat::EExchangePhase::Withdrawing));
+				bool insideGuard = baseDist < guardStandOff;
+
+				if (insideGuard && otherRestoring && isAttacking && !isAttackLaunched && !isSwinging && !isCrosspieceJab && !isRiposte)
+				{
+					EndAttack();
+					wasRestoring = true;
+				}
+
+				if (insideGuard && !isAttacking && !isSwinging && !exchangeCommand.isRiposte)
+				{
+					bool followUp = exchange->Phase() == Combat::EExchangePhase::Engaged;
+					bool otherAttacking = other && other->isAttacking && !otherRestoring;
+					if ((!followUp || wasRestoring || otherRestoring) && (!otherAttacking || wasRestoring))
+					{
+						bool roomBehind = currentTravel > behindLimit + 0.05f;
+						bool otherRoomBehind = other && other->IsAIOn() && other->footwork->Travel() > other->BehindTravelLimit() + 0.05f;
+						// With neither able to go back, at the arena's edge, the fight goes on where they are
+						restoringGuardSpacing = roomBehind || otherRoomBehind || footwork->IsBusy();
+					}
+				}
+			}
+
 			if (isWithdrawing)
 			{
 				// Nothing else while she goes back
+			}
+			else if (restoringGuardSpacing)
+			{
+				if (!footwork->IsBusy() && currentTravel > behindLimit + 0.05f)
+				{
+					footwork->SetFootwork(EFootworkSet::Arched);
+					if (footwork->TryStart(EFighterMove::Retreat)) lastMove = EFighterMove::Retreat;
+				}
+				SafeFormat(senseLog.attackResult, "Retreat (restore spacing)");
 			}
 			else if (isAttacking)
 			{
@@ -7766,6 +7840,36 @@ namespace
 			float ballDistance = max(0.02f, Weapons().footwork.ankleToBall);
 			float aiPitch = (isAI && footPose.heelLift > 0) ? asinf(clamp(footPose.heelLift / ballDistance, 0.0f, 0.9f)) : 0.0f;
 			float footPitch = isHeeled ? max(heelRad, aiPitch) : aiPitch;
+			// An armed lunge must not split the legs past a realistic stance. The lead foot may go only so far ahead of the rear foot:
+			// a stride of about one leg length, and about 60 to 75 degrees between the thighs. Any further lead-foot travel is matched by the rear foot,
+			// a pass, so a wider guard or a long staff lunge does not open the split. Unarmed footwork is left as it is.
+			float rearLungeFollow = 0.0f;
+			auto* heldForStride = Weapon();
+			if (heldForStride && !heldForStride->isUnarmed)
+			{
+				float leadLunge = isStaffLungeStep ? staffLegLunge : lunge;
+				float rearSwing = isStaffLungeStep ? 0.0f : lunge;
+				float leadX = stance.leadFoot.x + leadLunge;
+				float rearX = stance.rearFoot.x + rearSwing;
+				float leadY = stance.leadFoot.y;
+				float rearY = stance.rearFoot.y;
+				if (isAI)
+				{
+					leadX += footPose.leadFootShift.x;
+					rearX += footPose.rearFootShift.x;
+					float leadOut = stance.leadFoot.y >= 0 ? 1.0f : -1.0f;
+					float rearOut = stance.rearFoot.y >= 0 ? 1.0f : -1.0f;
+					leadY += footPose.leadFootShift.y + leadOut * footPose.spread;
+					rearY += footPose.rearFootShift.y + rearOut * footPose.spread;
+				}
+				float leg = 0.5f * (legLengths[0] + legLengths[1]);
+				float maxStride = max(0.35f, leg); // About one leg length, inside 0.9 to 1.1
+				float lateral = leadY - rearY;
+				float maxForward = sqrtf(max(0.0f, maxStride * maxStride - lateral * lateral));
+				float forward = leadX - rearX;
+				if (forward > maxForward) rearLungeFollow = forward - maxForward;
+			}
+
 			cstr legs[2] = { doll.leftLeg.c_str(), doll.rightLeg.c_str() };
 			for (int32 i = 0; i < 2; i++)
 			{
@@ -7809,6 +7913,7 @@ namespace
 					ankle.y += shift.y + outward * footPose.spread;
 					ankle.z += shift.z + (isHeeled ? 0.0f : footPose.heelLift);
 				}
+				if (isRearLeg && rearLungeFollow > 0.0f) ankle.x += rearLungeFollow;
 				bool isKickingLeg = !useLowKickKF && unarmedState.isActive && unarmedState.kickLeg == i && unarmedState.kickWeight > 1.0e-4f;
 				float localFootPitch = footPitch;
 				Vec3 pole{ 0, 0, 0 };
@@ -10049,6 +10154,7 @@ namespace
 			strafeState.isFirstStep = true;
 			strafeState.isWeaponTakeover = false;
 			strafeState.isActive = true;
+			restoringGuardSpacing = false;
 			strafeState.isEvade = isEvade;
 			strafeState.isEvadeBack = isEvadeBack;
 			strafeState.isFacingCorrection = isFacingCorrection;
@@ -13280,6 +13386,7 @@ namespace
 			score = Combat::CombatScore();
 			lastEvent[0] = 0;
 			isWithdrawing = false;
+			restoringGuardSpacing = false;
 			exchangeCommand = Combat::ExchangeCommand();
 			if (Weapons().fighter.seed != 0) attackRng.Seed(Weapons().fighter.seed + 1);
 			gazeSpot = Combat::TargetSpotIndex::Invalid();

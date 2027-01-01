@@ -104,6 +104,34 @@ float3 GetSkinSpecular(float3 N, float3 V, float3 L, float roughness, float3 ski
 }
 
 
+// Eye pixels are marked by doll.g.cn.eye.ps with DOLL_EYE_POSITION_W in the w of the position target. They store the lid shadow in depth.y and the tear line mask in normal.w
+static const float EYE_CORNEA_F0 = 0.025f;            // reflectance of the wet cornea head on, between water and glass
+static const float EYE_CORNEA_ROUGHNESS = 0.06f;      // a tight catchlight, as a wet surface gives
+static const float EYE_CORNEA_SPEC_STRENGTH = 1.0f;   // scales the cornea highlight of the scene lights
+static const float EYE_CORNEA_ENV_STRENGTH = 1.0f;    // scales the cornea's reflection of the environment
+static const float EYE_TEAR_F0 = 0.03f;               // reflectance of the tear fluid head on
+static const float EYE_TEAR_ROUGHNESS = 0.04f;        // the tear line is smoother still than the cornea
+static const float EYE_TEAR_SPEC_STRENGTH = 1.5f;     // scales the tear line highlight, brighter than the cornea so the strip reads as wet
+static const float EYE_TEAR_ENV_STRENGTH = 1.5f;      // scales the tear line's reflection of the environment
+static const float EYE_SHADOW_SPEC_SCALE = 0.5f;      // share of the lid shadow that also dims the cornea highlight
+static const float EYE_MIN_NDOTV = 0.001f;
+
+// One GGX lobe of the wet eye surface, as the skin lobes, times PI so it uses the same light units as the diffuse. Returns the specular with its Fresnel
+float3 EyeGGX(float3 N, float3 V, float3 L, float roughness, float f0)
+{
+    float3 H = V + L;
+    H *= rsqrt(max(dot(H, H), 1.0e-8f));
+    float NdotL = saturate(dot(N, L));
+    if (NdotL <= 0.0f)
+    {
+        return float3(0.0f, 0.0f, 0.0f);
+    }
+    float NdotV = max(saturate(dot(N, V)), EYE_MIN_NDOTV);
+    float NdotH = saturate(dot(N, H));
+    float3 fresnel = FresnelSchlick(saturate(dot(V, H)), f0.xxx);
+    return SkinGGX(roughness, NdotH, NdotL, NdotV) * fresnel * (PI * NdotL);
+}
+
 // Knit fabric marks written by g.leotard.ps and by g.tights.ps for low sheerness
 static const float LEOTARD_POSITION_W = 0.25f;
 static const float OPAQUE_TIGHTS_POSITION_W = 0.75f;
@@ -194,6 +222,10 @@ float4 main(GPixelSpec spec) : SV_TARGET
     bool isSkin = !isHair && positionAndEmission.w > 0.4f && positionAndEmission.w < 0.6f;
     bool isLeotard = !isHair && positionAndEmission.w > 0.18f && positionAndEmission.w < 0.32f;
     bool isOpaqueTights = !isHair && positionAndEmission.w > 0.68f && positionAndEmission.w < 0.82f;
+    bool isEye = !isHair && positionAndEmission.w > 0.84f && positionAndEmission.w < 0.91f;
+    // The lid shadow (0 unshadowed) and the tear line mask, stored by the eye shader. Loaded, so neither is filtered across the edge of the eyeball
+    float eyeLidShadow = isEye ? saturate(depthY) : 0.0f;
+    float eyeTear = isEye ? saturate(tx_GBuffer_Normal.Load(int3(spec.position.xy, 0)).w) : 0.0f;
     if (isFibrePixel)
     {
         // Loaded, not sampled, so a neighbouring pixel's glint is never filtered in. Fibre pixels do not emit
@@ -202,7 +234,7 @@ float4 main(GPixelSpec spec) : SV_TARGET
     }
     float4 normalAndMetalness = tx_GBuffer_Normal.Sample(spriteSampler, spec.uv);
     float3 normal = normalize(normalAndMetalness.xyz);   // bumped
-    float metalness = saturate(normalAndMetalness.w);
+    float metalness = isEye ? 0.0f : saturate(normalAndMetalness.w);
 	
     // The face normal from the neighbouring positions is shared by the lighting, as Ng (the same as ReconstructGeometricNormal gives), and by the AO upsample
     float3 faceNormal = ReconstructFaceNormal(int2(spec.position.xy), worldPosition, normal);
@@ -242,6 +274,12 @@ float4 main(GPixelSpec spec) : SV_TARGET
     float fluidMask = step(normalAndMetalness.w, -0.25f);
     float fluidFresnel = saturate(-2.0f * normalAndMetalness.w - 1.0f);
     Fenv = lerp(Fenv, fluidFresnel.xxx, fluidMask);
+
+    if (isEye)
+    {
+        F0 = EYE_CORNEA_F0.xxx;
+        Fenv = GetEnvironmentFresnel(dot(normal, -incident), F0, 1.0f - EYE_CORNEA_ROUGHNESS);
+    }
 
     // What is reflected is not diffused
     float3 diffuseColour = albedo * (1.0f - Fenv) * (1.0f - metalness);
@@ -305,7 +343,21 @@ float4 main(GPixelSpec spec) : SV_TARGET
             specular = FabricSheen(normal, -incident, -Ldir, gloss, strength) * clarity * GetTerminatorFade(Ng, Ldir);
         }
 
-        float3 contribution = ((isSkin ? skinDiffuse : diffuseColour * diffuse) + specular) * sceneLights[i].colour.xyz;
+        // The wet cornea: a tight GGX catchlight, with the brighter, smoother tear line along the lower lid mixed in by its mask
+        if (isEye)
+        {
+            float3 L = worldPosition - sceneLights[i].position.xyz;
+            float3 Ldir = normalize(L);
+            float2 terms = sceneLights[i].direction.w < 0.5f ? GetLegacySceneLightTerms(sceneLights[i], L, Ldir) : GetConeSceneLightTerms(sceneLights[i], L, Ldir);
+            float eyeAttenuation = terms.x * terms.y * clarity * GetTerminatorFade(Ng, Ldir);
+            float3 cornea = EyeGGX(normal, -incident, -Ldir, EYE_CORNEA_ROUGHNESS, EYE_CORNEA_F0) * EYE_CORNEA_SPEC_STRENGTH;
+            float3 tear = EyeGGX(normal, -incident, -Ldir, EYE_TEAR_ROUGHNESS, EYE_TEAR_F0) * EYE_TEAR_SPEC_STRENGTH;
+            specular = lerp(cornea, tear, eyeTear) * eyeAttenuation * (1.0f - eyeLidShadow * EYE_SHADOW_SPEC_SCALE);
+        }
+
+        // The upper lid and lash shadow and the contact darkening at the lid margins dim the light that reaches the eyeball, direct light included
+        float3 surfaceDiffuse = (isSkin ? skinDiffuse : diffuseColour * diffuse) * (isEye ? 1.0f - eyeLidShadow : 1.0f);
+        float3 contribution = (surfaceDiffuse + specular) * sceneLights[i].colour.xyz;
         float visibility = i == 0 ? 1.0f - shadowDensity : 1.0f;
         lit += contribution * visibility;
     }
@@ -322,6 +374,15 @@ float4 main(GPixelSpec spec) : SV_TARGET
     {
         // A broad, dim reflection, so the environment does not put a round highlight back on the knit
         reflected = SampleEnvironment(incident, normal, 0.15f) * Fenv * reflectionScale * 0.25f;
+    }
+    else if (isEye)
+    {
+        // A sharp reflection of the surroundings on the wet cornea, sharper and brighter still on the tear line
+        float corneaGloss = 1.0f - EYE_CORNEA_ROUGHNESS;
+        float tearGloss = 1.0f - EYE_TEAR_ROUGHNESS;
+        float3 corneaReflection = SampleEnvironment(incident, normal, corneaGloss) * EYE_CORNEA_ENV_STRENGTH;
+        float3 tearReflection = SampleEnvironment(incident, normal, tearGloss) * EYE_TEAR_ENV_STRENGTH;
+        reflected = lerp(corneaReflection, tearReflection, eyeTear) * Fenv * reflectionScale * (1.0f - eyeLidShadow * EYE_SHADOW_SPEC_SCALE);
     }
     else
     {
@@ -356,7 +417,12 @@ float4 main(GPixelSpec spec) : SV_TARGET
     // The ambient occlusion of the material's ORM map, baked into the texture, darkens the ambient term only, as the screen space AO does. The G-buffer stores the occlusion,
     // 1 - AO, in the y of the depth target, which is 0 for materials without an ORM map and for every other G-buffer shader, so the factor is then exactly 1
     // Skin stores its SRMF specular in depth.y, not material occlusion
-    float materialVisibility = (isHair || isSkin) ? 1.0f : 1.0f - saturate(depthY);
+    // Eye pixels store their lid shadow in depth.y, which is applied to their ambient below
+    float materialVisibility = (isHair || isSkin || isEye) ? 1.0f : 1.0f - saturate(depthY);
+    if (isEye)
+    {
+        ambient *= 1.0f - eyeLidShadow;
+    }
     ambient *= materialVisibility;
 
     if (ao.isDebugView != 0)
