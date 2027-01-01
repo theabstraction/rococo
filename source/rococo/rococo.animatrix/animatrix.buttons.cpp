@@ -18,6 +18,7 @@
 #include <components/rococo.components.skeleton.h>
 #include <RAL/RAL.h>
 #include <vector>
+#include <exception>
 #include <algorithm>
 #include <math.h>
 #include <string.h>
@@ -39,7 +40,9 @@ namespace
 	constexpr float BUTTON_LIFT_SHIRT = 0.024f;  // Metres outside the body, past the shirt's ease
 	constexpr float BUTTON_LIFT_BODYWEAR = 0.008f; // Metres outside the body, past the bodywear
 	constexpr float BUTTON_RAY_START = 0.28f;    // Metres outside the target from which a ray is cast inward onto the body
-	constexpr int32 CALLS_BETWEEN_RETRIES = 60;  // Frames between retries while the compute shader is not compiled yet
+	constexpr int32 CALLS_BETWEEN_RETRIES = 60;  // Updates or builds between retries after the generator fails
+	constexpr cstr BUTTON_COMPUTE_SHADER = "!shaders/compiled/buttons.cs";
+	constexpr cstr BUTTON_PIXEL_SHADER = "!shaders/compiled/g.buttons.ps";
 
 	[[nodiscard]] Vec3 ButtonNormalize(Vec3 v, Vec3 fallback)
 	{
@@ -81,6 +84,7 @@ namespace
 		ID_TEXTURE colour;
 		ID_TEXTURE normal;
 		bool generated = false;
+		bool failureLogged = false; // Show a persistent generator failure once, not on every retry
 		int32 users = 0;
 		int32 callsUntilRetry = 0;
 	};
@@ -118,6 +122,53 @@ namespace
 
 		uint64 signature = 0;
 		bool hasSignature = false;
+		bool sectionBound = false; // This rig's mesh section holds the generated textures. Another rig may have generated the shared image
+		int32 buildRetryDelay = 0; // Build calls to skip after an exception
+		uint64 failedSignature = 0;
+		cstr buildStage = "placing the buttons";
+		cstr lastBuildErrorFile = "animatrix.buttons";
+		char lastBuildError[1024] = { 0 };
+
+		// The platform log that other shader errors use, which Animatrix shows as its status, and the debugger output
+		void ReportError(cstr file, cstr message)
+		{
+			OS::PrintDebug("Animatrix buttons: %s: %s\n", file, message);
+			platform.graphics.gui.ShowFileError(file, message);
+		}
+
+		void GeneratorFailed(cstr detail)
+		{
+			ButtonTextureCache& cache = ButtonCache();
+			cache.generated = false;
+			cache.callsUntilRetry = CALLS_BETWEEN_RETRIES;
+			if (!cache.failureLogged)
+			{
+				cache.failureLogged = true;
+				char message[1024] = { 0 };
+				Strings::SafeFormat(message, "Error: could not generate the button image with buttons.cs: %s. Buttons stay hidden and generation will be retried", detail);
+				ReportError(BUTTON_COMPUTE_SHADER, message);
+			}
+		}
+
+		void ReportBuildMessage(cstr file, cstr detail)
+		{
+			char message[1024] = { 0 };
+			Strings::SafeFormat(message, "Error: buttons of %s removed while %s: %s", ownerName.c_str(), buildStage, detail);
+			if (strcmp(message, lastBuildError) == 0 && strcmp(file, lastBuildErrorFile) == 0) return;
+			if (lastBuildError[0]) platform.graphics.gui.ClearFileError(lastBuildErrorFile);
+			memcpy(lastBuildError, message, sizeof(lastBuildError));
+			lastBuildErrorFile = file;
+			ReportError(file, message);
+		}
+
+		void ReportBuildError(cstr detail)
+		{
+			cstr file = "animatrix.buttons";
+			if (loadingPixelShader) file = BUTTON_PIXEL_SHADER;
+			ReportBuildMessage(file, detail);
+		}
+
+		bool loadingPixelShader = false;
 
 		void DeprecateEntity()
 		{
@@ -132,25 +183,42 @@ namespace
 		{
 			ButtonTextureCache& cache = ButtonCache();
 			auto& tm = platform.graphics.renderer.Textures();
-			if (!cache.colour)
+			try
 			{
-				cache.colour = tm.CreateComputeTexture("animatrix.buttons.colour", BUTTON_SPAN, BUTTON_SPAN, TextureFormat::F_RGBA_32_BIT, true);
+				if (!cache.colour)
+				{
+					cache.colour = tm.CreateComputeTexture("animatrix.buttons.colour", BUTTON_SPAN, BUTTON_SPAN, TextureFormat::F_RGBA_32_BIT, true);
+				}
+				if (!cache.normal)
+				{
+					cache.normal = tm.CreateComputeTexture("animatrix.buttons.normal", BUTTON_SPAN, BUTTON_SPAN, TextureFormat::F_RGBA_32_BIT, true);
+				}
+				if (!cache.colour || !cache.normal)
+				{
+					GeneratorFailed("the renderer did not create both button textures");
+					return;
+				}
+				const ID_TEXTURE outputs[2] = { cache.colour, cache.normal };
+				const uint32 groups = (BUTTON_SPAN + BUTTON_GROUP - 1u) / BUTTON_GROUP;
+				if (!tm.DispatchComputeToTextures(BUTTON_COMPUTE_SHADER, nullptr, 0, outputs, 2, groups, groups, 1))
+				{
+					GeneratorFailed("the compute dispatch failed; the debugger output has the shader loader's message");
+					return;
+				}
+				tm.GenerateTextureMips(cache.colour);
+				tm.GenerateTextureMips(cache.normal);
+				// Only mark the image as ready once both the dispatch and the mip generation have succeeded
+				cache.generated = true;
+				if (cache.failureLogged)
+				{
+					cache.failureLogged = false;
+					platform.graphics.gui.ClearFileError(BUTTON_COMPUTE_SHADER);
+				}
 			}
-			if (!cache.normal)
+			catch (IException& ex)
 			{
-				cache.normal = tm.CreateComputeTexture("animatrix.buttons.normal", BUTTON_SPAN, BUTTON_SPAN, TextureFormat::F_RGBA_32_BIT, true);
+				GeneratorFailed(ex.Message());
 			}
-			if (!cache.colour || !cache.normal) return;
-			const ID_TEXTURE outputs[2] = { cache.colour, cache.normal };
-			const uint32 groups = (BUTTON_SPAN + BUTTON_GROUP - 1u) / BUTTON_GROUP;
-			cache.generated = tm.DispatchComputeToTextures("!shaders/compiled/buttons.cs", nullptr, 0, outputs, 2, groups, groups, 1);
-			if (!cache.generated)
-			{
-				cache.callsUntilRetry = CALLS_BETWEEN_RETRIES;
-				return;
-			}
-			tm.GenerateTextureMips(cache.colour);
-			tm.GenerateTextureMips(cache.normal);
 		}
 
 		void EnsureTextures()
@@ -182,22 +250,56 @@ namespace
 				cache.colour = ID_TEXTURE();
 				cache.normal = ID_TEXTURE();
 				cache.generated = false;
+				cache.failureLogged = false;
+				cache.callsUntilRetry = 0;
 				cache.users = 0;
 			}
 		}
 
+		static bool TexturesReady(const ButtonTextureCache& cache)
+		{
+			return cache.generated && cache.colour && cache.normal;
+		}
+
+		// As chainmail binds its sprites: bind the generated image explicitly to the fixed slots that g.buttons.ps samples
+		void BindTextures()
+		{
+			const ButtonTextureCache& cache = ButtonCache();
+			if (!TexturesReady(cache)) return;
+			auto& tm = platform.graphics.renderer.Textures();
+			tm.AssignToPS(TXUNIT_DOLL_COLOUR, cache.colour);
+			tm.AssignToPS(TXUNIT_DOLL_NORMAL, cache.normal);
+		}
+
 		void BindSection()
 		{
+			if (!hasMesh) return;
 			ButtonTextureCache& cache = ButtonCache();
-			if (!hasMesh || !cache.generated) return;
+			sectionBound = false;
+			buildStage = "binding the button textures";
 			RAL::RALMeshSection section{};
 			section.firstVertex = 0;
 			section.vertexCount = (uint32)indices.size();
+			if (!TexturesReady(cache))
+			{
+				// Keep the entity in the scene list, but draw nothing in any pass until the image exists
+				section.isHidden = true;
+				platform.graphics.renderer.Meshes().SetMeshSections(meshId, &section, 1);
+				return;
+			}
 			section.colour = cache.colour;
 			section.normal = cache.normal;
-			section.psAmbientShader = platform.graphics.renderer.Shaders().CreatePixelShader("!shaders/compiled/g.buttons.ps");
+			buildStage = "loading g.buttons.ps";
+			loadingPixelShader = true;
+			section.psAmbientShader = platform.graphics.renderer.Shaders().CreatePixelShader(BUTTON_PIXEL_SHADER);
+			if (!section.psAmbientShader) Throw(0, "Could not load %s", BUTTON_PIXEL_SHADER);
+			loadingPixelShader = false;
+			buildStage = "binding the button textures";
 			section.isAlphaClipped = true;
+			// At the draw itself the renderer binds these same slots again, because dolls drawn after the update overwrite t14 and t15
 			platform.graphics.renderer.Meshes().SetMeshSections(meshId, &section, 1);
+			sectionBound = true;
+			BindTextures();
 		}
 
 		int32 AddVertex(Vec3 pos, Vec3 nrm, Vec2 uv, const SkinWeights4& w)
@@ -631,6 +733,7 @@ namespace
 				return;
 			}
 			EnsureTextures();
+			buildStage = "uploading the button mesh";
 			bool useGpuSkin = MapBonesToBodyPalette(bodyId, bodySubModel);
 			Strings::Format(meshName, "%s.buttons", ownerName.c_str());
 			auto& mb = platform.graphics.meshes;
@@ -667,6 +770,8 @@ namespace
 			}
 			mb.End(!useGpuSkin, false);
 			mb.SetShadowCasting(to_fstring(meshName.c_str()), true);
+			buildStage = "loading g.buttons.ps and the button vertex shader";
+			loadingPixelShader = true;
 			if (useGpuSkin)
 			{
 				mb.SetSpecialAmbientShader(to_fstring(meshName.c_str()), "!shaders/compiled/skinned_2bone.ambient.vs"_fstring, "!shaders/compiled/g.buttons.ps"_fstring, false);
@@ -678,10 +783,13 @@ namespace
 				mb.SetSpecialSpotlightShader(to_fstring(meshName.c_str()), "!shaders/compiled/object.vs"_fstring, "!shaders/compiled/g.buttons.ps"_fstring, false);
 			}
 
+			loadingPixelShader = false;
+			buildStage = "attaching the button mesh";
 			AABB bounds;
 			hasMesh = mb.TryGetByName(meshName.c_str(), meshId, bounds);
 			if (!hasMesh)
 			{
+				ReportBuildError("the mesh builder did not return the uploaded mesh");
 				Destroy();
 				return;
 			}
@@ -761,10 +869,19 @@ namespace
 			if (!EntityId() || !bodyId) return;
 			FollowDollModel(bodyId, entityId);
 			ButtonTextureCache& cache = ButtonCache();
-			if (!cache.generated)
+			try
 			{
-				EnsureTextures();
-				if (cache.generated) BindSection();
+				if (!cache.generated) EnsureTextures();
+				if (TexturesReady(cache) != sectionBound) BindSection();
+				else BindTextures();
+			}
+			catch (IException& ex)
+			{
+				failedSignature = signature;
+				buildRetryDelay = CALLS_BETWEEN_RETRIES;
+				ReportBuildError(ex.Message());
+				Destroy();
+				return;
 			}
 			if (gpuSkinned)
 			{
@@ -891,6 +1008,7 @@ namespace
 			DeprecateEntity();
 			meshId = ID_SYS_MESH();
 			hasMesh = false;
+			sectionBound = false;
 			gpuSkinned = false;
 			verts.clear();
 			indices.clear();
@@ -907,6 +1025,12 @@ namespace
 			}
 			uint64 sig = SignatureOf(settings, garment, bodyId);
 			if (hasSignature && sig == signature && EntityId()) return;
+			if (buildRetryDelay > 0 && failedSignature == sig)
+			{
+				buildRetryDelay--;
+				return;
+			}
+			buildRetryDelay = 0;
 			auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
 			auto* bodySubModel = skeleton ? skeleton->DollSubModel() : nullptr;
 			auto* pose = skeleton ? skeleton->DollPose() : nullptr;
@@ -917,14 +1041,36 @@ namespace
 			}
 			try
 			{
+				buildStage = "placing the buttons";
+				loadingPixelShader = false;
 				PlaceButtons(*bodySubModel, doll, settings, garment, pose);
+				if (indices.empty())
+				{
+					buildStage = "placing the buttons (check that the selected garment is shown)";
+					ReportBuildMessage("animatrix.buttons", "no button quads were placed on the garments that are shown");
+				}
 				Upload(bodyId, *bodySubModel, settings);
 				signature = sig;
 				hasSignature = EntityId() != Components::ROID();
 				if (EntityId()) PoseButtons(bodyId);
+				if (EntityId() && lastBuildError[0])
+				{
+					platform.graphics.gui.ClearFileError(lastBuildErrorFile);
+					lastBuildError[0] = 0;
+				}
 			}
-			catch (IException&)
+			catch (IException& ex)
 			{
+				ReportBuildError(ex.Message());
+				failedSignature = sig;
+				buildRetryDelay = CALLS_BETWEEN_RETRIES;
+				Destroy();
+			}
+			catch (const std::exception& ex)
+			{
+				ReportBuildError(ex.what());
+				failedSignature = sig;
+				buildRetryDelay = CALLS_BETWEEN_RETRIES;
 				Destroy();
 			}
 		}

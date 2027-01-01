@@ -1044,8 +1044,11 @@ namespace
 
 			trousers->Update(platform, dollBodyId);
 			if (armour) armour->Update(dollBodyId);
+			const Components::ROID previousButtons = buttons ? buttons->EntityId() : Components::ROID();
 			RebuildButtons();
 			if (buttons) buttons->Update(dollBodyId);
+			const Components::ROID currentButtons = buttons ? buttons->EntityId() : Components::ROID();
+			if (isActive && previousButtons != currentButtons) RebuildSceneList();
 			FollowDollModel(dollBodyId, trousers->LinkDebugEntityId());
 			// The shirt's wireframe and debug draws are in world space on identity matrices, as her body was before the lift, so they are raised by the lift
 			float lift = dresser->SoleLift();

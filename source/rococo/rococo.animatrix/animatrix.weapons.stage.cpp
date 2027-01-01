@@ -1304,8 +1304,11 @@ namespace
 				}
 				armour->Update(bodyId);
 			}
+			const Components::ROID previousButtons = buttons ? buttons->EntityId() : Components::ROID();
 			RebuildButtons();
 			if (buttons) buttons->Update(bodyId);
+			const Components::ROID currentButtons = buttons ? buttons->EntityId() : Components::ROID();
+			if (isActive && previousButtons != currentButtons) RebuildSceneList();
 			PlaceCustomHair();
 			FollowHairAppendages();
 		}
