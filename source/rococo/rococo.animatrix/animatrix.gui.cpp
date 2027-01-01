@@ -2139,6 +2139,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				AddColourRow("Button colour", 29, nullptr, EAnimatrixAction::None);
 				AddSlider("Button size", EAnimatrixSetting::ButtonSize, 4.0, 30.0, 1.0, 1.0, "%.0f mm");
 				AddSlider("Button spacing", EAnimatrixSetting::ButtonSpacing, 6.0, 80.0, 1.0, 1.0, "%.0f mm");
+				AddSlider("Button shadow", EAnimatrixSetting::ButtonShadow, 0.0, 100.0, 1.0, 0.01, "%.0f%%");
 
 				buildingClothingGroup = EClothingGroup::Trousers;
 				BeginClothingSection("Trousers", false);
@@ -5312,6 +5313,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixSetting::ArmourMailDensity: return t.armour.mailDensity;
 			case EAnimatrixSetting::ButtonSize: return t.armour.buttons.sizeMm;
 			case EAnimatrixSetting::ButtonSpacing: return t.armour.buttons.spacingMm;
+			case EAnimatrixSetting::ButtonShadow: return t.armour.buttons.shadowStrength;
 			case EAnimatrixSetting::ShoeFootBend: return shoeDesignShown.footBendDegrees;
 			case EAnimatrixSetting::ShirtGloss: return t.shirt.gloss;
 			case EAnimatrixSetting::TrouserGloss: return t.trousers.gloss;

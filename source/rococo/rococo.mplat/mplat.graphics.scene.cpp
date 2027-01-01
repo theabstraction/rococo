@@ -312,6 +312,16 @@ namespace
 		  dynamics.push_back(id);
 	  }
 
+	  bool ContainsDynamicObject(ID_ENTITY id) const override
+	  {
+		 const ID_ENTITY* d = dynamics.data();
+		 for (size_t i = 0, n = dynamics.size(); i < n; i++)
+		 {
+			if (d[i] == id) return true;
+		 }
+		 return false;
+	  }
+
 	  void SetEntityAnimator(IEntityAnimator* newAnimator) override
 	  {
 		  animator = newAnimator;

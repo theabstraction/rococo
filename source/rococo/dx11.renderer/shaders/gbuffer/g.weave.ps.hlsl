@@ -1,5 +1,6 @@
 // Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
 #include "..\mplat.api.hlsl"
+#include "g.button.shadow.hlsl"
 #include "g.weave.common.hlsl"
 
 // The G-buffer shader of woven cloth, such as the tailored shirt of the animatrix, drawn in place of g.object.ps by giving the mesh
@@ -94,7 +95,7 @@ GBufferOutput main(ObjectPixelVertex p)
     output.colour = float4(albedo, saturate(gloss));
     output.normal = float4(bumped, 0.0f); // metalness 0
     // The gaps between the threads occlude some of the ambient light
-    output.depth = float4(p.position.w, 0.6f * (1.0f - gap) * detail, 0.0f, 0.0f);
+    output.depth = float4(p.position.w, StoreButtonShadow(0.6f * (1.0f - gap) * detail, ButtonContactShadow(p.worldPosition.xyz, N, 0.0f)), 0.0f, 0.0f);
     output.position = float4(p.worldPosition.xyz, 1.0f + max(instance.emissive, 0.0f));
     return output;
 }

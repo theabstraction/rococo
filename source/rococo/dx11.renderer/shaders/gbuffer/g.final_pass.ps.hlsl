@@ -22,6 +22,7 @@ static const float SKIN_MIN_ROUGHNESS = 0.35f;       // prevents a wet or polish
 static const float SKIN_LOBE0_ROUGHNESS = 0.75f;     // scales the base roughness for the tighter lobe
 static const float SKIN_LOBE1_ROUGHNESS = 1.30f;     // scales the base roughness for the broader lobe
 static const float SKIN_LOBE0_WEIGHT = 0.85f;        // the broader lobe gets the remainder, so both together have the energy of one
+static const float BUTTON_CONTACT_DIRECT_SHARE = 0.3f; // Of the button contact shadow, the share that also darkens direct light and reflections
 static const float SKIN_AMBIENT_SPEC_SCALE = 0.35f;  // reduces the environment reflection of skin, further reduced by roughness
 static const float SKIN_MIN_NDOTV = 0.001f;          // avoids the singularity of the visibility term at grazing angles
 
@@ -196,6 +197,14 @@ float4 main(GPixelSpec spec) : SV_TARGET
 
     // The y is the material occlusion, or, at or above HAIR_TANGENT_FLAG, the strand direction of a hair pixel, see hair.api.hlsl. Loaded, not sampled, so a code is never blended with its neighbours
     float depthY = tx_GBuffer_Depth.Load(int3(spec.position.xy, 0)).y;
+    // Negative values pack the material occlusion with a button contact shadow, see g.button.shadow.hlsl
+    float buttonContactShadow = 0.0f;
+    if (depthY < 0.0f)
+    {
+        uint contactCode = (uint)(-depthY - 1.0f);
+        depthY = (float)(contactCode & 4095u) / 4095.0f;
+        buttonContactShadow = (float)(contactCode >> 12) / 2047.0f;
+    }
     bool isHair = IsHairPixel(depthY);
 
     if (IsGBufferSky(depth))
@@ -437,6 +446,11 @@ float4 main(GPixelSpec spec) : SV_TARGET
         ambient *= 1.0f - eyeLidShadow;
     }
     ambient *= materialVisibility;
+    // Button contact shadows mostly darken the ambient light and only slightly the direct light and its highlights
+    ambient *= 1.0f - buttonContactShadow;
+    float buttonDirectVisibility = 1.0f - buttonContactShadow * BUTTON_CONTACT_DIRECT_SHARE;
+    lit *= buttonDirectVisibility;
+    reflected *= buttonDirectVisibility;
 
     if (ao.isDebugView != 0)
     {

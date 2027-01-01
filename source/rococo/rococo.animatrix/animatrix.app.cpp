@@ -1101,6 +1101,9 @@ namespace
 
 		void RenderObjects(IRenderContext& rc, EShadowCasterFilter filter) override
 		{
+			float replayStrength = -1.0f;
+			if (mode == EAnimatrixMode::Analysis) replayStrength = clamp(config.clothing.armour.buttons.shadowStrength, 0.0f, 1.0f);
+			BindButtonContactShadows(platform, filter == EShadowCasterFilter::UnskinnedCastersOnly, replayStrength);
 			if (filter == EShadowCasterFilter::SkinnedCastersOnly && mode == EAnimatrixMode::Face)
 			{
 				Matrix4x4 worldToCamera{ Matrix4x4::Identity() }, proj{ Matrix4x4::Identity() };
@@ -5084,6 +5087,9 @@ namespace
 			case EAnimatrixSetting::ArmourShieldFaceGloss:
 			case EAnimatrixSetting::ArmourMailSize:
 			case EAnimatrixSetting::ArmourMailDensity:
+			case EAnimatrixSetting::ButtonSize:
+			case EAnimatrixSetting::ButtonSpacing:
+			case EAnimatrixSetting::ButtonShadow:
 			{
 				StageTelemetry t{};
 				ReadApparelTelemetry(t);
@@ -5144,6 +5150,7 @@ namespace
 				case EAnimatrixSetting::ArmourMailDensity: ar.mailDensity = clamp(value, 0.4f, 2.5f); break;
 				case EAnimatrixSetting::ButtonSize: ar.buttons.sizeMm = clamp(value, 4.0f, 30.0f); break;
 				case EAnimatrixSetting::ButtonSpacing: ar.buttons.spacingMm = clamp(value, 6.0f, 80.0f); break;
+				case EAnimatrixSetting::ButtonShadow: ar.buttons.shadowStrength = clamp(value, 0.0f, 1.0f); break;
 				default: break;
 				}
 				ApplyArmourSettings(ar);

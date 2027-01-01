@@ -39,6 +39,8 @@ namespace
 	constexpr uint32 BUTTON_GROUP = 8;           // Matches [numthreads(8, 8, 1)] in buttons.cs.hlsl
 	constexpr int32 BUTTON_MAX = 256;            // Most buttons one fighter can wear
 	constexpr float BUTTON_LIFT = 0.0012f;       // Metres outside the drawn garment surface
+	constexpr float BUTTON_SHADOW_SPREAD = 1.25f; // The shadow fades out this many radii beyond the button edge. Matches g.button.shadow.hlsl
+	constexpr int32 BUTTON_SHADOW_MAX_RIGS = 32;  // Most button rigs tracked for contact shadows, across all stages
 	constexpr float BUTTON_RAY_START = 0.28f;    // Metres outside the target from which a ray is cast inward onto the body
 	constexpr int32 CALLS_BETWEEN_RETRIES = 60;  // Updates or builds between retries after the generator fails
 	constexpr cstr BUTTON_COMPUTE_SHADER = "!shaders/compiled/buttons.cs";
@@ -94,6 +96,32 @@ namespace
 		static ButtonTextureCache cache;
 		return cache;
 	}
+
+	class ButtonRig;
+
+	struct ButtonRigList
+	{
+		ButtonRig* rigs[BUTTON_SHADOW_MAX_RIGS];
+		int32 count;
+	};
+
+	bool shadowDataBound = false;
+	const Platform* shadowOwner = nullptr;
+
+	ButtonRigList& ButtonRigs()
+	{
+		static ButtonRigList list{};
+		return list;
+	}
+
+	struct ButtonShadowData
+	{
+		Vec4 groups[2 * Graphics::BUTTON_SHADOW_MAX_GROUPS];
+		Vec4 buttons[2 * Graphics::BUTTON_SHADOW_MAX_BUTTONS];
+		Vec4 packed[Graphics::BUTTON_SHADOW_MAX_FLOAT4];
+		int32 groupCount = 0;
+		int32 buttonCount = 0;
+	};
 
 	class ButtonRig final : public IButtonRig
 	{
@@ -261,6 +289,10 @@ namespace
 			tm.AssignToPS(TXUNIT_DOLL_COLOUR, cache.colour);
 			tm.AssignToPS(TXUNIT_DOLL_NORMAL, cache.normal);
 		}
+
+		bool replayRig = false; // Analysis replay: the recordings do not store the shadow strength, so it uses the current setting
+		float shadowStrength = 0.35f; // Fraction of ambient light removed at the button edge; direct light loses less
+		bool shadowListed = false;
 
 		void BindSection()
 		{
@@ -1573,10 +1605,31 @@ namespace
 		}
 
 	public:
-		ButtonRig(Platform& _platform, cstr _ownerName) : platform(_platform), ownerName(_ownerName ? _ownerName : "buttons") {}
+		ButtonRig(Platform& _platform, cstr _ownerName) : platform(_platform), ownerName(_ownerName ? _ownerName : "buttons")
+		{
+			ButtonRigList& list = ButtonRigs();
+			if (list.count < BUTTON_SHADOW_MAX_RIGS)
+			{
+				list.rigs[list.count++] = this;
+				shadowListed = true;
+			}
+			replayRig = ownerName.c_str() && strncmp(ownerName.c_str(), "animatrix.analysis.buttons.", 27) == 0;
+		}
 
 		~ButtonRig()
 		{
+			if (shadowListed)
+			{
+				ButtonRigList& list = ButtonRigs();
+				for (int32 i = 0; i < list.count; i++)
+				{
+					if (list.rigs[i] == this)
+					{
+						list.rigs[i] = list.rigs[--list.count];
+						break;
+					}
+				}
+			}
 			Destroy();
 			ReleaseTextures();
 		}
@@ -1617,6 +1670,8 @@ namespace
 		void Build(Components::ROID bodyId, const DollSettings& doll, const ArmourSettings& settings, const ButtonGarment& garment) override
 		{
 			const ArmourSettings::ButtonSettings& b = settings.buttons;
+			// Changing only the shadow does not place the buttons again
+			shadowStrength = clamp(b.shadowStrength, 0.0f, 1.0f);
 			if ((!b.sleeveEnds && !b.shirtFront && !b.collar && !HalterButtonsOn(b, garment)) || !bodyId)
 			{
 				Destroy();
@@ -1675,7 +1730,113 @@ namespace
 			if (!EntityId() || !bodyId) return;
 			PoseButtons(bodyId);
 		}
+
+		bool BelongsTo(const Platform& other) const
+		{
+			return &platform == &other;
+		}
+
+		// Adds one group for the shirt buttons and one for the bodywear buttons, in world space as the button entity is drawn now
+		void AppendContactShadows(ButtonShadowData& data, float replayStrength)
+		{
+			float strength = replayRig && replayStrength >= 0.0f ? replayStrength : shadowStrength;
+			if (strength <= 0.0f || !EntityId() || !sectionBound || staleGarment) return;
+			if (!platform.graphics.scene.ContainsDynamicObject(entityId)) return;
+			auto body = Components::API::ForIBodyComponent::Get(entityId);
+			if (!body || body->GetTransparency() >= 1.0f) return;
+			const ButtonBinding* bind = bindings.data();
+			const Vec3* positions = posedPos.data();
+			const Vec3* normals = posedNrm.data();
+			size_t count = bindings.size();
+			if (posedPos.size() < count * 6 || posedNrm.size() < count * 6) return;
+
+			const Matrix4x4 model = body->Model();
+			const Vec3 scale = body->Scale();
+			Vec3 absScale{ fabsf(scale.x), fabsf(scale.y), fabsf(scale.z) };
+			float radiusScale = max(absScale.x, max(absScale.y, absScale.z));
+			float radius = placementSize * 0.5f * radiusScale;
+			float inverseX = absScale.x > 1.0e-8f ? 1.0f / scale.x : 0.0f;
+			float inverseY = absScale.y > 1.0e-8f ? 1.0f / scale.y : 0.0f;
+			float inverseZ = absScale.z > 1.0e-8f ? 1.0f / scale.z : 0.0f;
+
+			for (int32 garmentKind = 0; garmentKind < 2; garmentKind++)
+			{
+				if (data.groupCount >= Graphics::BUTTON_SHADOW_MAX_GROUPS) return;
+				int32 first = data.buttonCount;
+				Vec3 lo{ 1.0e9f, 1.0e9f, 1.0e9f };
+				Vec3 hi{ -1.0e9f, -1.0e9f, -1.0e9f };
+				for (size_t i = 0; i < count && data.buttonCount < Graphics::BUTTON_SHADOW_MAX_BUTTONS; i++)
+				{
+					const ButtonBinding& b = bind[i];
+					if (b.seam) continue;
+					int32 kind = b.garment == EBindGarment::Bodywear ? 1 : 0;
+					if (kind != garmentKind) continue;
+					// The first two corners of each quad's first triangle are opposite corners, see WriteBoundQuad
+					Vec3 n = normals[i * 6];
+					Vec3 local = (positions[i * 6] + positions[i * 6 + 1]) * 0.5f - n * b.lift;
+					Vec3 world = ButtonMulPoint(model, Vec3{ local.x * scale.x, local.y * scale.y, local.z * scale.z });
+					Vec3 worldN = ButtonNormalize(ButtonMulDir(model, Vec3{ n.x * inverseX, n.y * inverseY, n.z * inverseZ }), n);
+					data.buttons[2 * data.buttonCount] = Vec4{ world.x, world.y, world.z, radius };
+					data.buttons[2 * data.buttonCount + 1] = Vec4{ worldN.x, worldN.y, worldN.z, 0.0f };
+					data.buttonCount++;
+					lo = Vec3{ min(lo.x, world.x), min(lo.y, world.y), min(lo.z, world.z) };
+					hi = Vec3{ max(hi.x, world.x), max(hi.y, world.y), max(hi.z, world.z) };
+				}
+				int32 added = data.buttonCount - first;
+				if (added == 0) continue;
+				Vec3 centre = (lo + hi) * 0.5f;
+				Vec3 half = hi - centre;
+				float bound = sqrtf(Dot(half, half)) + radius * (1.0f + BUTTON_SHADOW_SPREAD);
+				// The first index is into the button array; BindButtonContactShadows turns it into an index of the packed data
+				data.groups[2 * data.groupCount] = Vec4{ centre.x, centre.y, centre.z, bound };
+				data.groups[2 * data.groupCount + 1] = Vec4{ (float)first, (float)added, (float)garmentKind, strength };
+				data.groupCount++;
+			}
+		}
 	};
+}
+
+void BindButtonContactShadows(Platform& platform, bool firstPass, float replayStrength)
+{
+	Graphics::IRenderer& renderer = platform.graphics.renderer;
+	if (!firstPass)
+	{
+		renderer.RebindButtonContactShadows();
+		return;
+	}
+	ButtonRigList& list = ButtonRigs();
+	static ButtonShadowData data{};
+	data.groupCount = 0;
+	data.buttonCount = 0;
+	for (int32 i = 0; i < list.count; i++)
+	{
+		ButtonRig* rig = list.rigs[i];
+		if (rig->BelongsTo(platform)) rig->AppendContactShadows(data, replayStrength);
+	}
+	if (data.buttonCount == 0)
+	{
+		if (shadowDataBound && shadowOwner == &platform)
+		{
+			renderer.BindButtonContactShadows(nullptr, 0);
+			shadowDataBound = false;
+			shadowOwner = nullptr;
+		}
+		return;
+	}
+	int32 buttonStart = 1 + 2 * data.groupCount;
+	data.packed[0] = Vec4{ (float)data.groupCount, 0.0f, 0.0f, 0.0f };
+	for (int32 g = 0; g < data.groupCount; g++)
+	{
+		data.packed[1 + 2 * g] = data.groups[2 * g];
+		Vec4 info = data.groups[2 * g + 1];
+		info.x = (float)buttonStart + info.x * 2.0f;
+		data.packed[2 + 2 * g] = info;
+	}
+	memcpy(data.packed + buttonStart, data.buttons, sizeof(Vec4) * 2 * (size_t)data.buttonCount);
+	uint32 total = (uint32)(buttonStart + 2 * data.buttonCount);
+	renderer.BindButtonContactShadows(data.packed, total);
+	shadowDataBound = true;
+	shadowOwner = &platform;
 }
 
 IButtonRig* CreateButtonRig(Platform& platform, cstr ownerName)

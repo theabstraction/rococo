@@ -98,6 +98,10 @@ private:
 	// Copies render targets into images for debuggers, see dx11.snapshots.cpp
 	AutoFree<IDX11SnapshotsSupervisor> snapshots;
 
+	AutoRelease<ID3D11Buffer> buttonShadowBuffer;
+	AutoRelease<ID3D11ShaderResourceView> buttonShadowView;
+	bool buttonShadowsBound = false;
+
 	size_t EnumerateScreenModes(Rococo::Function<void(const ScreenMode&)> onMode) override
 	{
 		AutoRelease<IDXGIOutput> output = currentWindowBacking->GetOutput();
@@ -443,6 +447,60 @@ public:
 	virtual ~DX11AppRenderer()
 	{
 		DetachContext();
+		if (buttonShadowView)
+		{
+			ID3D11ShaderResourceView* nullView = nullptr;
+			dc.PSSetShaderResources(TXUNIT_BUTTON_CONTACT_SHADOWS, 1, &nullView);
+		}
+	}
+
+	void BindButtonContactShadows(const Vec4* data, uint32 count) override
+	{
+		ID3D11ShaderResourceView* nullView = nullptr;
+		if (!data || count == 0)
+		{
+			buttonShadowsBound = false;
+			if (buttonShadowView) dc.PSSetShaderResources(TXUNIT_BUTTON_CONTACT_SHADOWS, 1, &nullView);
+			return;
+		}
+		if (count > BUTTON_SHADOW_MAX_FLOAT4) Throw(0, "BindButtonContactShadows: %u values, the most is %u", count, (uint32)BUTTON_SHADOW_MAX_FLOAT4);
+		if (!buttonShadowBuffer)
+		{
+			D3D11_BUFFER_DESC desc = {};
+			desc.ByteWidth = (UINT)(sizeof(Vec4) * BUTTON_SHADOW_MAX_FLOAT4);
+			desc.Usage = D3D11_USAGE_DYNAMIC;
+			desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+			desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+			desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+			desc.StructureByteStride = (UINT)sizeof(Vec4);
+			VALIDATEDX11(device.CreateBuffer(&desc, nullptr, &buttonShadowBuffer));
+		}
+		if (!buttonShadowView)
+		{
+			D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
+			srvDesc.Format = DXGI_FORMAT_UNKNOWN;
+			srvDesc.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+			srvDesc.Buffer.FirstElement = 0;
+			srvDesc.Buffer.NumElements = BUTTON_SHADOW_MAX_FLOAT4;
+			VALIDATEDX11(device.CreateShaderResourceView(buttonShadowBuffer, &srvDesc, &buttonShadowView));
+		}
+		dc.PSSetShaderResources(TXUNIT_BUTTON_CONTACT_SHADOWS, 1, &nullView);
+		D3D11_MAPPED_SUBRESOURCE mapped = {};
+		VALIDATEDX11(dc.Map(buttonShadowBuffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped));
+		memcpy(mapped.pData, data, sizeof(Vec4) * (size_t)count);
+		dc.Unmap(buttonShadowBuffer, 0);
+		ID3D11ShaderResourceView* view = buttonShadowView;
+		dc.PSSetShaderResources(TXUNIT_BUTTON_CONTACT_SHADOWS, 1, &view);
+		buttonShadowsBound = true;
+	}
+
+	void RebindButtonContactShadows() override
+	{
+		if (buttonShadowView && buttonShadowsBound)
+		{
+			ID3D11ShaderResourceView* view = buttonShadowView;
+			dc.PSSetShaderResources(TXUNIT_BUTTON_CONTACT_SHADOWS, 1, &view);
+		}
 	}
 
 	IRenderContext& RenderContext() override

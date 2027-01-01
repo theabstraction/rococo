@@ -579,6 +579,7 @@ namespace Rococo::Animatrix
 			RGBAb colour{ 232, 226, 210, 255 }; // Button colour, applied as the vertex colour. The button image itself is greyscale
 			float sizeMm = 11.0f;    // Button diameter, millimetres
 			float spacingMm = 28.0f; // Centre spacing of neighbouring buttons, millimetres
+			float shadowStrength = 0.35f; // Contact shadow around each button: fraction of ambient light removed at its edge, 0 to 1
 		};
 		ButtonSettings buttons;
 
@@ -2806,7 +2807,8 @@ namespace Rococo::Animatrix
 		BodywearMeshBodysuitThickness = 192, // 0 to 5 mm outward thickness of the mesh bodysuit; 0 replaces the body exactly
 		ButtonSize = 193,                    // 4 to 30 mm, diameter of a garment button
 		ButtonSpacing = 194,                 // 6 to 80 mm, centre spacing of neighbouring garment buttons
-		Count = 195
+		ButtonShadow = 195,                  // 0 to 1, contact shadow of the garment buttons
+		Count = 196
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range

@@ -110,7 +110,10 @@ namespace Rococo::Graphics
 		// One HairFibreDrawParams record for the Braid Editor fibres, read by hair.fibres.vs and hair.fibres.ps. A structured buffer because every constant-buffer slot is in use
 		TXUNIT_HAIR_FIBRE_PARAMS = 33,
 
-		TXUNIT_COUNT = 34                    // Number of texture unit slots reserved up to the last TXUNIT
+		// Current-frame button centres, radii and normals, grouped by character and garment, for the contact shadows in the garment pixel shaders
+		TXUNIT_BUTTON_CONTACT_SHADOWS = 34,
+
+		TXUNIT_COUNT = 35                    // Number of texture unit slots reserved up to the last TXUNIT
 	};
 
 	namespace Fonts

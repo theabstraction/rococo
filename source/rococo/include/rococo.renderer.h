@@ -572,6 +572,15 @@ namespace Rococo::Graphics
 		virtual void Free() = 0;
 	};
 
+	// Capacity of the contact shadow data passed to IRenderer::BindButtonContactShadows
+	enum ButtonContactShadowLimits : uint32
+	{
+		BUTTON_SHADOW_MAX_BUTTONS = 256,
+		BUTTON_SHADOW_MAX_GROUPS = 32,
+		// One header, two float4 per group (bounds and range), two float4 per button (centre and radius, normal)
+		BUTTON_SHADOW_MAX_FLOAT4 = 1 + 2 * BUTTON_SHADOW_MAX_GROUPS + 2 * BUTTON_SHADOW_MAX_BUTTONS
+	};
+
 	ROCOCO_INTERFACE IRenderer : IRendererMetrics
 	{
 		virtual IGuiResources & GuiResources() = 0;
@@ -653,6 +662,11 @@ namespace Rococo::Graphics
 
 		// Copies render targets, such as the G-buffer, shadow map and bloom chain, into images that a debugger can show. See rococo.renderer.snapshots.h
 		[[nodiscard]] virtual IRenderTargetSnapshots& Snapshots() = 0;
+
+		// Uploads and binds button contact shadow data to the pixel shaders for the garments drawn next. count is the number of float4 values; 0 unbinds it
+		virtual void BindButtonContactShadows(const Vec4* data, uint32 count) { UNUSED(data) UNUSED(count) }
+		// Binds the previously uploaded contact shadow data again, for the next pass over the same scene
+		virtual void RebindButtonContactShadows() {}
 	};
 
 	struct GlyphCallbackArgs

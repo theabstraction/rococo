@@ -174,6 +174,9 @@ namespace Rococo::Animatrix
 	};
 
 	[[nodiscard]] IButtonRig* CreateButtonRig(Platform& platform, cstr ownerName);
+	// Uploads and binds the contact shadows of the buttons in the current scene, from their current positions.
+	// firstPass uploads; the next pass binds the same data again. replayStrength below 0 uses each character's own strength
+	void BindButtonContactShadows(Platform& platform, bool firstPass, float replayStrength);
 	// ---- animatrix.soles.cpp ----
 
 	// Gives a garment entity drawn in the doll's model space (the skinned shirt, the skinned trousers and their debug draws) the doll's model matrix and scale as they are now,

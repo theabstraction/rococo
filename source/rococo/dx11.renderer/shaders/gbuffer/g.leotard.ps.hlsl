@@ -4,6 +4,7 @@
 // Stretched areas, estimated from the curvature of the surface, lighten and desaturate the fabric slightly.
 
 #include "..\mplat.api.hlsl"
+#include "g.button.shadow.hlsl"
 
 static const float3 TIGHTS_FALLBACK_SKIN = float3(0.871f, 0.722f, 0.627f);
 static const float TIGHTS_GRAZING_EXPONENT = 2.2f;
@@ -65,7 +66,7 @@ GBufferOutput main(ObjectPixelVertex p)
     GBufferOutput output;
     output.colour = float4(albedo, gloss);
     output.normal = float4(finalNormal, 0.0f);
-    output.depth = float4(p.position.w, 0.0f, 0.0f, 0.0f);
+    output.depth = float4(p.position.w, StoreButtonShadow(0.0f, ButtonContactShadow(p.worldPosition.xyz, N, 1.0f)), 0.0f, 0.0f);
     output.position = float4(p.worldPosition.xyz, instance.emissive > 0.0f ? 1.0f + instance.emissive : LEOTARD_POSITION_W);
     return output;
 }

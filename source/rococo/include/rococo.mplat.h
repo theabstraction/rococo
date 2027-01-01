@@ -336,6 +336,9 @@ namespace Rococo
 
 		   // Sets what AdvanceAnimations advances. The animator has to outlive the scene, or be removed with nullptr. Skinned dynamic entities are drawn with the palette of their skeleton component.
 		   virtual void SetEntityAnimator(IEntityAnimator* animator) = 0;
+
+		   // True when the entity is one of the dynamic objects of the current scene
+		   virtual bool ContainsDynamicObject(ID_ENTITY id) const { UNUSED(id) return false; }
 		};
 
 		ISceneSupervisor* CreateScene(Rococo::IECS& ecs, ICameraSupervisor& camera);

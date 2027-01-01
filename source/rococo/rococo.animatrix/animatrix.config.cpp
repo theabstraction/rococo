@@ -740,6 +740,7 @@ namespace
 		ButtonsCollar,
 		ButtonsHalterTop,
 		ButtonsHalterAuto,
+		ButtonShadow,
 		ButtonSizeMm,
 		ButtonSpacingMm,
 		ButtonColour,
@@ -839,6 +840,7 @@ namespace
 		{ "BodywearVCutAngleDegrees", EClothingKey::BodywearVCutAngleDegrees },
 		{ "BootHeight", EClothingKey::BootHeight },
 		{ "ButtonColour", EClothingKey::ButtonColour },
+		{ "ButtonShadow", EClothingKey::ButtonShadow },
 		{ "ButtonSizeMm", EClothingKey::ButtonSizeMm },
 		{ "ButtonSpacingMm", EClothingKey::ButtonSpacingMm },
 		{ "ButtonsCollar", EClothingKey::ButtonsCollar },
@@ -925,6 +927,12 @@ namespace
 		{
 			auto& a = d.GetAttributeByIndex(i);
 			EClothingKey clothingKey = LookupClothingKey(a.Name());
+			if (clothingKey == EClothingKey::ButtonShadow)
+			{
+				clothing.armour.buttons.shadowStrength = clamp(GetFloat(a), 0.0f, 1.0f);
+				clothing.hasArmour = true;
+				continue;
+			}
 			if (clothingKey == EClothingKey::ButtonsHalterAuto)
 			{
 				cstr value = GetString(a);
@@ -2733,6 +2741,7 @@ namespace Rococo::Animatrix
 	{ "Bodysuit thickness", "Outward thickness of the mesh bodysuit (0 to 5 mm, default 0). At 0 the bodysuit matches and replaces the body triangles exactly." },
 	{ "Button size", "Diameter of the garment buttons (4 to 30 mm, default 11)." },
 	{ "Button spacing", "Centre spacing of neighbouring garment buttons (6 to 80 mm, default 28)." },
+	{ "Button shadow", "Soft contact shadow on the fabric around each button (0% off to 100%, default 35%). Direct light is darkened much less than ambient light." },
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");
@@ -3390,6 +3399,7 @@ namespace Rococo::Animatrix
 		b.AddAtomicAttribute("ButtonsHalterAuto", btn.halterAuto ? "true" : "false");
 		AppendNumber(b, "ButtonSizeMm", btn.sizeMm);
 		AppendNumber(b, "ButtonSpacingMm", btn.spacingMm);
+		AppendNumber(b, "ButtonShadow", btn.shadowStrength);
 		char btnHex[16];
 		SafeFormat(btnHex, "#%02X%02X%02X", btn.colour.red, btn.colour.green, btn.colour.blue);
 		b.AddStringLiteral("ButtonColour", btnHex);
