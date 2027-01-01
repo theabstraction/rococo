@@ -980,6 +980,14 @@ namespace
 				clothing.bodywearMeshBodysuit = GetBool(a);
 				clothing.hasBodywearMeshBodysuit = true;
 			}
+			else if (Eq(a.Name(), "BodywearMeshBodysuitSleeves"))
+			{
+				cstr sl = GetString(a);
+				if (Eq(sl, "Sleeveless")) clothing.bodywearMeshBodysuitSleeves = Apparel::EMeshBodysuitSleeves::Sleeveless;
+				else if (Eq(sl, "Sleeved")) clothing.bodywearMeshBodysuitSleeves = Apparel::EMeshBodysuitSleeves::Sleeved;
+				else ThrowSex(d.S(), "BodywearMeshBodysuitSleeves must be Sleeveless or Sleeved");
+				clothing.hasBodywearMeshBodysuitSleeves = true;
+			}
 			else if (Eq(a.Name(), "BodywearMeshBodysuitSheerness"))
 			{
 				clothing.bodywearMeshBodysuitSheerness = clamp(GetFloat(a), 0.0f, 1.0f);
@@ -2833,6 +2841,7 @@ namespace Rococo::Animatrix
 		}
 		b.AddAtomicAttribute("BodywearLeotardSleeve", Apparel::LeotardSleeveName(config.clothing.bodywearLeotardSleeve));
 		b.AddAtomicAttribute("BodywearMeshBodysuit", config.clothing.bodywearMeshBodysuit ? "true" : "false");
+		b.AddAtomicAttribute("BodywearMeshBodysuitSleeves", config.clothing.bodywearMeshBodysuitSleeves == Apparel::EMeshBodysuitSleeves::Sleeveless ? "Sleeveless" : "Sleeved");
 		{
 			char bodysuitHex[16];
 			SafeFormat(bodysuitHex, "#%02X%02X%02X", config.clothing.bodywearMeshBodysuitColour.red, config.clothing.bodywearMeshBodysuitColour.green, config.clothing.bodywearMeshBodysuitColour.blue);

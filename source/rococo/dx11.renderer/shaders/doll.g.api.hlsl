@@ -127,7 +127,7 @@ GBufferOutput main(ObjectPixelVertex p, bool isFrontFace : SV_IsFrontFace)
 #endif
 
 #if DOLL_SRMF_MAP
-    // SRMF: R = specular, G = roughness, B = metallic, A = the fourth channel. Specular times smoothness drives the gloss. The fourth channel is not used
+    // SRMF: R = specular, G = roughness, B = metallic, A = the fourth channel. Specular times smoothness drives the gloss. The fourth channel is the fuzz mask and is not used
     float4 srmf = tx_dollSRMF.Sample(matSampler, uv);
     float gloss = saturate(DOLL_SRMF_GLOSS_SCALE * srmf.x * (1.0f - srmf.y));
     float metalness = saturate(DOLL_SRMF_METALNESS_SCALE * srmf.z);
@@ -157,14 +157,17 @@ GBufferOutput main(ObjectPixelVertex p, bool isFrontFace : SV_IsFrontFace)
 #endif
 
 #if DOLL_SRMF_MAP && !DOLL_HAIR_TANGENT && !DOLL_HAIR_COLOUR_SCALES
-    // Skin sections are the doll sections that have an SRMF map and are not hair: MarySue's Body and Face, and the nude bodysuit and neck trim that reuse those maps.
-    // The w of the position target marks them with DOLL_SKIN_POSITION_W, which is below 1, so the emissive the final pass reads, max(w - 1, 0), stays 0.
-    // The y of the depth target stores the material occlusion, 1 - cavity, from the unused alpha of the SRMF map. That alpha is the cavity / ambient occlusion of the MetaHuman SRMF export:
-    // pores and creases are darker, and the painted underwear is black. A black alpha is treated as no cavity, so the underwear is not crushed to black.
-    float cavity = srmf.w;
-    float occlusion = cavity < 0.02f ? 0.0f : saturate(1.0f - cavity);
-    output.depth.y = occlusion;
-    output.position = float4(p.worldPosition.xyz, DOLL_SKIN_POSITION_W);
+    // Doll sections with an SRMF map that are not hair are skin. The w of the position target marks non-emissive skin with DOLL_SKIN_POSITION_W.
+    // SRMF alpha is the fuzz mask (MetaHuman SRMF: Specular, Roughness, Metallic, Fuzz), not cavity or ambient occlusion, so it is not used to darken the skin.
+    output.position = float4(p.worldPosition.xyz, instance.emissive > 0.0f ? 1.0f + instance.emissive : DOLL_SKIN_POSITION_W);
+    if (instance.emissive <= 0.0f)
+    {
+        // Marked skin stores the SRMF roughness in colour.w and the SRMF specular in depth.y, separately. The final pass reads depth.y only as skin specular for these pixels.
+        // Skin is dielectric. An emissive instance keeps the ordinary gloss, metalness and shading.
+        output.colour.w = saturate(srmf.y);
+        output.depth.y = saturate(srmf.x);
+        output.normal.w = 0.0f;
+    }
 #else
     // The w of the position target is 1 + the emissive of the instance, see g.final_pass.ps
     output.position = float4(p.worldPosition.xyz, 1.0f + max(instance.emissive, 0.0f));

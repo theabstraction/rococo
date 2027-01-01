@@ -639,6 +639,8 @@ namespace Rococo::Animatrix
 		ELeotardSleeve bodywearLeotardSleeve = ELeotardSleeve::Sleeveless;
 		bool hasBodywearMeshBodysuit = false;
 		bool bodywearMeshBodysuit = false;
+		bool hasBodywearMeshBodysuitSleeves = false;
+		Apparel::EMeshBodysuitSleeves bodywearMeshBodysuitSleeves = Apparel::EMeshBodysuitSleeves::Sleeved;
 		bool hasBodywearMeshBodysuitColour = false;
 		RGBAb bodywearMeshBodysuitColour{ 26, 26, 30, 255 };
 		bool hasBodywearMeshBodysuitSheerness = false;
@@ -2578,7 +2580,8 @@ namespace Rococo::Animatrix
 		BraidPatternRope,                    // Braid Editor: helical rope twist pattern
 		BraidApplyTexture,                   // Braid Editor: View combo, Fibres
 		BraidClearTexture,                   // Braid Editor: View combo, Tubes
-		BraidViewReset                       // Braid Editor: reset the orbit camera to frame the tubes
+		BraidViewReset,                      // Braid Editor: reset the orbit camera to frame the tubes
+		BodywearMeshBodysuitSleeveless      // Mesh bodysuit cut at the armholes; BodywearMeshBodysuitOn is the sleeved mesh
 	};
 
 	// The values the panel's sliders set

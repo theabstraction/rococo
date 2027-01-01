@@ -71,6 +71,12 @@ namespace Rococo::Apparel
 		Count = 4
 	};
 
+	enum class EMeshBodysuitSleeves : int32
+	{
+		Sleeveless = 0,
+		Sleeved = 1
+	};
+
 	[[nodiscard]] ROCOCO_APPAREL_API cstr LeotardSleeveName(ELeotardSleeve sleeve);
 
 	// Neckline cut options for EBodywearStyle::Leotard
@@ -113,6 +119,7 @@ namespace Rococo::Apparel
 		float meshTopSheerness = 0.65f;        // 0 opaque to 1 sheerest facing camera for the swimsuit mesh top
 		ELeotardSleeve leotardSleeve = ELeotardSleeve::Sleeveless; // Sleeve length for EBodywearStyle::Leotard
 		bool leotardMeshBodysuit = false; // Skin-tight mesh bodysuit layer under the leotard, from the feet up to the base of the neck and down the arms to the wrists, independent of sleeve choice
+		EMeshBodysuitSleeves meshBodysuitSleeves = EMeshBodysuitSleeves::Sleeved; // Arms of the mesh bodysuit, independent of the leotard's sleeves; Sleeved keeps the original full-arm look
 		ELeotardNeckline leotardNeckline = ELeotardNeckline::Scoop; // Neckline cut for EBodywearStyle::Leotard
 		float extrusionMm = 0.0f;              // 0 to 3 mm outward extrusion with inward boundary rim (leotard and V-cut briefs)
 		RGBAb meshTopColour{ 26, 26, 30, 255 };    // Mesh fabric colour for ESwimsuitMeshTop::UnderbustTurtleneck

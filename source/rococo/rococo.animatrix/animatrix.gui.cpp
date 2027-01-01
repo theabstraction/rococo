@@ -375,7 +375,8 @@ namespace
 		case EAnimatrixAction::BodywearLeotardSleeveShort: return t.bodywear.leotardSleeve == ELeotardSleeve::Short;
 		case EAnimatrixAction::BodywearLeotardSleeveLong: return t.bodywear.leotardSleeve == ELeotardSleeve::Long;
 		case EAnimatrixAction::BodywearMeshBodysuitOff: return !t.bodywear.leotardMeshBodysuit;
-		case EAnimatrixAction::BodywearMeshBodysuitOn: return t.bodywear.leotardMeshBodysuit;
+		case EAnimatrixAction::BodywearMeshBodysuitOn: return t.bodywear.leotardMeshBodysuit && t.bodywear.meshBodysuitSleeves == Apparel::EMeshBodysuitSleeves::Sleeved;
+		case EAnimatrixAction::BodywearMeshBodysuitSleeveless: return t.bodywear.leotardMeshBodysuit && t.bodywear.meshBodysuitSleeves == Apparel::EMeshBodysuitSleeves::Sleeveless;
 		case EAnimatrixAction::BodywearLeotardNecklineScoop: return t.bodywear.leotardNeckline == ELeotardNeckline::Scoop;
 		case EAnimatrixAction::BodywearLeotardNecklineCrew: return t.bodywear.leotardNeckline == ELeotardNeckline::Crew;
 		case EAnimatrixAction::BodywearLeotardNecklineVNeck: return t.bodywear.leotardNeckline == ELeotardNeckline::VNeck;
@@ -507,6 +508,7 @@ namespace
 		case EAnimatrixAction::BodywearLeotardSleeveLong:
 		case EAnimatrixAction::BodywearMeshBodysuitOff:
 		case EAnimatrixAction::BodywearMeshBodysuitOn:
+		case EAnimatrixAction::BodywearMeshBodysuitSleeveless:
 		case EAnimatrixAction::BodywearLeotardNecklineScoop:
 		case EAnimatrixAction::BodywearLeotardNecklineCrew:
 		case EAnimatrixAction::BodywearLeotardNecklineVNeck:
@@ -2664,7 +2666,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			if (leotardRowCount > 0 && leotardRowCount <= 96) leotardRowsFighter[leotardRowCount - 1] = buildingApparelFighter;
 			AddComboRow("Mesh bodysuit", {
 				ButtonSpec{ "Off", EAnimatrixAction::BodywearMeshBodysuitOff },
-				ButtonSpec{ "On", EAnimatrixAction::BodywearMeshBodysuitOn }
+				ButtonSpec{ "Sleeveless mesh", EAnimatrixAction::BodywearMeshBodysuitSleeveless },
+				ButtonSpec{ "Sleeved mesh", EAnimatrixAction::BodywearMeshBodysuitOn }
 			});
 			if (leotardRowCount < MAX_LEOTARD_ROWS) leotardRows[leotardRowCount++] = lastRow;
 			if (leotardRowCount > 0 && leotardRowCount <= 96) leotardRowsFighter[leotardRowCount - 1] = buildingApparelFighter;

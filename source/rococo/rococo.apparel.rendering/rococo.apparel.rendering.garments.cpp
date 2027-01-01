@@ -985,6 +985,7 @@ namespace
 	// ---- The form-fitting sheer tights ----
 
 	constexpr cstr TIGHTS_PIXEL_SHADER = "!shaders/compiled/g.tights.ps";
+	constexpr cstr LEOTARD_PIXEL_SHADER = "!shaders/compiled/g.leotard.ps";
 
 	bool TightsAssetExists(Platform& platform, cstr pingPath)
 	{
@@ -1871,7 +1872,7 @@ namespace Rococo::Apparel
 				s.isAlphaClipped = false;
 				if (sheerShader)
 				{
-					s.psAmbientShader = renderer.Shaders().CreatePixelShader(TIGHTS_PIXEL_SHADER);
+					s.psAmbientShader = renderer.Shaders().CreatePixelShader(LEOTARD_PIXEL_SHADER);
 					if (const DollSectionDescription* sec = nudeBodysuit ? nullptr : FindBodyPrimarySection(doll))
 					{
 						if (sec->colour.length() > 0 && TightsAssetExists(platform, sec->colour.c_str()))

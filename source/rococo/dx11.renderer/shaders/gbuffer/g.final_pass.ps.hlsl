@@ -13,37 +13,145 @@ float3 NormalizeSignedValues(float3 s)
 
 
 // Skin pixels are marked by doll.g.api.hlsl with 0.5 in the w of the position target. Fibre hair also writes a glint there, so hair is excluded.
-static const float SKIN_POSITION_W = 0.5f;
 static const float SKIN_SCATTER_STRENGTH = 1.0f;   // 0 is the old Lambert diffuse, 1 the full pre-integrated scatter
 static const float SKIN_SPEC_STRENGTH = 1.0f;      // scales both specular lobes of skin
-static const float SKIN_LOBE_MIX = 0.18f;          // weight of the broad lobe. The sharp lobe gets the rest
+static const float SKIN_DEFAULT_F0 = 0.028f;         // reflectance head on for MetaHuman's default specular of 0.5
+static const float SKIN_MIN_F0 = 0.02f;
+static const float SKIN_MAX_F0 = 0.05f;
+static const float SKIN_MIN_ROUGHNESS = 0.35f;       // prevents a wet or polished highlight on skin
+static const float SKIN_LOBE0_ROUGHNESS = 0.75f;     // scales the base roughness for the tighter lobe
+static const float SKIN_LOBE1_ROUGHNESS = 1.30f;     // scales the base roughness for the broader lobe
+static const float SKIN_LOBE0_WEIGHT = 0.85f;        // the broader lobe gets the remainder, so both together have the energy of one
+static const float SKIN_AMBIENT_SPEC_SCALE = 0.35f;  // reduces the environment reflection of skin, further reduced by roughness
+static const float SKIN_MIN_NDOTV = 0.001f;          // avoids the singularity of the visibility term at grazing angles
 
-// Pre-integrated skin diffuse, Penner style, evaluated in the shader rather than read from a texture.
-// u is NdotL mapped to 0..1, curvature widens the red channel so the terminator turns warm.
-float3 PreintegratedSkinDiffuse(float ndotl, float curvature)
+static const float SKIN_CURVATURE_SCALE = 0.025f;    // metres: converts inverse metres of surface curvature to a dimensionless value
+static const float SKIN_CURVATURE_MAX = 0.60f;       // bounds curvature at silhouettes and sharp geometric discontinuities
+static const float SKIN_SCATTER_WIDTH_MIN = 0.08f;   // half width of the scattering transition on flat skin, in NdotL units
+static const float SKIN_SCATTER_WIDTH_MAX = 0.22f;   // half width on tightly curved skin such as the nose and ears, in NdotL units
+static const float SKIN_TINT_GREEN = 0.025f;         // largest fraction of green light moved to red at the terminator
+static const float SKIN_TINT_BLUE = 0.080f;          // largest fraction of blue light moved to red at the terminator
+static const float3 SKIN_LUMINANCE = float3(0.2126f, 0.7152f, 0.0722f); // Rec. 709 linear luminance weights
+
+// The reconstructed face normal excludes the normal map, whose pores would otherwise print their detail into the scatter.
+// Flat skin has no added curvature; only curved features widen the scattering.
+float SkinCurvature(float3 surfaceNormal, float3 worldPosition)
 {
-    float u = saturate(ndotl * 0.5f + 0.5f);
-    float c = saturate(curvature);
-    // Widths grow with curvature. Red scatters furthest, blue least, which is the warm terminator.
-    float wr = 0.18f + 0.55f * c;
-    float wg = 0.08f + 0.22f * c;
-    float wb = 0.04f + 0.10f * c;
-    float3 rgb;
-    rgb.r = saturate((u - (0.5f - wr)) / max(wr * 2.0f, 1.0e-3f));
-    rgb.g = saturate((u - (0.5f - wg)) / max(wg * 2.0f, 1.0e-3f));
-    rgb.b = saturate((u - (0.5f - wb)) / max(wb * 2.0f, 1.0e-3f));
-    // Keep the lit side near 1 and let the shadow side fall, but not as a hard Lambert cut
-    rgb = rgb * rgb * (3.0f - 2.0f * rgb);
-    return rgb;
+    float change = length(ddx(surfaceNormal)) + length(ddy(surfaceNormal));
+    float spacing = length(ddx(worldPosition)) + length(ddy(worldPosition));
+    float curvature = change / max(spacing, 1.0e-3f) * SKIN_CURVATURE_SCALE;
+    return clamp(curvature / (1.0f + curvature), 0.0f, SKIN_CURVATURE_MAX);
 }
 
-float SkinCurvature(float3 normal, float3 worldPosition)
+// Pre-integrated skin diffuse, Penner style. Softens Lambert lighting around the terminator and moves a small amount of green and blue light to red there.
+// Over NdotL from -1 to 1 the softened Lambert integrates to the same value as Lambert, and the colour shift preserves luminance at every pixel.
+float3 PreintegratedSkinDiffuse(float ndotl, float curvature)
 {
-    float3 dn = abs(ddx(normal)) + abs(ddy(normal));
-    float3 dp = abs(ddx(worldPosition)) + abs(ddy(worldPosition));
-    float curvature = length(dn) / max(length(dp), 1.0e-4f);
-    // A face is a few tens of centimetres across, so this lands around the middle of the range. No curvature map was exported.
-    return saturate(curvature * 0.035f);
+    float c = saturate(curvature / SKIN_CURVATURE_MAX);
+    float width = lerp(SKIN_SCATTER_WIDTH_MIN, SKIN_SCATTER_WIDTH_MAX, c);
+
+    // A quadratic transition joins the dark side and Lambert with matching slopes
+    float transition = saturate((ndotl + width) / (2.0f * width));
+    float softened = ndotl >= width ? ndotl : width * transition * transition;
+
+    // The transition adds width^2 / 6 of light. Remove exactly that amount across the lit side, leaving fully lit skin unchanged.
+    float litSide = saturate((ndotl - width) / (1.0f - width));
+    float compensation = litSide * (1.0f - litSide);
+    softened -= (width * width / 6.0f) / (1.0f - width) * 30.0f * compensation * compensation;
+
+    // Compact band centred on the terminator, zero on fully lit skin and in deep shadow
+    float band = 1.0f - smoothstep(0.0f, 1.0f, abs(ndotl) / width);
+    float tint = band * lerp(0.5f, 1.0f, c);
+    float movedGreen = softened * SKIN_TINT_GREEN * tint;
+    float movedBlue = softened * SKIN_TINT_BLUE * tint;
+    float movedRed = (movedGreen * SKIN_LUMINANCE.y + movedBlue * SKIN_LUMINANCE.z) / SKIN_LUMINANCE.x;
+    float3 scattered = float3(softened + movedRed, softened - movedGreen, softened - movedBlue);
+    return lerp(saturate(ndotl).xxx, scattered, SKIN_SCATTER_STRENGTH);
+}
+
+// One GGX lobe, with height-correlated Smith visibility. Returns D * G / (4 * NdotL * NdotV), before Fresnel
+float SkinGGX(float roughness, float NdotH, float NdotL, float NdotV)
+{
+    float a = roughness * roughness;
+    float a2 = a * a;
+    float d = (NdotH * NdotH) * (a2 - 1.0f) + 1.0f;
+    float D = a2 / (PI * d * d);
+    float visibilityL = NdotV * sqrt(NdotL * NdotL * (1.0f - a2) + a2);
+    float visibilityV = NdotL * sqrt(NdotV * NdotV * (1.0f - a2) + a2);
+    float visibility = 0.5f / max(visibilityL + visibilityV, 1.0e-6f);
+    return D * visibility;
+}
+
+// Cook-Torrance specular of skin from its normal-mapped normal. The two lobes are a weighted average, so the mixture is normalised like a single lobe.
+// The renderer leaves out the 1 / PI of Lambert diffuse, so the specular BRDF is multiplied by PI to use the same light units
+float3 GetSkinSpecular(float3 N, float3 V, float3 L, float roughness, float3 skinF0, out float3 skinFresnel)
+{
+    float3 halfVector = V + L;
+    halfVector *= rsqrt(max(dot(halfVector, halfVector), 1.0e-8f));
+    float NdotL = saturate(dot(N, L));
+    float NdotV = max(saturate(dot(N, V)), SKIN_MIN_NDOTV);
+    float NdotH = saturate(dot(N, halfVector));
+    skinFresnel = FresnelSchlick(dot(V, halfVector), skinF0);
+    if (NdotL <= 0.0f)
+    {
+        return float3(0.0f, 0.0f, 0.0f);
+    }
+    float r = clamp(roughness, SKIN_MIN_ROUGHNESS, 1.0f);
+    float lobe0 = SkinGGX(r * SKIN_LOBE0_ROUGHNESS, NdotH, NdotL, NdotV);
+    float lobe1 = SkinGGX(min(r * SKIN_LOBE1_ROUGHNESS, 1.0f), NdotH, NdotL, NdotV);
+    float dual = lobe0 * SKIN_LOBE0_WEIGHT + lobe1 * (1.0f - SKIN_LOBE0_WEIGHT);
+    return dual * skinFresnel * (PI * NdotL);
+}
+
+
+// Knit fabric marks written by g.leotard.ps and by g.tights.ps for low sheerness
+static const float LEOTARD_POSITION_W = 0.25f;
+static const float OPAQUE_TIGHTS_POSITION_W = 0.75f;
+static const float FABRIC_SHEEN_ROUGHNESS = 0.55f;
+static const float FABRIC_SHEEN_STRENGTH = 0.22f;
+static const float FABRIC_ANISO_STRENGTH = 0.06f;
+static const float TIGHTS_SHEEN_STRENGTH = 0.10f;
+
+// Charlie sheen: bright at grazing angles, no round hotspot. N is the shading normal
+float CharlieSheen(float NdotH, float roughness)
+{
+    float invR = 1.0f / max(roughness, 0.07f);
+    float sin2 = saturate(1.0f - NdotH * NdotH);
+    return (2.0f + invR) * pow(max(sin2, 1.0e-4f), invR * 0.5f) / (2.0f * PI);
+}
+
+// Weak anisotropic GGX. T is the wale direction, along the body
+float AnisoGGX(float3 N, float3 H, float3 T, float ax, float ay)
+{
+    float3 B = normalize(cross(N, T));
+    T = normalize(cross(B, N));
+    float TdotH = dot(T, H);
+    float BdotH = dot(B, H);
+    float NdotH = saturate(dot(N, H));
+    float d = TdotH * TdotH / (ax * ax) + BdotH * BdotH / (ay * ay) + NdotH * NdotH;
+    return 1.0f / max(PI * ax * ay * d * d, 1.0e-5f);
+}
+
+float3 FabricSheen(float3 N, float3 V, float3 L, float gloss, float strength)
+{
+    float3 H = V + L;
+    H *= rsqrt(max(dot(H, H), 1.0e-8f));
+    float NdotL = saturate(dot(N, L));
+    float NdotV = saturate(dot(N, V));
+    float NdotH = saturate(dot(N, H));
+    if (NdotL <= 0.0f)
+    {
+        return float3(0.0f, 0.0f, 0.0f);
+    }
+    float sheen = CharlieSheen(NdotH, FABRIC_SHEEN_ROUGHNESS);
+    // Grazing lift, so the sheen follows the contour rather than sitting as a disc
+    float graze = pow(saturate(1.0f - NdotV), 1.5f);
+    float3 up = WORLD_UP - N * dot(WORLD_UP, N);
+    float3 T = dot(up, up) > 1.0e-4f ? normalize(up) : normalize(cross(N, float3(1.0f, 0.0f, 0.0f)));
+    float aniso = AnisoGGX(N, H, T, 0.18f, 0.55f);
+    float glossAdd = 0.65f + 0.70f * saturate(gloss);
+    float amount = (sheen * (0.35f + 0.65f * graze) * strength + aniso * FABRIC_ANISO_STRENGTH * strength) * glossAdd * NdotL;
+    return amount.xxx;
 }
 
 float4 main(GPixelSpec spec) : SV_TARGET
@@ -84,6 +192,8 @@ float4 main(GPixelSpec spec) : SV_TARGET
     float3 worldPosition = positionAndEmission.xyz;
     float emissive = max(positionAndEmission.w - 1.0f, 0.0f);
     bool isSkin = !isHair && positionAndEmission.w > 0.4f && positionAndEmission.w < 0.6f;
+    bool isLeotard = !isHair && positionAndEmission.w > 0.18f && positionAndEmission.w < 0.32f;
+    bool isOpaqueTights = !isHair && positionAndEmission.w > 0.68f && positionAndEmission.w < 0.82f;
     if (isFibrePixel)
     {
         // Loaded, not sampled, so a neighbouring pixel's glint is never filtered in. Fibre pixels do not emit
@@ -97,6 +207,7 @@ float4 main(GPixelSpec spec) : SV_TARGET
     // The face normal from the neighbouring positions is shared by the lighting, as Ng (the same as ReconstructGeometricNormal gives), and by the AO upsample
     float3 faceNormal = ReconstructFaceNormal(int2(spec.position.xy), worldPosition, normal);
     float3 Ng = normalize(lerp(faceNormal, normal, 0.5f));
+    float skinCurvature = SkinCurvature(faceNormal, worldPosition);
 
     // Normal offset along Ng (reconstructed from the position buffer), then the box filter of ShadowSettings, see GetShadowDensity_Box. Only sceneLights[0] casts a shadow,
     // and only if hasShadowCaster is set, as otherwise the shadow map was not rendered this frame. An if, so that frames without a caster skip the taps
@@ -114,6 +225,17 @@ float4 main(GPixelSpec spec) : SV_TARGET
     // 4% head on for dielectrics, rising at grazing angles, and the albedo for metals, which have no diffuse
     float3 F0 = lerp(DIELECTRIC_F0.xxx, albedo, metalness);
     float3 Fenv = GetEnvironmentFresnel(dot(normal, -incident), F0, gloss);
+
+    float skinRoughness = 1.0f;
+    if (isSkin)
+    {
+        // Exact texels, so roughness and specular are not filtered across the edge of a skin section
+        skinRoughness = clamp(tx_GBuffer_Colour.Load(int3(spec.position.xy, 0)).w, SKIN_MIN_ROUGHNESS, 1.0f);
+        float skinSpecular = saturate(depthY);
+        F0 = clamp(SKIN_DEFAULT_F0 * skinSpecular * 2.0f, SKIN_MIN_F0, SKIN_MAX_F0).xxx;
+        metalness = 0.0f;
+        Fenv = GetEnvironmentFresnel(dot(normal, -incident), F0, 1.0f - skinRoughness);
+    }
 
     // Fluid surfaces, see g.fluid.ps, write -(0.5 + 0.5 F) to the w of the normal, below any metalness, with F their own Fresnel term, rippled and with the fluid's F0 and power.
     // A step and a lerp, not a branch, so every pixel takes the same path. Twins Maths::Fluid::IsFluid and DecodeFresnel. Metalness, saturate(w), is 0 for them
@@ -138,42 +260,27 @@ float4 main(GPixelSpec spec) : SV_TARGET
     {
         float3 specular;
         float diffuse = GetSceneLightDiffuseAndSpecularG(sceneLights[i], normal, Ng, worldPosition, incident, gloss, F0, clarity, specular);
-        float3 skinTint = float3(1.0f, 1.0f, 1.0f);
+        float3 skinDiffuse = float3(0.0f, 0.0f, 0.0f);
         if (isSkin)
         {
-            float3 Ldir = normalize(worldPosition - sceneLights[i].position.xyz);
+            float3 L = worldPosition - sceneLights[i].position.xyz;
+            float3 Ldir = normalize(L);
+            float2 terms = sceneLights[i].direction.w < 0.5f ? GetLegacySceneLightTerms(sceneLights[i], L, Ldir) : GetConeSceneLightTerms(sceneLights[i], L, Ldir);
             float ndotl = -dot(Ldir, normal);
-            float curvature = SkinCurvature(normal, worldPosition);
-            float3 sss = PreintegratedSkinDiffuse(ndotl, curvature);
-            float lambert = saturate(ndotl);
-            float sssLum = dot(sss, float3(0.30f, 0.59f, 0.11f));
-            // Replace the Lambert shape with the scattered one, and tint the terminator towards red
-            float scatter = lerp(lambert, sssLum, SKIN_SCATTER_STRENGTH);
-            skinTint = lerp(float3(1.0f, 1.0f, 1.0f), min(sss / max(sssLum, 1.0e-3f), float3(2.2f, 1.4f, 1.2f)), SKIN_SCATTER_STRENGTH);
-            float scale = lambert > 1.0e-4f ? scatter / lambert : (scatter > 0.0f ? 1.0f : 0.0f);
-            diffuse *= scale;
-            if (lambert <= 1.0e-4f)
-            {
-                diffuse = scatter * clarity;
-            }
+            float3 scattered = PreintegratedSkinDiffuse(ndotl, skinCurvature);
 
-            // Dual lobe specular, Unreal skin style: a sharp lobe and a broad lobe, both from the gloss the SRMF map wrote
-            float cavity = depthY < 0.98f ? saturate(1.0f - depthY) : 1.0f;
-            if (depthY <= 0.0f)
-            {
-                cavity = 1.0f;
-            }
-            float sharpGloss = saturate(gloss + 0.28f);
-            float broadGloss = saturate(gloss * 0.45f);
-            float3 sharp = GetNormalisedSpecular(normal, incident, Ldir, sharpGloss, F0);
-            float3 broad = GetNormalisedSpecular(normal, incident, Ldir, broadGloss, F0);
-            float3 dual = lerp(sharp, broad, SKIN_LOBE_MIX);
-            // Keep the attenuation, cone and terminator fade that the single lobe already carries
-            float3 baseSpec = specular;
-            float baseLum = dot(baseSpec, float3(0.30f, 0.59f, 0.11f));
-            float dualLum = dot(GetNormalisedSpecular(normal, incident, Ldir, gloss, F0), float3(0.30f, 0.59f, 0.11f));
-            float atten = dualLum > 1.0e-5f ? baseLum / dualLum : 1.0f;
-            specular = dual * atten * cavity * SKIN_SPEC_STRENGTH;
+            // The scattering profile already ends just past the terminator. Only block light where the underlying surface faces further away,
+            // so normal-map detail cannot light the back side, while the lit side keeps its energy.
+            float skinFade = smoothstep(-SKIN_SCATTER_WIDTH_MAX - 0.10f, -SKIN_SCATTER_WIDTH_MAX + 0.02f, -dot(faceNormal, Ldir));
+
+            // Dual lobe GGX from the normal-mapped normal. Both lobes receive the same cone, distance falloff and fog as the diffuse light;
+            // the combined contribution below applies the same shadow to both.
+            float3 skinFresnel = float3(0.0f, 0.0f, 0.0f);
+            float3 dual = GetSkinSpecular(normal, -incident, -Ldir, skinRoughness, F0, skinFresnel);
+            float skinAttenuation = terms.x * terms.y * clarity;
+            float horizon = smoothstep(-0.05f, 0.05f, dot(faceNormal, -Ldir));
+            skinDiffuse = albedo * scattered * (1.0f - skinFresnel) * skinAttenuation * skinFade;
+            specular = dual * horizon * skinAttenuation * SKIN_SPEC_STRENGTH;
         }
 
         // Hair has the sheen of its strands instead of the round highlight, with the same cone, fog and terminator fade as the specular
@@ -191,13 +298,35 @@ float4 main(GPixelSpec spec) : SV_TARGET
                 specular = GetSceneLightHairSheenG(sceneLights[i], strand, normal, Ng, worldPosition, incident, albedo, hairSheen, primaryTint, clarity);
             }
         }
-        float3 contribution = (diffuseColour * diffuse * skinTint + specular) * sceneLights[i].colour.xyz;
+        if (isLeotard || isOpaqueTights)
+        {
+            float3 Ldir = normalize(worldPosition - sceneLights[i].position.xyz);
+            float strength = isLeotard ? FABRIC_SHEEN_STRENGTH : TIGHTS_SHEEN_STRENGTH;
+            specular = FabricSheen(normal, -incident, -Ldir, gloss, strength) * clarity * GetTerminatorFade(Ng, Ldir);
+        }
+
+        float3 contribution = ((isSkin ? skinDiffuse : diffuseColour * diffuse) + specular) * sceneLights[i].colour.xyz;
         float visibility = i == 0 ? 1.0f - shadowDensity : 1.0f;
         lit += contribution * visibility;
     }
 
     // The environment is added, not blended: it is the light reflected from the surroundings, which the shadow of the light does not block
-    float3 reflected = SampleEnvironment(incident, normal, gloss) * Fenv * reflectionScale;
+    float3 reflected = float3(0.0f, 0.0f, 0.0f);
+    if (isSkin)
+    {
+        // SampleEnvironment squares (1 - gloss) to choose the mip. Passing this value makes the mip follow skin roughness, keeping the reflection blurred
+        float skinEnvironmentGloss = 1.0f - sqrt(skinRoughness);
+        reflected = SampleEnvironment(incident, normal, skinEnvironmentGloss) * Fenv * reflectionScale * SKIN_AMBIENT_SPEC_SCALE * (1.0f - skinRoughness);
+    }
+    else if (isLeotard)
+    {
+        // A broad, dim reflection, so the environment does not put a round highlight back on the knit
+        reflected = SampleEnvironment(incident, normal, 0.15f) * Fenv * reflectionScale * 0.25f;
+    }
+    else
+    {
+        reflected = SampleEnvironment(incident, normal, gloss) * Fenv * reflectionScale;
+    }
     // Braid fibres reflect little of the environment, and what remains takes the colour of the hair rather than the grey of the sky
     if (IsFibreHairPixel(depthY))
     {
@@ -219,10 +348,15 @@ float4 main(GPixelSpec spec) : SV_TARGET
 
     float ambientVisibility = SampleAmbientVisibility(int2(spec.position.xy), depth, aoNormal);
     ambient *= ambientVisibility;
+    if (isSkin)
+    {
+        reflected *= ambientVisibility;
+    }
 
     // The ambient occlusion of the material's ORM map, baked into the texture, darkens the ambient term only, as the screen space AO does. The G-buffer stores the occlusion,
     // 1 - AO, in the y of the depth target, which is 0 for materials without an ORM map and for every other G-buffer shader, so the factor is then exactly 1
-    float materialVisibility = isHair ? 1.0f : 1.0f - saturate(depthY);
+    // Skin stores its SRMF specular in depth.y, not material occlusion
+    float materialVisibility = (isHair || isSkin) ? 1.0f : 1.0f - saturate(depthY);
     ambient *= materialVisibility;
 
     if (ao.isDebugView != 0)

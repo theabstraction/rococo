@@ -1479,6 +1479,8 @@ namespace
 			if (config.clothing.hasBodywearMeshCollarHeightMm) bodywear.meshCollarHeightMm = clamp(config.clothing.bodywearMeshCollarHeightMm, 10.0f, 30.0f);
 			if (config.clothing.hasBodywearLeotardSleeve) bodywear.leotardSleeve = config.clothing.bodywearLeotardSleeve;
 			if (config.clothing.hasBodywearMeshBodysuit) bodywear.leotardMeshBodysuit = config.clothing.bodywearMeshBodysuit;
+			if (config.clothing.hasBodywearMeshBodysuitSleeves) bodywear.meshBodysuitSleeves = config.clothing.bodywearMeshBodysuitSleeves;
+			else if (config.clothing.hasBodywearMeshBodysuit) bodywear.meshBodysuitSleeves = Apparel::EMeshBodysuitSleeves::Sleeved; // Older files covered the whole arms
 			meshBodysuitColourChosen[0] = config.clothing.hasBodywearMeshBodysuitColour;
 			if (config.clothing.hasBodywearMeshBodysuitColour) bodywear.meshBodysuitColour = config.clothing.bodywearMeshBodysuitColour;
 			EnsureNeckSkinSampled();
@@ -2780,12 +2782,14 @@ namespace
 				}
 				break;
 			case EAnimatrixAction::BodywearMeshBodysuitOff:
+			case EAnimatrixAction::BodywearMeshBodysuitSleeveless:
 			case EAnimatrixAction::BodywearMeshBodysuitOn:
 				{
 					StageTelemetry t{};
 					ReadApparelTelemetry(t);
 					BodywearSettings bw = t.bodywear;
-					bw.leotardMeshBodysuit = action == EAnimatrixAction::BodywearMeshBodysuitOn;
+					bw.leotardMeshBodysuit = action != EAnimatrixAction::BodywearMeshBodysuitOff;
+					bw.meshBodysuitSleeves = action == EAnimatrixAction::BodywearMeshBodysuitOn ? Apparel::EMeshBodysuitSleeves::Sleeved : Apparel::EMeshBodysuitSleeves::Sleeveless;
 					ApplyBodywearSettings(bw, mode != EAnimatrixMode::BodywearDesign);
 				}
 				break;
@@ -4257,6 +4261,8 @@ namespace
 			config.clothing.hasBodywearLeotardSleeve = true;
 			config.clothing.bodywearMeshBodysuit = bw.leotardMeshBodysuit;
 			config.clothing.hasBodywearMeshBodysuit = true;
+			config.clothing.bodywearMeshBodysuitSleeves = bw.meshBodysuitSleeves;
+			config.clothing.hasBodywearMeshBodysuitSleeves = true;
 			config.clothing.bodywearMeshBodysuitColour = bw.meshBodysuitColour;
 			config.clothing.hasBodywearMeshBodysuitColour = true;
 			config.clothing.bodywearMeshBodysuitSheerness = clamp(bw.meshBodysuitSheerness, 0.0f, 1.0f);

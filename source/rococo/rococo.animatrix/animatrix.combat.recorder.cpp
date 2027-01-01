@@ -297,6 +297,7 @@ namespace Rococo::Animatrix
 			AppendFloatAttr(b, "BodywearMeshSheerness", bw.meshTopSheerness);
 			b.AddAtomicAttribute("LeotardSleeve", (int32)bw.leotardSleeve);
 			b.AddAtomicAttribute("LeotardMeshBodysuit", bw.leotardMeshBodysuit ? 1 : 0);
+			b.AddAtomicAttribute("LeotardMeshBodysuitSleeves", bw.meshBodysuitSleeves == Apparel::EMeshBodysuitSleeves::Sleeveless ? "Sleeveless" : "Sleeved");
 			b.AddAtomicAttribute("MeshBodysuitRed", (int32)bw.meshBodysuitColour.red);
 			b.AddAtomicAttribute("MeshBodysuitGreen", (int32)bw.meshBodysuitColour.green);
 			b.AddAtomicAttribute("MeshBodysuitBlue", (int32)bw.meshBodysuitColour.blue);
@@ -404,6 +405,13 @@ namespace Rococo::Animatrix
 				bw.leotardSleeve = (ELeotardSleeve)clamp(rawSleeve, 0, (int32)ELeotardSleeve::Count - 1);
 			}
 			bw.leotardMeshBodysuit = ParseIntAttr(d, "LeotardMeshBodysuit", bw.leotardMeshBodysuit ? 1 : 0) != 0;
+			bw.meshBodysuitSleeves = Apparel::EMeshBodysuitSleeves::Sleeved; // Older recordings covered the whole arms
+			const auto* meshSleeves = d.FindAttributeByName("LeotardMeshBodysuitSleeves");
+			if (meshSleeves)
+			{
+				cstr meshSleeveName = AsString(meshSleeves->Value()).c_str();
+				if (meshSleeveName && strcmp(meshSleeveName, "Sleeveless") == 0) bw.meshBodysuitSleeves = Apparel::EMeshBodysuitSleeves::Sleeveless;
+			}
 			eq.hasMeshBodysuitColour = d.FindAttributeByName("MeshBodysuitRed") != nullptr;
 			bw.meshBodysuitColour = RGBAb{ (uint8)clamp(ParseIntAttr(d, "MeshBodysuitRed", bw.meshBodysuitColour.red), 0, 255), (uint8)clamp(ParseIntAttr(d, "MeshBodysuitGreen", bw.meshBodysuitColour.green), 0, 255), (uint8)clamp(ParseIntAttr(d, "MeshBodysuitBlue", bw.meshBodysuitColour.blue), 0, 255), 255 };
 			bw.meshBodysuitSheerness = clamp(ParseFloatAttr(d, "MeshBodysuitSheerness", bw.meshBodysuitSheerness), 0.0f, 1.0f);

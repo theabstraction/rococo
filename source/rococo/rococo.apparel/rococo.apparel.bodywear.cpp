@@ -2359,42 +2359,225 @@ namespace Rococo::Apparel
 					}
 					return false;
 				};
+
+				// The sleeveless cut: below the underarm, the boundary between the arm capsules and the rest of the body;
+				// above it, the same shoulder line as a sleeveless leotard, which keeps the lower neck and the upper back covered.
+				const bool sleevelessBodysuit = settings.meshBodysuitSleeves == EMeshBodysuitSleeves::Sleeveless && measurements.hasArms;
+				struct ArmholeCapsule
+				{
+					Vec3 a{ 0, 0, 0 };
+					Vec3 dir{ 0, 0, 0 };
+					float invLenSq = 0.0f;
+					float radius = 0.0f;
+				};
+				std::vector<ArmholeCapsule> armCapsules;
+				std::vector<ArmholeCapsule> restCapsules;
+				std::vector<float> armholeValues;
+				constexpr float ARMHOLE_UNKNOWN = 3.0e38f; // Marks a body vertex whose armhole distance has not been evaluated
+				if (sleevelessBodysuit)
+				{
+					for (const auto& cap : bindBody.capsules)
+					{
+						ArmholeCapsule ac;
+						ac.a = cap.a;
+						ac.dir = cap.b - cap.a;
+						float lenSq = Dot(ac.dir, ac.dir);
+						ac.invLenSq = lenSq > 1.0e-12f ? 1.0f / lenSq : 0.0f;
+						ac.radius = cap.radius;
+						if (cap.part == Tailor::ETailorBodyPart::UpperArm || cap.part == Tailor::ETailorBodyPart::Forearm) armCapsules.push_back(ac);
+						else restCapsules.push_back(ac);
+					}
+					armholeValues.assign(nVerts, ARMHOLE_UNKNOWN);
+				}
+				auto nearestCapsule = [](const ArmholeCapsule* caps, size_t count, cr_vec3 p) -> float
+				{
+					float best = FLT_MAX;
+					for (size_t i = 0; i < count; i++)
+					{
+						const ArmholeCapsule& cap = caps[i];
+						float rx = p.x - cap.a.x;
+						float ry = p.y - cap.a.y;
+						float rz = p.z - cap.a.z;
+						float u = (rx * cap.dir.x + ry * cap.dir.y + rz * cap.dir.z) * cap.invLenSq;
+						u = u < 0.0f ? 0.0f : (u > 1.0f ? 1.0f : u);
+						rx -= cap.dir.x * u;
+						ry -= cap.dir.y * u;
+						rz -= cap.dir.z * u;
+						float dist = sqrtf(rx * rx + ry * ry + rz * rz) - cap.radius;
+						if (dist < best) best = dist;
+					}
+					return best;
+				};
+				const ArmholeCapsule* armCapData = armCapsules.data();
+				const ArmholeCapsule* restCapData = restCapsules.data();
+				const size_t armCapCount = armCapsules.size();
+				const size_t restCapCount = restCapsules.size();
+				const float armholeR = max(measurements.armRadius, 0.04f);
+				const float armholeBlendLow = armpitHShared - armholeR * 0.5f;
+				auto evalSleevelessD = [&](cr_vec3 p) -> float
+				{
+					float h = Dot(p, upAxis);
+					float chestAbsY = fabsf(Dot(p - measurements.torsoAxis, leftAxis) - chestMidY);
+					float shoulderD = evalArmholeY(h) - chestAbsY;
+					if (h >= armholeBlendLow + armholeR) return shoulderD;
+					float capsuleD = (armCapCount > 0 && restCapCount > 0)
+						? nearestCapsule(armCapData, armCapCount, p) - nearestCapsule(restCapData, restCapCount, p)
+						: 1.0f;
+					if (h <= armholeBlendLow) return capsuleD;
+					float w = SmoothStep01((h - armholeBlendLow) / armholeR);
+					return capsuleD + (shoulderD - capsuleD) * w;
+				};
+				auto bodyArmholeD = [&](cr_vec3 p, int32 bodyTriangle) -> float
+				{
+					if (bodyTriangle >= 0 && (size_t)bodyTriangle < bodyTris.size())
+					{
+						const auto& bt = bodyTris.data()[bodyTriangle];
+						const int32 ids[3] = { bt.a, bt.b, bt.c };
+						const Vec3* positions = bodyPos.data();
+						for (int j = 0; j < 3; j++)
+						{
+							int32 id = ids[j];
+							const Vec3& v = positions[id];
+							if (v.x == p.x && v.y == p.y && v.z == p.z)
+							{
+								float& value = armholeValues.data()[id];
+								if (value == ARMHOLE_UNKNOWN) value = evalSleevelessD(p);
+								return value;
+							}
+						}
+					}
+					return evalSleevelessD(p);
+				};
+				auto sameArmholePoint = [](const StoredCorner& x, const StoredCorner& y) -> bool
+				{
+					return x.position.x == y.position.x && x.position.y == y.position.y && x.position.z == y.position.z;
+				};
+				auto clipArmhole = [&](const StoredCorner* src, const float* d, bool keepFabric, StoredCorner* outPoly) -> int
+				{
+					int count = 0;
+					auto add = [&](const StoredCorner& corner)
+					{
+						if (count > 0 && sameArmholePoint(outPoly[count - 1], corner)) return;
+						outPoly[count++] = corner;
+					};
+					for (int k = 0; k < 3; k++)
+					{
+						int nk = k == 2 ? 0 : k + 1;
+						bool in0 = keepFabric ? (d[k] >= 0.0f) : (d[k] < 0.0f);
+						bool in1 = keepFabric ? (d[nk] >= 0.0f) : (d[nk] < 0.0f);
+						if (in0) add(src[k]);
+						if (in0 != in1)
+						{
+							// Canonical endpoint order gives both sides and adjacent triangles the same cut vertex
+							const StoredCorner* p0 = &src[k];
+							const StoredCorner* p1 = &src[nk];
+							float d0 = d[k];
+							float d1 = d[nk];
+							bool swapOrder = false;
+							if (p0->position.x != p1->position.x) swapOrder = p0->position.x > p1->position.x;
+							else if (p0->position.y != p1->position.y) swapOrder = p0->position.y > p1->position.y;
+							else swapOrder = p0->position.z > p1->position.z;
+							if (swapOrder)
+							{
+								p0 = &src[nk]; p1 = &src[k];
+								d0 = d[nk]; d1 = d[k];
+							}
+							float denom = d1 - d0;
+							float frac = fabsf(denom) > 1.0e-8f ? clamp(-d0 / denom, 0.0f, 1.0f) : 0.5f;
+							if (frac <= 0.0f) add(*p0);
+							else if (frac >= 1.0f) add(*p1);
+							else
+							{
+								StoredCorner cut;
+								cut.position = p0->position + (p1->position - p0->position) * frac;
+								cut.normal = NormalizeOr(p0->normal + (p1->normal - p0->normal) * frac, p0->normal);
+								cut.pushNormal = NormalizeOr(p0->pushNormal + (p1->pushNormal - p0->pushNormal) * frac, p0->pushNormal);
+								cut.uv = p0->uv + (p1->uv - p0->uv) * frac;
+								cut.boneWeights = BlendSkinWeights(p0->boneWeights, p1->boneWeights, frac);
+								add(cut);
+							}
+						}
+					}
+					if (count > 1 && sameArmholePoint(outPoly[0], outPoly[count - 1])) count--;
+					return count;
+				};
+
 				std::vector<StoredCorner> keptSkin;
 				std::vector<int32> keptSkinTris;
 				size_t nSkinTris = skinTrimCorners.size() / 3;
 				keptSkin.reserve(skinTrimCorners.size());
 				keptSkinTris.reserve(nSkinTris);
-				for (size_t t = 0; t < nSkinTris; t++)
+
+				auto emitSkin = [&](const StoredCorner& x, const StoredCorner& y, const StoredCorner& z, int32 bodyTri)
 				{
-					const StoredCorner& a = skinTrimCorners[t * 3];
-					const StoredCorner& b = skinTrimCorners[t * 3 + 1];
-					const StoredCorner& c = skinTrimCorners[t * 3 + 2];
-					Vec3 mid = (a.position + b.position + c.position) * (1.0f / 3.0f);
-					uint32 reg = Tailor::BodyRegionMask::Any;
-					int32 bodyTri = t < skinTrimBodyTris.size() ? skinTrimBodyTris[t] : -1;
-					if (bodyTri >= 0 && (size_t)bodyTri < regions.size()) reg = regions[(size_t)bodyTri];
-					bool keepSkin = isHand(mid, reg);
-					if (keepSkin)
-					{
-						keptSkin.push_back(a);
-						keptSkin.push_back(b);
-						keptSkin.push_back(c);
-						keptSkinTris.push_back(bodyTri);
-						continue;
-					}
-					fabricCorners.push_back(a);
-					fabricCorners.push_back(b);
-					fabricCorners.push_back(c);
+					keptSkin.push_back(x);
+					keptSkin.push_back(y);
+					keptSkin.push_back(z);
+					keptSkinTris.push_back(bodyTri);
+				};
+				auto emitBodysuit = [&](const StoredCorner& x, const StoredCorner& y, const StoredCorner& z, int32 bodyTri)
+				{
+					fabricCorners.push_back(x);
+					fabricCorners.push_back(y);
+					fabricCorners.push_back(z);
+					Vec3 centre = (x.position + y.position + z.position) * (1.0f / 3.0f);
 					TriMeta meta;
 					meta.layer = EBodywearLayer::Fabric;
 					meta.zone = EBodywearFabricZone::MeshBodysuit;
-					meta.bindCentroid = mid;
-					meta.bindNormal = a.normal;
-					meta.bindHeight = Dot(mid, upAxis);
+					meta.bindCentroid = centre;
+					meta.bindNormal = x.normal;
+					meta.bindHeight = Dot(centre, upAxis);
 					triMeta.push_back(meta);
 					triLayers.push_back((uint8)EBodywearLayer::Fabric);
 					while (bodysuitFabricBodyTris.size() + 1 < triMeta.size()) bodysuitFabricBodyTris.push_back(-1);
 					bodysuitFabricBodyTris.push_back(bodyTri);
+				};
+
+				const StoredCorner* skinData = skinTrimCorners.data();
+				const uint32* regionData = regions.data();
+				for (size_t t = 0; t < nSkinTris; t++)
+				{
+					const StoredCorner* tri = skinData + t * 3;
+					const StoredCorner& a = tri[0];
+					const StoredCorner& b = tri[1];
+					const StoredCorner& c = tri[2];
+					Vec3 mid = (a.position + b.position + c.position) * (1.0f / 3.0f);
+					uint32 reg = Tailor::BodyRegionMask::Any;
+					int32 bodyTri = t < skinTrimBodyTris.size() ? skinTrimBodyTris.data()[t] : -1;
+					if (bodyTri >= 0 && (size_t)bodyTri < regions.size()) reg = regionData[bodyTri];
+					bool keepSkin = isHand(mid, reg);
+					if (keepSkin)
+					{
+						emitSkin(a, b, c, bodyTri);
+						continue;
+					}
+					if (sleevelessBodysuit)
+					{
+						float d[3] = { bodyArmholeD(a.position, bodyTri), bodyArmholeD(b.position, bodyTri), bodyArmholeD(c.position, bodyTri) };
+						int inCount = (d[0] >= 0.0f ? 1 : 0) + (d[1] >= 0.0f ? 1 : 0) + (d[2] >= 0.0f ? 1 : 0);
+						if (inCount == 0)
+						{
+							emitSkin(a, b, c, bodyTri);
+							continue;
+						}
+						if (inCount < 3)
+						{
+							StoredCorner poly[6];
+							for (int side = 0; side < 2; side++)
+							{
+								bool fabricSide = side == 0;
+								int count = clipArmhole(tri, d, fabricSide, poly);
+								for (int k = 1; k + 1 < count; k++)
+								{
+									if (Length(Cross(poly[k].position - poly[0].position, poly[k + 1].position - poly[0].position)) < 1.0e-10f) continue;
+									if (fabricSide) emitBodysuit(poly[0], poly[k], poly[k + 1], bodyTri);
+									else emitSkin(poly[0], poly[k], poly[k + 1], bodyTri);
+								}
+							}
+							continue;
+						}
+					}
+					emitBodysuit(a, b, c, bodyTri);
 				}
 				skinTrimCorners.swap(keptSkin);
 				skinTrimBodyTris.swap(keptSkinTris);
@@ -2408,6 +2591,48 @@ namespace Rococo::Apparel
 						const StoredCorner& a = out.nude[t * 3];
 						const StoredCorner& b = out.nude[t * 3 + 1];
 						const StoredCorner& c = out.nude[t * 3 + 2];
+						if (sleevelessBodysuit)
+						{
+							// Use the same armholes where the face carries the outer shoulders; the lower neck and upper back stay covered
+							StoredCorner tri[3] = { a, b, c };
+							float d[3] = { evalSleevelessD(tri[0].position), evalSleevelessD(tri[1].position), evalSleevelessD(tri[2].position) };
+							int inCount = (d[0] >= 0.0f ? 1 : 0) + (d[1] >= 0.0f ? 1 : 0) + (d[2] >= 0.0f ? 1 : 0);
+							if (inCount == 0)
+							{
+								keptNude.push_back(tri[0]);
+								keptNude.push_back(tri[1]);
+								keptNude.push_back(tri[2]);
+								continue;
+							}
+							if (inCount < 3)
+							{
+								StoredCorner poly[6];
+								for (int side = 0; side < 2; side++)
+								{
+									bool fabricSide = side == 0;
+									int count = clipArmhole(tri, d, fabricSide, poly);
+									for (int k = 1; k + 1 < count; k++)
+									{
+										if (Length(Cross(poly[k].position - poly[0].position, poly[k + 1].position - poly[0].position)) < 1.0e-10f) continue;
+										if (fabricSide)
+										{
+											out.fabric.push_back(poly[0]);
+											out.fabric.push_back(poly[k]);
+											out.fabric.push_back(poly[k + 1]);
+											out.fabricIsRim.push_back(0);
+											out.fabricZone.push_back((uint8)EBodywearFabricZone::MeshBodysuit);
+										}
+										else
+										{
+											keptNude.push_back(poly[0]);
+											keptNude.push_back(poly[k]);
+											keptNude.push_back(poly[k + 1]);
+										}
+									}
+								}
+								continue;
+							}
+						}
 						// The appendage nude overlay is already cut at the base of the neck, so all of it becomes bodysuit fabric
 						out.fabric.push_back(a);
 						out.fabric.push_back(b);

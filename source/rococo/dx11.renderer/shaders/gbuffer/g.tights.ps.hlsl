@@ -61,6 +61,13 @@ GBufferOutput main(ObjectPixelVertex p)
     output.colour = float4(albedo, gloss);
     output.normal = float4(finalNormal, 0.0f);
     output.depth = float4(p.position.w, 0.0f, 0.0f, 0.0f);
-    output.position = float4(p.worldPosition.xyz, 1.0f + max(instance.emissive, 0.0f));
+    // Opaque and nearly opaque tights are marked with 0.75 in the w of the position target, so the final pass can add a mild grazing sheen.
+    // Sheer tights, sheerness above 0.35, keep the ordinary emissive encoding and their present look.
+    float positionW = 1.0f + max(instance.emissive, 0.0f);
+    if (sheer <= 0.35f && instance.emissive <= 0.0f)
+    {
+        positionW = 0.75f;
+    }
+    output.position = float4(p.worldPosition.xyz, positionW);
     return output;
 }
