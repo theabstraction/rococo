@@ -77,8 +77,12 @@ float GetEyeLidShadow(float height)
     return saturate(band * EYE_UPPER_SHADOW_STRENGTH + max(upperContact, lowerContact) * EYE_CONTACT_STRENGTH);
 }
 
-// The eyeball texture is dull outside the iris. The eyeball UV is centred on the pupil, and the sclera starts outside the dark ring around the iris
+// The eyeball texture is dull outside the iris. The eyeball UV is centred on the pupil, and the sclera starts outside the dark ring around the iris.
+// The radii below are in the texture, so measuring them with the remapped UV keeps the brightening at the edge of the resized iris
 static const float2 EYE_TEXTURE_CENTRE = float2(0.5f, 0.5f); // UV of the centre of the pupil and iris
+static const float EYE_IRIS_UV_SCALE = 1.12f;    // dimensionless: scales the pupil and iris about the centre, dividing their visible size by this value. 1 leaves the texture as it is
+static const float EYE_IRIS_SCALED_TEXTURE_RADIUS = 0.20f; // texture UV radius within which the pupil, iris and inner sclera are scaled uniformly
+static const float EYE_SCLERA_UNSCALED_RADIUS = 0.32f;     // mesh UV radius where the outer sclera returns to its original coordinates, keeping it away from the redder texture border
 static const float EYE_SCLERA_START = 0.135f;    // UV radius where the sclera brightening begins, outside the iris fibres
 static const float EYE_SCLERA_FULL = 0.180f;     // UV radius where the sclera is fully brightened
 static const float EYE_SCLERA_GAIN = 1.8f;       // multiplies the linear sclera colour, keeping its veins, to separate the white of the eye from the iris
@@ -150,6 +154,24 @@ GBufferOutput main(ObjectPixelVertex p, bool isFrontFace : SV_IsFrontFace)
     ClipScreenDoor(p.position);
 
     float2 uv = p.uv_and_gloss.xy;
+#if DOLL_EYE
+    // Shrink the pupil and iris together, then spread the outer sclera back to its original texture coordinates without reaching further towards the border
+    {
+        float2 eyeOffset = uv - EYE_TEXTURE_CENTRE;
+        float eyeMeshRadius = length(eyeOffset);
+        float eyeInnerRadius = EYE_IRIS_SCALED_TEXTURE_RADIUS / EYE_IRIS_UV_SCALE;
+        if (eyeMeshRadius <= eyeInnerRadius)
+        {
+            uv = EYE_TEXTURE_CENTRE + eyeOffset * EYE_IRIS_UV_SCALE;
+        }
+        else if (eyeMeshRadius < EYE_SCLERA_UNSCALED_RADIUS)
+        {
+            float eyeOuterT = (eyeMeshRadius - eyeInnerRadius) / (EYE_SCLERA_UNSCALED_RADIUS - eyeInnerRadius);
+            float eyeSampleRadius = lerp(EYE_IRIS_SCALED_TEXTURE_RADIUS, EYE_SCLERA_UNSCALED_RADIUS, eyeOuterT);
+            uv = EYE_TEXTURE_CENTRE + eyeOffset * (eyeSampleRadius / eyeMeshRadius);
+        }
+    }
+#endif
 #if DOLL_HAIR_COLOUR_SCALES
     // The colour map holds the main colour scale and the third colour blend, see hair.scales.api.hlsl
     HairScaleSample hairScales = SampleHairScales(uv);
