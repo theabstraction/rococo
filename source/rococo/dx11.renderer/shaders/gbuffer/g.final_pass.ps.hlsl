@@ -94,13 +94,15 @@ float4 main(GPixelSpec spec) : SV_TARGET
         {
             // Braided buns and ponytails set the braid flag in depthY (see hair.api.hlsl), so they keep a matt hair gloss while tinting the broad primary sheen lobe towards the hair colour
             float3 primaryTint = (IsBraidHairPixel(depthY) && !IsFibreHairPixel(depthY)) ? 0.25f * lerp(albedo, float3(1.0f, 1.0f, 1.0f), 0.35f) : float3(1.0f, 1.0f, 1.0f);
-            float3 sheen = hairSheen;
-            // Fibre pixels use a sharper white lobe, so the highlight stays a narrow streak instead of a broad sheet. Card hair and braided cards keep hairSheen
+            // Fibre pixels have their own bright, narrow white band. Card hair and braided cards keep hairSheen
             if (IsFibreHairPixel(depthY))
             {
-                sheen.z *= 3.0f;
+                specular = GetSceneLightFibreSheenG(sceneLights[i], strand, normal, worldPosition, incident, albedo, hairSheen, clarity);
             }
-            specular = GetSceneLightHairSheenG(sceneLights[i], strand, normal, Ng, worldPosition, incident, albedo, sheen, primaryTint, clarity);
+            else
+            {
+                specular = GetSceneLightHairSheenG(sceneLights[i], strand, normal, Ng, worldPosition, incident, albedo, hairSheen, primaryTint, clarity);
+            }
         }
         float3 contribution = (diffuseColour * diffuse + specular) * sceneLights[i].colour.xyz;
         float visibility = i == 0 ? 1.0f - shadowDensity : 1.0f;
@@ -109,6 +111,11 @@ float4 main(GPixelSpec spec) : SV_TARGET
 
     // The environment is added, not blended: it is the light reflected from the surroundings, which the shadow of the light does not block
     float3 reflected = SampleEnvironment(incident, normal, gloss) * Fenv * reflectionScale;
+    // Reduce the broad grey environment reflection on braid fibres, leaving their narrow hair highlight dominant
+    if (IsFibreHairPixel(depthY))
+    {
+        reflected *= 0.5f;
+    }
 
     float3 ambient = light.ambient.xyz * diffuseColour * GetAmbientScale(normal, Ng) * ambientScale;
 

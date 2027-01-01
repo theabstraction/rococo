@@ -73,9 +73,9 @@ namespace Rococo::Animatrix
 		};
 
 		constexpr float PLAIT_DEPTH_RATIO = 0.50f;          // Front-to-back amplitude as a fraction of the width amplitude, so the braid is about twice as wide as it is deep
-		constexpr float PLAIT_RATIO_AT_ZERO = 1.80f;        // Strand width-to-thickness ratio when Tightness is 0
-		constexpr float PLAIT_RATIO_PER_TIGHTNESS = 2.00f;  // Added ratio per unit of Tightness
-		constexpr float PLAIT_RATIO_CAP = 1.60f;            // Rounder bundles: the width-to-thickness ratio is capped here, so the default tightness is 1.6:1 rather than 2.5:1
+		constexpr float PLAIT_RATIO_AT_ZERO = 1.00f;        // Strand width-to-thickness ratio when Tightness is 0: a round bundle
+		constexpr float PLAIT_RATIO_CAP = 1.60f;            // Strand width-to-thickness ratio when Tightness is 1, the flattest a plait bundle gets
+		constexpr float PLAIT_ROUNDNESS_RESTORE = 0.65f;    // Fraction of contact compression undone for fully round bundles, less for flatter ones
 		constexpr float PLAIT_WIDE_OF_SPREAD = 0.58f;       // Wide half-axis of a strand, as a fraction of the lateral spread, so neighbouring strands meet
 		constexpr float PLAIT_CONTACT_TOLERANCE = 0.88f;    // Contact squash, as a fraction of the depth gap. Below 1 the crossing strands compress into each other
 		constexpr float PLAIT_SPREAD_OF_WIDTH = 0.65f;      // Default lateral spread as a fraction of the bundle width (2 * tube radius)
@@ -102,7 +102,7 @@ namespace Rococo::Animatrix
 
 		inline float PlaitFlattenRatio(float tightness)
 		{
-			return min(PLAIT_RATIO_CAP, PLAIT_RATIO_AT_ZERO + PLAIT_RATIO_PER_TIGHTNESS * tightness);
+			return PLAIT_RATIO_AT_ZERO + (PLAIT_RATIO_CAP - PLAIT_RATIO_AT_ZERO) * clamp(tightness, 0.0f, 1.0f);
 		}
 
 		// Evaluates the 3D centreline position of strand k (0 .. strandCount-1) at height z (0 .. totalLength)
@@ -647,6 +647,17 @@ namespace Rococo::Animatrix
 								sectionScratch[(size_t)i] = 0.25f * prev + 0.5f * here + 0.25f * next;
 							}
 							sectionThin.swap(sectionScratch);
+						}
+
+						// Contact otherwise sets most of the thickness on its own. Rounder settings restore some thickness along the whole strand
+						const float restore = PLAIT_ROUNDNESS_RESTORE * (PLAIT_RATIO_CAP - flattenRatio) / (PLAIT_RATIO_CAP - PLAIT_RATIO_AT_ZERO);
+						const float* pWide = sectionWide.data();
+						float* pThin = sectionThin.data();
+						for (int32 i = 0; i <= lenSegs; i++)
+						{
+							const float thin = pThin[i];
+							const float roundThin = max(thin, pWide[i]);
+							pThin[i] = thin + (roundThin - thin) * restore;
 						}
 					}
 

@@ -130,4 +130,25 @@ float3 GetHairSheen(float3 T, float3 N, float3 incident, float3 Ldir, float3 alb
     return sheen.x * wrap * (primary * primaryTint + 0.5f * secondary * albedo);
 }
 
+// The sheen of braid fibre pixels only. A stronger, narrower white band, symmetric along the fibre, and a subdued coloured lobe
+float3 GetFibreHairSheen(float3 T, float3 N, float3 incident, float3 Ldir, float3 albedo, float3 sheen)
+{
+    float3 H = normalize(-Ldir - incident);
+    float3 T1 = normalize(T + 0.5f * sheen.y * N);
+    float3 T2 = normalize(T - 1.5f * sheen.y * N);
+
+    float a = dot(T1, H);
+    float b = dot(T2, H);
+    float sin1 = sqrt(saturate(1.0f - a * a));
+    float sin2 = sqrt(saturate(1.0f - b * b));
+    float primary = exp2(4.0f * sheen.z * log2(max(sin1, 1.0e-4f)));
+    float secondary = exp2(sheen.z * log2(max(sin2, 1.0e-4f)));
+
+    float wrap = saturate((0.5f - dot(N, Ldir)) / 1.5f);
+    float sparkle = frac(sin(dot(T, float3(12.9898f, 78.233f, 37.719f))) * 43758.5453f);
+    secondary *= lerp(0.82f, 1.22f, sparkle);
+
+    return sheen.x * wrap * (3.0f * primary.xxx + 0.25f * secondary * albedo);
+}
+
 #endif

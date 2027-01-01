@@ -36,6 +36,7 @@ struct FibrePixel
     nointerpolation float variation : TEXCOORD4;
     nointerpolation float shade : TEXCOORD5;
     nointerpolation float coverage : TEXCOORD6;
+    nointerpolation float detail : TEXCOORD7;
 };
 
 GBufferOutput main(FibrePixel p)
@@ -51,14 +52,16 @@ GBufferOutput main(FibrePixel p)
     colour.r *= 1.0f + hue;
     colour.b *= 1.0f - hue;
     colour *= lerp(0.94f, 1.06f, saturate(p.shade));
+    // Clump creases, per-fibre grain and self-shadowing, applied at their full strength
+    colour *= p.detail;
 
     float3 N = p.normal;
     float3 toEye = global.eye.xyz - p.worldPosition;
     if (dot(N, toEye) < 0.0f) N = -N;
     N = normalize(N);
 
-    float3 T = p.tangent - N * dot(p.tangent, N);
-    T = dot(T, T) > 1.0e-8f ? normalize(T) : normalize(p.tangent);
+    // The direction of the fibre itself, the same across the bundle, so the highlight runs straight across it perpendicular to the fibres
+    float3 T = normalize(p.tangent);
 
     GBufferOutput output;
     output.colour = float4(colour, 0.35f);

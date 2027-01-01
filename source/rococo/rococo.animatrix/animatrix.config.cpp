@@ -2140,7 +2140,7 @@ namespace Rococo::Animatrix
 	{ "Lateral spread", "Horizontal half-width of the interweave around the vertical axis (0.5 to 8 cm, default 1.0 cm)." },
 	{ "Tube radius", "Wide half-axis of each plait strand at the bottom, or the radius of a rope strand (0.3 to 3.5 cm, default 0.55 cm)." },
 	{ "Taper", "How much each tube narrows from base to tip (0 is constant thickness, 0.95 tapers to a fine point, default 0.35)." },
-	{ "Tightness", "For plait patterns, sets the strand cross-section ratio from about 1.8:1 to 3.8:1 (default 0.35 gives 2.5:1). For Rope twist, flattens the helix and the tube cross-section (0 to 1, default 0.35)." },
+	{ "Tightness", "For plait patterns, sets the strand cross-section ratio from 1:1 (round) to 1.6:1 (default 0.35 gives 1.21:1). For Rope twist, flattens the helix and the tube cross-section (0 to 1, default 0.35)." },
 	{ "Total length", "Total vertical height of the interwoven tubes rising from the base (10 to 120 cm, default 50 cm)." },
 	{ "Length segs", "Number of vertical segments sampled along each tube centreline (16 to 240, default 96)." },
 	{ "Radial segs", "Number of sides around each tube circumference (6 to 24, default 12)." },

@@ -63,9 +63,22 @@ struct FibrePixel
     nointerpolation float variation : TEXCOORD4;
     nointerpolation float shade : TEXCOORD5;
     nointerpolation float coverage : TEXCOORD6;
+    nointerpolation float detail : TEXCOORD7;
 };
 
 static const float TWO_PI_F = 6.28318530718f;
+
+// Integer hash of the fibre index, uniform across the bundle and the same at every point along one fibre
+float FibreGrain01(uint fibreIndex)
+{
+    uint x = fibreIndex + 0x9e3779b9u;
+    x ^= x >> 16;
+    x *= 0x7feb352du;
+    x ^= x >> 15;
+    x *= 0x846ca68bu;
+    x ^= x >> 16;
+    return (float)(x & 0x00ffffffu) / 16777215.0f;
+}
 
 float Hash01(float seed, float salt)
 {
@@ -107,7 +120,9 @@ void FibrePoint(HairFibreDrawParams fp, HairFibreDesc fibre, uint sampleIndex, o
     float baseN = clumpN + spunN * (1.0f - tightness) * lump;
     float baseB = clumpB + spunB * (1.0f - tightness) * lump;
 
-    float twist = fp.twistTurns * TWO_PI_F * t + fibre.seed * TWO_PI_F;
+    // All regular fibres turn together, so the fibres of a clump stay together. Strays keep their own random angle around the bundle
+    float fibrePhase = strayKind > 0.5f ? fibre.seed * TWO_PI_F : 0.0f;
+    float twist = fp.twistTurns * TWO_PI_F * t + fibrePhase;
     float c, sn;
     sincos(twist, sn, c);
     float on = baseN * c - baseB * sn;
@@ -220,7 +235,21 @@ FibrePixel main(uint vertexId : SV_VertexID)
     float shade = fibre.shade * lerp(0.52f, 1.0f, radial);
     float clumpForShade = floor(fibre.pad * 0.25f + 0.001f);
     float clumpShade = Hash01(clumpForShade + 1.0f, (float)fibre.bundle + 3.0f);
-    shade *= lerp(0.82f, 1.14f, clumpShade);
+
+    // Dark crease between clumps, from the distance to the clump centre divided by the typical clump radius
+    float clumpTotal = max(fp.pad0, 1.0f);
+    float centreRadius = sqrt((clumpForShade + 0.5f) / clumpTotal);
+    float centreSin, centreCos;
+    sincos(clumpForShade * 2.39996323f + (float)fibre.bundle * 0.61f, centreSin, centreCos);
+    float2 fromClump = float2(fibre.offsetN, fibre.offsetB) - float2(centreCos, centreSin) * centreRadius;
+    float clumpDistance = length(fromClump) * sqrt(clumpTotal);
+    float creaseDepth = lerp(0.25f, 0.50f, saturate(fp.pad1));
+    float crease = 1.0f - creaseDepth * smoothstep(0.20f, 1.05f, clumpDistance);
+    float grain = lerp(0.70f, 1.24f, FibreGrain01(fibreIndex));
+    o.detail = crease * grain * lerp(0.92f, 1.08f, clumpShade);
+
+    float innerOcclusion = lerp(0.52f, 1.0f, radial);
+    float crossingOcclusion = 1.0f;
 
     // Crossing occlusion: another bundle lying outward of this fibre darkens it
     uint bundles = max(fp.bundleCount, 1u);
@@ -255,11 +284,14 @@ FibrePixel main(uint vertexId : SV_VertexID)
             if (align > 0.05f)
             {
                 float closeness = saturate(1.0f - dist / reach);
-                shade *= lerp(1.0f, 0.42f, closeness * saturate(align));
+                float crossingShade = lerp(1.0f, 0.42f, closeness * saturate(align));
+                shade *= crossingShade;
+                crossingOcclusion *= crossingShade;
             }
         }
     }
 
+    o.detail *= lerp(0.78f, 1.0f, (innerOcclusion - 0.52f) / 0.48f) * lerp(1.0f, crossingOcclusion, 0.55f);
     o.shade = shade;
     return o;
 }

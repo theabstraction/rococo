@@ -170,6 +170,16 @@ float3 GetSceneLightHairSheenG(SceneLight sl, float3 strand, float3 normal, floa
 
 // Deferred path. The diffuse term of a scene light, and its specular, coloured for metals, before the light colour and any shadow. clarity is the fog, as GetDiffuseAndSpecularG computes it.
 // For a legacy light it gives the same as GetDiffuseAndSpecularG does for the same light in b1
+float3 GetSceneLightFibreSheenG(SceneLight sl, float3 strand, float3 normal, float3 worldPosition, float3 incident, float3 albedo, float3 sheen, float clarity)
+{
+    float3 L = worldPosition - sl.position.xyz;
+    float3 Ldir = normalize(L);
+    float2 terms = sl.direction.w < 0.5f ? GetLegacySceneLightTerms(sl, L, Ldir) : GetConeSceneLightTerms(sl, L, Ldir);
+    // The fibre's own normal, rather than one reconstructed across thin, dithered ribbons, keeps the band continuous
+    float k = terms.x * clarity * GetTerminatorFade(normal, Ldir);
+    return GetFibreHairSheen(strand, normal, incident, Ldir, albedo, sheen) * k;
+}
+
 float GetSceneLightDiffuseAndSpecularG(SceneLight sl, float3 normal, float3 Ng, float3 worldPosition, float3 incident, float gloss, float3 F0, float clarity, out float3 specular)
 {
     float3 L = worldPosition - sl.position.xyz;
