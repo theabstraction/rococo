@@ -58,6 +58,14 @@
 (Guard (Name BoxingHighGuard) (#List Weapons Unarmed) (#Vec3 Hold 0.24 0.06 1.50) (#Vec3 Point 1 0 0) (#Vec3 Edge 0 0 1) (Lead Left) (Crouch 0.03) (Twist 8) (Lean 4))
 // Philly shell: lead arm low across the body over the ribs, rear hand at the chin, lead shoulder rolled forward, more bladed and crouched
 (Guard (Name PhillyShell) (#List Weapons Unarmed) (#Vec3 Hold 0.22 -0.06 1.16) (#Vec3 Point 1 0 0) (#Vec3 Edge 0 0 1) (Lead Left) (Crouch 0.07) (Twist 24) (Lean 8))
+// Long guard: lead arm stretched out toward the opponent, rear hand at the chin, upright
+(Guard (Name LongGuard) (#List Weapons Unarmed) (#Vec3 Hold 0.40 0.06 1.40) (#Vec3 Point 1 0 0) (#Vec3 Edge 0 0 1) (Lead Left) (Crouch 0.03) (Twist 10) (Lean 4))
+// Peek-a-boo: both gloves together in front of the cheeks, elbows tight, chin tucked, crouched
+(Guard (Name PeekabooGuard) (#List Weapons Unarmed) (#Vec3 Hold 0.20 0.02 1.50) (#Vec3 Point 1 0 0) (#Vec3 Edge 0 0 1) (Lead Left) (Crouch 0.08) (Twist 6) (Lean 8))
+// Cross guard: forearms crossed in front of the face, compact
+(Guard (Name CrossGuard) (#List Weapons Unarmed) (#Vec3 Hold 0.22 0.00 1.48) (#Vec3 Point 1 0 0) (#Vec3 Edge 0 0 1) (Lead Left) (Crouch 0.06) (Twist 4) (Lean 6))
+// Hands-down guard: lead hand low by the hip, rear hand at the chin
+(Guard (Name HandsDownGuard) (#List Weapons Unarmed) (#Vec3 Hold 0.18 0.10 1.08) (#Vec3 Point 1 0 0) (#Vec3 Edge 0 0 1) (Lead Left) (Crouch 0.04) (Twist 14) (Lean 2))
 
 // ---- HEMA cuts ----
 // The cut from above, from the roof down the middle
@@ -266,10 +274,25 @@
 	(ChangeGuardWeight 1)
 	(UnarmedGuardSwitchMin 1.5) // Unarmed only: seconds between guard changes, at random between these
 	(UnarmedGuardSwitchMax 3.0)
-	(UnarmedGuardBlendSeconds 0.30) // Unarmed only: the eased blend from one guard to the next, seconds
-	(UnarmedTauntCooldownMin 8.0) // Unarmed only: seconds before another taunt is allowed after one ends, at random between these. Armed fighters wait 3.2 to 6.2
-	(UnarmedTauntCooldownMax 15.0)
-	(UnarmedTauntChance 0.10) // Unarmed only: chance of a taunt each time the AI reconsiders at range in guard, once the cooldown is over. Armed fighters use 0.30
+	(UnarmedGuardBlendSeconds 0.80) // Unarmed only: seconds the eased blend would take to reach a guard in full. She sets off for another guard before then
+	(UnarmedGuardSwitchMinShare 0.10) // Unarmed only: share of the blend toward a guard, 0.10 to 0.99, at which she sets off for another guard, at random between these
+	(UnarmedGuardSwitchMaxShare 0.99)
+	(UnarmedRelaxMargin 0.25) // Unarmed only: metres beyond the guard distance at which she drops her arms relaxed by her sides. She raises them again inside the guard distance
+	(UnarmedRelaxSeconds 0.45) // Unarmed only: seconds to ease the relaxed twitches in or out
+	(UnarmedPunchBlockShare 0.40) // Unarmed defence: chance of blocking a straight punch with a guard arm; the rest slips or dodges
+	(UnarmedPunchSlipShare 0.35)
+	(UnarmedUppercutBlockShare 0.55)
+	(UnarmedKickBlockShare 0.30)
+	(UnarmedKickWeaveShare 0.40)
+	(UnarmedKickCounterChance 0.45) // Unarmed defence: chance, after weaving or dodging a kick, of punching back as the kicker recovers
+	(UnarmedSlipDegrees 18)
+	(UnarmedSlipLeanDegrees 6)
+	(UnarmedWeaveTurnDegrees 12)
+	(UnarmedWeaveLeanDegrees 14)
+	(UnarmedWeaveDrop 0.10) // Unarmed weave: how far the pelvis drops so the knees bend, metres
+	(UnarmedTauntCooldownMin 14.0) // Unarmed only: seconds before another taunt is allowed after one ends, at random between these. Armed fighters wait 3.2 to 6.2
+	(UnarmedTauntCooldownMax 26.0)
+	(UnarmedTauntChance 0.06) // Unarmed only: chance of a taunt each time the AI reconsiders at range in guard, once the cooldown is over. Armed fighters use 0.30
 )
 
 // The physics of her arms and the weapon: the weapon (its Mass and BalanceAlong above) with her hands and forearms lumped at the grips, a rigid body driven by stable PD muscles

@@ -297,10 +297,25 @@ namespace Rococo::Dolls::Weapons
 		float weights[(int32)EFighterMove::Count] = { 2, 3, 3, 2, 1.5f, 1.5f, 1, 2, 1 }; // Indexed by EFighterMove
 		float unarmedGuardSwitchMin = 1.5f; // Unarmed: seconds from one guard change to the next, at random between these. Armed fighters change guard only by the AI's choice
 		float unarmedGuardSwitchMax = 3.0f;
-		float unarmedGuardBlendSeconds = 0.30f; // Unarmed: the eased guard to guard blend, seconds
-		float unarmedTauntCooldownMin = 8.0f;  // Unarmed: seconds from the end of one taunt to the next taunt being allowed, at random between these
-		float unarmedTauntCooldownMax = 15.0f;
-		float unarmedTauntChance = 0.10f;      // Unarmed: chance, each time the AI reconsiders while at range in guard, of starting a taunt once the cooldown is over. Armed fighters use 0.30
+		float unarmedGuardBlendSeconds = 0.80f; // Unarmed: seconds the eased blend would take to reach a guard in full. She sets off for another guard before then
+		float unarmedGuardSwitchMinShare = 0.10f; // Unarmed: share of the blend toward a guard, 0.10 to 0.99, at which she sets off for another guard, at random between these
+		float unarmedGuardSwitchMaxShare = 0.99f;
+		float unarmedRelaxMargin = 0.25f;         // Unarmed: metres beyond the guard distance at which she drops her arms to the relaxed hang. She raises them again inside the guard distance
+		float unarmedRelaxSeconds = 0.45f;        // Unarmed: seconds to ease the relaxed twitches in or out
+		float unarmedTauntCooldownMin = 14.0f;  // Unarmed: seconds from the end of one taunt to the next taunt being allowed, at random between these
+		float unarmedTauntCooldownMax = 26.0f;
+		float unarmedTauntChance = 0.06f;      // Unarmed: chance, each time the AI reconsiders while at range in guard, of starting a taunt once the cooldown is over. Armed fighters use 0.30
+		float unarmedPunchBlockShare = 0.40f;      // Unarmed defence: chance of blocking a straight punch with a guard arm. The rest is split between slip and dodge
+		float unarmedPunchSlipShare = 0.35f;       // Unarmed defence: chance of slipping a straight punch or uppercut
+		float unarmedUppercutBlockShare = 0.55f;   // Unarmed defence: chance of blocking an uppercut
+		float unarmedKickBlockShare = 0.30f;       // Unarmed defence: chance of blocking a kick
+		float unarmedKickWeaveShare = 0.40f;       // Unarmed defence: chance of weaving under a kick
+		float unarmedKickCounterChance = 0.45f;    // Unarmed defence: chance, after weaving or dodging a kick, of punching back as the kicker recovers
+		float unarmedSlipDegrees = 18.0f;          // Unarmed slip: how far the torso turns off the line, degrees
+		float unarmedSlipLeanDegrees = 6.0f;       // Unarmed slip: how far she leans, degrees
+		float unarmedWeaveTurnDegrees = 12.0f;     // Unarmed weave: how far the torso turns, degrees
+		float unarmedWeaveLeanDegrees = 14.0f;     // Unarmed weave: how far she leans forward, degrees
+		float unarmedWeaveDrop = 0.10f;            // Unarmed weave: how far the pelvis drops so the knees bend, metres
 	};
 
 	// (ArmPhysics ...): the physics of her arms and the weapon. The guard or the swing and the solvers give the intention; the weapon and the masses of her hands and forearms, lumped

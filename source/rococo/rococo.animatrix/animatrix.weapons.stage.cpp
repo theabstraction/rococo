@@ -517,9 +517,44 @@ namespace
 		float guardTransitionDuration = GUARD_TRANSITION_SECONDS;
 		WeaponPose guardTransitionFromPose;
 		WeaponStance guardTransitionFromStance;
+		// Velocity of weaponPose, in her facing space, over the last advance, so a guard transition that interrupts a swing can carry it on
+		Vec3 posedHoldVelocity{ 0, 0, 0 };
+		Vec3 posedSpin{ 0, 0, 0 }; // Rotation vector, radians per second
+		Vec3 guardTransitionHoldVelocity{ 0, 0, 0 };
+		Vec3 guardTransitionSpin{ 0, 0, 0 };
+		// Drawn weapon hold relative to her pelvis, from the previous frame, so a sudden constraint jump while she is not swinging can be spread over several frames
+		Vec3 lastDrawnHold{ 0, 0, 0 };
+		Vec3 drawnHoldVelocity{ 0, 0, 0 };
+		bool hasDrawnWeapon = false;
+		bool isSpreadingDrawnJump = false;
+		bool drawnUpdatedThisAdvance = false;
+		Vec3 previousDrawnHold{ 0, 0, 0 };
+		Vec3 previousDrawnVelocity{ 0, 0, 0 };
 		int32 unarmedGuardFrom = -1;       // Unarmed: the guard she is leaving in a guard transition, so her hands blend from its pose
 		float unarmedGuardBlend = 1.0f;    // Unarmed: 0 at the start of a guard transition to 1 at its end, eased
 		float unarmedGuardSwitchIn = 0.0f; // Unarmed: seconds until her next guard change
+
+		// Unarmed guard motion: her guard hands never settle. In range they ease toward one guard and set off for another once a random
+		// share (10 to 99%) of that blend is done. Out of range they hang relaxed by her sides with small twitches. Offsets are from each
+		// shoulder in facing space (x ahead, y to her left, z up), so they follow her body as it turns and steps
+		struct UnarmedGuardMotion
+		{
+			bool isStarted = false;        // The blend has a start and a target
+			bool hasDrawn = false;         // drawn[] holds where her guard hands were drawn last frame
+			bool wasStriking = false;      // A punch, kick or taunt placed her hands last frame
+			bool isRelaxed = false;        // Out of range: arms down
+			int32 fromGuard = -1;          // The guard the blend leaves, -1 for the relaxed arms
+			int32 toGuard = -1;            // The guard the blend goes to, -1 for the relaxed arms
+			float progress = 0.0f;         // 0 at the start of the blend to 1 at its target
+			float switchAt = 1.0f;         // The share of the blend at which she sets off for another guard, 0.10 to 0.99
+			float relaxWeight = 0.0f;      // 0 guard arms, 1 relaxed arms, eased
+			float clock = 0.0f;            // Seconds of guard motion, for the twitches
+			float twitchPhase[6] = { 0, 0, 0, 0, 0, 0 };
+			Vec3 from[2];                  // Offsets at the start of the blend, left arm then right
+			Vec3 drawn[2];                 // Offsets of her guard hands as drawn last frame
+			Vec3 offset[2];                // Offsets of her guard hands this frame
+		};
+		UnarmedGuardMotion unarmedMotion;
 
 		BodyCapsule capsules[MAX_BODY_CAPSULES];
 		int32 capsuleCount = 0;
@@ -749,6 +784,8 @@ namespace
 			OpenChest,
 			LowTip,
 			ShoulderRoll,
+			GloveTap,    // Unarmed: her gloves tapped together in front of her chest
+			ArmsSpread,  // Unarmed: both arms spread wide, palms up
 			Count
 		};
 
@@ -763,6 +800,7 @@ namespace
 			float cooldown = 2.0f;
 		};
 		TauntState tauntState;
+		ETauntType lastTauntType = ETauntType::None; // The last taunt she played, so the next one is another
 
 		// Sportsmanship: the other fighter has been down in a ragdoll longer than RagdollSportSeconds. The victor walks back at a normal pace to a
 		// safe distance out of both fighters' reach, holds there without attacking, and makes a friendly gesture once if the other is still down.
@@ -790,6 +828,9 @@ namespace
 			ParryLow,
 			EvadeBack,
 			EvadeSide,
+			Block,   // Unarmed: a guard arm moves to meet the strike
+			Slip,    // Unarmed: the head and torso move off the line of a straight punch
+			Weave,   // Unarmed: the knees bend and the torso dips and turns under a kick or a rising punch
 			Count
 		};
 
@@ -840,8 +881,14 @@ namespace
 			WeaponPose replanFromPose;       // Where her weapon was when she changed parry, eased out of so it does not jump
 			float replanBlendSeconds = 0.0f;
 			bool isReplanBlending = false;
+			float slipSide = 1.0f;           // Unarmed slip or weave: +1 to her left, -1 to her right
+			Vec3 blockPointFacing{ 0, 0, 0 }; // Unarmed block: where the blocking hand meets the strike, in her facing space
+			int32 blockArm = 1;              // Unarmed block: the arm that blocks, 0 left, 1 right
+			bool kickCounterPending = false; // Unarmed: she slipped or wove a kick and may punch back as the kicker recovers
+			float kickCounterSeconds = 0.0f; // Seconds left to start that counter
 		};
 		ReactiveDefenceState reactiveDefence;
+		float unarmedBlockRecoil = 0.0f;     // Unarmed: a small push of the blocking arm after a strike landed on her arms, 1 down to 0
 
 		static cstr TauntLabel(ETauntType type)
 		{
@@ -853,6 +900,8 @@ namespace
 			case ETauntType::OpenChest:    return "Unguarded (open chest)";
 			case ETauntType::LowTip:       return "Unguarded (low tip)";
 			case ETauntType::ShoulderRoll: return "Taunt (shoulder roll)";
+			case ETauntType::GloveTap:     return "Taunt (glove tap)";
+			case ETauntType::ArmsSpread:   return "Taunt (arms spread)";
 			default:                       return "Taunt";
 			}
 		}
@@ -867,6 +916,9 @@ namespace
 			case EReactiveDefenceOption::ParryLow:     return "Parry (low)";
 			case EReactiveDefenceOption::EvadeBack:    return "Evade (back)";
 			case EReactiveDefenceOption::EvadeSide:    return "Evade (side)";
+			case EReactiveDefenceOption::Block:        return "Block";
+			case EReactiveDefenceOption::Slip:         return "Slip";
+			case EReactiveDefenceOption::Weave:        return "Weave";
 			default:                                   return "Parry";
 			}
 		}
@@ -1170,7 +1222,17 @@ namespace
 			auto body = API::ForIBodyComponent::Add(id);
 			body->SetModelMatrix(model);
 			body->SetScale(Vec3{ 1, 1, 1 });
-			body->SetMeshByName(to_fstring(meshName));
+			try
+			{
+				body->SetMeshByName(to_fstring(meshName));
+			}
+			catch (IException& ex)
+			{
+				char msg[512];
+				SafeFormat(msg, "Could not make the body for mesh %s: %s", meshName, ex.Message());
+				error = msg;
+				if (!isHotReloadingDoll) Throw(ex.ErrorCode(), "%s", msg);
+			}
 			return id;
 		}
 
@@ -2257,6 +2319,7 @@ namespace
 				walker = nullptr;
 				rig = nullptr;
 				hasDoll = false;
+				if (!isHotReloadingDoll) Throw(ex.ErrorCode(), "%s", msg);
 			}
 		}
 
@@ -3217,6 +3280,7 @@ namespace
 				{
 					BlendRecoveryIntoGuard(ragdollGuardHandoffFresh ? 0.0f : dt);
 					ragdollGuardHandoffFresh = false;
+					RememberUnarmedGuardHands(); // The hands as the recovery blend drew them, so the guard resumes from there
 				}
 				UpdateDresser(dt);
 				RecordIntention();
@@ -4536,6 +4600,8 @@ namespace
 
 		void AdvanceWeaponPose(float dt)
 		{
+			WeaponPose poseAtAdvanceStart = weaponPose;
+			drawnUpdatedThisAdvance = false;
 			// The rear foot brought forward by a rear-hand strike goes back to the stance if no follow-up jab comes, and a return eases it back
 			if (rearFootReturnSeconds > 0)
 			{
@@ -4605,6 +4671,8 @@ namespace
 				// Another guard: leave from where she is now, the weapon, the stance and the feet, and arrive over a time that grows with the change
 				guardTransitionFromPose = weaponPose;
 				guardTransitionFromStance = stance;
+				guardTransitionHoldVelocity = posedHoldVelocity;
+				guardTransitionSpin = posedSpin;
 				float moved = hasGuardPose ? Length(guardPose.hold - weaponPose.hold) : 0.0f;
 				float turned = hasGuardPose ? Length(Maths::Physics::GetRotationVector(weaponPose.rotation, guardPose.rotation)) : 0.0f;
 				guardTransitionDuration = clamp(GUARD_TRANSITION_SECONDS + 0.25f * moved + 0.06f * turned, GUARD_TRANSITION_SECONDS, GUARD_TRANSITION_MAX_SECONDS);
@@ -4708,6 +4776,18 @@ namespace
 				{
 					weaponPose.hold = Lerp(guardTransitionFromPose.hold, guardPose.hold, guardU);
 					weaponPose.rotation = InterpolateRotations(guardTransitionFromPose.rotation, guardPose.rotation, guardU);
+					// Keep the velocity she had when the transition began, dying away over about a tenth of a second, so a swing stopped by a hit does not freeze on that frame
+					float carry = guardTransitionSeconds * expf(-guardTransitionSeconds / 0.10f) * (1.0f - guardU);
+					weaponPose.hold += guardTransitionHoldVelocity * carry;
+					Vec3 spin = guardTransitionSpin * carry;
+					float spinAngle = Length(spin);
+					if (spinAngle > 1.0e-5f)
+					{
+						Matrix4x4 base = Matrix4x4::Identity();
+						Matrix4x4::FromQuat(weaponPose.rotation, base);
+						Matrix4x4 turned = PoseRotationAboutAxis(spin / spinAngle, Radians{ spinAngle }) * base;
+						Matrix4x4::GetRotationQuat(turned, weaponPose.rotation);
+					}
 				}
 				else
 				{
@@ -4808,6 +4888,17 @@ namespace
 			{
 				BuildWeaponMesh();
 				builtSlide = slide;
+			}
+
+			if (dt > 1.0e-4f)
+			{
+				posedHoldVelocity = (weaponPose.hold - poseAtAdvanceStart.hold) / dt;
+				float holdSpeed = Length(posedHoldVelocity);
+				if (holdSpeed > 8.0f) posedHoldVelocity = posedHoldVelocity * (8.0f / holdSpeed);
+				posedSpin = Maths::Physics::GetRotationVector(poseAtAdvanceStart.rotation, weaponPose.rotation) / dt;
+				float spinSpeed = Length(posedSpin);
+				constexpr float MAX_CARRIED_SPIN = 26.0f; // Radians per second, about 1500 degrees
+				if (spinSpeed > MAX_CARRIED_SPIN) posedSpin = posedSpin * (MAX_CARRIED_SPIN / spinSpeed);
 			}
 
 			if (isGuardTransition && guardTransitionSeconds >= guardTransitionDuration) isGuardTransition = false;
@@ -4940,8 +5031,93 @@ namespace
 		}
 
 		// After the 33 ms reflex delay, predicts the incoming blade trajectory and evaluates parry (aside/high/low) vs evade (back/side) by time-to-contact and required deflection impulse
+		// Unarmed defence, chosen after the reflex delay: block with a guard arm, slip or weave off the line, or dodge with a step.
+		// Straight punches are slipped or blocked, rising punches blocked or slipped, kicks woven under, blocked or dodged, and sometimes answered
+		// by a counter punch as the kicker recovers. Every choice is blended in from where she is by the parry weight
+		void PlanUnarmedDefence()
+		{
+			auto* other = OtherFighter();
+			auto& ai = Weapons().fighter;
+			EUnarmedMove move = (other && other->unarmedState.isActive) ? other->unarmedState.move : EUnarmedMove::StraightJab;
+			bool isKick = move == EUnarmedMove::LowKick || move == EUnarmedMove::RoundhouseKick || move == EUnarmedMove::HighKick;
+			bool isUpper = move == EUnarmedMove::Uppercut && !(other && other->unarmedState.straightRearPunch);
+
+			Vec3 inP = Lerp(reactiveDefence.inAFacing, reactiveDefence.inBFacing, 0.72f);
+			float roll = Random::NextFloat(attackRng, 0.0f, 1.0f);
+			float blockShare = clamp(isKick ? ai.unarmedKickBlockShare : (isUpper ? ai.unarmedUppercutBlockShare : ai.unarmedPunchBlockShare), 0.0f, 1.0f);
+			float slipShare = clamp(isKick ? ai.unarmedKickWeaveShare : ai.unarmedPunchSlipShare, 0.0f, 1.0f - blockShare);
+
+			reactiveDefence.elapsed = 0.0f;
+			reactiveDefence.contactImpulseApplied = false;
+			reactiveDefence.slipSide = inP.y >= 0.0f ? -1.0f : 1.0f; // Away from the side the strike comes on
+			if (Random::NextFloat(attackRng, 0.0f, 1.0f) < 0.35f) reactiveDefence.slipSide = -reactiveDefence.slipSide;
+
+			if (roll < blockShare)
+			{
+				reactiveDefence.phase = EReactiveDefencePhase::Parrying;
+				reactiveDefence.option = EReactiveDefenceOption::Block;
+				reactiveDefence.blockPointFacing = inP;
+				// The arm on the side the strike comes to, the lead arm for a strike down the middle
+				bool isLeftLead = stance.lead == EWeaponHand::Left;
+				reactiveDefence.blockArm = inP.y > 0.04f ? 0 : (inP.y < -0.04f ? 1 : (isLeftLead ? 0 : 1));
+				if (isKick && Random::NextFloat(attackRng, 0.0f, 1.0f) < clamp(ai.unarmedKickCounterChance, 0.0f, 1.0f))
+				{
+					reactiveDefence.kickCounterPending = true;
+					reactiveDefence.kickCounterSeconds = 1.2f;
+				}
+				reactiveDefence.hasTargetPose = false;
+				reactiveDefence.parryWeight = 0.0f;
+				reactiveDefence.tContact = reactiveDefence.inRemainingStrikeSec;
+				reactiveDefence.tIntercept = clamp(reactiveDefence.inRemainingStrikeSec * 0.8f, 0.06f, 0.20f);
+				return;
+			}
+			if (roll < blockShare + slipShare)
+			{
+				reactiveDefence.phase = EReactiveDefencePhase::Parrying;
+				reactiveDefence.option = isKick ? EReactiveDefenceOption::Weave : EReactiveDefenceOption::Slip;
+				reactiveDefence.hasTargetPose = false;
+				reactiveDefence.parryWeight = 0.0f;
+				reactiveDefence.tContact = reactiveDefence.inRemainingStrikeSec;
+				reactiveDefence.tIntercept = clamp(reactiveDefence.inRemainingStrikeSec * 0.8f, 0.06f, 0.20f);
+				if (isKick && Random::NextFloat(attackRng, 0.0f, 1.0f) < clamp(ai.unarmedKickCounterChance, 0.0f, 1.0f))
+				{
+					reactiveDefence.kickCounterPending = true;
+					reactiveDefence.kickCounterSeconds = 1.2f;
+				}
+				return;
+			}
+
+			// Dodge: a step back or to the side, as the armed evade does
+			float travel = footwork && IsAIOn() ? footwork->Travel() : 0.0f;
+			UNUSED(travel);
+			int32 sideDir = reactiveDefence.slipSide >= 0.0f ? 1 : -1;
+			bool side = isKick ? (move != EUnarmedMove::LowKick) : (Random::NextFloat(attackRng, 0.0f, 1.0f) < 0.5f);
+			EReactiveDefenceOption evadeOpt = side ? EReactiveDefenceOption::EvadeSide : EReactiveDefenceOption::EvadeBack;
+			reactiveDefence.phase = EReactiveDefencePhase::Idle;
+			reactiveDefence.parryWeight = 0.0f;
+			reactiveDefence.hasTargetPose = false;
+			if (BeginEvade(evadeOpt, sideDir))
+			{
+				reactiveDefence.option = evadeOpt;
+				if (isKick && Random::NextFloat(attackRng, 0.0f, 1.0f) < clamp(ai.unarmedKickCounterChance, 0.0f, 1.0f))
+				{
+					reactiveDefence.kickCounterPending = true;
+					reactiveDefence.kickCounterSeconds = 1.2f;
+				}
+			}
+			else
+			{
+				reactiveDefence.option = EReactiveDefenceOption::None;
+			}
+		}
+
 		void PlanReactiveDefence(const WeaponPose& baseGuard)
 		{
+			if (IsUnarmed())
+			{
+				PlanUnarmedDefence();
+				return;
+			}
 			float travel = footwork && IsAIOn() ? footwork->Travel() : 0.0f;
 			Vec3 inA = reactiveDefence.inAFacing;
 			Vec3 inB = reactiveDefence.inBFacing;
@@ -5296,6 +5472,8 @@ namespace
 
 			guardTransitionFromPose = weaponPose;
 			guardTransitionFromStance = stance;
+			guardTransitionHoldVelocity = posedHoldVelocity;
+			guardTransitionSpin = posedSpin;
 			guardTransitionSeconds = 0;
 			guardTransitionDuration = max(Weapons().parry.parriedRecoverySeconds, GUARD_TRANSITION_SECONDS);
 			isGuardTransition = true;
@@ -6671,8 +6849,39 @@ namespace
 
 		// The fighter decides, and the footwork moves: before the weapon's pose is advanced, so a swing it starts begins this frame.
 		// The exchange governs the attacks: a sequence of one or two, each on the spot she looks at, then a withdrawal, then a wait set by aggression
+		// Unarmed: against a kick, once she has slipped, woven or dodged it, she steps in and punches while the kicker recovers on one leg or landing.
+		// The exchange is given a riposte so the punch may start at once, and the kicker, still swinging, cannot defend it
+		void AdvanceUnarmedKickCounter(float dt)
+		{
+			if (unarmedBlockRecoil > 0.0f) unarmedBlockRecoil = max(0.0f, unarmedBlockRecoil - max(0.0f, dt) / 0.18f);
+			auto& rd = reactiveDefence;
+			if (!rd.kickCounterPending) return;
+			rd.kickCounterSeconds -= max(0.0f, dt);
+			auto* other = OtherFighter();
+			if (rd.kickCounterSeconds <= 0.0f || !other || !IsUnarmed() || !IsAIOn() || isDead || isSwinging || isAttacking)
+			{
+				if (rd.kickCounterSeconds <= 0.0f || !other || isSwinging || isAttacking) rd.kickCounterPending = false;
+				return;
+			}
+			if (!other->isSwinging || other->phase != ESwingPhase::Recovery) return;
+			auto* sw = other->Swing();
+			if (!sw) return;
+			EUnarmedMove move = sw->unarmedMove;
+			if (move != EUnarmedMove::LowKick && move != EUnarmedMove::RoundhouseKick && move != EUnarmedMove::HighKick) return;
+			rd.kickCounterPending = false;
+			if (exchange) exchange->GrantRiposte();
+			char result[32];
+			result[0] = 0;
+			if (TryStartAttack(-1, IN OUT result))
+			{
+				isRiposte = true;
+				SafeFormat(Root().lastEvent, "%s counters the kick as %s recovers", FighterName(), other->FighterName());
+			}
+		}
+
 		void AdvanceFighter(float dt)
 		{
+			AdvanceUnarmedKickCounter(dt);
 			if (!IsAIOn())
 			{
 				footPose = FootworkPose();
@@ -6695,28 +6904,7 @@ namespace
 				return;
 			}
 
-			// Unarmed: she changes guard on her own clock, every UnarmedGuardSwitchMin to UnarmedGuardSwitchMax seconds, to another of her guards
-			if (IsUnarmed() && guardCount > 1)
-			{
-				auto& ai = Weapons().fighter;
-				float lo = max(0.2f, ai.unarmedGuardSwitchMin);
-				float hi = max(lo, ai.unarmedGuardSwitchMax);
-				if (unarmedGuardSwitchIn <= 0.0f) unarmedGuardSwitchIn = Random::NextFloat(attackRng, lo, hi);
-				unarmedGuardSwitchIn -= max(0.0f, dt);
-				if (unarmedGuardSwitchIn <= 0.0f)
-				{
-					if (!isSwinging && !isAttacking && !isGuardTransition && !isWithdrawing)
-					{
-						int32 step = 1 + clamp((int32)(Random::NextFloat(attackRng, 0.0f, 1.0f) * (float)(guardCount - 1)), 0, guardCount - 2);
-						guardChoice = (guardChoice + step) % guardCount;
-						unarmedGuardSwitchIn = Random::NextFloat(attackRng, lo, hi);
-					}
-					else
-					{
-						unarmedGuardSwitchIn = 0.05f; // Busy: try again shortly
-					}
-				}
-			}
+			// Unarmed guard changes are made by her guard motion, AdvanceUnarmedGuardMotion, before each blend reaches its guard
 
 			// The guard band follows her measured reach, which changes with her morph and weapon, so the exchange's stand off is kept current
 			if (exchange) SyncExchangeStandOff();
@@ -6975,10 +7163,12 @@ namespace
 					auto* other = OtherFighter();
 					bool otherSafeForRangeAct = other && other->hasDoll && !other->isDead && !other->isAttacking && !other->IsStrikeComing();
 					bool atRange = hasPost && baseDist >= max(minRestDist + 0.35f, WeaponTipAheadAtGuard() + 0.45f);
-					if (otherSafeForRangeAct && !isTooClose && !tauntState.isActive && !isSwinging && !isGuardTransition &&
+					if (otherSafeForRangeAct && !isTooClose && !tauntState.isActive && !isSwinging && (!isGuardTransition || IsUnarmed()) &&
 						reactiveDefence.phase == EReactiveDefencePhase::Idle)
 					{
-						if (atRange && tauntState.cooldown <= 0.0f && isGuardActive)
+						// Unarmed: only out of range, where her arms hang relaxed, and while her guard motion is still blending
+						bool guardSettled = IsUnarmed() ? (isSnapped && unarmedMotion.isRelaxed) : (isGuardActive && !isGuardTransition);
+						if (atRange && tauntState.cooldown <= 0.0f && guardSettled)
 						{
 							float tauntChance = IsUnarmed() ? clamp(Weapons().fighter.unarmedTauntChance, 0.0f, 1.0f) : 0.30f;
 							if (Random::NextFloat(attackRng, 0.0f, 1.0f) < tauntChance)
@@ -6991,7 +7181,7 @@ namespace
 							}
 							else
 							{
-								tauntState.cooldown = Random::NextFloat(attackRng, 1.6f, 3.0f);
+								tauntState.cooldown = IsUnarmed() ? TauntCooldownAfter(1.6f, 3.0f) : Random::NextFloat(attackRng, 1.6f, 3.0f);
 							}
 						}
 						bool outsideFloor = IsOutsideArena(BaseInWorld(), 0.10f);
@@ -7788,8 +7978,222 @@ namespace
 						? (shoulder + forward * 0.20f - sideAxis * 0.17f + Vec3{ 0.0f, 0.0f, -0.17f })
 						: (shoulder + forward * 0.20f - sideAxis * 0.02f + Vec3{ 0.0f, 0.0f, 0.08f });
 				}
+				if (Eq(name, "LongGuard"))
+				{
+					// Lead arm stretched out toward the opponent's face, rear hand at the chin
+					return isLeadArm
+						? (shoulder + forward * 0.48f + sideAxis * 0.03f + Vec3{ 0.0f, 0.0f, 0.04f })
+						: (shoulder + forward * 0.18f - sideAxis * 0.03f + Vec3{ 0.0f, 0.0f, 0.09f });
+				}
+				if (Eq(name, "PeekabooGuard"))
+				{
+					// Both gloves together in front of the cheeks, elbows tight to the ribs, chin tucked
+					return isLeadArm
+						? (shoulder + forward * 0.19f - sideAxis * 0.07f + Vec3{ 0.0f, 0.0f, 0.10f })
+						: (shoulder + forward * 0.17f - sideAxis * 0.06f + Vec3{ 0.0f, 0.0f, 0.10f });
+				}
+				if (Eq(name, "CrossGuard"))
+				{
+					// Forearms crossed in front of the face, lead forearm outside, hands high
+					return isLeadArm
+						? (shoulder + forward * 0.24f - sideAxis * 0.12f + Vec3{ 0.0f, 0.0f, 0.09f })
+						: (shoulder + forward * 0.20f - sideAxis * 0.10f + Vec3{ 0.0f, 0.0f, 0.05f });
+				}
+				if (Eq(name, "HandsDownGuard"))
+				{
+					// Lead hand low by the lead hip, inviting the attack, rear hand at the chin
+					return isLeadArm
+						? (shoulder + forward * 0.14f + sideAxis * 0.08f + Vec3{ 0.0f, 0.0f, -0.30f })
+						: (shoulder + forward * 0.18f - sideAxis * 0.02f + Vec3{ 0.0f, 0.0f, 0.09f });
+				}
 				return kickboxing;
 			}
+
+			// The offset from her shoulder, facing space, of one unarmed guard hand: guard g, or the relaxed arms hanging by her sides for -1
+			Vec3 UnarmedGuardOffset(int32 g, int32 arm, cr_vec3 shoulder, cr_vec3 forward, cr_vec3 sideAxis, bool isLeftLead) const
+			{
+				bool isLeadArm = (arm == 0) == isLeftLead;
+				Vec3 kickboxing = isLeadArm
+					? (forward * 0.34f + sideAxis * 0.02f + Vec3{ 0.0f, 0.0f, -0.02f })
+					: (forward * 0.24f - sideAxis * 0.05f + Vec3{ 0.0f, 0.0f, -0.01f });
+				if (g < 0)
+				{
+					// Relaxed: the arm hangs by her side, the hand a little ahead of the hip and out from the thigh
+					constexpr float RELAXED_AHEAD = 0.05f;   // Metres ahead of the shoulder
+					constexpr float RELAXED_OUT = 0.07f;     // Metres out from the shoulder
+					constexpr float RELAXED_DROP = 0.50f;    // Metres below the shoulder, short of a straight arm
+					return forward * RELAXED_AHEAD + sideAxis * RELAXED_OUT + Vec3{ 0.0f, 0.0f, -RELAXED_DROP };
+				}
+				return UnarmedGuardHand(g, isLeadArm, shoulder, forward, sideAxis, shoulder + kickboxing) - shoulder;
+			}
+
+			// Where her guard hand was drawn, as an offset from its shoulder, after every correction of the last frame
+			bool TryGetDrawnHandOffset(int32 arm, OUT Vec3& offset) const
+			{
+				auto* pose = BodyPose();
+				if (!pose || handBones[arm] < 0 || shoulderBones[arm] < 0 || handBones[arm] >= pose->BoneCount() || shoulderBones[arm] >= pose->BoneCount()) return false;
+				Matrix4x4 modelToWorld = placement * lastModel;
+				Matrix4x4 worldToFacing = InvertMatrix(modelToWorld);
+				Vec3 shoulder = TransformPosition(worldToFacing, (modelToWorld * pose->GetBoneWorld(shoulderBones[arm])).GetPosition());
+				Vec3 hand = TransformPosition(worldToFacing, (modelToWorld * pose->GetBoneWorld(handBones[arm])).GetPosition());
+				offset = hand - shoulder;
+				return true;
+			}
+
+			// Starts a blend of her unarmed guard hands from where they are drawn now toward guard g, or the relaxed arms for -1
+			void BeginUnarmedGuardBlend(int32 g)
+			{
+				auto& m = unarmedMotion;
+				auto& ai = Weapons().fighter;
+				for (int32 i = 0; i < 2; i++)
+				{
+					Vec3 drawn;
+					if (m.hasDrawn && TryGetDrawnHandOffset(i, OUT drawn)) m.from[i] = drawn;
+					else if (m.isStarted) m.from[i] = m.offset[i];
+					else m.from[i] = m.drawn[i];
+				}
+				m.fromGuard = m.toGuard;
+				m.toGuard = g;
+				m.progress = 0.0f;
+				float lo = clamp(ai.unarmedGuardSwitchMinShare, 0.10f, 0.99f);
+				float hi = clamp(ai.unarmedGuardSwitchMaxShare, lo, 0.99f);
+				m.switchAt = Random::NextFloat(attackRng, lo, hi);
+				m.isStarted = true;
+			}
+
+			// Another of her unarmed guards than g, at random
+			int32 OtherUnarmedGuard(int32 g)
+			{
+				if (guardCount <= 1) return guardCount > 0 ? 0 : -1;
+				int32 step = 1 + clamp((int32)(Random::NextFloat(attackRng, 0.0f, 1.0f) * (float)(guardCount - 1)), 0, guardCount - 2);
+				int32 base = (g >= 0 && g < guardCount) ? g : 0;
+				return (base + step) % guardCount;
+			}
+
+			// Once a frame, before she is posed: advances her unarmed guard motion
+			void AdvanceUnarmedGuardMotion(float dt)
+			{
+				if (!IsUnarmed() || guardCount <= 0) return;
+				auto& m = unarmedMotion;
+				auto& ai = Weapons().fighter;
+				float step = max(0.0f, dt);
+				m.clock += step;
+
+				// Out of range, with hysteresis so the boundary does not flicker: she relaxes beyond the guard distance plus a margin,
+				// and takes her guard again once inside the guard distance
+				float post = 0.0f;
+				bool hasPost = TryGetTargetPost(OUT post);
+				if (IsAIOn() && hasPost)
+				{
+					float baseDist = post - footwork->Travel();
+					float guardDist = PairGuardStandOffDistance();
+					float margin = max(0.0f, ai.unarmedRelaxMargin);
+					if (!m.isRelaxed && baseDist > guardDist + margin) m.isRelaxed = true;
+					else if (m.isRelaxed && baseDist < guardDist) m.isRelaxed = false;
+				}
+				else
+				{
+					m.isRelaxed = false;
+				}
+				float relaxRate = step / max(0.05f, ai.unarmedRelaxSeconds);
+				m.relaxWeight = m.isRelaxed ? min(1.0f, m.relaxWeight + relaxRate) : max(0.0f, m.relaxWeight - relaxRate);
+
+				if (guardChoice < 0 || guardChoice >= guardCount) guardChoice = 0;
+
+				if (!m.isStarted)
+				{
+					// First pose: from the bind pose's arms, or from where she was drawn
+					for (int32 i = 0; i < 2; i++)
+					{
+						Vec3 sideAxis{ 0, i == 0 ? 1.0f : -1.0f, 0 };
+						m.drawn[i] = sideAxis * 0.08f + Vec3{ 0.0f, 0.0f, -0.52f }; // Hanging by her side, as the bind pose's arms
+					}
+					m.hasDrawn = false;
+					for (int32 i = 0; i < 2; i++) m.from[i] = m.drawn[i];
+					m.toGuard = m.isRelaxed ? -1 : guardChoice;
+					m.fromGuard = -1;
+					m.progress = 0.0f;
+					m.switchAt = Random::NextFloat(attackRng, clamp(ai.unarmedGuardSwitchMinShare, 0.10f, 0.99f), clamp(ai.unarmedGuardSwitchMaxShare, 0.10f, 0.99f));
+					for (int32 k = 0; k < 6; k++) m.twitchPhase[k] = Random::NextFloat(attackRng, 0.0f, 6.2832f);
+					m.isStarted = true;
+				}
+				else if (m.wasStriking && !StrikingOrTaunting())
+				{
+					// A punch, kick or taunt has just let go of her hands: carry on from where they were drawn, toward the guard she holds
+					BeginUnarmedGuardBlend(m.isRelaxed ? -1 : guardChoice);
+				}
+				else if (m.isRelaxed != (m.toGuard < 0))
+				{
+					// Entering or leaving range: from where her hands are drawn, to a guard or down to the relaxed arms
+					BeginUnarmedGuardBlend(m.isRelaxed ? -1 : guardChoice);
+				}
+				else if (!m.isRelaxed && guardChoice != m.toGuard)
+				{
+					// The guard changed elsewhere (a parry, the guard keys): blend to it from where her hands are drawn
+					BeginUnarmedGuardBlend(guardChoice);
+				}
+
+				// The blend: a smoothstep over UnarmedGuardBlendSeconds, which never quite arrives before she sets off again
+				float blendSeconds = max(0.05f, ai.unarmedGuardBlendSeconds);
+				if (!StrikingOrTaunting()) m.progress = min(1.0f, m.progress + step / blendSeconds);
+
+				if (!m.isRelaxed && IsAIOn() && guardCount > 1 && m.progress >= m.switchAt && !isSwinging && !unarmedState.isActive)
+				{
+					// In range: before the target guard is reached, set off for another, from where her hands are drawn
+					int32 next = OtherUnarmedGuard(m.toGuard);
+					guardChoice = next;
+					BeginUnarmedGuardBlend(next);
+				}
+				else if (m.isRelaxed && m.progress >= 1.0f)
+				{
+					// Relaxed: stay down, the twitches keep her hands moving
+				}
+
+				bool isLeftLead = stance.lead == EWeaponHand::Left;
+				float u = Maths::SmoothStep01(m.progress);
+				for (int32 i = 0; i < 2; i++)
+				{
+					Vec3 sideAxis{ 0, i == 0 ? 1.0f : -1.0f, 0 };
+					Vec3 forward{ 1, 0, 0 };
+					Vec3 target = UnarmedGuardOffset(m.toGuard, i, Vec3{ 0, 0, 0 }, forward, sideAxis, isLeftLead);
+					Vec3 o = Lerp(m.from[i], target, u);
+					if (m.toGuard < 0 || m.relaxWeight > 0.0f)
+					{
+						// Small twitches of the relaxed hands, a few centimetres, each arm on its own phases
+						constexpr float TWITCH_METRES = 0.025f;
+						float amp = TWITCH_METRES * max(m.relaxWeight, m.toGuard < 0 ? 1.0f : 0.0f);
+						float* ph = m.twitchPhase + i * 3;
+						o.x += amp * sinf(m.clock * 2.3f + ph[0]);
+						o.y += amp * 0.7f * sinf(m.clock * 3.1f + ph[1]);
+						o.z += amp * sinf(m.clock * 1.7f + ph[2]);
+					}
+					m.offset[i] = o;
+				}
+			}
+
+		// True while a punch, kick or taunt places her unarmed hands, so the guard motion waits and then resumes from where they were drawn
+		bool StrikingOrTaunting() const
+		{
+			bool striking = unarmedState.isActive && (unarmedState.punchWeight > 0.02f || unarmedState.jabWeight > 0.02f || unarmedState.lowKickWeight > 0.02f || unarmedState.kickWeight > 0.02f);
+			bool taunting = tauntState.isActive && tauntState.weight > 0.02f;
+			return striking || taunting;
+		}
+
+		// After she is posed and corrected: where her unarmed guard hands ended up, and whether a punch, kick or taunt placed them
+		void RememberUnarmedGuardHands()
+		{
+			if (!IsUnarmed()) return;
+			auto& m = unarmedMotion;
+			bool drawn = true;
+			for (int32 i = 0; i < 2; i++)
+			{
+				Vec3 o;
+				if (TryGetDrawnHandOffset(i, OUT o)) m.drawn[i] = o;
+				else drawn = false;
+			}
+			m.hasDrawn = drawn && m.isStarted;
+			m.wasStriking = StrikingOrTaunting();
+		}
 
 		void PoseBody(float dt, cr_m4x4 model, bool preview)
 		{
@@ -8090,7 +8494,7 @@ namespace
 			rig->Spine().SetBodyTwist(Degrees{ (stance.twist.degrees - stance.hipYaw.degrees * 0.5f - counter.degrees + unarmedState.spineTwistDeg) * spineScale });
 			if (isAI)
 			{
-				rig->Spine().SetBodyLean(Degrees{ (stance.lean.degrees + footPose.leanForward.degrees + unarmedState.spineLeanDeg) * spineScale }, Degrees{ (footPose.rollLeft.degrees + unarmedState.spineRollLeftDeg) * spineScale });
+				rig->Spine().SetBodyLean(Degrees{ (stance.lean.degrees + footPose.leanForward.degrees + unarmedState.spineLeanDeg + UnarmedDefenceLean()) * spineScale }, Degrees{ (footPose.rollLeft.degrees + unarmedState.spineRollLeftDeg + UnarmedDefenceRoll()) * spineScale });
 			}
 			else
 			{
@@ -8215,14 +8619,31 @@ namespace
 							handPalm = Vec3{ handPalm.x * c - handPalm.y * sn, handPalm.x * sn + handPalm.y * c, handPalm.z };
 						}
 
-						// The unarmed guards other than the kickboxing guard: blended in by the guard transition, which eases the stance too
-						Vec3 heldTarget = UnarmedGuardHand(guardChoice, isLeadArm, shoulder, forward, sideAxis, guardTarget);
-						if (unarmedGuardBlend < 1.0f && unarmedGuardFrom >= 0)
+						// Her unarmed guard hands follow the guard motion, which eases from where they were drawn toward the guard she is moving to,
+						// or hangs relaxed by her sides out of range. Punches, kicks and taunts below blend from this
+						if (unarmedMotion.isStarted)
 						{
-							Vec3 fromTarget = UnarmedGuardHand(unarmedGuardFrom, isLeadArm, shoulder, forward, sideAxis, guardTarget);
-							heldTarget = Lerp(fromTarget, heldTarget, unarmedGuardBlend);
+							Vec3 motionOffset = unarmedMotion.offset[i];
+							if (isDefensivePunchArm)
+							{
+								// The defensive arm stays in its guard relative to the chest, so it turns with the chest
+								float turn = unarmedState.punchChestTurnDeg * 3.14159265f / 180.0f;
+								float c = cosf(turn);
+								float sn = sinf(turn);
+								motionOffset = Vec3{ motionOffset.x * c - motionOffset.y * sn, motionOffset.x * sn + motionOffset.y * c, motionOffset.z };
+							}
+							guardTarget = shoulder + motionOffset;
 						}
-						guardTarget = heldTarget;
+						else
+						{
+							Vec3 heldTarget = UnarmedGuardHand(guardChoice, isLeadArm, shoulder, forward, sideAxis, guardTarget);
+							if (unarmedGuardBlend < 1.0f && unarmedGuardFrom >= 0)
+							{
+								Vec3 fromTarget = UnarmedGuardHand(unarmedGuardFrom, isLeadArm, shoulder, forward, sideAxis, guardTarget);
+								heldTarget = Lerp(fromTarget, heldTarget, unarmedGuardBlend);
+							}
+							guardTarget = heldTarget;
+						}
 
 						Vec3 handTarget = guardTarget;
 						Vec3 elbowPole = (shoulder + handTarget) * 0.5f + sideAxis * 0.16f + Vec3{ 0.0f, 0.0f, -0.28f };
@@ -8333,6 +8754,35 @@ namespace
 								Vec3 openTarget = shoulder + sideAxis * 0.30f - forward * 0.04f + Vec3{ 0.0f, 0.0f, -0.10f };
 								handTarget = Lerp(handTarget, openTarget, tw);
 							}
+							else if (tauntState.type == ETauntType::GloveTap)
+							{
+								// Both gloves meet in front of the chest and tap together
+								float tap = 0.035f * (0.5f + 0.5f * sinf(tauntState.elapsed * 11.0f));
+								Vec3 tapTarget = shoulder + forward * 0.30f - sideAxis * (0.13f + tap) + Vec3{ 0.0f, 0.0f, -0.04f };
+								handTarget = Lerp(handTarget, tapTarget, tw);
+								handPalm = NormalizeOr(Lerp(handPalm, -sideAxis, tw), handPalm);
+							}
+							else if (tauntState.type == ETauntType::ArmsSpread)
+							{
+								// Both arms spread wide to the sides, a little ahead, palms turned up
+								Vec3 spreadTarget = shoulder + sideAxis * 0.46f + forward * 0.10f + Vec3{ 0.0f, 0.0f, -0.06f };
+								handTarget = Lerp(handTarget, spreadTarget, tw);
+								handPalm = NormalizeOr(Lerp(handPalm, Vec3{ 0.0f, 0.0f, 1.0f }, tw), handPalm);
+								handFingers = NormalizeOr(Lerp(handFingers, sideAxis, tw), handFingers);
+							}
+						}
+						// Unarmed block: the blocking hand moves from her guard to the strike, by the parry weight, and gives a little after a strike lands on her arms
+						if (reactiveDefence.option == EReactiveDefenceOption::Block && reactiveDefence.parryWeight > 1.0e-4f && reactiveDefence.blockArm == i && !unarmedState.isActive)
+						{
+							float bw = clamp(reactiveDefence.parryWeight, 0.0f, 1.0f);
+							Vec3 meet = reactiveDefence.blockPointFacing;
+							meet.x = clamp(meet.x, shoulder.x + 0.12f, shoulder.x + armLengths[i] * 0.80f);
+							meet.z = clamp(meet.z, shoulder.z - 0.30f, shoulder.z + 0.22f);
+							handTarget = Lerp(handTarget, meet, bw);
+						}
+						if (unarmedBlockRecoil > 1.0e-4f && !unarmedState.isActive)
+						{
+							handTarget = handTarget - forward * (0.04f * unarmedBlockRecoil);
 						}
 						handTarget = PushOutOfTrunk(handTarget, 0.04f);
 						if (useLowKickKF)
@@ -8845,6 +9295,50 @@ namespace
 		}
 
 		// Turns a bone, and all that hangs from it, about the vertical through its joint, to her left positive
+		// Unarmed slip and weave: the spine turns and leans the head off the line, by the parry weight, which ramps in and out smoothly
+		void ApplyUnarmedDefenceBodyLayer(Skinning::ISkeletonPose& pose) const
+		{
+			if (!IsUnarmed() || reactiveDefence.parryWeight <= 1.0e-4f) return;
+			bool slip = reactiveDefence.option == EReactiveDefenceOption::Slip;
+			bool weave = reactiveDefence.option == EReactiveDefenceOption::Weave;
+			if (!slip && !weave) return;
+			float w = clamp(reactiveDefence.parryWeight, 0.0f, 1.0f);
+			const auto& ai = Weapons().fighter;
+			float side = reactiveDefence.slipSide;
+			float turnDeg = (slip ? ai.unarmedSlipDegrees : ai.unarmedWeaveTurnDegrees) * side * w;
+			int32 n = (int32)getUpSpineBones.size();
+			if (n <= 0) return;
+			const int32* spine = getUpSpineBones.data();
+			for (int32 k = 0; k < n; k++)
+			{
+				TurnBoneAboutUp(pose, spine[k], turnDeg / (float)n);
+			}
+		}
+
+		// Unarmed slip or weave: how far she leans forward, degrees, by the defence weight
+		float UnarmedDefenceLean() const
+		{
+			if (!IsUnarmed() || reactiveDefence.parryWeight <= 1.0e-4f) return 0.0f;
+			float w = clamp(reactiveDefence.parryWeight, 0.0f, 1.0f);
+			if (reactiveDefence.option == EReactiveDefenceOption::Weave) return Weapons().fighter.unarmedWeaveLeanDegrees * w;
+			if (reactiveDefence.option == EReactiveDefenceOption::Slip) return Weapons().fighter.unarmedSlipLeanDegrees * w;
+			return 0.0f;
+		}
+
+		// Unarmed slip: how far her torso rolls to the side, degrees to her left positive, carrying her head off the line
+		float UnarmedDefenceRoll() const
+		{
+			if (!IsUnarmed() || reactiveDefence.parryWeight <= 1.0e-4f || reactiveDefence.option != EReactiveDefenceOption::Slip) return 0.0f;
+			return Weapons().fighter.unarmedSlipDegrees * 0.5f * reactiveDefence.slipSide * clamp(reactiveDefence.parryWeight, 0.0f, 1.0f);
+		}
+
+		// How far a weave lowers her pelvis, metres, so her knees bend as she dips under the strike
+		float UnarmedWeaveDrop() const
+		{
+			if (!IsUnarmed() || reactiveDefence.option != EReactiveDefenceOption::Weave) return 0.0f;
+			return max(0.0f, Weapons().fighter.unarmedWeaveDrop) * clamp(reactiveDefence.parryWeight, 0.0f, 1.0f);
+		}
+
 		void TurnBoneAboutUp(Skinning::ISkeletonPose& pose, int32 bone, float degrees) const
 		{
 			Matrix4x4 world = PoseExtractPureRotation(pose.GetBoneWorld(bone));
@@ -8909,6 +9403,82 @@ namespace
 			for (int32 i = neckCount - 1; i >= 0; i--) TurnBoneAboutUp(pose, neck[i], -chestTurn / (float)neckCount);
 		}
 
+		// Spread a sudden jump of the drawn weapon, relative to her pelvis, over the following frames while she is not swinging.
+		// A constraint that moves the staff several centimetres in one frame otherwise snaps both arms. Swings are left alone, and so is
+		// ordinary guard motion, which stays under the jump threshold. Both gripping hands are solved back onto the shaft afterwards.
+		void SpreadDrawnWeaponJump(float dt, cr_m4x4 model)
+		{
+			auto* pose = BodyPose();
+			auto* weapon = HeldWeapon();
+			if (!pose || !weapon || pelvisBone < 0 || dt <= 1.0e-4f || isDead || isWeaponDropped)
+			{
+				hasDrawnWeapon = false;
+				isSpreadingDrawnJump = false;
+				return;
+			}
+
+			Matrix4x4 pelvisInPlacement = model * pose->GetBoneWorld(pelvisBone);
+			Matrix4x4 toPelvis = InvertMatrix(pelvisInPlacement);
+			Matrix4x4 relative = toPelvis * weaponFrame;
+			Vec3 target = relative.GetPosition();
+
+			if (!drawnUpdatedThisAdvance)
+			{
+				previousDrawnHold = lastDrawnHold;
+				previousDrawnVelocity = drawnHoldVelocity;
+			}
+
+			Vec3 output = target;
+			if (hasDrawnWeapon && !isSwinging)
+			{
+				Vec3 predicted = previousDrawnHold + previousDrawnVelocity * dt;
+				float unexpected = Length(target - predicted) / dt;
+				constexpr float JUMP_SPEED = 6.0f; // Metres per second beyond the motion predicted from the previous frame
+				if (unexpected > JUMP_SPEED) isSpreadingDrawnJump = true;
+
+				if (isSpreadingDrawnJump)
+				{
+					Vec3 toTarget = target - previousDrawnHold;
+					float distance = Length(toTarget);
+					constexpr float SPREAD_SPEED = 3.0f; // Metres per second the drawn hold may close on the jumped target
+					float maxStep = SPREAD_SPEED * dt;
+					if (distance > maxStep && distance > 1.0e-6f)
+					{
+						output = previousDrawnHold + toTarget * (maxStep / distance);
+					}
+					else
+					{
+						output = target;
+						isSpreadingDrawnJump = false;
+					}
+				}
+			}
+			else
+			{
+				isSpreadingDrawnJump = false;
+			}
+
+			if (LengthSq(output - target) > 1.0e-10f)
+			{
+				relative.SetPosition(output);
+				weaponFrame = pelvisInPlacement * relative;
+				if (EnforceWeaponGrips(*pose, model)) SolveGrasps(*pose, model, weapon);
+				simulatedFrame = weaponFrame;
+			}
+
+			if (hasDrawnWeapon)
+			{
+				drawnHoldVelocity = (output - previousDrawnHold) / dt;
+			}
+			else
+			{
+				drawnHoldVelocity = { 0, 0, 0 };
+			}
+			lastDrawnHold = output;
+			hasDrawnWeapon = true;
+			drawnUpdatedThisAdvance = true;
+		}
+
 		void PoseDoll(float dt)
 		{
 			UpdatePoseVariation(dt);
@@ -8923,11 +9493,12 @@ namespace
 			Vec3 aim = isAttacking && isAttackLaunched ? aimShift * swingExtension : Vec3{ 0, 0, 0 };
 			TrackPunchSpot(dt);
 			unarmedState = ComputeUnarmedStrikeState(carry, aim);
+			AdvanceUnarmedGuardMotion(dt);
 			UpdatePunchAim(dt);
 			UpdateKickAim(dt);
 			Degrees counter = Radians{ counterTurn };
 			Degrees hipYaw{ stance.hipYaw.degrees + counter.degrees + unarmedState.hipYawDeg };
-			Vec3 modelPos{ BodyLunge() + carry.x + balanceShift.x + unarmedState.pelvisShiftX, carry.y + balanceShift.y + unarmedState.pelvisShiftY, -stance.crouch - unarmedState.crouchDelta - lungeCrouch + carry.z };
+			Vec3 modelPos{ BodyLunge() + carry.x + balanceShift.x + unarmedState.pelvisShiftX, carry.y + balanceShift.y + unarmedState.pelvisShiftY, -stance.crouch - unarmedState.crouchDelta - lungeCrouch + carry.z - UnarmedWeaveDrop() };
 			if (unarmedState.isActive && (unarmedState.useLowKickKeyframe || unarmedState.useRoundhouseKeyframes || unarmedState.useHighKickKeyframe) && unarmedState.kickLeg >= 0 && unarmedState.kickLeg < 2 && unarmedState.supportLeg >= 0 && unarmedState.supportLeg < 2 && (unarmedState.useHighKickKeyframe ? highKickVariants[unarmedState.kickLeg].isValid : (unarmedState.useRoundhouseKeyframes ? hasRoundhousePoses : lowKickVariants[unarmedState.kickLeg].isValid)))
 			{
 				int32 sup = unarmedState.supportLeg;
@@ -9092,6 +9663,7 @@ namespace
 					SetDisplayedLocalRotation(*pose, headBone, turned);
 				}
 			}
+			ApplyUnarmedDefenceBodyLayer(*pose);
 			if (tauntState.isActive && tauntState.weight > 1.0e-4f)
 			{
 				HandVariationSnapshot tauntSnap = CaptureGrippingHands(*pose, model, weapon, true);
@@ -9099,6 +9671,7 @@ namespace
 				if (weapon && tauntSnap.count > 0) AdjustWeaponFrameForVariation(*pose, model, *weapon, tauntSnap);
 			}
 			if (weapon && EnforceWeaponGrips(*pose, model)) SolveGrasps(*pose, model, weapon);
+			SpreadDrawnWeaponJump(dt, model);
 			UpdateBalance(dt, model);
 
 			KeepArmsOutOfBust(*pose);
@@ -9205,6 +9778,8 @@ namespace
 			{
 				hasUnarmedTipWorld = false;
 			}
+
+			RememberUnarmedGuardHands();
 		}
 
 		// ---- Kill and revive ----
@@ -10006,6 +10581,8 @@ namespace
 				pool[count++] = ETauntType::OpenChest;
 				pool[count++] = ETauntType::Point;
 				pool[count++] = ETauntType::ShoulderRoll;
+				pool[count++] = ETauntType::GloveTap;
+				pool[count++] = ETauntType::ArmsSpread;
 			}
 			else if (weapon->gripCount <= 1)
 			{
@@ -10025,6 +10602,13 @@ namespace
 				pool[count++] = ETauntType::ShoulderRoll;
 			}
 			int32 pick = clamp((int32)(Random::NextFloat(attackRng, 0.0f, 1.0f) * (float)count), 0, count - 1);
+			if (count > 1 && pool[pick] == lastTauntType)
+			{
+				// Never the same taunt twice in a row: step on to another of the pool
+				int32 step = 1 + clamp((int32)(Random::NextFloat(attackRng, 0.0f, 1.0f) * (float)(count - 1)), 0, count - 2);
+				pick = (pick + step) % count;
+			}
+			lastTauntType = pool[pick];
 			tauntState.isActive = true;
 			tauntState.isAborting = false;
 			tauntState.type = pool[pick];
@@ -10081,6 +10665,13 @@ namespace
 			case ETauntType::LowTip:
 				spinePitch = 0.07f * w;
 				headRoll = 0.11f * w;
+				break;
+			case ETauntType::GloveTap:
+				headPitch = 0.06f * w;
+				break;
+			case ETauntType::ArmsSpread:
+				spinePitch = -0.08f * w;
+				headPitch = -0.06f * w;
 				break;
 			default:
 				return;
@@ -12035,6 +12626,11 @@ namespace
 					lastIntention = weaponFrame;
 				}
 			}
+			{
+				Matrix4x4 drawnBody = placement * lastModel;
+				if (auto drawn = API::ForIBodyComponent::Get(bodyId)) drawnBody = drawn->Model();
+				SpreadDrawnWeaponJump(weaponWorldDt, InvertMatrix(placement) * drawnBody);
+			}
 			KeepArmsOutOfBust(*pose);
 
 			if (eyeAppendage == -1) AimEyes(*pose, lastModel, 0.0f);
@@ -12358,6 +12954,87 @@ namespace
 				}
 			}
 			return best;
+		}
+
+		// Unarmed defence only: the shoulder, arm or hand an unarmed strike landed on, or null if it landed elsewhere.
+		// The doll's capsules cover the upper arms and forearms. The shoulders, from the outer clavicle to the upper arm root,
+		// and the hands, just past the forearms, are tested here without adding capsules, so armed contacts are unchanged
+		cstr NeutralisedUnarmedRegion(cr_vec3 a, cr_vec3 b, float radius, const BodyContactInfo& body) const
+		{
+			constexpr float SHOULDER_RADIUS = 0.090f;     // Metres around the outer clavicle and the upper arm root
+			constexpr float SHOULDER_INWARD_SHARE = 0.16f; // Share of the distance to the other shoulder, from this shoulder toward the neck
+			constexpr float HAND_RADIUS = 0.060f;          // Metres around the hand
+			constexpr float HAND_LENGTH = 0.085f;          // Metres from the hand bone past the forearm end to the fist
+			const BodyCapsule* cs = capsules;
+			const int32 count = capsuleCount;
+			if (body.gap <= 0.0f && (body.part == EBodyPart::UpperArm || body.part == EBodyPart::Forearm))
+			{
+				return BodyPartName(body.part);
+			}
+
+			const BodyCapsule* upperArms[2] = { nullptr, nullptr };
+			int32 upperArmCount = 0;
+			for (int32 i = 0; i < count; i++)
+			{
+				if (cs[i].part == EBodyPart::UpperArm && upperArmCount < 2) upperArms[upperArmCount++] = cs + i;
+			}
+
+			cstr found = nullptr;
+			float foundGap = 1.0e9f;
+			for (int32 i = 0; i < count; i++)
+			{
+				const BodyCapsule& c = cs[i];
+				if (c.part != EBodyPart::UpperArm && c.part != EBodyPart::Forearm) continue;
+				Vec3 from = TransformPosition(placement, c.a);
+				Vec3 to = TransformPosition(placement, c.b);
+				Vec3 regionA{ 0, 0, 0 };
+				Vec3 regionB{ 0, 0, 0 };
+				float regionRadius = 0.0f;
+				const bool isShoulder = c.part == EBodyPart::UpperArm;
+				if (isShoulder)
+				{
+					regionA = from;
+					regionB = from;
+					for (int32 k = 0; k < upperArmCount; k++)
+					{
+						if (upperArms[k] != cs + i)
+						{
+							regionA = Lerp(from, TransformPosition(placement, upperArms[k]->a), SHOULDER_INWARD_SHARE);
+						}
+					}
+					regionRadius = SHOULDER_RADIUS;
+				}
+				else
+				{
+					regionA = to;
+					regionB = to + NormalizeOr(to - from, Vec3{ 0, 0, 0 }) * HAND_LENGTH;
+					regionRadius = HAND_RADIUS;
+				}
+
+				Vec3 onW{ 0, 0, 0 };
+				Vec3 onR{ 0, 0, 0 };
+				Maths::Kinematics::GetClosestPointsOfSegments(a, b, regionA, regionB, OUT onW, OUT onR);
+				float gap = Length(onW - onR) - regionRadius - radius;
+				if (gap > 0.0f) continue;
+
+				// The region neutralises a strike that touches nothing else, or that touches it at least as closely as another part of her body.
+				// A torso contact at the shoulder is a contact on the shoulder, where the chest capsule reaches the upper arm root
+				bool isNearest = body.gap > 0.0f || gap <= body.gap;
+				if (!isNearest && isShoulder && body.part == EBodyPart::Torso)
+				{
+					Vec3 segment = regionB - regionA;
+					float lenSq = Dot(segment, segment);
+					float along = lenSq > 1.0e-8f ? clamp(Dot(body.pointOnCapsule - regionA, segment) / lenSq, 0.0f, 1.0f) : 0.0f;
+					Vec3 nearest = regionA + segment * along;
+					isNearest = Length(body.pointOnCapsule - nearest) <= SHOULDER_RADIUS;
+				}
+				if (isNearest && gap < foundGap)
+				{
+					foundGap = gap;
+					found = isShoulder ? "shoulder" : "hand";
+				}
+			}
+			return found;
 		}
 
 		// Vulnerable areas: head, torso, pelvis, thighs, shins, or any contact within a bound dollTarget vulnerable spot (covering shoulders on UpperArm)
@@ -12900,6 +13577,22 @@ namespace
 				}
 			}
 
+			// Unarmed: a strike that lands on the defender's shoulders, arms or hands is neutralised: no damage and no hit reaction, at most a small push of her blocking arm
+			cstr neutralisedRegion = nullptr;
+			if (attacker.IsUnarmed() && !attacker.isCrosspieceJab && defender.IsUnarmed())
+			{
+				neutralisedRegion = defender.NeutralisedUnarmedRegion(a, b, r, bodyContact);
+			}
+			if (neutralisedRegion)
+			{
+				attacker.isStrikeResolved = true;
+				defender.unarmedBlockRecoil = 1.0f;
+				defender.score.parries++;
+				attacker.score.parried++;
+				SafeFormat(root.lastEvent, "%s neutralised %s's strike on the %s", defender.FighterName(), attacker.FighterName(), neutralisedRegion);
+				return;
+			}
+
 			if (bodyGap <= 0.0f)
 			{
 				{
@@ -13398,6 +14091,7 @@ namespace
 			else if (error.length() == 0)
 			{
 				error = "The config has no doll";
+				if (!isHotReloadingDoll) Throw(0, "%s", error.c_str());
 			}
 
 			ApplyTransparency();

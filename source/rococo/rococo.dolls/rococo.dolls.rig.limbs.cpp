@@ -25,6 +25,8 @@ namespace Rococo::Dolls::IK
 			float endWeight = 0;
 			Matrix4x4 endFrameLocal;     // The columns are the fingers, palm and their cross product of the end bone, in its own space
 			Matrix4x4 bindRelation;      // The rotation of the end relative to the middle bone at the bind pose, the neutral wrist
+			float lastForearmTwist = 0;  // Radians of forearm roll applied by the last end-orientation solve
+			bool hasForearmTwist = false;
 			Vec3 endOffset{ 0, 0, 0 };   // The point of the end bone put on the target, in its own space
 
 			// SetLimbTargetOnBone and SetLimbEndOrientationOnBone: the target point and the finger and palm directions in the space of an anchor bone, put into worldTarget, worldFingers and worldPalm each solve
@@ -863,7 +865,7 @@ namespace Rococo::Dolls::IK
 			// Puts the end effector of the limb (the end bone's origin plus its offset) on the target, then turns the end to its orientation, if it has one.
 			// With no offset this is a single two bone solve. With an offset the wrist target is the target less the offset turned by the rotation the end will have, which the solve changes, so:
 			// without an end orientation the end rides the forearm, and up to eight passes converge on it, stopping within a tenth of a millimetre; with one, the wrist is placed again for the solved orientation, which is then put back, so the point lands on the target and the hand keeps its turn
-			void SolveLimbPosition(const Limb& limb, cr_m4x4 inverseModel)
+			void SolveLimbPosition(Limb& limb, cr_m4x4 inverseModel)
 			{
 				BoneIndex end = limb.chain.end;
 				Vec3 target = TransformPosition(inverseModel, limb.worldTarget);
@@ -930,7 +932,7 @@ namespace Rococo::Dolls::IK
 				palm = unitSquare;
 			}
 
-			void SolveEndOrientation(const Limb& limb, cr_m4x4 inverseModel)
+			void SolveEndOrientation(Limb& limb, cr_m4x4 inverseModel)
 			{
 				Vec3 goalFingers = TransformDirection(inverseModel, limb.worldFingers);
 				Vec3 goalPalm = TransformDirection(inverseModel, limb.worldPalm);
@@ -960,11 +962,24 @@ namespace Rococo::Dolls::IK
 					Matrix4x4 neutral = GetRotationPart(core.World(mid)) * limb.bindRelation;
 					float twist = TwistAbout(desired * TransposeMatrix(neutral), axis);
 					float maxTwist = Radians(Degrees{ fabsf(hs.maxForearmTwist) });
+					// TwistAbout is the short way, in [-pi, pi]. When the wanted roll passes a half turn its sign flips, and clamping each side to maxForearmTwist
+					// then turns the forearm from one limit to the other, about 180 degrees. Take the equivalent turn nearer the roll applied last solve.
+					if (limb.hasForearmTwist && fabsf(twist) > maxTwist)
+					{
+						constexpr float FULL_TURN = 6.2831853f; // Radians
+						float alternate = twist > 0.0f ? twist - FULL_TURN : twist + FULL_TURN;
+						if (fabsf(alternate - limb.lastForearmTwist) < fabsf(twist - limb.lastForearmTwist))
+						{
+							twist = alternate;
+						}
+					}
 					if (fabsf(twist) > maxTwist + 1.0e-4f)
 					{
 						isClamped = true;
 					}
 					twist = ClampRange(twist, -maxTwist, maxTwist) * w;
+					limb.lastForearmTwist = twist;
+					limb.hasForearmTwist = true;
 					if (fabsf(twist) > 1.0e-6f)
 					{
 						core.RotateBone(mid, RotationAboutAxis(axis, twist));
