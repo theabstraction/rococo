@@ -300,6 +300,8 @@ namespace Rococo::Dolls::Weapons
 		float unarmedGuardBlendSeconds = 0.80f; // Unarmed: seconds the eased blend would take to reach a guard in full. She sets off for another guard before then
 		float unarmedGuardSwitchMinShare = 0.10f; // Unarmed: share of the blend toward a guard, 0.10 to 0.99, at which she sets off for another guard, at random between these
 		float unarmedGuardSwitchMaxShare = 0.99f;
+		float unarmedGuardMinSwitchSeconds = 0.30f; // Unarmed: shortest time a guard-hand blend runs before she may set off for another guard, seconds
+		float unarmedGuardSpringHz = 1.8f;         // Unarmed: frequency of the critically damped spring that carries her guard hands toward the guard, hertz
 		float unarmedRelaxMargin = 0.25f;         // Unarmed: metres beyond the guard distance at which she drops her arms to the relaxed hang. She raises them again inside the guard distance
 		float unarmedRelaxSeconds = 0.45f;        // Unarmed: seconds to ease the relaxed twitches in or out
 		float unarmedTauntCooldownMin = 14.0f;  // Unarmed: seconds from the end of one taunt to the next taunt being allowed, at random between these

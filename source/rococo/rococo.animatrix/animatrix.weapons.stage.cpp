@@ -553,7 +553,15 @@ namespace
 			float blendStartClock = 0.0f;  // Seconds on clock when this blend started, for the combat log
 			Vec3 from[2];                  // Offsets at the start of the blend, left arm then right
 			Vec3 drawn[2];                 // Offsets of her guard hands as drawn last frame
-			Vec3 offset[2];                // Offsets of her guard hands this frame
+			Vec3 offset[2];                // Offsets of her guard hands this frame, facing space
+			Vec3 velocity[2];              // Velocity of those offsets, metres per second, kept across a guard change
+			Vec3 prevDrawnFacing[2];       // Drawn offsets last frame, facing space, to carry velocity on when a strike lets go
+			Vec3 posedDesired[2];          // Guard-hand offset this frame, facing space, twitch included, before the output spring
+			Vec3 shown[2];                 // Posed hand offsets from the shoulder, facing space, after the output spring
+			Vec3 shownVelocity[2];         // Velocity of the posed offsets
+			bool hasShown[2] = { false, false };
+			float lastStep = 1.0f / 60.0f; // Seconds of the last guard-motion step
+			bool hasPrevDrawnFacing = false;
 		};
 		UnarmedGuardMotion unarmedMotion;
 
@@ -8052,17 +8060,37 @@ namespace
 				return true;
 			}
 
-			// Starts a blend of her unarmed guard hands from where they are drawn now toward guard g, or the relaxed arms for -1
-			void BeginUnarmedGuardBlend(int32 g)
+			// The drawn hand offset is the difference of two bone positions in skeleton space. The guard offsets are applied in facing space,
+			// which lastModel turns the skeleton into, so the drawn offset is turned the same way before it is used as a start.
+			Vec3 DrawnOffsetInFacing(cr_vec3 skeletonOffset) const
+			{
+				return TransformDirection(lastModel, skeletonOffset);
+			}
+
+			// Retargets her unarmed guard hands toward guard g, or the relaxed arms for -1.
+			// fromDrawn: a punch, kick or taunt placed her hands, so take the spring from where they were drawn, in facing space.
+			// Otherwise the hands stay where the guard motion has them, and keep their velocity, so a guard change does not snap.
+			void BeginUnarmedGuardBlend(int32 g, bool fromDrawn)
 			{
 				auto& m = unarmedMotion;
 				auto& ai = Weapons().fighter;
-				for (int32 i = 0; i < 2; i++)
+				if (fromDrawn)
 				{
-					Vec3 drawn;
-					if (m.hasDrawn && TryGetDrawnHandOffset(i, OUT drawn)) m.from[i] = drawn;
-					else if (m.isStarted) m.from[i] = m.offset[i];
-					else m.from[i] = m.drawn[i];
+					for (int32 i = 0; i < 2; i++)
+					{
+						Vec3 drawn;
+						if (m.hasDrawn && TryGetDrawnHandOffset(i, OUT drawn)) m.offset[i] = DrawnOffsetInFacing(drawn);
+						else if (!m.isStarted) m.offset[i] = m.drawn[i];
+						if (m.hasPrevDrawnFacing)
+						{
+							// Keep the velocity the drawn hand had, limited so a one-frame correction is not launched as a fling
+							Vec3 v = m.velocity[i];
+							float speed = Length(v);
+							constexpr float MAX_RESUME_SPEED = 1.5f; // Metres per second
+							if (speed > MAX_RESUME_SPEED) v = v * (MAX_RESUME_SPEED / speed);
+							m.velocity[i] = v;
+						}
+					}
 				}
 				m.fromGuard = m.toGuard;
 				m.toGuard = g;
@@ -8090,6 +8118,7 @@ namespace
 				auto& m = unarmedMotion;
 				auto& ai = Weapons().fighter;
 				float step = max(0.0f, dt);
+				if (step > 0.0f) m.lastStep = step;
 				m.clock += step;
 
 				// Out of range, with hysteresis so the boundary does not flicker: she relaxes beyond the guard distance plus a margin,
@@ -8120,6 +8149,8 @@ namespace
 					{
 						Vec3 sideAxis{ 0, i == 0 ? 1.0f : -1.0f, 0 };
 						m.drawn[i] = sideAxis * 0.08f + Vec3{ 0.0f, 0.0f, -0.52f }; // Hanging by her side, as the bind pose's arms
+						m.offset[i] = m.drawn[i];
+						m.velocity[i] = Vec3{ 0.0f, 0.0f, 0.0f };
 					}
 					m.hasDrawn = false;
 					for (int32 i = 0; i < 2; i++) m.from[i] = m.drawn[i];
@@ -8134,29 +8165,31 @@ namespace
 				else if (m.wasStriking && !StrikingOrTaunting())
 				{
 					// A punch, kick or taunt has just let go of her hands: carry on from where they were drawn, toward the guard she holds
-					BeginUnarmedGuardBlend(m.isRelaxed ? -1 : guardChoice);
+					BeginUnarmedGuardBlend(m.isRelaxed ? -1 : guardChoice, true);
 				}
 				else if (m.isRelaxed != (m.toGuard < 0))
 				{
 					// Entering or leaving range: from where her hands are drawn, to a guard or down to the relaxed arms
-					BeginUnarmedGuardBlend(m.isRelaxed ? -1 : guardChoice);
+					BeginUnarmedGuardBlend(m.isRelaxed ? -1 : guardChoice, false);
 				}
 				else if (!m.isRelaxed && guardChoice != m.toGuard)
 				{
 					// The guard changed elsewhere (a parry, the guard keys): blend to it from where her hands are drawn
-					BeginUnarmedGuardBlend(guardChoice);
+					BeginUnarmedGuardBlend(guardChoice, false);
 				}
 
 				// The blend: a smoothstep over UnarmedGuardBlendSeconds, which never quite arrives before she sets off again
 				float blendSeconds = max(0.05f, ai.unarmedGuardBlendSeconds);
 				if (!StrikingOrTaunting()) m.progress = min(1.0f, m.progress + step / blendSeconds);
 
-				if (!m.isRelaxed && IsAIOn() && guardCount > 1 && m.progress >= m.switchAt && !isSwinging && !unarmedState.isActive)
+				float minSwitch = max(0.25f, ai.unarmedGuardMinSwitchSeconds);
+				float blendElapsed = max(0.0f, m.clock - m.blendStartClock);
+				if (!m.isRelaxed && IsAIOn() && guardCount > 1 && m.progress >= m.switchAt && blendElapsed >= minSwitch && !isSwinging && !unarmedState.isActive)
 				{
 					// In range: before the target guard is reached, set off for another, from where her hands are drawn
 					int32 next = OtherUnarmedGuard(m.toGuard);
 					guardChoice = next;
-					BeginUnarmedGuardBlend(next);
+					BeginUnarmedGuardBlend(next, false);
 				}
 				else if (m.isRelaxed && m.progress >= 1.0f)
 				{
@@ -8164,13 +8197,14 @@ namespace
 				}
 
 				bool isLeftLead = stance.lead == EWeaponHand::Left;
-				float u = Maths::SmoothStep01(m.progress);
 				for (int32 i = 0; i < 2; i++)
 				{
 					Vec3 sideAxis{ 0, i == 0 ? 1.0f : -1.0f, 0 };
 					Vec3 forward{ 1, 0, 0 };
 					Vec3 target = UnarmedGuardOffset(m.toGuard, i, Vec3{ 0, 0, 0 }, forward, sideAxis, isLeftLead);
-					Vec3 o = Lerp(m.from[i], target, u);
+					// The guard she is moving to. The output spring, on the final hand target, carries the hand there without a jump
+					Vec3 o = target;
+					m.offset[i] = o;
 					if (m.toGuard < 0 || m.relaxWeight > 0.0f)
 					{
 						// Small twitches of the relaxed hands, a few centimetres, each arm on its own phases
@@ -8181,7 +8215,7 @@ namespace
 						o.y += amp * 0.7f * sinf(m.clock * 3.1f + ph[1]);
 						o.z += amp * sinf(m.clock * 1.7f + ph[2]);
 					}
-					m.offset[i] = o;
+					m.posedDesired[i] = o; // Desired guard offset, twitch included; the output spring is applied to the final hand target
 				}
 			}
 
@@ -8202,10 +8236,21 @@ namespace
 			for (int32 i = 0; i < 2; i++)
 			{
 				Vec3 o;
-				if (TryGetDrawnHandOffset(i, OUT o)) m.drawn[i] = o;
+				if (TryGetDrawnHandOffset(i, OUT o))
+				{
+					m.drawn[i] = o;
+					Vec3 facing = DrawnOffsetInFacing(o);
+					if (m.hasPrevDrawnFacing && m.wasStriking)
+					{
+						float dtDrawn = max(1.0f / 240.0f, m.lastStep);
+						m.velocity[i] = (facing - m.prevDrawnFacing[i]) * (1.0f / dtDrawn);
+					}
+					m.prevDrawnFacing[i] = facing;
+				}
 				else drawn = false;
 			}
 			m.hasDrawn = drawn && m.isStarted;
+			m.hasPrevDrawnFacing = drawn && m.isStarted;
 			m.wasStriking = StrikingOrTaunting();
 		}
 
@@ -8641,7 +8686,7 @@ namespace
 						// or hangs relaxed by her sides out of range. Punches, kicks and taunts below blend from this
 						if (unarmedMotion.isStarted)
 						{
-							Vec3 motionOffset = unarmedMotion.offset[i];
+							Vec3 motionOffset = unarmedMotion.posedDesired[i];
 							if (isDefensivePunchArm)
 							{
 								// The defensive arm stays in its guard relative to the chest, so it turns with the chest
@@ -8820,6 +8865,29 @@ namespace
 							handTarget = Lerp(handTarget, openHand, gw);
 							handFingers = NormalizeOr(Lerp(handFingers, Vec3{ 0.0f, 0.0f, 1.0f }, gw), handFingers);
 							handPalm = NormalizeOr(Lerp(handPalm, forward, gw), handPalm);
+						}
+						// Smooth the final unarmed hand target relative to its shoulder, so a guard restart, a block, a neutralised push
+						// or any later adjustment cannot move the hand in one frame. A punch, kick or taunt on this hand is left alone,
+						// and the spring takes over from wherever that strike left the hand.
+						if (unarmedMotion.isStarted)
+						{
+							bool handDriven = (unarmedState.isActive && unarmedState.punchArm == i && (unarmedState.punchWeight > 0.02f || unarmedState.jabWeight > 0.02f))
+								|| (tauntState.isActive && tauntState.weight > 0.02f)
+								|| useLowKickKF;
+							Vec3 desired = handTarget - shoulder;
+							if (!unarmedMotion.hasShown[i] || handDriven || dt <= 0.0f)
+							{
+								unarmedMotion.shown[i] = desired;
+								unarmedMotion.hasShown[i] = true;
+							}
+							else
+							{
+								float outHz = clamp(Weapons().fighter.unarmedGuardSpringHz, 0.4f, 6.0f);
+								Maths::Physics::StepDampedSpring(unarmedMotion.shown[i].x, unarmedMotion.shownVelocity[i].x, desired.x, outHz, 1.0f, 0.0f, dt);
+								Maths::Physics::StepDampedSpring(unarmedMotion.shown[i].y, unarmedMotion.shownVelocity[i].y, desired.y, outHz, 1.0f, 0.0f, dt);
+								Maths::Physics::StepDampedSpring(unarmedMotion.shown[i].z, unarmedMotion.shownVelocity[i].z, desired.z, outHz, 1.0f, 0.0f, dt);
+							}
+							handTarget = shoulder + unarmedMotion.shown[i];
 						}
 						rig->Limbs().SetLimbTarget(arm, handTarget, elbowPole, 1.0f);
 						poseLogHandTarget[i] = handTarget;
