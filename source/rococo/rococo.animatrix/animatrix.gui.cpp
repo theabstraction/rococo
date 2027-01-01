@@ -374,6 +374,8 @@ namespace
 		case EAnimatrixAction::BodywearLeotardSleeveCap: return t.bodywear.leotardSleeve == ELeotardSleeve::Cap;
 		case EAnimatrixAction::BodywearLeotardSleeveShort: return t.bodywear.leotardSleeve == ELeotardSleeve::Short;
 		case EAnimatrixAction::BodywearLeotardSleeveLong: return t.bodywear.leotardSleeve == ELeotardSleeve::Long;
+		case EAnimatrixAction::BodywearMeshBodysuitOff: return !t.bodywear.leotardMeshBodysuit;
+		case EAnimatrixAction::BodywearMeshBodysuitOn: return t.bodywear.leotardMeshBodysuit;
 		case EAnimatrixAction::BodywearLeotardNecklineScoop: return t.bodywear.leotardNeckline == ELeotardNeckline::Scoop;
 		case EAnimatrixAction::BodywearLeotardNecklineCrew: return t.bodywear.leotardNeckline == ELeotardNeckline::Crew;
 		case EAnimatrixAction::BodywearLeotardNecklineVNeck: return t.bodywear.leotardNeckline == ELeotardNeckline::VNeck;
@@ -503,6 +505,8 @@ namespace
 		case EAnimatrixAction::BodywearLeotardSleeveCap:
 		case EAnimatrixAction::BodywearLeotardSleeveShort:
 		case EAnimatrixAction::BodywearLeotardSleeveLong:
+		case EAnimatrixAction::BodywearMeshBodysuitOff:
+		case EAnimatrixAction::BodywearMeshBodysuitOn:
 		case EAnimatrixAction::BodywearLeotardNecklineScoop:
 		case EAnimatrixAction::BodywearLeotardNecklineCrew:
 		case EAnimatrixAction::BodywearLeotardNecklineVNeck:
@@ -855,14 +859,10 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		IGRWidgetText* weaponTexts[WEAPON_LINES] = { nullptr };
 		IGRWidgetDivision* opponentWeaponRow = nullptr; // Shown in the Opponent mode only
 		IGRWidgetDivision* handPoseRow = nullptr;       // Key Frames: shown while the Left Hand or Right Hand group is selected
-		IGRWidgetDivision* assignMorphRows[2] = { nullptr, nullptr }; // The Assign morph buttons of the main fighter and of the opponent, shown in the Opponent mode only
 		IGRWidgetDivision* combatHairRows[2] = { nullptr, nullptr };
 		IGRWidgetComboBox* combatHairCombo[2] = { nullptr, nullptr };
-		IGRWidgetEditBox* morphNameEdit = nullptr;          // The name a morph is saved under or loaded by, in the Model morph section
-		IGRWidgetComboBox* locomotionMorphCombo = nullptr;   // The saved morphs, in the locomotion mode
-		IGRWidgetDivision* locomotionMorphRow = nullptr;
-		IGRWidgetComboBox* combatMorphCombo[2] = { nullptr, nullptr }; // The saved morphs for the main fighter and the opponent, in the combat mode
-		IGRWidgetDivision* combatMorphRows[2] = { nullptr, nullptr };
+		IGRWidgetEditBox* morphNameEdit[2] = { nullptr, nullptr }; // The name a morph is saved under or loaded by, per fighter in the LHS Model morph section
+		IGRWidgetComboBox* fighterMorphCombo[2] = { nullptr, nullptr }; // The saved morphs per fighter in the LHS Model morph section
 		std::vector<HString> savedMorphNames;
 		HString chosenMorphNames[2];
 		IGRWidgetButton* killButton = nullptr;          // Kill, or Revive while she is dead
@@ -1630,15 +1630,17 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			if (poseNameEdit && poseNameEdit->Panel().Id() == focus) return true;
 			if (hairStyleNameEdit && hairStyleNameEdit->Panel().Id() == focus) return true;
 			if (hairBunSpecNameEdit && hairBunSpecNameEdit->Panel().Id() == focus) return true;
-			if (morphNameEdit && morphNameEdit->Panel().Id() == focus) return true;
+			if (morphNameEdit[0] && morphNameEdit[0]->Panel().Id() == focus) return true;
+			if (morphNameEdit[1] && morphNameEdit[1]->Panel().Id() == focus) return true;
 			return false;
 		}
 
-		void GetMorphNameText(OUT char* buffer, int32 capacity) const override
+		void GetMorphNameText(int32 fighterIndex, OUT char* buffer, int32 capacity) const override
 		{
 			if (!buffer || capacity <= 0) return;
 			buffer[0] = 0;
-			if (morphNameEdit) morphNameEdit->GetTextAndLength(buffer, capacity);
+			int32 f = fighterIndex == 1 ? 1 : 0;
+			if (morphNameEdit[f]) morphNameEdit[f]->GetTextAndLength(buffer, capacity);
 		}
 
 		void SetSavedMorphNames(const cstr* names, int32 count, cstr chosenMain, cstr chosenOpponent) override
@@ -1653,21 +1655,20 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		// (Current) changes nothing, (None) is the unmorphed body, then each saved morph
 		void FillMorphCombos()
 		{
-			IGRWidgetComboBox* morphCombos[3] = { locomotionMorphCombo, combatMorphCombo[0], combatMorphCombo[1] };
-			for (int32 c = 0; c < 3; c++)
+			for (int32 c = 0; c < 2; c++)
 			{
-				if (!morphCombos[c]) continue;
-				cstr chosen = chosenMorphNames[c == 2 ? 1 : 0].c_str();
-				morphCombos[c]->ClearItems();
-				morphCombos[c]->AddItem("(Current)", -1);
-				morphCombos[c]->AddItem("(None)", -2);
+				if (!fighterMorphCombo[c]) continue;
+				cstr chosen = chosenMorphNames[c].c_str();
+				fighterMorphCombo[c]->ClearItems();
+				fighterMorphCombo[c]->AddItem("(Current)", -1);
+				fighterMorphCombo[c]->AddItem("(None)", -2);
 				int32 selection = 0;
 				for (int32 i = 0; i < (int32)savedMorphNames.size(); i++)
 				{
-					morphCombos[c]->AddItem(savedMorphNames[(size_t)i].c_str(), i);
+					fighterMorphCombo[c]->AddItem(savedMorphNames[(size_t)i].c_str(), i);
 					if (chosen[0] && EqI(savedMorphNames[(size_t)i].c_str(), chosen)) selection = i + 2;
 				}
-				morphCombos[c]->SetSelection(selection);
+				fighterMorphCombo[c]->SetSelection(selection);
 			}
 		}
 
@@ -2468,6 +2469,52 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				AddSlider("Face gloss", EAnimatrixSetting::ArmourShieldFaceGloss, 0.0, 1.0, 0.01, 1.0, "%.2f");
 				AddColourRow("Shield face", 23, nullptr, EAnimatrixAction::None);
 				EndClothingGroup();
+
+			buildingClothingGroup = EClothingGroup::None;
+			BeginClothingSection("Model morph", false);
+			{
+				auto& valueCell = AddRow("Morph", ERowKind::Choice);
+				auto& combo = CreateComboBox(valueCell.Widget());
+				combo.Panel().SetExpandToParentHorizontally().SetExpandToParentVertically();
+				combo.SetFont(fontId);
+				combo.Subscribe(*this);
+				combo.AddItem("(Current)", -1);
+				combo.SetSelection(0);
+				fighterMorphCombo[fighter == 1 ? 1 : 0] = &combo;
+			}
+			AddComboRow("Waist nip", {
+				ButtonSpec{ "0%", EAnimatrixAction::ModelMorphWaistNip0 },
+				ButtonSpec{ "4%", EAnimatrixAction::ModelMorphWaistNip4 },
+				ButtonSpec{ "7%", EAnimatrixAction::ModelMorphWaistNip7 },
+				ButtonSpec{ "10%", EAnimatrixAction::ModelMorphWaistNip10 }
+			});
+			AddSlider("Nip above", EAnimatrixSetting::ModelMorphWaistAbove, 0.02, 0.30, 0.01, 1.0, "%.2f m");
+			AddSlider("Nip below", EAnimatrixSetting::ModelMorphWaistBelow, 0.02, 0.30, 0.01, 1.0, "%.2f m");
+			AddSlider("Upper leg", EAnimatrixSetting::ModelMorphUpperLeg, 0.0, 50.0, 1.0, 0.01, "+%.0f%%");
+			AddSlider("Lower leg", EAnimatrixSetting::ModelMorphLowerLeg, 0.0, 50.0, 1.0, 0.01, "+%.0f%%");
+			AddSlider("Bulk", EAnimatrixSetting::ModelMorphBulk, 0.75, 2.0, 0.01, 1.0, "x%.2f");
+			AddSlider("Torso length", EAnimatrixSetting::ModelMorphTorsoLength, 0.75, 1.25, 0.01, 1.0, "x%.2f");
+			AddSlider("Arm size", EAnimatrixSetting::ModelMorphArmSize, 0.75, 3.0, 0.01, 1.0, "x%.2f");
+			AddSlider("Head size", EAnimatrixSetting::ModelMorphHeadSize, 0.0, 20.0, 1.0, 1.0, "+%.0f%%");
+			AddSlider("Leg size", EAnimatrixSetting::ModelMorphLegSize, -20.0, 50.0, 1.0, 1.0, "%+.0f%%");
+			AddSlider("T shape", EAnimatrixSetting::ModelMorphTShape, 0.0, 25.0, 1.0, 1.0, "+%.0f%%");
+			{
+				// Save and load named morphs: content/animatrix/morphs/<name>.morph.sexml
+				auto& valueCell = AddRow("Morph name", ERowKind::Scalar);
+				auto& edit = CreateEditBox(valueCell.Widget(), nullptr, 48, fontId);
+				edit.Panel().SetExpandToParentHorizontally().SetExpandToParentVertically().SetDesc(fighter == 1 ? "OppMorphName" : "MorphName");
+				GRAlignmentFlags align;
+				align.Add(EGRAlignment::Left).Add(EGRAlignment::VCentre);
+				edit.SetAlignment(align, { TEXT_INDENT, 0 });
+				edit.SetText("morph_001");
+				morphNameEdit[fighter == 1 ? 1 : 0] = &edit;
+			}
+			AddButtonRow("Morph file", ERowKind::Choice, {
+				ButtonSpec{ "Save morph", EAnimatrixAction::MorphSave },
+				ButtonSpec{ "Load morph", EAnimatrixAction::MorphLoad }
+			});
+			EndClothingSection();
+
 			buildingApparelFighter = 0;
 		}
 
@@ -2503,51 +2550,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			BuildApparelGroups(1);
 			EndFighterGroup();
 
+			FillMorphCombos();
 			buildingClothingGroup = EClothingGroup::None;
-			BeginClothingSection("Model morph", false);
-			AddComboRow("Waist nip", {
-				ButtonSpec{ "0%", EAnimatrixAction::ModelMorphWaistNip0 },
-				ButtonSpec{ "4%", EAnimatrixAction::ModelMorphWaistNip4 },
-				ButtonSpec{ "7%", EAnimatrixAction::ModelMorphWaistNip7 },
-				ButtonSpec{ "10%", EAnimatrixAction::ModelMorphWaistNip10 }
-			});
-			AddSlider("Nip above", EAnimatrixSetting::ModelMorphWaistAbove, 0.02, 0.30, 0.01, 1.0, "%.2f m");
-			AddSlider("Nip below", EAnimatrixSetting::ModelMorphWaistBelow, 0.02, 0.30, 0.01, 1.0, "%.2f m");
-			AddSlider("Upper leg", EAnimatrixSetting::ModelMorphUpperLeg, 0.0, 50.0, 1.0, 0.01, "+%.0f%%");
-			AddSlider("Lower leg", EAnimatrixSetting::ModelMorphLowerLeg, 0.0, 50.0, 1.0, 0.01, "+%.0f%%");
-			AddSlider("Bulk", EAnimatrixSetting::ModelMorphBulk, 0.75, 2.0, 0.01, 1.0, "x%.2f");
-			AddSlider("Torso length", EAnimatrixSetting::ModelMorphTorsoLength, 0.75, 1.25, 0.01, 1.0, "x%.2f");
-			AddSlider("Arm size", EAnimatrixSetting::ModelMorphArmSize, 0.75, 3.0, 0.01, 1.0, "x%.2f");
-			AddSlider("Head size", EAnimatrixSetting::ModelMorphHeadSize, 0.0, 20.0, 1.0, 1.0, "+%.0f%%");
-			AddSlider("Leg size", EAnimatrixSetting::ModelMorphLegSize, -20.0, 50.0, 1.0, 1.0, "%+.0f%%");
-			AddSlider("T shape", EAnimatrixSetting::ModelMorphTShape, 0.0, 25.0, 1.0, 1.0, "+%.0f%%");
-			{
-				// Save and load named morphs: content/animatrix/morphs/<name>.morph.sexml
-				auto& valueCell = AddRow("Morph name", ERowKind::Scalar);
-				auto& edit = CreateEditBox(valueCell.Widget(), nullptr, 48, fontId);
-				edit.Panel().SetExpandToParentHorizontally().SetExpandToParentVertically().SetDesc("MorphName");
-				GRAlignmentFlags align;
-				align.Add(EGRAlignment::Left).Add(EGRAlignment::VCentre);
-				edit.SetAlignment(align, { TEXT_INDENT, 0 });
-				edit.SetText("morph_001");
-				morphNameEdit = &edit;
-			}
-			AddButtonRow("Morph file", ERowKind::Choice, {
-				ButtonSpec{ "Save morph", EAnimatrixAction::MorphSave },
-				ButtonSpec{ "Load morph", EAnimatrixAction::MorphLoad }
-			});
-			{
-				auto& valueCell = AddRow("Morph", ERowKind::Choice);
-				locomotionMorphRow = lastRow;
-				auto& combo = CreateComboBox(valueCell.Widget());
-				combo.Panel().SetExpandToParentHorizontally().SetExpandToParentVertically();
-				combo.SetFont(fontId);
-				combo.Subscribe(*this);
-				combo.AddItem("(Current)", -1);
-				combo.SetSelection(0);
-				locomotionMorphCombo = &combo;
-			}
-			EndClothingSection();
 
 			// FX: sparks, blood and cut lines of the combat mode. Shown only in that mode, collapsed until its header is clicked
 			BeginClothingSection("FX", false);
@@ -2646,6 +2650,12 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				ButtonSpec{ "Cap", EAnimatrixAction::BodywearLeotardSleeveCap },
 				ButtonSpec{ "Short", EAnimatrixAction::BodywearLeotardSleeveShort },
 				ButtonSpec{ "Long", EAnimatrixAction::BodywearLeotardSleeveLong }
+			});
+			if (leotardRowCount < MAX_LEOTARD_ROWS) leotardRows[leotardRowCount++] = lastRow;
+			if (leotardRowCount > 0 && leotardRowCount <= 96) leotardRowsFighter[leotardRowCount - 1] = buildingApparelFighter;
+			AddComboRow("Mesh bodysuit", {
+				ButtonSpec{ "Off", EAnimatrixAction::BodywearMeshBodysuitOff },
+				ButtonSpec{ "On", EAnimatrixAction::BodywearMeshBodysuitOn }
 			});
 			if (leotardRowCount < MAX_LEOTARD_ROWS) leotardRows[leotardRowCount++] = lastRow;
 			if (leotardRowCount > 0 && leotardRowCount <= 96) leotardRowsFighter[leotardRowCount - 1] = buildingApparelFighter;
@@ -2756,31 +2766,6 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddButtonRow("Opp weapon", ERowKind::Choice, { ButtonSpec{ "< Prev", EAnimatrixAction::OpponentWeaponPrevious }, ButtonSpec{ "Next >", EAnimatrixAction::OpponentWeaponNext } });
 			opponentWeaponRow = lastRow;
 			opponentWeaponRow->Panel().SetCollapsed(true);
-			AddButtonRow("Main morph", ERowKind::Choice, { ButtonSpec{ "Assign morph", EAnimatrixAction::AssignMorphToMain } });
-			assignMorphRows[0] = lastRow;
-			assignMorphRows[0]->Panel().SetCollapsed(true);
-			AddButtonRow("Opp morph", ERowKind::Choice, { ButtonSpec{ "Assign morph", EAnimatrixAction::AssignMorphToOpponent } });
-			assignMorphRows[1] = lastRow;
-			assignMorphRows[1]->Panel().SetCollapsed(true);
-			{
-				cstr labels[2] = { "Main morph list", "Opp morph list" };
-				for (int32 i = 0; i < 2; i++)
-				{
-					auto& valueCell = AddRow(labels[i], ERowKind::Choice);
-					combatMorphRows[i] = lastRow;
-					if (i == 1) combatMorphRows[i]->Panel().SetCollapsed(true);
-					if (i == 0) combatMorphRows[i]->Panel().SetCollapsed(true);
-					auto& combo = CreateComboBox(valueCell.Widget());
-					combo.Panel().SetExpandToParentHorizontally().SetExpandToParentVertically();
-					combo.SetFont(fontId);
-					combo.Subscribe(*this);
-					combo.AddItem("(Current)", -1);
-					combo.SetSelection(0);
-					combatMorphCombo[i] = &combo;
-				}
-			}
-			// The morph list may have been read before these combos were made, so fill them from it now
-			FillMorphCombos();
 			{
 				auto& valueCell = AddRow("Main hair", ERowKind::Choice);
 				combatHairRows[0] = lastRow;
@@ -2880,6 +2865,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				merged.showSoles = a.showSoles;
 				merged.soles = a.soles;
 				merged.armour = a.armour;
+				merged.modelMorph = a.modelMorph;
 				a = merged;
 			}
 		}
@@ -3095,12 +3081,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			// The opponent's weapon row shows in the Opponent mode only, and Kill reads Revive while she is dead
 			bool isOpponentMode = info.dummyMode == ESparringMode::Opponent;
 			if (opponentWeaponRow && opponentWeaponRow->Panel().IsCollapsed() == isOpponentMode) opponentWeaponRow->Panel().SetCollapsed(!isOpponentMode);
-			for (int32 i = 0; i < 2; i++)
-			{
-				if (assignMorphRows[i] && assignMorphRows[i]->Panel().IsCollapsed() == isOpponentMode) assignMorphRows[i]->Panel().SetCollapsed(!isOpponentMode);
-			}
 			if (combatHairRows[1] && combatHairRows[1]->Panel().IsCollapsed() == isOpponentMode) combatHairRows[1]->Panel().SetCollapsed(!isOpponentMode);
-			if (combatMorphRows[1] && mode == EAnimatrixMode::Weapons && combatMorphRows[1]->Panel().IsCollapsed() == isOpponentMode) combatMorphRows[1]->Panel().SetCollapsed(!isOpponentMode);
 			if (killButton && isKillTitleRevive != info.isDead)
 			{
 				killButton->SetTitle(info.isDead ? "Revive" : "Kill");
@@ -4621,19 +4602,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			if (clothingPanel) clothingPanel->Panel().SetCollapsed(mode == EAnimatrixMode::HairEditor || mode == EAnimatrixMode::BraidEditor || mode == EAnimatrixMode::Analysis);
 			ApplyFxSectionVisibility();
 			ApplyFighterGroupVisibility();
-			ApplyMorphComboVisibility();
 			ApplyHairSubTabVisibility();
 			SyncClothingRows();
-		}
-
-		// The locomotion morph combo shows in the locomotion mode, and the combat ones in the combat mode, the opponent's in the Opponent mode only
-		void ApplyMorphComboVisibility()
-		{
-			if (locomotionMorphRow) locomotionMorphRow->Panel().SetCollapsed(mode != EAnimatrixMode::Locomotion);
-			for (int32 i = 0; i < 2; i++)
-			{
-				if (combatMorphRows[i]) combatMorphRows[i]->Panel().SetCollapsed(mode != EAnimatrixMode::Weapons);
-			}
 		}
 
 		// The trousers are the Locomotion stage's, which the Face mode shows too, and the shirt wind is the Cloth mode's
@@ -4844,17 +4814,12 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				actions.SelectCombatHairstyle(1, (int32)ev.id);
 				return;
 			}
-			if (ev.combo == locomotionMorphCombo)
+			if (ev.combo == fighterMorphCombo[0])
 			{
 				actions.SelectMorphPreset(0, (int32)ev.id);
 				return;
 			}
-			if (ev.combo == combatMorphCombo[0])
-			{
-				actions.SelectMorphPreset(0, (int32)ev.id);
-				return;
-			}
-			if (ev.combo == combatMorphCombo[1])
+			if (ev.combo == fighterMorphCombo[1])
 			{
 				actions.SelectMorphPreset(1, (int32)ev.id);
 				return;
@@ -5340,17 +5305,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 					row.setting == EAnimatrixSetting::ShirtLength ||
 					row.setting == EAnimatrixSetting::ShirtSleeveLength ||
 					row.setting == EAnimatrixSetting::ShirtUpperArmTaper ||
-					row.setting == EAnimatrixSetting::ShirtWristTaper ||
-					row.setting == EAnimatrixSetting::ModelMorphWaistAbove ||
-					row.setting == EAnimatrixSetting::ModelMorphWaistBelow ||
-					row.setting == EAnimatrixSetting::ModelMorphUpperLeg ||
-					row.setting == EAnimatrixSetting::ModelMorphLowerLeg ||
-					row.setting == EAnimatrixSetting::ModelMorphBulk ||
-					row.setting == EAnimatrixSetting::ModelMorphTorsoLength ||
-					row.setting == EAnimatrixSetting::ModelMorphArmSize ||
-					row.setting == EAnimatrixSetting::ModelMorphHeadSize ||
-					row.setting == EAnimatrixSetting::ModelMorphLegSize ||
-					row.setting == EAnimatrixSetting::ModelMorphTShape);
+					row.setting == EAnimatrixSetting::ShirtWristTaper);
 				if (isShirtGeometry && draggedSlider == i)
 				{
 					// Defer cloth re-drape until mouse release so dragging stays smooth while showing the live readout

@@ -296,6 +296,7 @@ namespace Rococo::Animatrix
 			b.AddAtomicAttribute("BodywearMeshTop", (int32)bw.swimsuitMeshTop);
 			AppendFloatAttr(b, "BodywearMeshSheerness", bw.meshTopSheerness);
 			b.AddAtomicAttribute("LeotardSleeve", (int32)bw.leotardSleeve);
+			b.AddAtomicAttribute("LeotardMeshBodysuit", bw.leotardMeshBodysuit ? 1 : 0);
 			b.AddAtomicAttribute("LeotardNeckline", (int32)bw.leotardNeckline);
 			AppendFloatAttr(b, "BodywearExtrusionMm", bw.extrusionMm);
 
@@ -386,7 +387,17 @@ namespace Rococo::Animatrix
 			bw.cupRadius = clamp(ParseFloatAttr(d, "BodywearCupRadius", bw.cupRadius), 0.1f, 0.35f);
 			bw.swimsuitMeshTop = (ESwimsuitMeshTop)clamp(ParseIntAttr(d, "BodywearMeshTop", (int32)bw.swimsuitMeshTop), 0, (int32)ESwimsuitMeshTop::Count - 1);
 			bw.meshTopSheerness = clamp(ParseFloatAttr(d, "BodywearMeshSheerness", bw.meshTopSheerness), 0.0f, 1.0f);
-			bw.leotardSleeve = (ELeotardSleeve)clamp(ParseIntAttr(d, "LeotardSleeve", (int32)bw.leotardSleeve), 0, (int32)ELeotardSleeve::Count - 1);
+			int32 rawSleeve = ParseIntAttr(d, "LeotardSleeve", (int32)bw.leotardSleeve);
+			if (rawSleeve == 4)
+			{
+				bw.leotardSleeve = ELeotardSleeve::Long;
+				bw.leotardMeshBodysuit = true;
+			}
+			else
+			{
+				bw.leotardSleeve = (ELeotardSleeve)clamp(rawSleeve, 0, (int32)ELeotardSleeve::Count - 1);
+			}
+			bw.leotardMeshBodysuit = ParseIntAttr(d, "LeotardMeshBodysuit", bw.leotardMeshBodysuit ? 1 : 0) != 0;
 			bw.leotardNeckline = (ELeotardNeckline)clamp(ParseIntAttr(d, "LeotardNeckline", (int32)bw.leotardNeckline), 0, (int32)ELeotardNeckline::Count - 1);
 			bw.extrusionMm = clamp(ParseFloatAttr(d, "BodywearExtrusionMm", bw.extrusionMm), 0.0f, 3.0f);
 

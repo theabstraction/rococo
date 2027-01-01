@@ -961,8 +961,19 @@ namespace
 				else if (Eq(sl, "Cap")) clothing.bodywearLeotardSleeve = Animatrix::ELeotardSleeve::Cap;
 				else if (Eq(sl, "Short")) clothing.bodywearLeotardSleeve = Animatrix::ELeotardSleeve::Short;
 				else if (Eq(sl, "Long")) clothing.bodywearLeotardSleeve = Animatrix::ELeotardSleeve::Long;
-				else ThrowSex(d.S(), "BodywearLeotardSleeve must be Sleeveless, Cap, Short or Long");
+				else if (Eq(sl, "MeshBodysuit"))
+				{
+					clothing.bodywearLeotardSleeve = Animatrix::ELeotardSleeve::Long;
+					clothing.bodywearMeshBodysuit = true;
+					clothing.hasBodywearMeshBodysuit = true;
+				}
+				else ThrowSex(d.S(), "BodywearLeotardSleeve must be Sleeveless, Cap, Short, Long or MeshBodysuit");
 				clothing.hasBodywearLeotardSleeve = true;
+			}
+			else if (Eq(a.Name(), "BodywearMeshBodysuit"))
+			{
+				clothing.bodywearMeshBodysuit = GetBool(a);
+				clothing.hasBodywearMeshBodysuit = true;
 			}
 			else if (Eq(a.Name(), "BodywearLeotardNeckline"))
 			{
@@ -2799,6 +2810,7 @@ namespace Rococo::Animatrix
 			b.AddStringLiteral("ArmourMailColour", arHex);
 		}
 		b.AddAtomicAttribute("BodywearLeotardSleeve", Apparel::LeotardSleeveName(config.clothing.bodywearLeotardSleeve));
+		b.AddAtomicAttribute("BodywearMeshBodysuit", config.clothing.bodywearMeshBodysuit ? "true" : "false");
 		{
 			cstr nlName = "Scoop";
 			switch (config.clothing.bodywearLeotardNeckline)

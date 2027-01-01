@@ -637,6 +637,8 @@ namespace Rococo::Animatrix
 		float bodywearMeshCollarHeightMm = 20.0f;
 		bool hasBodywearLeotardSleeve = false;
 		ELeotardSleeve bodywearLeotardSleeve = ELeotardSleeve::Sleeveless;
+		bool hasBodywearMeshBodysuit = false;
+		bool bodywearMeshBodysuit = false;
 		bool hasBodywearLeotardNeckline = false;
 		ELeotardNeckline bodywearLeotardNeckline = ELeotardNeckline::Scoop;
 		bool hasBodywearExtrusionMm = false;
@@ -1258,7 +1260,7 @@ namespace Rococo::Animatrix
 		virtual void OnDollMorphed() = 0;
 		// The Opponent mode: gives the morph settings to one fighter, hers (toOpponent false) or the opponent's (true), which then keeps them while the Opponent mode lasts.
 		// Both fighters start unmorphed when the Opponent mode is entered. Does nothing outside the Opponent mode
-		virtual void AssignMorph(bool toOpponent, const DollMorphSettings& morph) = 0;
+		virtual bool CheckMissingBonePalette(OUT char* warning, size_t capacity) const = 0;
 		// Applies a morph to one fighter in the combat mode: in the Opponent mode to that fighter alone, otherwise to the shared model. name is the saved morph it came from, or empty
 		virtual void ApplyFighterMorph(int32 fighterIndex, const DollMorphSettings& morph, cstr name) = 0;
 		virtual void SetRecordBufferMB(int32 megabytes) = 0;
@@ -2221,8 +2223,6 @@ namespace Rococo::Animatrix
 		DummyModeOpponent, // or an opponent, a second doll
 		OpponentWeaponNext,     // The Opponent mode: the opponent's next weapon, apart from hers
 		OpponentWeaponPrevious,
-		AssignMorphToMain,      // The Opponent mode: gives the morph settings of the sliders to her, the main fighter
-		AssignMorphToOpponent,  // The Opponent mode: gives the morph settings of the sliders to the opponent
 		ToggleKill,        // Kills her, a ragdoll that drops its weapon, or brings her back to life in her guard
 		WeaponCameraFollow, // The Camera choice of the Weapons mode: the combat camera that frames the fighters,
 		WeaponCameraFree,   // or the free camera, moved with W A S D and Up and Down and looked about by dragging
@@ -2412,6 +2412,8 @@ namespace Rococo::Animatrix
 		BodywearLeotardSleeveCap,
 		BodywearLeotardSleeveShort,
 		BodywearLeotardSleeveLong,
+		BodywearMeshBodysuitOff,
+		BodywearMeshBodysuitOn,
 		BodywearLeotardNecklineScoop,
 		BodywearLeotardNecklineCrew,
 		BodywearLeotardNecklineVNeck,
@@ -2830,7 +2832,7 @@ namespace Rococo::Animatrix
 		virtual void GetHairBunSpecNameText(OUT char* buffer, int32 capacity) const = 0;
 		virtual void SetSavedHairStyleNames(const cstr* names, int32 count, cstr mainSelected, cstr oppSelected) = 0;
 		virtual void SetSavedBunSpecNames(const cstr* names, int32 count) = 0;
-		virtual void GetMorphNameText(OUT char* buffer, int32 capacity) const = 0;
+		virtual void GetMorphNameText(int32 fighterIndex, OUT char* buffer, int32 capacity) const = 0;
 		// The saved morphs, by name, for the morph combos of the locomotion and combat modes. chosen[0] and chosen[1] are the morphs chosen for the main fighter and the opponent, or empty
 		virtual void SetSavedMorphNames(const cstr* names, int32 count, cstr chosenMain, cstr chosenOpponent) = 0;
 

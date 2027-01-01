@@ -355,6 +355,8 @@ namespace
 		int32 handBones[2] = { -1, -1 };
 		int32 elbowBones[2] = { -1, -1 };
 		int32 shoulderBones[2] = { -1, -1 };
+		int32 pecBones[2] = { -1, -1 };          // [0] left breast, [1] right breast: clavicle_pec_l and clavicle_pec_r
+		int32 bustSpineBone = -1;               // spine_05, the chest bone the breast bones hang from
 		int32 hipBones[2] = { -1, -1 };
 		int32 kneeBones[2] = { -1, -1 };
 		int32 footBones[2] = { -1, -1 };
@@ -3315,6 +3317,12 @@ namespace
 				HString hand = LastBoneOf(arms[i]);
 				handBones[i] = FindBoneIndex(bones, hand.c_str());
 				parseChainFirstTwo(arms[i], shoulderBones[i], elbowBones[i]);
+			}
+			pecBones[0] = FindBoneIndex(bones, "clavicle_pec_l");
+			pecBones[1] = FindBoneIndex(bones, "clavicle_pec_r");
+			bustSpineBone = FindBoneIndex(bones, "spine_05");
+			for (int32 i = 0; i < 2; i++)
+			{
 
 				HString foot = LastBoneOf(legs[i]);
 				footBones[i] = FindBoneIndex(bones, foot.c_str());
@@ -8923,6 +8931,8 @@ namespace
 			if (weapon && EnforceWeaponGrips(*pose, model)) SolveGrasps(*pose, model, weapon);
 			UpdateBalance(dt, model);
 
+			KeepArmsOutOfBust(*pose);
+
 			if (eyeAppendage == -1) AimEyes(*pose, model, dt);
 
 			auto skeleton = API::ForISkeletonComponent::Get(bodyId);
@@ -9759,6 +9769,8 @@ namespace
 				LimitUnarmedFingerBend(*pose);
 			}
 
+			KeepArmsOutOfBust(*pose);
+
 			if (eyeAppendage == -1) AimEyes(*pose, model, dt);
 
 			auto skeleton = API::ForISkeletonComponent::Get(bodyId);
@@ -10315,6 +10327,8 @@ namespace
 				SolveUnarmedFists(*pose, model);
 				LimitUnarmedFingerBend(*pose);
 			}
+
+			KeepArmsOutOfBust(*pose);
 
 			if (eyeAppendage == -1) AimEyes(*pose, model, dt);
 
@@ -10878,6 +10892,8 @@ namespace
 				UpdateCapsules(*pose, model);
 			}
 
+			KeepArmsOutOfBust(*pose);
+
 			auto skeleton = API::ForISkeletonComponent::Get(bodyId);
 			if (skeleton) skeleton->MarkPaletteStale();
 
@@ -10944,6 +10960,8 @@ namespace
 				SolveUnarmedFists(*pose, model);
 				LimitUnarmedFingerBend(*pose);
 			}
+
+			KeepArmsOutOfBust(*pose);
 
 			if (eyeAppendage == -1) AimEyes(*pose, model, dt);
 
@@ -11452,6 +11470,125 @@ namespace
 			hitRagdollWeaponLocal = InvertMatrix(mainHandWorld) * weaponWorld;
 		}
 
+
+
+		// Horizontal bind distance, metres, from spine_05 to this breast's pec bone. Bulk moves the pec bone out, so this scales the breast
+		float BreastScale(const Skinning::ISkeletonPose& pose, int32 breast) const
+		{
+			if (breast < 0 || breast > 1 || pecBones[breast] < 0 || bustSpineBone < 0) return 0.0f;
+			if (pecBones[breast] >= pose.BoneCount() || bustSpineBone >= pose.BoneCount()) return 0.0f;
+			Vec3 pec = pose.BindOrigin(pecBones[breast]);
+			Vec3 spine = pose.BindOrigin(bustSpineBone);
+			float dx = pec.x - spine.x;
+			float dy = pec.y - spine.y;
+			return sqrtf(dx * dx + dy * dy);
+		}
+
+		// How far, metres, a point is inside the breast box about the pec bone, in her forward, outward and up axes.
+		// The box is the unmorphed MarySue breast, measured from vertices weighted to the pec bone, scaled by BreastScale.
+		// Zero when the point is outside
+		float PointBustDepth(cr_vec3 p, cr_vec3 pec, int32 breast, float scale, cr_vec3 forward, cr_vec3 left) const
+		{
+			constexpr float FRONT = 0.157f; // Forward of the pec bone, as a fraction of BreastScale. The pec bone sits near the front of the breast
+			constexpr float BACK = 0.506f;
+			constexpr float OUTER = 0.202f;
+			constexpr float INNER = 0.513f;
+			constexpr float UP = 0.466f;
+			constexpr float DOWN = 0.533f;
+			if (scale < 0.04f) return 0.0f;
+			Vec3 v = p - pec;
+			float f = Dot(v, forward);
+			float l = Dot(v, left);
+			float u = v.z;
+			float outward = breast == 1 ? -l : l;
+			float fmin = -BACK * scale;
+			float fmax = FRONT * scale;
+			float omin = -OUTER * scale;
+			float omax = INNER * scale;
+			float umin = -DOWN * scale;
+			float umax = UP * scale;
+			if (f < fmin || f > fmax || outward < omin || outward > omax || u < umin || u > umax) return 0.0f;
+			return min(min(f - fmin, fmax - f), min(min(outward - omin, omax - outward), min(u - umin, umax - u)));
+		}
+
+		// Deepest amount, metres, that this arm's forearm or hand bone is inside either breast. The upper arm is left out: it passes beside the chest in a normal guard.
+		// A shallow overlap, under the clearance below, is the forearm resting against the breast in an unmorphed guard
+		float ArmBustPenetration(const Skinning::ISkeletonPose& pose, int32 arm, cr_vec3 forward, cr_vec3 left) const
+		{
+			int32 nBones = pose.BoneCount();
+			if (elbowBones[arm] < 0 || handBones[arm] < 0 || elbowBones[arm] >= nBones || handBones[arm] >= nBones) return 0.0f;
+			Vec3 elbow = pose.GetBoneWorld(elbowBones[arm]).GetPosition();
+			Vec3 hand = pose.GetBoneWorld(handBones[arm]).GetPosition();
+			float worst = 0.0f;
+			for (int32 breast = 0; breast < 2; breast++)
+			{
+				if (pecBones[breast] < 0 || pecBones[breast] >= nBones) continue;
+				float scale = BreastScale(pose, breast);
+				Vec3 pec = pose.GetBoneWorld(pecBones[breast]).GetPosition();
+				for (int32 k = 0; k <= 8; k++)
+				{
+					float s = (float)k / 8.0f;
+					Vec3 p = elbow + (hand - elbow) * s;
+					worst = max(worst, PointBustDepth(p, pec, breast, scale, forward, left));
+				}
+			}
+			return worst;
+		}
+
+		// Elbow pole, model space, out to the arm's own side and a little forward, so the forearm swings off the breast
+		Vec3 BustElbowPole(const Skinning::ISkeletonPose& pose, int32 arm, cr_vec3 forward, cr_vec3 left, float outwardScale) const
+		{
+			Vec3 shoulder = pose.GetBoneWorld(shoulderBones[arm]).GetPosition();
+			Vec3 outward = arm == 0 ? left : left * -1.0f;
+			return shoulder + forward * 0.28f + outward * (0.55f * outwardScale) - Vec3{ 0, 0, 0.12f };
+		}
+
+		// Moves a free hand forward and out, away from the breasts. Gripping hands are not passed here
+		void PushFreeHandOutOfBust(Skinning::ISkeletonPose& pose, int32 arm, cr_vec3 forward, cr_vec3 left, float depth)
+		{
+			if (handBones[arm] < 0 || handBones[arm] >= pose.BoneCount()) return;
+			Matrix4x4 hand = pose.GetBoneWorld(handBones[arm]);
+			Vec3 outward = arm == 0 ? left : left * -1.0f;
+			float push = depth + 0.012f;
+			hand.SetPosition(hand.GetPosition() + forward * push + outward * (0.45f * push));
+			SolveArmToHandPole(pose, arm, hand, BustElbowPole(pose, arm, forward, left, 1.0f));
+		}
+
+		// Keeps both forearms and hands out of her morphed breasts. A gripping hand stays on the weapon: only the elbow is bent outward.
+		// A free hand is moved forward and out. Runs on the drawn pose, so a blend that cuts through the bust is corrected too
+		void KeepArmsOutOfBust(Skinning::ISkeletonPose& pose)
+		{
+			if (isHitRagdoll) return;
+			if (pecBones[0] < 0 && pecBones[1] < 0) return;
+			Vec3 forward{ 1, 0, 0 };
+			Vec3 left{ 0, 1, 0 };
+			if (!BodyAxesInModel(pose, OUT forward, OUT left)) return;
+			auto* weapon = HeldWeapon();
+			constexpr float CLEAR = 0.018f; // Metres of forearm bone inside the breast box left alone, the contact of an unmorphed guard
+			for (int32 arm = 0; arm < 2; arm++)
+			{
+				if (shoulderBones[arm] < 0 || elbowBones[arm] < 0 || handBones[arm] < 0) continue;
+				float before = ArmBustPenetration(pose, arm, forward, left);
+				if (before <= CLEAR) continue;
+				bool gripping = weapon && IsGrippingArm(pose, *weapon, arm);
+				if (!gripping) PushFreeHandOutOfBust(pose, arm, forward, left, before);
+				for (int32 pass = 0; pass < 3; pass++)
+				{
+					float now = ArmBustPenetration(pose, arm, forward, left);
+					if (now <= CLEAR) break;
+					Matrix4x4 hand = pose.GetBoneWorld(handBones[arm]);
+					SolveArmToHandPole(pose, arm, hand, BustElbowPole(pose, arm, forward, left, 1.0f + 0.45f * (float)pass));
+					if (!gripping && ArmBustPenetration(pose, arm, forward, left) > CLEAR)
+					{
+						Vec3 outward = arm == 0 ? left : left * -1.0f;
+						hand = pose.GetBoneWorld(handBones[arm]);
+						hand.SetPosition(hand.GetPosition() + forward * 0.025f + outward * 0.035f);
+						SolveArmToHandPole(pose, arm, hand, BustElbowPole(pose, arm, forward, left, 1.4f + 0.4f * (float)pass));
+					}
+				}
+			}
+		}
+
 		// After a recovery blend, bend any gripping arm that passes through her torso round the front, keeping its hand on the weapon
 		void KeepGrippingArmsOutOfTorso(Skinning::ISkeletonPose& pose)
 		{
@@ -11727,6 +11864,8 @@ namespace
 					lastIntention = weaponFrame;
 				}
 			}
+			KeepArmsOutOfBust(*pose);
+
 			if (eyeAppendage == -1) AimEyes(*pose, lastModel, 0.0f);
 
 			auto skeleton = API::ForISkeletonComponent::Get(bodyId);
@@ -14570,12 +14709,14 @@ namespace
 				ToDollDescription(config.doll, OUT description);
 				dresser->SetDollDescription(description);
 				RebuildArmour();
+				if (!isDead) PoseAt(0.0f);
 				UpdateDresser();
 				RebuildCustomHair();
 				RebuildSceneList();
 			}
 			else
 			{
+				if (!isDead) PoseAt(0.0f);
 				RebuildCustomHair();
 				HostStage().RebuildSceneList();
 			}
@@ -14620,22 +14761,64 @@ namespace
 			hasAssignedMorph[party] = true;
 		}
 
-		void AssignMorph(bool toOpponent, const DollMorphSettings& morph) override
+		static bool CheckEntityBonePalette(Components::ROID id, cstr fighterName, cstr meshName, OUT char* warning, size_t capacity)
 		{
-			if (host || dummyMode != ESparringMode::Opponent) return;
-			if (toOpponent)
+			if (!id) return false;
+			auto sk = Components::API::ForISkeletonComponent::Get(id);
+			if (!sk) return false;
+			const Matrix4x4* palette = nullptr;
+			uint32 nMatrices = 0;
+			bool ok = sk->TryGetBonePalette(OUT palette, OUT nMatrices) && palette != nullptr && nMatrices > 0;
+			if (ok)
 			{
-				if (opponent) opponent->ApplyAssignedMorph(morph);
-				else
+				auto* pose = sk->DollPose();
+				auto* sub = sk->DollSubModel();
+				if (!pose || (sub && pose->BoneCount() != (int32)sub->GetBoneArray().nElements))
 				{
-					assignedMorph[1] = morph;
-					hasAssignedMorph[1] = true;
+					ok = false;
 				}
 			}
-			else
+			if (!ok)
 			{
-				ApplyAssignedMorph(morph);
+				if (warning && capacity > 0)
+				{
+					SafeFormat(warning, capacity, "Missing bone palette: %s (%s)", fighterName, meshName);
+				}
+#ifdef _DEBUG
+				static bool trippedWeaponPalette = false;
+				if (!trippedWeaponPalette)
+				{
+					trippedWeaponPalette = true;
+					OS::TripDebugger();
+				}
+#endif
+				return true;
 			}
+			return false;
+		}
+
+		bool CheckFighterPalettes(cstr fighterName, OUT char* warning, size_t capacity) const
+		{
+			if (!isActive || !hasDoll) return false;
+			if (CheckEntityBonePalette(bodyId, fighterName, "body", OUT warning, capacity)) return true;
+			for (int32 i = 0; i < appendageEntityCount && i < config.doll.appendageCount; i++)
+			{
+				if (CheckEntityBonePalette(appendageIds[i], fighterName, config.doll.appendages[i].c_str(), OUT warning, capacity)) return true;
+			}
+			if (dresserBodyGiven && dresser)
+			{
+				if (CheckEntityBonePalette(dresser->TightsEntityId(), fighterName, "tights", OUT warning, capacity)) return true;
+				if (CheckEntityBonePalette(dresser->BodywearEntityId(), fighterName, "bodywear", OUT warning, capacity)) return true;
+				if (CheckEntityBonePalette(dresser->SolesEntityId(), fighterName, "soles", OUT warning, capacity)) return true;
+			}
+			return false;
+		}
+
+		bool CheckMissingBonePalette(OUT char* warning, size_t capacity) const override
+		{
+			if (CheckFighterPalettes("Main combatant", OUT warning, capacity)) return true;
+			if (opponent && opponent->CheckFighterPalettes("Opposition", OUT warning, capacity)) return true;
+			return false;
 		}
 
 		void OnDollMorphed() override
@@ -14696,12 +14879,6 @@ namespace
 				// Two dolls that fight each other: her AI goes on with the opponent's, so they fight at once. The panel's AI turns hers off again
 				isAIMode = true;
 				EnsureFighter();
-			}
-
-			if (isChange)
-			{
-				// Entering or leaving the Opponent mode: both fighters start unmorphed the next time it is entered
-				hasAssignedMorph[0] = hasAssignedMorph[1] = false;
 			}
 
 			if (isChange && isActive)
@@ -15320,6 +15497,9 @@ namespace
 			a.trousers = trousersSettings;
 			a.shirt = shirtSettings;
 			a.armour = armourSettings;
+			const WeaponStage& h = host ? *host : *this;
+			int32 party = PartyIndex();
+			a.modelMorph = h.hasAssignedMorph[party] ? h.assignedMorph[party] : DollMorphSettings{};
 		}
 
 		void SetApparelToOpponent(bool forOpponent) override
@@ -15351,6 +15531,7 @@ namespace
 			outApparel.trousers = h.opponentTrousers;
 			outApparel.shirt = h.opponentShirt;
 			outApparel.armour = h.opponentArmour;
+			outApparel.modelMorph = h.hasAssignedMorph[1] ? h.assignedMorph[1] : DollMorphSettings{};
 		}
 
 		void GetTelemetry(WeaponTelemetry& t) const override

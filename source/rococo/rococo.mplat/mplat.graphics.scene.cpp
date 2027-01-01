@@ -395,6 +395,17 @@ namespace
 			  const Matrix4x4* palette = nullptr;
 			  uint32 nMatrices = 0;
 			  bool hasPalette = skeletonComponent && skeletonComponent->TryGetBonePalette(OUT palette, OUT nMatrices);
+#ifdef _DEBUG
+			  if (skeletonComponent && (!hasPalette || nMatrices == 0))
+			  {
+				  static bool trippedMissingPalette = false;
+				  if (!trippedMissingPalette)
+				  {
+					  trippedMissingPalette = true;
+					  OS::TripDebugger();
+				  }
+			  }
+#endif
 
 			  if (hasPalette)
 			  {

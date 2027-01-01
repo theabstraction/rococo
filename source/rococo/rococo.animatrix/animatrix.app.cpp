@@ -181,6 +181,10 @@ namespace
 		int32 selectedBunSpecIdx = -1;
 		std::vector<HString> savedMorphs;          // The names of the saved morphs, content/animatrix/morphs/<name>.morph.sexml, sorted
 		HString chosenMorphs[2];                   // The saved morph chosen for the main fighter and the opponent, or empty
+		DollMorphSettings pendingMorph[2];         // Coalesced live morph per fighter, applied at most once per frame
+		HString pendingMorphName[2];
+		bool morphDirty[2] = { false, false };
+		bool sharedDollMorphStale = false;         // True if fighter 0 morphed in Opponent mode and the shared locomotion doll has not yet synced
 
 		// Lists the saved morphs again and gives them to the morph combos
 		void RefreshSavedMorphs()
@@ -1473,6 +1477,7 @@ namespace
 			if (config.clothing.hasBodywearMeshCollarSheerness) bodywear.meshCollarSheerness = clamp(config.clothing.bodywearMeshCollarSheerness, 0.0f, 1.0f);
 			if (config.clothing.hasBodywearMeshCollarHeightMm) bodywear.meshCollarHeightMm = clamp(config.clothing.bodywearMeshCollarHeightMm, 10.0f, 30.0f);
 			if (config.clothing.hasBodywearLeotardSleeve) bodywear.leotardSleeve = config.clothing.bodywearLeotardSleeve;
+			if (config.clothing.hasBodywearMeshBodysuit) bodywear.leotardMeshBodysuit = config.clothing.bodywearMeshBodysuit;
 			if (config.clothing.hasBodywearLeotardNeckline) bodywear.leotardNeckline = config.clothing.bodywearLeotardNeckline;
 			if (config.clothing.hasBodywearExtrusionMm) bodywear.extrusionMm = clamp(config.clothing.bodywearExtrusionMm, 0.0f, 3.0f);
 			stage->SetBodywearSettings(bodywear, false);
@@ -2063,9 +2068,15 @@ namespace
 		// Only the scene on show is advanced, so the track's walk is frozen as it was while the Weapons mode shows, and the weapon stage is idle while the track shows
 		void UpdateScene(Seconds dt)
 		{
+			FlushPendingMorphs();
 			if (mode == EAnimatrixMode::Weapons)
 			{
 				weaponStage->Update(dt);
+				char paletteWarning[160] = {};
+				if (weaponStage->CheckMissingBonePalette(OUT paletteWarning, sizeof(paletteWarning)))
+				{
+					status = paletteWarning;
+				}
 			}
 			else if (mode == EAnimatrixMode::Cloth)
 			{
@@ -2290,10 +2301,13 @@ namespace
 			{
 				StageTelemetry apparel{};
 				weaponStage->GetFighterApparel(0, apparel);
+				if (morphDirty[0]) apparel.modelMorph = pendingMorph[0];
 				gui->SetCombatApparel(0, apparel);
 				weaponStage->GetFighterApparel(1, apparel);
+				if (morphDirty[1]) apparel.modelMorph = pendingMorph[1];
 				gui->SetCombatApparel(1, apparel);
 			}
+			if (morphDirty[0]) t.modelMorph = pendingMorph[0];
 			gui->Update(t, walk, name, status);
 			gui->UpdateApparelProfile();
 			UpdateHighlight();
@@ -2716,6 +2730,16 @@ namespace
 					ApplyBodywearSettings(bw, mode != EAnimatrixMode::BodywearDesign);
 				}
 				break;
+			case EAnimatrixAction::BodywearMeshBodysuitOff:
+			case EAnimatrixAction::BodywearMeshBodysuitOn:
+				{
+					StageTelemetry t{};
+					ReadApparelTelemetry(t);
+					BodywearSettings bw = t.bodywear;
+					bw.leotardMeshBodysuit = action == EAnimatrixAction::BodywearMeshBodysuitOn;
+					ApplyBodywearSettings(bw, mode != EAnimatrixMode::BodywearDesign);
+				}
+				break;
 			case EAnimatrixAction::BodywearLeotardNecklineScoop:
 			case EAnimatrixAction::BodywearLeotardNecklineCrew:
 			case EAnimatrixAction::BodywearLeotardNecklineVNeck:
@@ -2758,14 +2782,13 @@ namespace
 			case EAnimatrixAction::ModelMorphWaistNip7:
 			case EAnimatrixAction::ModelMorphWaistNip10:
 				{
-					StageTelemetry t{};
-					stage->GetTelemetry(t);
-					DollMorphSettings morph = t.modelMorph;
+					int32 party = EditingOpponentApparel() ? 1 : 0;
+					DollMorphSettings morph = ReadMorphForParty(party);
 					morph.waistNipPercent = action == EAnimatrixAction::ModelMorphWaistNip4 ? 4
 						: action == EAnimatrixAction::ModelMorphWaistNip7 ? 7
 						: action == EAnimatrixAction::ModelMorphWaistNip10 ? 10
 						: 0;
-					ApplyModelMorph(morph);
+					QueueFighterMorph(party, morph, "");
 				}
 				break;
 			case EAnimatrixAction::HeadwearNone:
@@ -3237,22 +3260,21 @@ namespace
 				break;
 			case EAnimatrixAction::MorphSave:
 			{
+				int32 party = EditingOpponentApparel() ? 1 : 0;
 				char nameBuf[96] = {};
-				if (gui) gui->GetMorphNameText(OUT nameBuf, (int32)sizeof(nameBuf));
-				StageTelemetry t{};
-				stage->GetTelemetry(t);
-				if (SaveMorphPreset(nameBuf, ClampMorph(t.modelMorph))) RefreshSavedMorphs();
+				if (gui) gui->GetMorphNameText(party, OUT nameBuf, (int32)sizeof(nameBuf));
+				if (SaveMorphPreset(nameBuf, ClampMorph(ReadMorphForParty(party)))) RefreshSavedMorphs();
 				break;
 			}
 			case EAnimatrixAction::MorphLoad:
 			{
+				int32 party = EditingOpponentApparel() ? 1 : 0;
 				char nameBuf[96] = {};
-				if (gui) gui->GetMorphNameText(OUT nameBuf, (int32)sizeof(nameBuf));
+				if (gui) gui->GetMorphNameText(party, OUT nameBuf, (int32)sizeof(nameBuf));
 				DollMorphSettings morph;
 				if (LoadMorphPreset(nameBuf, OUT morph))
 				{
-					ApplyModelMorph(morph);
-					chosenMorphs[0] = "";
+					QueueFighterMorph(party, morph, nameBuf);
 					RefreshSavedMorphs();
 				}
 				break;
@@ -3550,9 +3572,17 @@ namespace
 					weaponStage->SetDummyMoving(!wt.isDummyMoving);
 				}
 				break;
-			case EAnimatrixAction::DummyModeNone: weaponStage->SetDummyMode(ESparringMode::None); break;
-			case EAnimatrixAction::DummyModeDummy: weaponStage->SetDummyMode(ESparringMode::Dummy); break;
-			case EAnimatrixAction::DummyModeOpponent: weaponStage->SetDummyMode(ESparringMode::Opponent); break;
+			case EAnimatrixAction::DummyModeNone:
+				if (sharedDollMorphStale) { ApplyModelMorph(pendingMorph[0]); sharedDollMorphStale = false; }
+				weaponStage->SetDummyMode(ESparringMode::None);
+				break;
+			case EAnimatrixAction::DummyModeDummy:
+				if (sharedDollMorphStale) { ApplyModelMorph(pendingMorph[0]); sharedDollMorphStale = false; }
+				weaponStage->SetDummyMode(ESparringMode::Dummy);
+				break;
+			case EAnimatrixAction::DummyModeOpponent:
+				weaponStage->SetDummyMode(ESparringMode::Opponent);
+				break;
 			case EAnimatrixAction::PoseVariationOff: weaponStage->SetPoseVariation(false); break;
 			case EAnimatrixAction::PoseVariationOn: weaponStage->SetPoseVariation(true); break;
 			case EAnimatrixAction::CombatModeSport: weaponStage->SetCombatRulesMode(ECombatRulesMode::Sport); break;
@@ -3568,26 +3598,6 @@ namespace
 			}
 			case EAnimatrixAction::OpponentWeaponNext: weaponStage->CycleOpponentWeapon(1); break;
 			case EAnimatrixAction::OpponentWeaponPrevious: weaponStage->CycleOpponentWeapon(-1); break;
-			case EAnimatrixAction::AssignMorphToMain:
-			case EAnimatrixAction::AssignMorphToOpponent:
-			{
-				StageTelemetry t{};
-				stage->GetTelemetry(t);
-				DollMorphSettings morph = t.modelMorph;
-				morph.waistNipPercent = clamp(morph.waistNipPercent, 0, 10);
-				morph.waistNipAbove = clamp(morph.waistNipAbove, 0.02f, 0.30f);
-				morph.waistNipBelow = clamp(morph.waistNipBelow, 0.02f, 0.30f);
-				morph.upperLegLengthen = clamp(morph.upperLegLengthen, 0.0f, 0.5f);
-				morph.lowerLegLengthen = clamp(morph.lowerLegLengthen, 0.0f, 0.5f);
-				morph.bulk = clamp(morph.bulk, 0.75f, 2.0f);
-				morph.torsoLength = clamp(morph.torsoLength, 0.75f, 1.25f);
-				morph.armSize = clamp(morph.armSize, 0.75f, 3.0f);
-				morph.headSize = clamp(morph.headSize, 1.0f, 1.2f);
-				morph.legSize = clamp(morph.legSize, 0.8f, 1.5f);
-				morph.tShape = clamp(morph.tShape, 0.0f, 0.25f);
-				weaponStage->AssignMorph(action == EAnimatrixAction::AssignMorphToOpponent, morph);
-				break;
-			}
 			case EAnimatrixAction::ToggleKill: weaponStage->ToggleKill(); break;
 			case EAnimatrixAction::FaceUndo: if (faceStudio->Sculpt()) faceStudio->Sculpt()->Undo(); break;
 			case EAnimatrixAction::FaceReset: if (faceStudio->Sculpt()) faceStudio->Sculpt()->Reset(); break;
@@ -3926,22 +3936,97 @@ namespace
 			}
 		}
 
+		void SaveMainMorphToConfig(const DollMorphSettings& clamped)
+		{
+			config.clothing.modelMorphWaistNipPercent = (float)clamped.waistNipPercent;
+			config.clothing.hasModelMorphWaistNipPercent = true;
+			config.clothing.modelMorphWaistAbove = clamped.waistNipAbove;
+			config.clothing.hasModelMorphWaistAbove = true;
+			config.clothing.modelMorphWaistBelow = clamped.waistNipBelow;
+			config.clothing.hasModelMorphWaistBelow = true;
+			config.clothing.modelMorphUpperLeg = clamped.upperLegLengthen;
+			config.clothing.hasModelMorphUpperLeg = true;
+			config.clothing.modelMorphLowerLeg = clamped.lowerLegLengthen;
+			config.clothing.hasModelMorphLowerLeg = true;
+			config.clothing.modelMorphBulk = clamped.bulk;
+			config.clothing.hasModelMorphBulk = true;
+			config.clothing.modelMorphTorsoLength = clamped.torsoLength;
+			config.clothing.hasModelMorphTorsoLength = true;
+			config.clothing.modelMorphArmSize = clamped.armSize;
+			config.clothing.hasModelMorphArmSize = true;
+			config.clothing.modelMorphHeadSize = clamped.headSize;
+			config.clothing.hasModelMorphHeadSize = true;
+			config.clothing.modelMorphLegSize = clamped.legSize;
+			config.clothing.hasModelMorphLegSize = true;
+			config.clothing.modelMorphTShape = clamped.tShape;
+			config.clothing.hasModelMorphTShape = true;
+		}
+
+		DollMorphSettings ReadMorphForParty(int32 party) const
+		{
+			int32 p = party == 1 ? 1 : 0;
+			if (morphDirty[p]) return pendingMorph[p];
+			if (mode == EAnimatrixMode::Weapons && weaponStage)
+			{
+				StageTelemetry t{};
+				weaponStage->GetFighterApparel(p, t);
+				return t.modelMorph;
+			}
+			StageTelemetry t{};
+			stage->GetTelemetry(t);
+			return t.modelMorph;
+		}
+
+		void QueueFighterMorph(int32 party, const DollMorphSettings& morph, cstr presetName)
+		{
+			int32 p = party == 1 ? 1 : 0;
+			DollMorphSettings clamped = ClampMorph(morph);
+			pendingMorph[p] = clamped;
+			pendingMorphName[p] = presetName ? presetName : "";
+			morphDirty[p] = true;
+			chosenMorphs[p] = presetName ? presetName : "";
+			if (p == 0)
+			{
+				SaveMainMorphToConfig(clamped);
+			}
+		}
+
+		void FlushPendingMorphs()
+		{
+			bool combat = mode == EAnimatrixMode::Weapons;
+			bool opponentMode = combat && weaponStage && WeaponTelemetryIsOpponent();
+			if (morphDirty[0])
+			{
+				morphDirty[0] = false;
+				if (opponentMode)
+				{
+					weaponStage->ApplyFighterMorph(0, pendingMorph[0], pendingMorphName[0].c_str());
+					sharedDollMorphStale = true;
+				}
+				else
+				{
+					ApplyModelMorph(pendingMorph[0]);
+					if (weaponStage) weaponStage->ApplyFighterMorph(0, pendingMorph[0], pendingMorphName[0].c_str());
+					sharedDollMorphStale = false;
+				}
+			}
+			if (morphDirty[1])
+			{
+				morphDirty[1] = false;
+				if (weaponStage)
+				{
+					weaponStage->ApplyFighterMorph(1, pendingMorph[1], pendingMorphName[1].c_str());
+				}
+			}
+		}
+
 		void ApplyModelMorph(const DollMorphSettings& morph)
 		{
-			DollMorphSettings clamped{};
-			clamped.waistNipPercent = clamp(morph.waistNipPercent, 0, 10);
-			clamped.waistNipAbove = clamp(morph.waistNipAbove, 0.02f, 0.30f);
-			clamped.waistNipBelow = clamp(morph.waistNipBelow, 0.02f, 0.30f);
-			clamped.upperLegLengthen = clamp(morph.upperLegLengthen, 0.0f, 0.5f);
-			clamped.lowerLegLengthen = clamp(morph.lowerLegLengthen, 0.0f, 0.5f);
-			clamped.bulk = clamp(morph.bulk, 0.75f, 2.0f);
-			clamped.torsoLength = clamp(morph.torsoLength, 0.75f, 1.25f);
-			clamped.armSize = clamp(morph.armSize, 0.75f, 3.0f);
-			clamped.headSize = clamp(morph.headSize, 1.0f, 1.2f);
-			clamped.legSize = clamp(morph.legSize, 0.8f, 1.5f);
-			clamped.tShape = clamp(morph.tShape, 0.0f, 0.25f);
+			DollMorphSettings clamped = ClampMorph(morph);
+			pendingMorph[0] = clamped;
 
 			stage->SetModelMorph(clamped);
+			if (weaponStage) weaponStage->ApplyFighterMorph(0, clamped, chosenMorphs[0].c_str());
 			weaponStage->OnDollMorphed();
 			clothStage->OnDollMorphed();
 			shoeStage->OnDollMorphed();
@@ -4107,6 +4192,8 @@ namespace
 			config.clothing.hasBodywearMeshCollarHeightMm = true;
 			config.clothing.bodywearLeotardSleeve = bw.leotardSleeve;
 			config.clothing.hasBodywearLeotardSleeve = true;
+			config.clothing.bodywearMeshBodysuit = bw.leotardMeshBodysuit;
+			config.clothing.hasBodywearMeshBodysuit = true;
 			config.clothing.bodywearLeotardNeckline = bw.leotardNeckline;
 			config.clothing.hasBodywearLeotardNeckline = true;
 			config.clothing.bodywearExtrusionMm = clamp(bw.extrusionMm, 0.0f, 3.0f);
@@ -4185,7 +4272,6 @@ namespace
 		}
 
 		void SelectMorphPreset(int32 fighterIndex, int32 index) override
-
 		{
 			if (index == -1) return; // (Current): leave the morph as it is
 			int32 party = fighterIndex == 1 ? 1 : 0;
@@ -4197,20 +4283,7 @@ namespace
 				name = savedMorphs[(size_t)index].c_str();
 				if (!LoadMorphPreset(name, OUT morph)) return;
 			}
-			chosenMorphs[party] = name;
-			bool combat = mode == EAnimatrixMode::Weapons;
-			bool opponentMode = combat && weaponStage && WeaponTelemetryIsOpponent();
-			if (opponentMode)
-			{
-				// Each fighter keeps her own morph
-				weaponStage->ApplyFighterMorph(party, morph, name);
-			}
-			else if (party == 0)
-			{
-				// The shared model: the sliders follow the loaded morph
-				ApplyModelMorph(morph);
-				if (weaponStage) weaponStage->ApplyFighterMorph(0, morph, name);
-			}
+			QueueFighterMorph(party, morph, name);
 			RefreshSavedMorphs();
 		}
 
@@ -4833,9 +4906,8 @@ namespace
 			case EAnimatrixSetting::ModelMorphLegSize:
 			case EAnimatrixSetting::ModelMorphTShape:
 			{
-				StageTelemetry t{};
-				stage->GetTelemetry(t);
-				DollMorphSettings morph = t.modelMorph;
+				int32 party = EditingOpponentApparel() ? 1 : 0;
+				DollMorphSettings morph = ReadMorphForParty(party);
 				if (setting == EAnimatrixSetting::ModelMorphWaistAbove) morph.waistNipAbove = clamp(value, 0.02f, 0.30f);
 				else if (setting == EAnimatrixSetting::ModelMorphWaistBelow) morph.waistNipBelow = clamp(value, 0.02f, 0.30f);
 				else if (setting == EAnimatrixSetting::ModelMorphUpperLeg) morph.upperLegLengthen = clamp(value, 0.0f, 0.5f);
@@ -4846,7 +4918,7 @@ namespace
 				else if (setting == EAnimatrixSetting::ModelMorphHeadSize) morph.headSize = clamp(1.0f + value * 0.01f, 1.0f, 1.2f);
 				else if (setting == EAnimatrixSetting::ModelMorphLegSize) morph.legSize = clamp(1.0f + value * 0.01f, 0.8f, 1.5f);
 				else if (setting == EAnimatrixSetting::ModelMorphTShape) morph.tShape = clamp(value * 0.01f, 0.0f, 0.25f);
-				ApplyModelMorph(morph);
+				QueueFighterMorph(party, morph, "");
 				break;
 			}
 			case EAnimatrixSetting::HeadwearScale:
@@ -5143,6 +5215,11 @@ namespace
 			if (oldMode == EAnimatrixMode::Weapons && mode != EAnimatrixMode::Weapons)
 			{
 				weaponStage->Deactivate();
+				if (sharedDollMorphStale)
+				{
+					ApplyModelMorph(pendingMorph[0]);
+					sharedDollMorphStale = false;
+				}
 				stage->ActivateScene();
 			}
 

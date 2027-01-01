@@ -112,6 +112,7 @@ namespace Rococo::Apparel
 		ESwimsuitMeshTop swimsuitMeshTop = ESwimsuitMeshTop::None; // Sheer turtle-neck mesh top added to VCutSwimsuit
 		float meshTopSheerness = 0.65f;        // 0 opaque to 1 sheerest facing camera for the swimsuit mesh top
 		ELeotardSleeve leotardSleeve = ELeotardSleeve::Sleeveless; // Sleeve length for EBodywearStyle::Leotard
+		bool leotardMeshBodysuit = false; // Skin-tight mesh bodysuit from the feet up to the leotard neckline and down the arms to the wrists, independent of sleeve choice
 		ELeotardNeckline leotardNeckline = ELeotardNeckline::Scoop; // Neckline cut for EBodywearStyle::Leotard
 		float extrusionMm = 0.0f;              // 0 to 3 mm outward extrusion with inward boundary rim (leotard and V-cut briefs)
 		RGBAb meshTopColour{ 26, 26, 30, 255 };    // Mesh fabric colour for ESwimsuitMeshTop::UnderbustTurtleneck

@@ -70,6 +70,7 @@ namespace
 			&& a.swimsuitMeshTop == b.swimsuitMeshTop
 			&& fabsf(a.meshCollarHeightMm - b.meshCollarHeightMm) <= 1.0e-3f
 			&& a.leotardSleeve == b.leotardSleeve
+			&& a.leotardMeshBodysuit == b.leotardMeshBodysuit
 			&& a.leotardNeckline == b.leotardNeckline
 			&& fabsf(a.extrusionMm - b.extrusionMm) <= 1.0e-4f;
 	}

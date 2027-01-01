@@ -2140,6 +2140,107 @@ namespace Rococo::Apparel
 				}
 			}
 
+			// Mesh bodysuit: the nude overlay that replaces the body below the neck becomes bodywear fabric,
+			// from the feet up to the leotard neckline and down the arms to the wrists. Hands, and skin outside the neckline, stay skin.
+			if (nudeBodysuit && isLeotard && settings.leotardMeshBodysuit)
+			{
+				auto wristS = [&](int side) -> float
+				{
+					return measurements.hasForearms ? (upperArmLen[side] + forearmLen[side] * 0.96f) : (upperArmLen[side] * 1.85f);
+				};
+				auto isHand = [&](cr_vec3 p, uint32 reg) -> bool
+				{
+					// Hands are often unclassified (Any): a point past the wrist, close to that arm, is a hand
+					constexpr float HAND_AXIS_RADIUS = 0.09f; // Metres from the forearm axis, beyond the wrist, within which a point is the hand
+					bool armRegion = (reg & (Tailor::BodyRegionMask::LeftArm | Tailor::BodyRegionMask::RightArm)) != 0;
+					if (!armRegion && reg != Tailor::BodyRegionMask::Any) return false;
+					for (int side = 0; side < 2; side++)
+					{
+						if (armRegion)
+						{
+							int want = (reg & Tailor::BodyRegionMask::LeftArm) != 0 ? 0 : 1;
+							if (side != want) continue;
+						}
+						if (evalArmDist(p, side) <= wristS(side)) continue;
+						Vec3 wrist = measurements.hasForearms ? measurements.wrists[side] : measurements.elbows[side];
+						Vec3 axis = measurements.hasForearms ? forearmDir[side] : upperArmDir[side];
+						Vec3 rel = p - wrist;
+						Vec3 radial = rel - axis * Dot(rel, axis);
+						if (Length(radial) <= HAND_AXIS_RADIUS) return true;
+					}
+					return false;
+				};
+				auto outsideNeckline = [&](cr_vec3 p, uint32 reg) -> bool
+				{
+					if ((reg & (Tailor::BodyRegionMask::LeftArm | Tailor::BodyRegionMask::RightArm | Tailor::BodyRegionMask::LeftLeg | Tailor::BodyRegionMask::RightLeg | Tailor::BodyRegionMask::Pelvis)) != 0) return false;
+					return evalLeotardNecklineSdf(p) < 0.0f;
+				};
+
+				std::vector<StoredCorner> keptSkin;
+				std::vector<int32> keptSkinTris;
+				size_t nSkinTris = skinTrimCorners.size() / 3;
+				keptSkin.reserve(skinTrimCorners.size());
+				keptSkinTris.reserve(nSkinTris);
+				for (size_t t = 0; t < nSkinTris; t++)
+				{
+					const StoredCorner& a = skinTrimCorners[t * 3];
+					const StoredCorner& b = skinTrimCorners[t * 3 + 1];
+					const StoredCorner& c = skinTrimCorners[t * 3 + 2];
+					Vec3 mid = (a.position + b.position + c.position) * (1.0f / 3.0f);
+					uint32 reg = Tailor::BodyRegionMask::Any;
+					int32 bodyTri = t < skinTrimBodyTris.size() ? skinTrimBodyTris[t] : -1;
+					if (bodyTri >= 0 && (size_t)bodyTri < regions.size()) reg = regions[(size_t)bodyTri];
+					bool keepSkin = isHand(mid, reg) || outsideNeckline(mid, reg);
+					if (keepSkin)
+					{
+						keptSkin.push_back(a);
+						keptSkin.push_back(b);
+						keptSkin.push_back(c);
+						keptSkinTris.push_back(bodyTri);
+						continue;
+					}
+					fabricCorners.push_back(a);
+					fabricCorners.push_back(b);
+					fabricCorners.push_back(c);
+					TriMeta meta;
+					meta.layer = EBodywearLayer::Fabric;
+					meta.zone = EBodywearFabricZone::Base;
+					meta.bindCentroid = mid;
+					meta.bindNormal = a.normal;
+					meta.bindHeight = Dot(mid, upAxis);
+					triMeta.push_back(meta);
+					triLayers.push_back((uint8)EBodywearLayer::Fabric);
+				}
+				skinTrimCorners.swap(keptSkin);
+				skinTrimBodyTris.swap(keptSkinTris);
+
+				for (auto& out : appendageBodysuits)
+				{
+					std::vector<StoredCorner> keptNude;
+					size_t nNude = out.nude.size() / 3;
+					for (size_t t = 0; t < nNude; t++)
+					{
+						const StoredCorner& a = out.nude[t * 3];
+						const StoredCorner& b = out.nude[t * 3 + 1];
+						const StoredCorner& c = out.nude[t * 3 + 2];
+						Vec3 mid = (a.position + b.position + c.position) * (1.0f / 3.0f);
+						if (evalLeotardNecklineSdf(mid) < 0.0f)
+						{
+							keptNude.push_back(a);
+							keptNude.push_back(b);
+							keptNude.push_back(c);
+							continue;
+						}
+						out.fabric.push_back(a);
+						out.fabric.push_back(b);
+						out.fabric.push_back(c);
+						out.fabricIsRim.push_back(0);
+						out.fabricZone.push_back((uint8)EBodywearFabricZone::Base);
+					}
+					out.nude.swap(keptNude);
+				}
+			}
+
 			SyncPosedFromBind();
 			isBuilt = true;
 			bodywearPhase.Next(EApparelProfileSlot::GenBodywearOverlay);
