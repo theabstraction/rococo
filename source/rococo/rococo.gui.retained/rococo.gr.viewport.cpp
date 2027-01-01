@@ -56,6 +56,11 @@ namespace ANON
 
 		void LayoutBeforeFit() override
 		{
+		}
+
+		void LayoutBeforeExpand() override
+		{
+			// The children have been fitted, so their heights already reflect sections expanded or collapsed this frame
 			if (syncDomainToChildren)
 			{
 				auto& clientPanel = ClientArea().Panel();
@@ -82,11 +87,6 @@ namespace ANON
 			}
 
 			SetDomainHeight(nextDomain);
-		}
-
-		void LayoutBeforeExpand() override
-		{
-
 		}
 
 		void LayoutAfterExpand() override
@@ -130,6 +130,15 @@ namespace ANON
 			clipPanel.SetParentOffset({roundedOffset.x,0});
 			
 			Vec2i clientOffsetSpan{ clipSpan.x, max(lastKnownDomainHeight, clipSpan.y) };
+
+			// Collapsing content or enlarging the viewport reduces the scroll range. The scrollbar is hidden
+			// when all the remaining content fits, so the offset must be corrected here
+			const int maxOffset = max(0, lastKnownDomainHeight - clipSpan.y);
+			if (clientOffsetAreaParentOffset < 0 || clientOffsetAreaParentOffset > maxOffset)
+			{
+				clientOffsetAreaParentOffset = clamp(clientOffsetAreaParentOffset, 0, maxOffset);
+				vscroller->Scroller().SetSliderPosition(clientOffsetAreaParentOffset == 0 ? 0 : -1);
+			}
 
 			auto& coaPanel = clientOffsetArea->Panel();
 			coaPanel.SetConstantWidth(clientOffsetSpan.x);
