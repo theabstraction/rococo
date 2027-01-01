@@ -5056,6 +5056,7 @@ namespace
 				HairEditorSnapshot hairNow{};
 				hairStage->ExportCurrentHair(OUT hairNow);
 				stage->ApplyHairEditorSnapshot(hairNow);
+				if (weaponStage) weaponStage->ApplyHairEditorSnapshot(hairNow);
 				hairStage->Deactivate();
 				if (!IsGarmentMode(mode) && mode != EAnimatrixMode::ShoeDesign && mode != EAnimatrixMode::Cloth && mode != EAnimatrixMode::Weapons && mode != EAnimatrixMode::KeyFramePose && mode != EAnimatrixMode::Analysis && mode != EAnimatrixMode::BraidEditor)
 				{
@@ -5074,6 +5075,13 @@ namespace
 				HairEditorSnapshot hairNow{};
 				hairStage->ExportCurrentHair(OUT hairNow);
 				stage->ApplyHairEditorSnapshot(hairNow);
+			}
+
+			if (mode == EAnimatrixMode::Weapons && oldMode != EAnimatrixMode::Weapons && oldMode != EAnimatrixMode::HairEditor && hairStage && hairStage->IsActive())
+			{
+				HairEditorSnapshot hairNow{};
+				hairStage->ExportCurrentHair(OUT hairNow);
+				if (weaponStage) weaponStage->ApplyHairEditorSnapshot(hairNow);
 			}
 
 			if (oldMode == EAnimatrixMode::Analysis && mode != EAnimatrixMode::Analysis)

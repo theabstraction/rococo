@@ -341,6 +341,11 @@ namespace
 		HString customHairMeshName;
 		ROID customHairEntityId;
 		bool customHairActive = false;
+		HairEditorSnapshot editorHair; // Last hair carried from the hair editor onto the main fighter. Kept across scene and doll rebuilds, and not saved
+		ROID appliedHairIds[MAX_DOLL_APPENDAGES];
+		HString appliedHairMeshNames[MAX_DOLL_APPENDAGES];
+		int32 appliedHairSources[MAX_DOLL_APPENDAGES] = {}; // The appendage each applied copy was made from
+		int32 appliedHairCount = 0;
 		bool hasDoll = false;
 		HString error;
 
@@ -1215,6 +1220,21 @@ namespace
 		// including the strafe, ragdoll, rise, dead and strike re-pose paths, which place the body and its appendages but not the custom hair
 		void PlaceCustomHair()
 		{
+			if (appliedHairCount > 0)
+			{
+				// Applied hair shares the skinning palette of the hair appendage it copies, and is drawn with the body's model matrix, sole lift included
+				auto appliedBody = API::ForIBodyComponent::Get(bodyId);
+				if (appliedBody)
+				{
+					Matrix4x4 model = appliedBody->Model();
+					const ROID* ids = appliedHairIds;
+					for (int32 i = 0; i < appliedHairCount; i++)
+					{
+						auto appliedHairBody = API::ForIBodyComponent::Get(ids[i]);
+						if (appliedHairBody) appliedHairBody->SetModelMatrix(model);
+					}
+				}
+			}
 			if (!customHairActive || !customHairEntityId || headBone < 0) return;
 			auto* pose = BodyPose();
 			auto body = API::ForIBodyComponent::Get(bodyId);
@@ -1369,6 +1389,65 @@ namespace
 			customHairActive = false;
 		}
 
+		void ReleaseAppliedHair()
+		{
+			for (int32 i = 0; i < appliedHairCount; i++)
+			{
+				if (appliedHairIds[i] && platform.world.ECS.IsActive(appliedHairIds[i]))
+				{
+					if (auto b = API::ForIBodyComponent::Get(appliedHairIds[i]))
+					{
+						b->SetMesh(ID_SYS_MESH::Invalid());
+						b->SetTransparency(1.0f);
+					}
+					platform.world.ECS.Deprecate(appliedHairIds[i]);
+				}
+				appliedHairIds[i] = ROID();
+				if (appliedHairMeshNames[i].length() > 0)
+				{
+					platform.graphics.meshes.Delete(to_fstring(appliedHairMeshNames[i]));
+					appliedHairMeshNames[i] = "";
+				}
+				appliedHairSources[i] = -1;
+			}
+			appliedHairCount = 0;
+		}
+
+		// Rebuilds her own hair cards with the generated strip the hair editor applied, from this fighter's current (possibly morphed) model
+		void RebuildAppliedHair()
+		{
+			if (!hairStyleTexCache) hairStyleTexCache = CreateHairStyleTextureCache(platform);
+			IHairCardTextures& textures = hairStyleTexCache->GetOrCreate(editorHair.appliedSettings);
+			textures.EnsureGenerated(editorHair.appliedSettings);
+			int32 hairIndices[MAX_DOLL_APPENDAGES] = {};
+			int32 hairCount = CollectAppliedHairAppendages(config.doll, OUT hairIndices, MAX_DOLL_APPENDAGES);
+			auto body = API::ForIBodyComponent::Get(bodyId);
+			Matrix4x4 model = body ? body->Model() : Matrix4x4::Identity();
+			for (int32 i = 0; i < hairCount; i++)
+			{
+				int32 appIndex = hairIndices[i];
+				if (appIndex < 0 || appIndex >= appendageEntityCount) continue;
+				char meshName[96] = {};
+				SafeFormat(meshName, "animatrix.weapons.applied.hair.%d.%d", (int) PartyIndex(), (int) i);
+				ROID id{};
+				if (!BuildAppliedHairCardMesh(platform, config.doll, appendageIds[appIndex], config.doll.appendages[appIndex].c_str(), boundModelId, model, textures, meshName, OUT id))
+				{
+					platform.graphics.meshes.Delete(to_fstring(meshName));
+					continue;
+				}
+				// The copy has the same bones as its source. Combat poses its own appendages, not through the doll house, so share the source's palette:
+				// every pose path, ragdoll and death included, then moves the applied hair with it
+				if (auto skeleton = API::ForISkeletonComponent::Get(id))
+				{
+					skeleton->SharePaletteFrom(appendageIds[appIndex]);
+				}
+				appliedHairIds[appliedHairCount] = id;
+				appliedHairMeshNames[appliedHairCount] = meshName;
+				appliedHairSources[appliedHairCount] = appIndex;
+				appliedHairCount++;
+			}
+		}
+
 		void CollectFighterHeadLocalPoints(OUT std::vector<Vec3>& outPts) const
 		{
 			outPts.clear();
@@ -1401,18 +1480,29 @@ namespace
 		void RebuildCustomHair()
 		{
 			ReleaseCustomHair();
-			if (!isActive || !hasDoll || headBone < 0) return;
+			ReleaseAppliedHair();
+			if (!isActive || !hasDoll) return;
 			auto& h = HostStage();
 			int32 party = PartyIndex();
-			const HString& styleFile = h.fighterHairstyles[party];
-			if (styleFile.length() == 0) return;
+			// The hair last carried from the hair editor is the main fighter's. The opponent keeps the hairstyle chosen for her in combat
+			const bool fromEditor = !host && editorHair.kind != EHairEditorCarry::None;
+			if (fromEditor && editorHair.kind == EHairEditorCarry::Applied)
+			{
+				RebuildAppliedHair();
+				return;
+			}
+			if (fromEditor && editorHair.kind == EHairEditorCarry::Original) return;
+			if (headBone < 0) return;
+			const bool editable = fromEditor && editorHair.kind == EHairEditorCarry::Editable;
+			const HString& styleFile = (fromEditor && editorHair.kind == EHairEditorCarry::Baked) ? editorHair.bakedFile : h.fighterHairstyles[party];
+			if (!editable && styleFile.length() == 0) return;
 			if (!h.hairStyleTexCache) h.hairStyleTexCache = CreateHairStyleTextureCache(platform);
 
 			char mName[64] = {};
 			SafeFormat(mName, "animatrix.weapons.hair.%d", (int)party);
 			customHairMeshName = mName;
 			std::vector<Vec3> headPts;
-			if (!IsBakedHairStyleFileName(styleFile.c_str()))
+			if (editable || !IsBakedHairStyleFileName(styleFile.c_str()))
 			{
 				CollectFighterHeadLocalPoints(OUT headPts);
 			}
@@ -1437,7 +1527,10 @@ namespace
 					mirrorPlane.valid = true;
 				}
 			}
-			if (BuildHairStyleMeshForHead(platform, *h.hairStyleTexCache, styleFile.c_str(), mName, headPts, mirrorPlane, OUT customHairEntityId, OUT errBuf, sizeof(errBuf)))
+			const bool built = editable ?
+				BuildHairStyleMeshFromEditable(platform, *h.hairStyleTexCache, editorHair.editable, mName, headPts, mirrorPlane, OUT customHairEntityId, OUT errBuf, sizeof(errBuf)) :
+				BuildHairStyleMeshForHead(platform, *h.hairStyleTexCache, styleFile.c_str(), mName, headPts, mirrorPlane, OUT customHairEntityId, OUT errBuf, sizeof(errBuf));
+			if (built)
 			{
 				customHairActive = true;
 			}
@@ -1451,6 +1544,7 @@ namespace
 		void DestroyEntities()
 		{
 			ReleaseCustomHair();
+			ReleaseAppliedHair();
 			if (targetView) targetView->SetBody(nullptr, Matrix4x4::Identity());
 			opponent = nullptr; // Its bodies go with it
 			{
@@ -2604,13 +2698,26 @@ namespace
 				sb.AddDynamicObject(bodyId);
 				for (int32 i = 0; i < appendageEntityCount; i++)
 				{
-					if (customHairActive && appendageIsHair[i]) continue;
+					if ((customHairActive || appliedHairCount > 0) && appendageIsHair[i]) continue;
+					bool replacedByApplied = false;
+					for (int32 a = 0; a < appliedHairCount; a++)
+					{
+						if (appliedHairSources[a] == i) replacedByApplied = true;
+					}
+					if (replacedByApplied) continue;
 					if (hideHead && (appendageIsHair[i] || appendageIsFace[i])) continue; // First person: her face, eyes, lashes and hair are not drawn
 					sb.AddDynamicObject(appendageIds[i]);
 				}
 				if (customHairActive && customHairEntityId && !hideHead)
 				{
 					sb.AddDynamicObject(customHairEntityId);
+				}
+				if (!hideHead)
+				{
+					for (int32 i = 0; i < appliedHairCount; i++)
+					{
+						if (appliedHairIds[i]) sb.AddDynamicObject(appliedHairIds[i]);
+					}
 				}
 				// The garments the doll dresser shows: the shirt, the trousers and the soles
 				if (dresserBodyGiven)
@@ -12789,6 +12896,8 @@ namespace
 					CaptureRecordedFrame(simDt);
 				}
 			}
+			// Strikes can start a ragdoll after both fighters were posed. Put the carried hair on the final pose before the first person camera collapses the head
+			if (!host && editorHair.kind != EHairEditorCarry::None) PlaceCustomHair();
 			UpdateCamera(realDt);
 			UpdateLights();
 			SubmitCombatEffects();
@@ -14559,10 +14668,22 @@ namespace
 			return BodyPose();
 		}
 
+		void ApplyHairEditorSnapshot(const HairEditorSnapshot& snapshot) override
+		{
+			if (host || snapshot.kind == EHairEditorCarry::None) return;
+			editorHair = snapshot;
+			if (isActive)
+			{
+				RebuildCustomHair();
+				RebuildSceneList();
+			}
+		}
+
 		void SetFighterHairstyle(int32 fighterIndex, cstr fileName) override
 		{
 			if (host) return;
 			int32 idx = fighterIndex == 1 ? 1 : 0;
+			if (idx == 0) editorHair = HairEditorSnapshot{}; // A hairstyle chosen here replaces the one carried from the hair editor
 			fighterHairstyles[idx] = (fileName && *fileName) ? fileName : "";
 			if (idx == 0) config.mainHairstyle = fighterHairstyles[0];
 			else config.opponentHairstyle = fighterHairstyles[1];

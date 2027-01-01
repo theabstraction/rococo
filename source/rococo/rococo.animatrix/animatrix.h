@@ -1188,6 +1188,8 @@ namespace Rococo::Animatrix
 		[[nodiscard]] virtual const Dolls::Skinning::ISkeletonPose* GetBodyPose() const = 0;
 		// Applies a saved hairstyle (.hairstyle.sexml or .hairmodel) to fighter 0 (main) or 1 (opponent); blank restores original hair
 		virtual void SetFighterHairstyle(int32 fighterIndex, cstr fileName) = 0;
+		// Puts the hair editor's current hair on the main fighter. None leaves her hair as it is. Original restores her own hair. The opponent is not changed
+		virtual void ApplyHairEditorSnapshot(const HairEditorSnapshot& snapshot) = 0;
 		[[nodiscard]] virtual cstr FighterHairstyle(int32 fighterIndex) const = 0;
 		virtual void SetSwingSpeed(float speed) = 0;
 		virtual void SetPoseVariation(bool isOn) = 0;
