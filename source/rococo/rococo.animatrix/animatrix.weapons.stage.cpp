@@ -9706,12 +9706,13 @@ namespace
 
 			UpdateDraggedWeapon(*pose, bodyToWorld, dt);
 
-			// Keep the main hand's fingers curled around the dragged weapon while the off-hand swings free
+			// A two handed weapon stays in both hands through the recovery walk, held in front of her; a one handed weapon stays in the main hand
 			auto* weapon = HeldWeapon();
 			if (weapon && hitRagdollMainHand >= 0 && hitRagdollMainHand < 2)
 			{
 				isOnGrip[0] = (hitRagdollMainHand == 0);
 				isOnGrip[1] = (hitRagdollMainHand == 1);
+				HoldTwoHandedGripsDuringRecovery(*pose, model, bodyToWorld);
 				SolveGrasps(*pose, model, weapon);
 			}
 			else if (!weapon && IsUnarmed())
@@ -10268,6 +10269,7 @@ namespace
 				weaponFrame = placementWeaponFrame;
 				HoldGripsThroughBlend(*pose, model, solvedWorld);
 				EnforceWeaponGrips(*pose, model);
+				KeepGrippingArmsOutOfTorso(*pose);
 				SolveGrasps(*pose, model, weapon);
 			}
 			else if (IsUnarmed())
@@ -10834,6 +10836,7 @@ namespace
 					if (auto weaponBody = API::ForIBodyComponent::Get(weaponId)) weaponBody->SetModelMatrix(newWeaponWorld);
 					weaponWorld = newWeaponWorld;
 				}
+				KeepGrippingArmsOutOfTorso(*pose);
 				SolveGrasps(*pose, model, held);
 				UpdateCapsules(*pose, model);
 			}
@@ -10894,6 +10897,8 @@ namespace
 			{
 				isOnGrip[0] = (hitRagdollMainHand == 0);
 				isOnGrip[1] = (hitRagdollMainHand == 1);
+				// Once she is on her feet, both hands of a two handed weapon hold it in front of her. On the floor the free arm helps her up
+				if (!ragdollGetUp.isActive) HoldTwoHandedGripsDuringRecovery(*pose, model, bodyToWorld);
 				SolveGrasps(*pose, model, weapon);
 			}
 			else if (!weapon && IsUnarmed())
@@ -11217,6 +11222,214 @@ namespace
 			}
 		}
 
+		// Distance between two segments, metres
+		static float SegmentSegmentDistance(cr_vec3 p1, cr_vec3 q1, cr_vec3 p2, cr_vec3 q2)
+		{
+			Vec3 d1 = q1 - p1;
+			Vec3 d2 = q2 - p2;
+			Vec3 r = p1 - p2;
+			float a = Dot(d1, d1);
+			float e = Dot(d2, d2);
+			float f = Dot(d2, r);
+			float s = 0.0f;
+			float t = 0.0f;
+			if (a <= 1.0e-12f && e <= 1.0e-12f) return Length(r);
+			if (a <= 1.0e-12f)
+			{
+				t = clamp(f / e, 0.0f, 1.0f);
+			}
+			else
+			{
+				float c = Dot(d1, r);
+				if (e <= 1.0e-12f)
+				{
+					s = clamp(-c / a, 0.0f, 1.0f);
+				}
+				else
+				{
+					float b = Dot(d1, d2);
+					float denom = a * e - b * b;
+					s = denom > 1.0e-12f ? clamp((b * f - c * e) / denom, 0.0f, 1.0f) : 0.0f;
+					t = (b * s + f) / e;
+					if (t < 0.0f) { t = 0.0f; s = clamp(-c / a, 0.0f, 1.0f); }
+					else if (t > 1.0f) { t = 1.0f; s = clamp((b - c) / a, 0.0f, 1.0f); }
+				}
+			}
+			return Length((p1 + d1 * s) - (p2 + d2 * t));
+		}
+
+		// Her forward and left, in model space, from the line between her shoulders. False if the shoulders are unknown
+		bool BodyAxesInModel(const Skinning::ISkeletonPose& pose, OUT Vec3& forward, OUT Vec3& left) const
+		{
+			int32 nBones = pose.BoneCount();
+			if (shoulderBones[0] < 0 || shoulderBones[1] < 0 || shoulderBones[0] >= nBones || shoulderBones[1] >= nBones) return false;
+			Vec3 across = pose.GetBoneWorld(shoulderBones[0]).GetPosition() - pose.GetBoneWorld(shoulderBones[1]).GetPosition();
+			across.z = 0.0f;
+			if (!TryNormalize(across, left)) return false;
+			forward = Cross(left, Vec3{ 0, 0, 1 });
+			return TryNormalize(forward, forward);
+		}
+
+		// How far, metres, the deeper of an arm's upper arm and forearm sinks into her torso and pelvis capsules, in model space.
+		// Zero or less when the arm is clear. The shoulder sits in the chest capsule, so the upper arm always reads a little inside
+		float ArmTorsoPenetration(const Skinning::ISkeletonPose& pose, int32 arm) const
+		{
+			constexpr float UPPER_ARM_RADIUS = 0.045f; // Metres, as the doll file's upper arm capsule
+			constexpr float FOREARM_RADIUS = 0.035f;   // Metres, as the doll file's forearm capsule
+			int32 nBones = pose.BoneCount();
+			const int32 chain[3] = { shoulderBones[arm], elbowBones[arm], handBones[arm] };
+			for (int32 b : chain) if (b < 0 || b >= nBones) return 0.0f;
+			Vec3 pts[3] = { pose.GetBoneWorld(chain[0]).GetPosition(), pose.GetBoneWorld(chain[1]).GetPosition(), pose.GetBoneWorld(chain[2]).GetPosition() };
+			auto& rigSettings = config.doll.weaponRig;
+			float worst = -1.0e3f;
+			for (int32 i = 0; i < rigSettings.capsuleCount; i++)
+			{
+				auto& c = rigSettings.capsules[i];
+				auto& cb = capsuleBones[i];
+				if (c.part != EBodyPart::Pelvis && c.part != EBodyPart::Torso) continue;
+				if (cb.from < 0 || cb.to < 0 || cb.from >= nBones || cb.to >= nBones) continue;
+				Vec3 a = pose.GetBoneWorld(cb.from).GetPosition() + c.fromOffset;
+				Vec3 z = pose.GetBoneWorld(cb.to).GetPosition() + c.toOffset;
+				float upper = c.radius + UPPER_ARM_RADIUS - SegmentSegmentDistance(pts[0], pts[1], a, z);
+				float fore = c.radius + FOREARM_RADIUS - SegmentSegmentDistance(pts[1], pts[2], a, z);
+				worst = max(worst, max(upper, fore));
+			}
+			return worst > -1.0e2f ? worst : 0.0f;
+		}
+
+		// Moves one gripping arm so its hand takes handInModel, with the elbow bent towards poleInModel, both in model space
+		void SolveArmToHandPole(Skinning::ISkeletonPose& pose, int32 arm, cr_m4x4 handInModel, cr_vec3 poleInModel)
+		{
+			const int32 chain[3] = { shoulderBones[arm], elbowBones[arm], handBones[arm] };
+			int32 nBones = pose.BoneCount();
+			std::vector<Matrix4x4> world((size_t)nBones, Matrix4x4::Identity());
+			for (int32 b = 0; b < nBones; b++) world[(size_t)b] = pose.GetBoneWorld(b);
+			SolveTwoBoneInWorld(pose, world, chain[0], chain[1], chain[2], handInModel.GetPosition(), poleInModel, 1.0f);
+			Matrix4x4 wanted = handInModel;
+			wanted.SetPosition(world[(size_t)chain[2]].GetPosition());
+			world[(size_t)chain[2]] = wanted;
+			for (int32 k = 0; k < 3; k++)
+			{
+				int32 b = chain[k];
+				int32 parent = pose.Parent(b);
+				Matrix4x4 local = world[(size_t)b];
+				if (parent >= 0 && parent < nBones) local = InvertMatrix(world[(size_t)parent]) * world[(size_t)b];
+				Matrix4x4 underlying = pose.GetBoneLocal(b);
+				if (fabsf(Determinant(underlying)) > 1.0e-12f) pose.SetIKCorrection(b, InvertMatrix(underlying) * local);
+			}
+		}
+
+		// The elbow pole, model space, that bends this arm round the front and outside of her body
+		Vec3 FrontElbowPole(const Skinning::ISkeletonPose& pose, int32 arm, cr_vec3 forward, cr_vec3 left) const
+		{
+			constexpr float POLE_FORWARD = 0.45f; // Metres ahead of the shoulder
+			constexpr float POLE_OUTWARD = 0.35f; // Metres out to the arm's own side
+			constexpr float POLE_DOWN = 0.20f;    // Metres below the shoulder
+			Vec3 shoulder = pose.GetBoneWorld(shoulderBones[arm]).GetPosition();
+			Vec3 outward = arm == 0 ? left : left * -1.0f;
+			return shoulder + forward * POLE_FORWARD + outward * POLE_OUTWARD - Vec3{ 0, 0, POLE_DOWN };
+		}
+
+		// If a gripping arm passes through her torso, bend its elbow round the front, keeping the hand where it is
+		void KeepArmOutOfTorso(Skinning::ISkeletonPose& pose, int32 arm, cr_vec3 forward, cr_vec3 left)
+		{
+			constexpr float UPPER_ARM_NORMAL_OVERLAP = 0.075f; // Metres the upper arm may read inside the chest capsule at the shoulder in a normal guard
+			constexpr float FOREARM_TOLERANCE = 0.005f;        // Metres of forearm overlap ignored
+			float before = ArmTorsoPenetration(pose, arm);
+			if (before <= UPPER_ARM_NORMAL_OVERLAP + FOREARM_TOLERANCE) return;
+			Matrix4x4 hand = pose.GetBoneWorld(handBones[arm]);
+			SolveArmToHandPole(pose, arm, hand, FrontElbowPole(pose, arm, forward, left));
+		}
+
+		// The hand bone transform, model space, that puts this hand's palm point on gripModel with the hand turned as it is now
+		Matrix4x4 HandOnGrip(const Skinning::ISkeletonPose& pose, int32 arm, cr_vec3 gripModel) const
+		{
+			Matrix4x4 hand = pose.GetBoneWorld(handBones[arm]);
+			Vec3 endPos = rig ? rig->Limbs().LimbEndFrame(ArmOf((EWeaponHand)arm)).GetPosition() : Vec3{ 0, 0, 0 };
+			Vec3 palm{ 0, 0, 0 };
+			TransformPosition(hand, endPos, palm);
+			hand.SetPosition(hand.GetPosition() + (gripModel - palm));
+			return hand;
+		}
+
+		// Where this hand's grip is on weaponFrame, in model space
+		bool GripInModel(const WeaponSettings& weapon, int32 arm, cr_m4x4 model, OUT Vec3& gripModel) const
+		{
+			for (int32 j = 0; j < weapon.gripCount; j++)
+			{
+				if (weapon.grips[j].hand != (EWeaponHand)arm) continue;
+				Vec3 inPlacement = WeaponPointAt(weapon, weaponFrame, weapon.grips[j].along);
+				TransformPosition(InvertMatrix(model), inPlacement, gripModel);
+				return true;
+			}
+			return false;
+		}
+
+		// During the recovery walk and the upright rise, a two handed weapon is held by both hands in front of her, not dragged one handed
+		// beside or behind her hip. The weapon keeps its orientation and moves forward until both grips are in front of her chest, then both arms
+		// take their grips with the elbows bent round the front
+		void HoldTwoHandedGripsDuringRecovery(Skinning::ISkeletonPose& pose, cr_m4x4 model, cr_m4x4 bodyToWorld)
+		{
+			auto* weapon = HeldWeapon();
+			if (!weapon || weapon->gripCount < 2 || isWeaponDropped || !rig) return;
+			if (hitRagdollMainHand < 0 || hitRagdollMainHand > 1) return;
+			Vec3 forward{ 1, 0, 0 };
+			Vec3 left{ 0, 1, 0 };
+			if (!BodyAxesInModel(pose, OUT forward, OUT left)) return;
+
+			weaponFrame = InvertMatrix(placement) * weaponWorld;
+
+			constexpr float GRIP_FRONT_CLEARANCE = 0.20f; // Metres ahead of the shoulder midpoint that both grips of a two handed weapon stay during recovery
+			Vec3 chest = (pose.GetBoneWorld(shoulderBones[0]).GetPosition() + pose.GetBoneWorld(shoulderBones[1]).GetPosition()) * 0.5f;
+			float shift = 0.0f;
+			int32 grips = 0;
+			for (int32 i = 0; i < 2; i++)
+			{
+				Vec3 g{ 0, 0, 0 };
+				if (!GripInModel(*weapon, i, model, OUT g)) continue;
+				grips++;
+				shift = max(shift, GRIP_FRONT_CLEARANCE - Dot(g - chest, forward));
+			}
+			if (grips < 2) return;
+
+			if (shift > 0.0f)
+			{
+				Vec3 shiftPlacement{ 0, 0, 0 };
+				TransformDirection(model, forward * shift, shiftPlacement);
+				weaponFrame.SetPosition(weaponFrame.GetPosition() + shiftPlacement);
+				weaponWorld = placement * weaponFrame;
+				if (auto weaponBody = API::ForIBodyComponent::Get(weaponId)) weaponBody->SetModelMatrix(weaponWorld);
+			}
+
+			for (int32 i = 0; i < 2; i++)
+			{
+				Vec3 g{ 0, 0, 0 };
+				if (!GripInModel(*weapon, i, model, OUT g)) continue;
+				if (shoulderBones[i] < 0 || elbowBones[i] < 0 || handBones[i] < 0) continue;
+				Matrix4x4 wanted = HandOnGrip(pose, i, g);
+				SolveArmToHandPole(pose, i, wanted, FrontElbowPole(pose, i, forward, left));
+				isOnGrip[i] = true;
+			}
+			// Keep the drag relative to the main hand where it now holds the weapon, so the next frame starts from here
+			Matrix4x4 mainHandWorld = bodyToWorld * pose.GetBoneWorld(handBones[hitRagdollMainHand]);
+			hitRagdollWeaponLocal = InvertMatrix(mainHandWorld) * weaponWorld;
+		}
+
+		// After a recovery blend, bend any gripping arm that passes through her torso round the front, keeping its hand on the weapon
+		void KeepGrippingArmsOutOfTorso(Skinning::ISkeletonPose& pose)
+		{
+			auto* weapon = HeldWeapon();
+			if (!weapon) return;
+			Vec3 forward{ 1, 0, 0 };
+			Vec3 left{ 0, 1, 0 };
+			if (!BodyAxesInModel(pose, OUT forward, OUT left)) return;
+			for (int32 i = 0; i < 2; i++)
+			{
+				if (!IsGrippingArm(pose, *weapon, i)) continue;
+				KeepArmOutOfTorso(pose, i, forward, left);
+			}
+		}
+
 		// Keeps each gripping hand on the drawn weapon during a handoff blend. The hand's transform in weapon space eases from its transform
 		// relative to the captured weapon into its transform relative to this frame's weapon in the unblended solve.
 		// model and solvedWorld describe the body in placement space and the pose in model space before the blend.
@@ -11228,7 +11441,6 @@ namespace
 			int32 nBones = min(pose.BoneCount(), (int32)ragdollRecoverFrom.size());
 			if ((int32)solvedWorld.size() < pose.BoneCount()) return;
 
-			constexpr float LATE_GRIP_START = 0.60f; // Share of the blend after which a deliberately released ragdoll off-hand eases back onto its grip
 			float t = 1.0f - Maths::SmoothStep01(ragdollRecoverWeight); // 0 at the captured pose, 1 when the blend has finished
 			Matrix4x4 drawnWeapon = placement * weaponFrame;
 			Matrix4x4 bodyToWorld = placement * model;
@@ -11249,10 +11461,22 @@ namespace
 				}
 				else
 				{
-					// Deliberately released off-hand returning from ragdoll drag: close onto the grip over the end of the blend
-					if (t <= LATE_GRIP_START) continue;
-					float late = Maths::SmoothStep01((t - LATE_GRIP_START) / (1.0f - LATE_GRIP_START));
-					wanted = BlendRigid(pose.GetBoneWorld(hand), solvedWorld[(size_t)hand], late);
+					// Off-hand that was free at capture, from an older recovery: take it to its grip round the front of her body, not across behind her
+					Vec3 forward{ 1, 0, 0 };
+					Vec3 left{ 0, 1, 0 };
+					Vec3 grip{ 0, 0, 0 };
+					if (!BodyAxesInModel(pose, OUT forward, OUT left) || !GripInModel(*weapon, i, model, OUT grip)) continue;
+					Matrix4x4 capturedToModel = InvertMatrix(ragdollRecoverStartBodyToWorld) * ragdollCaptureModelToWorld;
+					Vec3 start = (capturedToModel * ragdollRecoverFrom[(size_t)hand]).GetPosition();
+					Vec3 chest = (pose.GetBoneWorld(shoulderBones[0]).GetPosition() + pose.GetBoneWorld(shoulderBones[1]).GetPosition()) * 0.5f;
+					constexpr float WAYPOINT_FRONT = 0.30f;   // Metres ahead of the shoulder midpoint of the point the free hand passes in front of her chest
+					constexpr float WAYPOINT_OUTWARD = 0.10f; // Metres to the hand's own side of that point
+					Vec3 outward = i == 0 ? left : left * -1.0f;
+					Vec3 waypoint = chest + forward * WAYPOINT_FRONT + outward * WAYPOINT_OUTWARD;
+					Vec3 target = t < 0.5f ? Lerp(start, waypoint, Maths::SmoothStep01(t / 0.5f)) : Lerp(waypoint, grip, Maths::SmoothStep01((t - 0.5f) / 0.5f));
+					wanted = HandOnGrip(pose, i, target);
+					SolveArmToHandPole(pose, i, wanted, FrontElbowPole(pose, i, forward, left));
+					continue;
 				}
 				SolveArmToHand(pose, i, wanted);
 			}
@@ -14945,6 +15169,11 @@ namespace
 			ff.placementToWorld = placement;
 			ff.lastModelToPlacement = lastModel;
 			ff.recoverStartBody = ragdollRecoverStartBodyToWorld;
+			for (int32 i = 0; i < 2; i++)
+			{
+				ff.onGrip[i] = isOnGrip[i] ? 1 : 0;
+				ff.captureWasOnGrip[i] = ragdollCaptureWasOnGrip[i] ? 1 : 0;
+			}
 			ff.poseBodyAnkles[0] = feetAnkles[0];
 			ff.poseBodyAnkles[1] = feetAnkles[1];
 

@@ -1094,6 +1094,10 @@ namespace Rococo::Animatrix
 					AppendFloatAttr(b, "SwingSpeed", ff.swingSpeed);
 					AppendFloatAttr(b, "Slide", ff.slide);
 					AppendFloatAttr(b, "GripSlide", ff.gripSlide);
+					b.AddAtomicAttribute("OnGripLeft", ff.onGrip[0]);
+					b.AddAtomicAttribute("OnGripRight", ff.onGrip[1]);
+					b.AddAtomicAttribute("CaptureOnGripLeft", ff.captureWasOnGrip[0]);
+					b.AddAtomicAttribute("CaptureOnGripRight", ff.captureWasOnGrip[1]);
 					AppendFloatAttr(b, "Lunge", ff.lunge);
 
 					b.AddAtomicAttribute("Entry", ff.attackEntry);
@@ -1440,6 +1444,10 @@ namespace Rococo::Animatrix
 									ff.swingSpeed = ParseFloatAttr(pdir, "SwingSpeed", 1.0f);
 									ff.slide = ParseFloatAttr(pdir, "Slide", 0.0f);
 									ff.gripSlide = ParseFloatAttr(pdir, "GripSlide", 0.0f);
+									ff.onGrip[0] = ParseIntAttr(pdir, "OnGripLeft", -1);
+									ff.onGrip[1] = ParseIntAttr(pdir, "OnGripRight", -1);
+									ff.captureWasOnGrip[0] = ParseIntAttr(pdir, "CaptureOnGripLeft", -1);
+									ff.captureWasOnGrip[1] = ParseIntAttr(pdir, "CaptureOnGripRight", -1);
 									ff.lunge = ParseFloatAttr(pdir, "Lunge", 0.0f);
 
 									ff.attackEntry = ParseIntAttr(pdir, "Entry", 0);

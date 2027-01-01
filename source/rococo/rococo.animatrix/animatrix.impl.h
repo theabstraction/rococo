@@ -841,6 +841,8 @@ namespace Rococo::Animatrix
 		Vec3 stanceRearFoot{ 0.0f, 0.0f, 0.0f };
 		Vec3 poseBodyAnkles[2] = { Vec3{ 0.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 0.0f } }; // Where PoseBody last put her ankles, model space
 		Vec3 walkerAnkles[2] = { Vec3{ 0.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 0.0f } };   // Walker ankle targets, world
+		int32 onGrip[2] = { 0, 0 };            // 1 when that hand, left then right, holds its grip of the weapon as drawn
+		int32 captureWasOnGrip[2] = { 0, 0 };  // 1 when that hand held its grip when the recovery blend pose was captured
 	};
 
 	struct CombatFrameHeader
