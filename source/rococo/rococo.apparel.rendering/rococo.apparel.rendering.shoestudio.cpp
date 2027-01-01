@@ -317,6 +317,7 @@ namespace Rococo::Apparel
 
 				pose->ClearIKCorrections();
 				bindHeelLift = shoeGeometry->PoseBindFeetForHeel(*pose);
+				shoeGeometry->MoveLegsToHeeledFeet(*pose);
 				shoeGeometry->BendFeetAtAnkle(*pose, footBend);
 				shoeGeometry->SeatHeeledToes(*pose);
 				skeleton->MarkPaletteStale();

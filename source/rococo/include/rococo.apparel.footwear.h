@@ -160,6 +160,9 @@ namespace Rococo::Apparel
 		// Moves the ball bones of feet pitched for a heeled shoe back along the foot, by how far pitching the foot about the ball on the floor carried the ball joint forward,
 		// so the toes stay over the front of the sole instead of moving past it and sinking into it. Call it after the feet were pitched, by PoseBindFeetForHeel or by the walker. Does nothing for flat styles
 		virtual void SeatHeeledToes(Dolls::Skinning::ISkeletonPose& pose) const = 0;
+		// For the Shoe Design stage, after PoseBindFeetForHeel: moves each whole leg, from the first bone of its chain in the doll file, by the displacement of its ankle,
+		// leaving the foot and its toes where they are posed, so the leg and the foot meet at the ankle. Does nothing for flat styles
+		virtual void MoveLegsToHeeledFeet(Dolls::Skinning::ISkeletonPose& pose) const = 0;
 		// The mesh as posed last, or in the bind pose when it has not been posed since it was built or its appearance changed.
 		// Both sides of every triangle, front then back. positions and normals: count corners. uvs, isUpper (1 upper, 0 sole), gloss and ao: count corners
 		virtual void GetDrawMesh(OUT const Vec3*& positions, OUT const Vec3*& normals, OUT int32& count) const = 0;

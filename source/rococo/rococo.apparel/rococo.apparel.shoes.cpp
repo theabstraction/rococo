@@ -37,8 +37,8 @@ namespace Rococo::Apparel
 		constexpr float SOLE_MARGIN = 0.004f;      // How far the sole stands out past the foot, metres
 
 
-		// The last bone named in a chain of the doll file, names separated by spaces or commas. -1 if none is in the skeleton
-		int32 LastBoneOfChain(ArrayInternal<Dolls::Geometry::Bone> bones, cstr chain)
+		// The last bone named in a chain of the doll file, names separated by spaces or commas, or the first when firstOnly is true. -1 if none is in the skeleton
+		int32 LastBoneOfChain(ArrayInternal<Dolls::Geometry::Bone> bones, cstr chain, bool firstOnly = false)
 		{
 			int32 last = -1;
 			cstr p = chain ? chain : "";
@@ -59,6 +59,7 @@ namespace Rococo::Apparel
 						if (boneName && Strings::EqI(boneName, name))
 						{
 							last = (int32)i;
+							if (firstOnly) return last;
 							break;
 						}
 					}
@@ -121,6 +122,7 @@ namespace Rococo::Apparel
 		struct FootGeometry
 		{
 			int32 footBone = -1;
+			int32 legBone = -1;             // First bone of the leg chain of the doll file, which the Shoe Design stage moves with a heeled foot
 			int32 ballBone = -1;            // Child of footBone furthest from it across the floor, or -1 if none
 			Vec3 ankleBindOrigin{ 0, 0, 0 };
 			Vec3 ballBindOrigin{ 0, 0, 0 };
@@ -6825,6 +6827,7 @@ namespace Rococo::Apparel
 					FootGeometry& foot = feet[side];
 					foot = FootGeometry();
 					foot.footBone = LastBoneOfChain(bones, side == 0 ? doll.leftLeg : doll.rightLeg);
+					foot.legBone = LastBoneOfChain(bones, side == 0 ? doll.leftLeg : doll.rightLeg, true);
 					if (foot.footBone < 0)
 					{
 						Throw(0, "The shoes of the body %s: the %s foot bone was not found: no bone of the (%s %s) chain is in her skeleton. Name the %s leg bones, hip to ankle, in (%s ...) of the doll file", subModel->Name(), side == 0 ? "left" : "right", side == 0 ? "LeftLeg" : "RightLeg", side == 0 ? doll.leftLeg : doll.rightLeg, side == 0 ? "left" : "right", side == 0 ? "LeftLeg" : "RightLeg");
@@ -7072,6 +7075,44 @@ namespace Rococo::Apparel
 				extraLift = max(extraLift, f.ankleRiseZ);
 			}
 			return extraLift;
+		}
+
+		void MoveLegsToHeeledFeet(Dolls::Skinning::ISkeletonPose& dollPose) const override
+		{
+			if (!isBuilt || settings.upperStyle != EShoeUpperStyle::HeeledShoe) return;
+			int32 boneCount = dollPose.BoneCount();
+			for (int32 side = 0; side < 2; side++)
+			{
+				const FootGeometry& f = feet[side];
+				int32 foot = f.footBone;
+				int32 leg = f.legBone;
+				if (foot < 0 || foot >= boneCount || leg < 0 || leg >= foot) continue;
+
+				// Only move a leg that carries this foot
+				int32 ancestor = dollPose.Parent(foot);
+				while (ancestor >= 0 && ancestor != leg) ancestor = dollPose.Parent(ancestor);
+				if (ancestor != leg) continue;
+
+				// Where the leg as it is now carries the ankle joint of the bind pose, and where the heeled foot has taken it
+				int32 parent = dollPose.Parent(foot);
+				Vec3 legAnkle = TransformPosition(dollPose.GetSkinMatrix(parent), dollPose.BindOrigin(foot));
+				Matrix4x4 footWorld = dollPose.GetBoneWorld(foot);
+				Vec3 delta = footWorld.GetPosition() - legAnkle;
+
+				// Translate the whole leg, so the knee stays as smooth as the ankle and the shin stays upright
+				Matrix4x4 legWorld = dollPose.GetBoneWorld(leg);
+				Matrix4x4 movedLeg = legWorld;
+				movedLeg.SetPosition(legWorld.GetPosition() + delta);
+				Matrix4x4 correction = Matrix4x4::Identity();
+				if (!dollPose.TryGetIKCorrection(leg, OUT correction)) correction = Matrix4x4::Identity();
+				dollPose.SetIKCorrection(leg, correction * InvertMatrix(legWorld) * movedLeg);
+
+				// The leg carried the foot with it: put the foot back on the shoe, with its toes
+				Matrix4x4 carriedFoot = dollPose.GetBoneWorld(foot);
+				correction = Matrix4x4::Identity();
+				if (!dollPose.TryGetIKCorrection(foot, OUT correction)) correction = Matrix4x4::Identity();
+				dollPose.SetIKCorrection(foot, correction * InvertMatrix(carriedFoot) * footWorld);
+			}
 		}
 
 		void BendFeetAtAnkle(Dolls::Skinning::ISkeletonPose& dollPose, Degrees bend) override
