@@ -586,6 +586,7 @@ namespace
 		float recoilSlide = 0;
 		char lastEvent[96] = { 0 };      // The last parry or hit, kept by the stage the app made
 		float dummyDistance = -1;   // Set by the panel, kept when the scene is built again. Below 0 is the weapons file's
+		bool dummyMovedForOneHanded = false; // The default dummy distance follows the one handed guard margin, until another weapon restores it
 		bool isDummyMoving = false;
 		bool hasDummyMotionSet = false;
 		Combat::TargetSpotIndex gazeSpot;
@@ -1875,7 +1876,13 @@ namespace
 			Deprecate(dummyId);
 			if (host || dummyMode != ESparringMode::Dummy) return;
 			dummy = CreateAttackDummy(Weapons().dummy);
+			dummyMovedForOneHanded = false;
 			if (dummyDistance >= 0) dummy->SetDistance(dummyDistance);
+			else if (OneHandedGuardMargin() > 0.0f)
+			{
+				dummy->SetDistance(DefaultDummyDistance());
+				dummyMovedForOneHanded = true;
+			}
 			if (hasDummyMotionSet) dummy->SetMoving(isDummyMoving);
 			dummy->Reset();
 			BuildDummyMesh();
@@ -2563,14 +2570,22 @@ namespace
 			return (step > 0.05f ? step : FALLBACK_STEP) * LegStrideScale();
 		}
 
+		// Extra guard distance for a one handed weapon, from the grips of the weapon, metres. Two handed weapons, staffs and fists keep the shared spacing
+		float OneHandedGuardMargin() const
+		{
+			auto* weapon = Weapon();
+			return weapon && !weapon->isUnarmed && weapon->gripCount == 1 ? Weapons().exchange.oneHandedGuardMargin : 0.0f;
+		}
+
 		// Guard distance of this fighter, paces beyond her measured standing reach, weapon or fists and kicks included, metres.
 		// The reach is to the target spot, as the withdrawal measures to the chest. Until her reach is measured, the authored guard distance
 		float WeaponGuardStandOffDistance(float paces) const
 		{
-			if (measuredReach > 0.0f) return measuredReach + max(0.0f, paces) * PaceLength();
+			float margin = OneHandedGuardMargin();
+			if (measuredReach > 0.0f) return measuredReach + max(0.0f, paces) * PaceLength() + margin;
 			auto* weapon = Weapon();
 			if (!weapon || weapon->isUnarmed) return max(1.15f, min(Weapons().exchange.standOffDistance, 1.30f));
-			return max(Weapons().exchange.standOffDistance, WeaponTipAheadAtGuard() + 0.75f);
+			return max(Weapons().exchange.standOffDistance, WeaponTipAheadAtGuard() + 0.75f) + margin;
 		}
 
 		float PairMinRestDistance() const
@@ -2631,6 +2646,18 @@ namespace
 			exchange->SetSettings(ex);
 		}
 
+		// The dummy's distance when the panel has not set one, metres. A one handed weapon starts out of measure, as the two fighters of the Opponent mode do
+		float DefaultDummyDistance() const
+		{
+			float d = Weapons().dummy.distance;
+			if (OneHandedGuardMargin() > 0.0f)
+			{
+				constexpr float START_BEYOND_GUARD = 0.30f; // Metres beyond the nearer edge of the guard band, as OpponentDistance starts
+				d = max(d, PairGuardStandOffDistance() + START_BEYOND_GUARD);
+			}
+			return d;
+		}
+
 		void SyncSpacingForWeapons()
 		{
 			SyncExchangeStandOff();
@@ -2638,6 +2665,17 @@ namespace
 			if (!host && dummyMode == ESparringMode::Opponent && dummyDistance < 0.0f)
 			{
 				PlaceFighters();
+			}
+			if (!host && dummy && dummyId && dummyDistance < 0.0f)
+			{
+				float d = DefaultDummyDistance();
+				if (fabsf(dummy->Distance() - d) > 0.0001f && (OneHandedGuardMargin() > 0.0f || dummyMovedForOneHanded))
+				{
+					dummy->SetDistance(d);
+					auto dummyBody = API::ForIBodyComponent::Get(dummyId);
+					if (dummyBody) dummyBody->SetModelMatrix(dummy->DummyToWorld());
+				}
+				dummyMovedForOneHanded = OneHandedGuardMargin() > 0.0f;
 			}
 		}
 

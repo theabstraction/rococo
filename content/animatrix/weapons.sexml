@@ -383,6 +383,7 @@
 	(StandOffDistance 1.8)    // And until she is this far from the dummy's chest, metres. Used only while her reach has not been measured
 	(GuardPacesMin 1.0)       // The guard stands this many paces beyond the longer measured reach of the two, weapon included. A pace is her attacking step, StepDistance, scaled by her leg
 	(GuardPacesMax 2.0)       // After a sequence she withdraws to this many paces beyond that reach, and never backpedals further
+	(OneHandedGuardMargin 0.90) // Extra metres, about three feet, beyond the guard band for a one handed weapon: she starts and withdraws out of measure and closes in to attack. 0 gives the shared spacing
 	(RagdollSportSeconds 0.10) // The other fighter down in a ragdoll longer than this, the victor walks back to the safe distance and holds, seconds
 	(SportWalkSpeed 1.2)      // Her pace walking back then, a normal walk, metres a second
 	(SportGestureSeconds 1.4) // The friendly gesture she makes at the safe distance while the other is still down, seconds

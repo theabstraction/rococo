@@ -2269,6 +2269,7 @@ namespace
 			else if (Eq(name, "StandOffDistance")) x.standOffDistance = max(0.0f, GetFloat(a));
 			else if (Eq(name, "GuardPacesMin")) x.guardPacesMin = clamp(GetFloat(a), 0.0f, 6.0f);
 			else if (Eq(name, "GuardPacesMax")) x.guardPacesMax = clamp(GetFloat(a), 0.0f, 6.0f);
+			else if (Eq(name, "OneHandedGuardMargin")) x.oneHandedGuardMargin = clamp(GetFloat(a), 0.0f, 2.0f);
 			else if (Eq(name, "RagdollSportSeconds")) x.ragdollSportSeconds = clamp(GetFloat(a), 0.0f, 10.0f);
 			else if (Eq(name, "SportWalkSpeed")) x.sportWalkSpeed = clamp(GetFloat(a), 0.2f, 3.0f);
 			else if (Eq(name, "SportGestureSeconds")) x.sportGestureSeconds = clamp(GetFloat(a), 0.2f, 5.0f);

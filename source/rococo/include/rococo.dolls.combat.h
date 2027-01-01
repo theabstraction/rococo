@@ -229,6 +229,7 @@ namespace Rococo::Dolls::Combat
 		float standOffDistance = 1.8f;   // And until she is at least this far from the target, along her facing, metres. The host sets it from her measured reach
 		float guardPacesMin = 1.0f;      // The guard stands at least this many paces beyond the longer measured reach of the two fighters, a pace being her attacking step
 		float guardPacesMax = 2.0f;      // And after a sequence she withdraws to at most this many paces beyond it, and does not backpedal further
+		float oneHandedGuardMargin = 0.90f; // Extra metres beyond her reach and guard paces for a one handed weapon, so that she starts and rests out of measure
 		float ragdollSportSeconds = 0.10f; // The other fighter down in a ragdoll longer than this, the victor steps back to a safe distance and holds, seconds
 		float sportWalkSpeed = 1.2f;     // Her pace stepping back then, a normal walk, metres a second
 		float sportGestureSeconds = 1.4f; // The friendly gesture she makes at the safe distance while the other is still down, seconds
