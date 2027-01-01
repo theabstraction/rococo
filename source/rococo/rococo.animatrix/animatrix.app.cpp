@@ -2888,6 +2888,13 @@ namespace
 		case EAnimatrixAction::ButtonsHalterOff:
 		case EAnimatrixAction::ButtonsHalterOn:
 		case EAnimatrixAction::ButtonsHalterAuto:
+		case EAnimatrixAction::BodywearClosureAuto:
+		case EAnimatrixAction::BodywearClosureButtons:
+		case EAnimatrixAction::BodywearClosureZip:
+		case EAnimatrixAction::BodywearClosureNone:
+		case EAnimatrixAction::ZipperMetalBrass:
+		case EAnimatrixAction::ZipperMetalNickel:
+		case EAnimatrixAction::ZipperMetalGunmetal:
 				{
 					StageTelemetry t{};
 					ReadApparelTelemetry(t);
@@ -2926,9 +2933,32 @@ namespace
 				case EAnimatrixAction::ButtonsShirtOn: ar.buttons.shirtFront = true; break;
 				case EAnimatrixAction::ButtonsCollarOff: ar.buttons.collar = false; break;
 				case EAnimatrixAction::ButtonsCollarOn: ar.buttons.collar = true; break;
-				case EAnimatrixAction::ButtonsHalterOff: ar.buttons.halterAuto = false; ar.buttons.halterTop = false; break;
-				case EAnimatrixAction::ButtonsHalterOn: ar.buttons.halterAuto = false; ar.buttons.halterTop = true; break;
-				case EAnimatrixAction::ButtonsHalterAuto: ar.buttons.halterAuto = true; ar.buttons.halterTop = false; break;
+				case EAnimatrixAction::ButtonsHalterOff:
+				case EAnimatrixAction::BodywearClosureNone:
+					ar.buttons.bodywearClosure = ArmourSettings::EBodywearClosure::None;
+					ar.buttons.halterAuto = false;
+					ar.buttons.halterTop = false;
+					break;
+				case EAnimatrixAction::ButtonsHalterOn:
+				case EAnimatrixAction::BodywearClosureButtons:
+					ar.buttons.bodywearClosure = ArmourSettings::EBodywearClosure::Buttons;
+					ar.buttons.halterAuto = false;
+					ar.buttons.halterTop = true;
+					break;
+				case EAnimatrixAction::ButtonsHalterAuto:
+				case EAnimatrixAction::BodywearClosureAuto:
+					ar.buttons.bodywearClosure = ArmourSettings::EBodywearClosure::Auto;
+					ar.buttons.halterAuto = true;
+					ar.buttons.halterTop = false;
+					break;
+				case EAnimatrixAction::BodywearClosureZip:
+					ar.buttons.bodywearClosure = ArmourSettings::EBodywearClosure::Zip;
+					ar.buttons.halterAuto = false;
+					ar.buttons.halterTop = false;
+					break;
+				case EAnimatrixAction::ZipperMetalBrass: ar.buttons.zipperMetal = ArmourSettings::EZipperMetal::Brass; break;
+				case EAnimatrixAction::ZipperMetalNickel: ar.buttons.zipperMetal = ArmourSettings::EZipperMetal::Nickel; break;
+				case EAnimatrixAction::ZipperMetalGunmetal: ar.buttons.zipperMetal = ArmourSettings::EZipperMetal::Gunmetal; break;
 					default: break;
 					}
 					ApplyArmourSettings(ar);
@@ -5090,6 +5120,9 @@ namespace
 			case EAnimatrixSetting::ButtonSize:
 			case EAnimatrixSetting::ButtonSpacing:
 			case EAnimatrixSetting::ButtonShadow:
+			case EAnimatrixSetting::ZipperLength:
+			case EAnimatrixSetting::ZipperPullPosition:
+			case EAnimatrixSetting::ZipperToothSize:
 			{
 				StageTelemetry t{};
 				ReadApparelTelemetry(t);
@@ -5151,6 +5184,9 @@ namespace
 				case EAnimatrixSetting::ButtonSize: ar.buttons.sizeMm = clamp(value, 4.0f, 30.0f); break;
 				case EAnimatrixSetting::ButtonSpacing: ar.buttons.spacingMm = clamp(value, 6.0f, 80.0f); break;
 				case EAnimatrixSetting::ButtonShadow: ar.buttons.shadowStrength = clamp(value, 0.0f, 1.0f); break;
+				case EAnimatrixSetting::ZipperLength: ar.buttons.zipperLengthMm = clamp(value, 60.0f, 450.0f); break;
+				case EAnimatrixSetting::ZipperPullPosition: ar.buttons.zipperPullPosition = clamp(value, 0.0f, 1.0f); break;
+				case EAnimatrixSetting::ZipperToothSize: ar.buttons.zipperToothSizeMm = clamp(value, 2.0f, 8.0f); break;
 				default: break;
 				}
 				ApplyArmourSettings(ar);

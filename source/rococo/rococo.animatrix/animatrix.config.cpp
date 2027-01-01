@@ -740,6 +740,11 @@ namespace
 		ButtonsCollar,
 		ButtonsHalterTop,
 		ButtonsHalterAuto,
+		BodywearClosure,
+		ZipperMetal,
+		ZipperLengthMm,
+		ZipperPullPosition,
+		ZipperToothSizeMm,
 		ButtonShadow,
 		ButtonSizeMm,
 		ButtonSpacingMm,
@@ -818,6 +823,7 @@ namespace
 		{ "ArmourVambrace", EClothingKey::ArmourVambrace },
 		{ "BodywearBackCurve", EClothingKey::BodywearBackCurve },
 		{ "BodywearBriefHeight", EClothingKey::BodywearBriefHeight },
+		{ "BodywearClosure", EClothingKey::BodywearClosure },
 		{ "BodywearCupRadius", EClothingKey::BodywearCupRadius },
 		{ "BodywearExtrusionMm", EClothingKey::BodywearExtrusionMm },
 		{ "BodywearGloss", EClothingKey::BodywearGloss },
@@ -903,6 +909,10 @@ namespace
 		{ "UpperGloss", EClothingKey::UpperGloss },
 		{ "WellingtonToeCap", EClothingKey::WellingtonToeCap },
 		{ "WellingtonToeCapThickness", EClothingKey::WellingtonToeCapThickness },
+		{ "ZipperLengthMm", EClothingKey::ZipperLengthMm },
+		{ "ZipperMetal", EClothingKey::ZipperMetal },
+		{ "ZipperPullPosition", EClothingKey::ZipperPullPosition },
+		{ "ZipperToothSizeMm", EClothingKey::ZipperToothSizeMm },
 	};
 
 	EClothingKey LookupClothingKey(cstr name)
@@ -930,6 +940,47 @@ namespace
 			if (clothingKey == EClothingKey::ButtonShadow)
 			{
 				clothing.armour.buttons.shadowStrength = clamp(GetFloat(a), 0.0f, 1.0f);
+				clothing.hasArmour = true;
+				continue;
+			}
+			if (clothingKey == EClothingKey::BodywearClosure)
+			{
+				cstr value = GetString(a);
+				auto& btn = clothing.armour.buttons;
+				if (Eq(value, "Auto")) { btn.bodywearClosure = Animatrix::ArmourSettings::EBodywearClosure::Auto; btn.halterAuto = true; btn.halterTop = false; }
+				else if (Eq(value, "Buttons")) { btn.bodywearClosure = Animatrix::ArmourSettings::EBodywearClosure::Buttons; btn.halterAuto = false; btn.halterTop = true; }
+				else if (Eq(value, "Zip")) { btn.bodywearClosure = Animatrix::ArmourSettings::EBodywearClosure::Zip; btn.halterAuto = false; btn.halterTop = false; }
+				else if (Eq(value, "None")) { btn.bodywearClosure = Animatrix::ArmourSettings::EBodywearClosure::None; btn.halterAuto = false; btn.halterTop = false; }
+				else ThrowSex(d.S(), "BodywearClosure must be Auto, Buttons, Zip or None");
+				clothing.hasArmour = true;
+				continue;
+			}
+			if (clothingKey == EClothingKey::ZipperMetal)
+			{
+				cstr value = GetString(a);
+				auto& btn = clothing.armour.buttons;
+				if (Eq(value, "Brass")) btn.zipperMetal = Animatrix::ArmourSettings::EZipperMetal::Brass;
+				else if (Eq(value, "Nickel")) btn.zipperMetal = Animatrix::ArmourSettings::EZipperMetal::Nickel;
+				else if (Eq(value, "Gunmetal")) btn.zipperMetal = Animatrix::ArmourSettings::EZipperMetal::Gunmetal;
+				else ThrowSex(d.S(), "ZipperMetal must be Brass, Nickel or Gunmetal");
+				clothing.hasArmour = true;
+				continue;
+			}
+			if (clothingKey == EClothingKey::ZipperLengthMm)
+			{
+				clothing.armour.buttons.zipperLengthMm = clamp(GetFloat(a), 60.0f, 450.0f);
+				clothing.hasArmour = true;
+				continue;
+			}
+			if (clothingKey == EClothingKey::ZipperPullPosition)
+			{
+				clothing.armour.buttons.zipperPullPosition = clamp(GetFloat(a), 0.0f, 1.0f);
+				clothing.hasArmour = true;
+				continue;
+			}
+			if (clothingKey == EClothingKey::ZipperToothSizeMm)
+			{
+				clothing.armour.buttons.zipperToothSizeMm = clamp(GetFloat(a), 2.0f, 8.0f);
 				clothing.hasArmour = true;
 				continue;
 			}
@@ -1451,6 +1502,11 @@ namespace
 						buttons.halterAuto = Eq(GetString(*autoAttribute), "true");
 					}
 					if (Eq(value, "auto")) buttons.halterAuto = true;
+					if (!d.FindAttributeByName("BodywearClosure"))
+					{
+						buttons.bodywearClosure = buttons.halterAuto ? Animatrix::ArmourSettings::EBodywearClosure::Auto
+							: (buttons.halterTop ? Animatrix::ArmourSettings::EBodywearClosure::Buttons : Animatrix::ArmourSettings::EBodywearClosure::None);
+					}
 					clothing.hasArmour = true;
 				}
 				break;
@@ -2752,6 +2808,9 @@ namespace Rococo::Animatrix
 	{ "Button size", "Diameter of the garment buttons (4 to 30 mm, default 11)." },
 	{ "Button spacing", "Centre spacing of neighbouring garment buttons (6 to 80 mm, default 28)." },
 	{ "Button shadow", "Soft contact shadow on the fabric around each button (0% off to 100%, default 35%). Direct light is darkened much less than ambient light." },
+	{ "Zip length", "Target length of the concealed centre-back leotard zipper from the top of the collar downwards (60 to 450 mm, default 260)." },
+	{ "Pull position", "Position of the zipper pull along the centre-back closure (0% at the top to 100% at the bottom, default 0%)." },
+	{ "Zip tooth size", "Pitch of the interlocking metal zipper teeth shown in the narrow concealed slit (2.0 to 8.0 mm, default 4.0)." },
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");
@@ -3410,6 +3469,28 @@ namespace Rococo::Animatrix
 		AppendNumber(b, "ButtonSizeMm", btn.sizeMm);
 		AppendNumber(b, "ButtonSpacingMm", btn.spacingMm);
 		AppendNumber(b, "ButtonShadow", btn.shadowStrength);
+		{
+			cstr closureName = "Auto";
+			switch (btn.bodywearClosure)
+			{
+			case Animatrix::ArmourSettings::EBodywearClosure::Buttons: closureName = "Buttons"; break;
+			case Animatrix::ArmourSettings::EBodywearClosure::Zip:     closureName = "Zip"; break;
+			case Animatrix::ArmourSettings::EBodywearClosure::None:    closureName = "None"; break;
+			default:                                                   closureName = "Auto"; break;
+			}
+			b.AddAtomicAttribute("BodywearClosure", closureName);
+			cstr metalName = "Brass";
+			switch (btn.zipperMetal)
+			{
+			case Animatrix::ArmourSettings::EZipperMetal::Nickel:   metalName = "Nickel"; break;
+			case Animatrix::ArmourSettings::EZipperMetal::Gunmetal: metalName = "Gunmetal"; break;
+			default:                                                metalName = "Brass"; break;
+			}
+			b.AddAtomicAttribute("ZipperMetal", metalName);
+			AppendNumber(b, "ZipperLengthMm", btn.zipperLengthMm);
+			AppendNumber(b, "ZipperPullPosition", btn.zipperPullPosition);
+			AppendNumber(b, "ZipperToothSizeMm", btn.zipperToothSizeMm);
+		}
 		char btnHex[16];
 		SafeFormat(btnHex, "#%02X%02X%02X", btn.colour.red, btn.colour.green, btn.colour.blue);
 		b.AddStringLiteral("ButtonColour", btnHex);

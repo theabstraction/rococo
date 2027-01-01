@@ -45,6 +45,13 @@ namespace
 	constexpr int32 CALLS_BETWEEN_RETRIES = 60;  // Updates or builds between retries after the generator fails
 	constexpr cstr BUTTON_COMPUTE_SHADER = "!shaders/compiled/buttons.cs";
 	constexpr cstr BUTTON_PIXEL_SHADER = "!shaders/compiled/g.buttons.ps";
+	constexpr cstr ZIPPER_PIXEL_SHADER = "!shaders/compiled/g.zipper.ps";
+	constexpr float ZIPPER_STEP = 0.008f;         // Metres between bound samples along the centre-back zipper
+	constexpr int32 ZIPPER_MAX_SAMPLES = 64;      // Most samples along one concealed zipper strip
+	constexpr float ZIPPER_OUTER_LIFT = 0.00025f; // Metres off the leotard at the outer strip edge (nearly flush)
+	constexpr float ZIPPER_LIP_LIFT = 0.00135f;   // Metres off the leotard at the raised folded fabric lips
+	constexpr float ZIPPER_CLEFT_LIFT = 0.00075f; // Metres off the leotard in the recessed central tooth slit
+	constexpr int32 ZIPPER_COLUMNS = 5;           // Outer-left, lip-left, centre, lip-right, outer-right (4 quads across)
 
 	[[nodiscard]] Vec3 ButtonNormalize(Vec3 v, Vec3 fallback)
 	{
@@ -299,30 +306,51 @@ namespace
 			if (!hasMesh) return;
 			ButtonTextureCache& cache = ButtonCache();
 			sectionBound = false;
-			buildStage = "binding the button textures";
-			RAL::RALMeshSection section{};
-			section.firstVertex = 0;
-			section.vertexCount = (uint32)indices.size();
-			if (!TexturesReady(cache))
+			RAL::RALMeshSection sections[2]{};
+			uint32 sectionCount = 0;
+
+			const bool hasButtons = zipperVertexStart > 0;
+			const bool hasZipper = zipperVertexCount > 0;
+			if (!hasButtons && !hasZipper) return;
+
+			if (hasButtons)
 			{
-				// Keep the entity in the scene list, but draw nothing in any pass until the image exists
-				section.isHidden = true;
-				platform.graphics.renderer.Meshes().SetMeshSections(meshId, &section, 1);
-				return;
+				buildStage = "binding the button textures";
+				RAL::RALMeshSection& s = sections[sectionCount++];
+				s.firstVertex = 0;
+				s.vertexCount = zipperVertexStart;
+				if (!TexturesReady(cache))
+				{
+					s.isHidden = true;
+				}
+				else
+				{
+					s.colour = cache.colour;
+					s.normal = cache.normal;
+					buildStage = "loading g.buttons.ps";
+					loadingPixelShader = true;
+					s.psAmbientShader = platform.graphics.renderer.Shaders().CreatePixelShader(BUTTON_PIXEL_SHADER);
+					if (!s.psAmbientShader) Throw(0, "Could not load %s", BUTTON_PIXEL_SHADER);
+					loadingPixelShader = false;
+					s.isAlphaClipped = true;
+				}
 			}
-			section.colour = cache.colour;
-			section.normal = cache.normal;
-			buildStage = "loading g.buttons.ps";
-			loadingPixelShader = true;
-			section.psAmbientShader = platform.graphics.renderer.Shaders().CreatePixelShader(BUTTON_PIXEL_SHADER);
-			if (!section.psAmbientShader) Throw(0, "Could not load %s", BUTTON_PIXEL_SHADER);
-			loadingPixelShader = false;
-			buildStage = "binding the button textures";
-			section.isAlphaClipped = true;
-			// At the draw itself the renderer binds these same slots again, because dolls drawn after the update overwrite t14 and t15
-			platform.graphics.renderer.Meshes().SetMeshSections(meshId, &section, 1);
-			sectionBound = true;
-			BindTextures();
+
+			if (hasZipper)
+			{
+				buildStage = "loading g.zipper.ps";
+				RAL::RALMeshSection& s = sections[sectionCount++];
+				s.firstVertex = zipperVertexStart;
+				s.vertexCount = zipperVertexCount;
+				s.psAmbientShader = platform.graphics.renderer.Shaders().CreatePixelShader(ZIPPER_PIXEL_SHADER);
+				if (!s.psAmbientShader) Throw(0, "Could not load %s", ZIPPER_PIXEL_SHADER);
+				s.isAlphaClipped = false;
+			}
+
+			buildStage = "binding the closure sections";
+			platform.graphics.renderer.Meshes().SetMeshSections(meshId, sections, sectionCount);
+			sectionBound = !hasButtons || TexturesReady(cache);
+			if (hasButtons && TexturesReady(cache)) BindTextures();
 		}
 
 		int32 AddVertex(Vec3 pos, Vec3 nrm, Vec2 uv, const SkinWeights4& w)
@@ -376,9 +404,32 @@ namespace
 			uint8 colour[3] = { 0, 0, 0 };
 		};
 
+		struct ZipperSample
+		{
+			int32 appendage = -1;
+			Vec3 bary{ 1, 0, 0 };
+			Apparel::AttachmentCorner corner[3];
+			float s = 0.0f;
+			float gape = 0.0f;
+		};
+
 		BoundSurface shirtSurface;
 		BoundSurface bodywearSurface;
 		std::vector<ButtonBinding> bindings;
+		std::vector<ZipperSample> zipperSamples;
+		float zipperTotalLength = 0.0f;
+		float zipperPullS = 0.0f;
+		float zipperStripHalfW = 0.009f;
+		float zipperLipHalfW = 0.0022f;
+		float zipperToothPitch = 0.004f;
+		int32 zipperMetalPreset = 0;
+		RGBAb zipperFabricColour{ 26, 26, 30, 255 };
+		float zipperFabricGloss = 0.16f;
+		uint32 zipperVertexStart = 0;
+		uint32 zipperVertexCount = 0;
+		Vec3 zipperPullLocalPos[2] = { Vec3{ 0, 0, 0 }, Vec3{ 0, 0, 0 } };
+		Vec3 zipperPullLocalNrm[2] = { Vec3{ 0, 0, 1 }, Vec3{ 0, 0, 1 } };
+		bool hasZipperPull = false;
 		bool shirtIsCloth = false;
 		Components::ROID placementBody;
 		Apparel::ShirtAttachment bindShirt;
@@ -1105,8 +1156,109 @@ namespace
 
 		static bool HalterButtonsOn(const ArmourSettings::ButtonSettings& b, const ButtonGarment& garment)
 		{
-			return garment.showBodywear && garment.bodywear.style == Apparel::EBodywearStyle::Leotard
-				&& garment.bodywear.leotardNeckline == Apparel::ELeotardNeckline::Halter && (b.halterAuto || b.halterTop);
+			return garment.showBodywear && ResolveBodywearClosure(b, garment.bodywear) == ArmourSettings::EBodywearClosure::Buttons;
+		}
+
+		static bool BodywearZipperOn(const ArmourSettings::ButtonSettings& b, const ButtonGarment& garment)
+		{
+			return garment.showBodywear && ResolveBodywearClosure(b, garment.bodywear) == ArmourSettings::EBodywearClosure::Zip;
+		}
+
+		void PlaceZipper(const ButtonGarment& garment, const ArmourSettings::ButtonSettings& bs, Vec3 axis, float collarTop, Vec3 fwd, Vec3 left)
+		{
+			zipperSamples.clear();
+			zipperTotalLength = 0.0f;
+			hasZipperPull = false;
+
+			const uint32 leotardMask = 1u << 0;
+			const float targetLength = clamp(bs.zipperLengthMm, 60.0f, 450.0f) * 0.001f;
+			Vec3 centre = fwd * Dot(axis, fwd) + left * Dot(axis, left);
+			auto at = [&](float z) { return centre + placementUp * z; };
+
+			// Find the top edge of the centre-back leotard fabric (e.g. top of the turtleneck collar on the neck appendage, or the back neckline)
+			GarmentHit firstHit{};
+			float startZ = collarTop + 0.04f;
+			float minSearchZ = collarTop - 0.35f;
+			for (float z = startZ; z >= minSearchZ; z -= 0.003f)
+			{
+				GarmentHit h = RayGarment(bodywearSurface, at(z) - fwd * 0.22f, fwd, leotardMask, 0.30f);
+				if (h.hit)
+				{
+					firstHit = h;
+					startZ = z;
+					break;
+				}
+			}
+			if (!firstHit.hit)
+			{
+				NotePlacementProblem("zipper (no centre-back leotard surface found)", 0, 1);
+				return;
+			}
+
+			Vec3 hitNormals[ZIPPER_MAX_SAMPLES];
+			Vec3 hitPositions[ZIPPER_MAX_SAMPLES];
+			int32 count = 0;
+
+			auto appendHit = [&](const GarmentHit& h, float arcS)
+			{
+				const Apparel::AttachmentTriangle& tr = bodywearSurface.tris[(size_t)h.triangle];
+				ZipperSample s{};
+				s.appendage = tr.appendage;
+				s.bary = h.bary;
+				for (int32 k = 0; k < 3; k++) s.corner[k] = tr.corner[k];
+				s.s = arcS;
+				zipperSamples.push_back(s);
+				hitPositions[count] = h.pos;
+				hitNormals[count] = h.nrm;
+				count++;
+			};
+
+			appendHit(firstHit, 0.0f);
+			float cumulativeS = 0.0f;
+			Vec3 prevPos = firstHit.pos;
+			float curZ = startZ - ZIPPER_STEP;
+
+			while (count < ZIPPER_MAX_SAMPLES && cumulativeS < targetLength)
+			{
+				GarmentHit h = RayGarment(bodywearSurface, at(curZ) - fwd * 0.22f, fwd, leotardMask, 0.30f);
+				if (!h.hit) break;
+				Vec3 stepVec = h.pos - prevPos;
+				float segLen = sqrtf(Dot(stepVec, stepVec));
+				if (segLen < 0.001f)
+				{
+					curZ -= ZIPPER_STEP;
+					continue;
+				}
+				cumulativeS += segLen;
+				appendHit(h, cumulativeS);
+				prevPos = h.pos;
+				curZ -= ZIPPER_STEP;
+			}
+
+			if (count < 2)
+			{
+				zipperSamples.clear();
+				NotePlacementProblem("zipper (closure run too short)", 0, 1);
+				return;
+			}
+
+			// Local curvature along the back lets the concealed fabric lips gape slightly over curved regions
+			for (int32 i = 0; i < count; i++)
+			{
+				int32 iPrev = i > 0 ? i - 1 : 0;
+				int32 iNext = i + 1 < count ? i + 1 : count - 1;
+				float bend = clamp(1.0f - Dot(hitNormals[iPrev], hitNormals[iNext]), 0.0f, 1.0f);
+				zipperSamples[(size_t)i].gape = clamp(bend * 6.0f, 0.0f, 1.0f);
+			}
+
+			zipperTotalLength = cumulativeS;
+			zipperToothPitch = clamp(bs.zipperToothSizeMm, 2.0f, 8.0f) * 0.001f;
+			zipperStripHalfW = max(0.0090f, zipperToothPitch * 2.2f);
+			zipperLipHalfW = max(0.0018f, zipperToothPitch * 0.50f);
+			zipperMetalPreset = clamp((int32)bs.zipperMetal, 0, 2);
+			zipperPullS = clamp(bs.zipperPullPosition, 0.0f, 1.0f) * max(zipperTotalLength - 0.012f, 0.0f);
+			zipperFabricColour = Apparel::BodywearMaterial(garment.bodywear).colour;
+			zipperFabricGloss = clamp(garment.bodywear.gloss, 0.0f, 1.0f);
 		}
 
 		void PlaceButtons(const ISubModel& body, const DollSettings& doll, const ArmourSettings& settings, const ButtonGarment& garment, Dolls::Skinning::ISkeletonPose* pose)
@@ -1114,6 +1266,11 @@ namespace
 			verts.clear();
 			indices.clear();
 			bindings.clear();
+			zipperSamples.clear();
+			zipperTotalLength = 0.0f;
+			zipperVertexStart = 0;
+			zipperVertexCount = 0;
+			hasZipperPull = false;
 			shirtSurface.tris.clear();
 			bodywearSurface.tris.clear();
 			placementProblem[0] = 0;
@@ -1141,7 +1298,8 @@ namespace
 			bool wantBodywearSleeves = bs.sleeveEnds && (leotardSleeves || (bodysuitSleeves && !shirtOn));
 			bool wantShirt = shirtOn && (bs.shirtFront || (bs.collar && garment.shirt.collar != Apparel::EShirtCollar::None) || wantShirtSleeves);
 			bool wantHalter = HalterButtonsOn(bs, garment);
-			bool wantBodywear = wantHalter || wantBodywearSleeves;
+			bool wantZipper = BodywearZipperOn(bs, garment);
+			bool wantBodywear = wantHalter || wantZipper || wantBodywearSleeves;
 
 			if (!wantShirt && !wantBodywear)
 			{
@@ -1260,10 +1418,11 @@ namespace
 				}
 			}
 
-			if (wantHalter)
+			if (wantHalter || wantZipper)
 			{
 				RemoveArmTriangles(*dresser, body, pose, doll);
-				PlaceHalter(garment, collarAxis, collarTop, keyholeTop, neckBase, spacing, fwd, left);
+				if (wantHalter) PlaceHalter(garment, collarAxis, collarTop, keyholeTop, neckBase, spacing, fwd, left);
+				if (wantZipper) PlaceZipper(garment, bs, collarAxis, collarTop, fwd, left);
 			}
 
 			// Placement is finished; the bindings hold what each frame needs
@@ -1276,47 +1435,115 @@ namespace
 
 		void Upload(Components::ROID bodyId, const ArmourSettings& settings)
 		{
-			if (indices.empty())
+			const bool hasButtons = !indices.empty();
+			const bool hasZipper = zipperSamples.size() >= 2;
+			if (!hasButtons && !hasZipper)
 			{
 				Destroy();
 				return;
 			}
-			EnsureTextures();
-			buildStage = "uploading the button mesh";
+			if (hasButtons) EnsureTextures();
+			buildStage = "uploading the closure mesh";
 			Strings::Format(meshName, "%s.buttons", ownerName.c_str());
 			auto& mb = platform.graphics.meshes;
 			mb.Begin(to_fstring(meshName.c_str()));
-			RGBAb tint = settings.buttons.colour;
-			const ButtonVertex* vertData = verts.data();
-			const int32* indexData = indices.data();
-			for (size_t k = 0, cornerCount = indices.size(); k + 2 < cornerCount; k += 3)
+
+			if (hasButtons)
 			{
-				ObjectVertex ov[3];
-				const ButtonBinding& binding = bindings[k / 6];
-				RGBAb colour = tint;
-				if (binding.seam) colour = RGBAb(binding.colour[0], binding.colour[1], binding.colour[2], 255);
-				for (int32 c = 0; c < 3; c++)
+				RGBAb tint = settings.buttons.colour;
+				const ButtonVertex* vertData = verts.data();
+				const int32* indexData = indices.data();
+				for (size_t k = 0, cornerCount = indices.size(); k + 2 < cornerCount; k += 3)
 				{
-					const ButtonVertex& mv = vertData[indexData[k + (size_t)c]];
-					ov[c].position = mv.pos;
-					ov[c].normal = mv.nrm;
-					ov[c].uv = mv.uv;
-					ov[c].material = MaterialVertexData::Untextured(colour, binding.seam ? 0.2f : 0.72f);
-					ov[c].material.colour = colour;
+					ObjectVertex ov[3];
+					const ButtonBinding& binding = bindings[k / 6];
+					RGBAb colour = tint;
+					if (binding.seam) colour = RGBAb(binding.colour[0], binding.colour[1], binding.colour[2], 255);
+					for (int32 c = 0; c < 3; c++)
+					{
+						const ButtonVertex& mv = vertData[indexData[k + (size_t)c]];
+						ov[c].position = mv.pos;
+						ov[c].normal = mv.nrm;
+						ov[c].uv = mv.uv;
+						ov[c].material = MaterialVertexData::Untextured(colour, binding.seam ? 0.2f : 0.72f);
+						ov[c].material.colour = colour;
+					}
+					mb.AddTriangle(ov[0], ov[1], ov[2]);
 				}
-				mb.AddTriangle(ov[0], ov[1], ov[2]);
 			}
+
+			zipperVertexStart = (uint32)indices.size();
+			zipperVertexCount = 0;
+
+			if (hasZipper)
+			{
+				const float encodedMetalPitch = (float)zipperMetalPreset + zipperToothPitch;
+				const float colT[ZIPPER_COLUMNS] = { -zipperStripHalfW, -zipperLipHalfW, 0.0f, zipperLipHalfW, zipperStripHalfW };
+				const size_t nSamples = zipperSamples.size();
+				auto makeZipVert = [&](float s, float t, float gape) -> ObjectVertex
+				{
+					ObjectVertex ov{};
+					ov.position = Vec3{ 0, 0, 0 };
+					ov.normal = Vec3{ 0, 0, 1 };
+					ov.uv = Vec2{ s, t };
+					uint8 gapeByte = (uint8)clamp((int32)(gape * 255.0f + 0.5f), 0, 255);
+					ov.material.colour = RGBAb(zipperFabricColour.red, zipperFabricColour.green, zipperFabricColour.blue, gapeByte);
+					ov.material.txColourId = TextureSliceId(encodedMetalPitch);
+					ov.material.txNormalId = TextureSliceId(zipperPullS);
+					ov.material.gloss = zipperFabricGloss;
+					return ov;
+				};
+
+				for (size_t r = 0; r + 1 < nSamples; r++)
+				{
+					const ZipperSample& s0 = zipperSamples[r];
+					const ZipperSample& s1 = zipperSamples[r + 1];
+					for (int32 c = 0; c < ZIPPER_COLUMNS - 1; c++)
+					{
+						ObjectVertex tl = makeZipVert(s0.s, colT[c], s0.gape);
+						ObjectVertex tr = makeZipVert(s0.s, colT[c + 1], s0.gape);
+						ObjectVertex bl = makeZipVert(s1.s, colT[c], s1.gape);
+						ObjectVertex br = makeZipVert(s1.s, colT[c + 1], s1.gape);
+						mb.AddTriangle(bl, tr, br);
+						mb.AddTriangle(bl, tl, tr);
+						zipperVertexCount += 6;
+					}
+				}
+
+				// 3D pull slider body (s = -1.5) and hanging tab (s in [-3.5, -2.5])
+				auto addPullBoxVerts = [&](float sBase, bool isTab)
+				{
+					for (int32 f = 0; f < 6; f++)
+					{
+						float u0 = isTab ? -0.5f : 0.0f;
+						float u1 = isTab ? 0.5f : 0.0f;
+						float v0 = isTab ? (sBase - 0.5f) : sBase;
+						float v1 = isTab ? (sBase + 0.5f) : sBase;
+						ObjectVertex tl = makeZipVert(v0, u0, 0.0f);
+						ObjectVertex tr = makeZipVert(v0, u1, 0.0f);
+						ObjectVertex bl = makeZipVert(v1, u0, 0.0f);
+						ObjectVertex br = makeZipVert(v1, u1, 0.0f);
+						mb.AddTriangle(bl, tr, br);
+						mb.AddTriangle(bl, tl, tr);
+						zipperVertexCount += 6;
+					}
+				};
+				addPullBoxVerts(-1.5f, false);
+				addPullBoxVerts(-3.0f, true);
+			}
+
 			mb.End(true, false);
 			mb.SetShadowCasting(to_fstring(meshName.c_str()), true);
-			buildStage = "loading g.buttons.ps and the button vertex shader";
-			loadingPixelShader = true;
-			mb.SetSpecialAmbientShader(to_fstring(meshName.c_str()), "!shaders/compiled/object.vs"_fstring, "!shaders/compiled/g.buttons.ps"_fstring, false);
-			mb.SetSpecialSpotlightShader(to_fstring(meshName.c_str()), "!shaders/compiled/object.vs"_fstring, "!shaders/compiled/g.buttons.ps"_fstring, false);
+			cstr fallbackPs = hasButtons ? BUTTON_PIXEL_SHADER : ZIPPER_PIXEL_SHADER;
+			buildStage = hasButtons ? "loading g.buttons.ps and the button vertex shader" : "loading g.zipper.ps";
+			loadingPixelShader = hasButtons;
+			mb.SetSpecialAmbientShader(to_fstring(meshName.c_str()), "!shaders/compiled/object.vs"_fstring, to_fstring(fallbackPs), false);
+			mb.SetSpecialSpotlightShader(to_fstring(meshName.c_str()), "!shaders/compiled/object.vs"_fstring, to_fstring(fallbackPs), false);
 			loadingPixelShader = false;
-			buildStage = "attaching the button mesh";
+			buildStage = "attaching the closure mesh";
 			AABB bounds;
 			hasMesh = mb.TryGetByName(meshName.c_str(), meshId, bounds);
-			if (!hasMesh) Throw(0, "The mesh builder did not return the uploaded button mesh of %s", ownerName.c_str());
+			if (!hasMesh) Throw(0, "The mesh builder did not return the uploaded closure mesh of %s", ownerName.c_str());
 			BindSection();
 
 			if (!entityId || !platform.world.ECS.IsActive(entityId))
@@ -1334,8 +1561,9 @@ namespace
 			{
 				buttonSkeleton->SharePaletteFrom(Components::ROID());
 			}
-			posedPos.assign(indices.size(), Vec3{ 0, 0, 0 });
-			posedNrm.assign(indices.size(), Vec3{ 0, 0, 1 });
+			size_t totalVerts = (size_t)zipperVertexStart + (size_t)zipperVertexCount;
+			posedPos.assign(totalVerts, Vec3{ 0, 0, 0 });
+			posedNrm.assign(totalVerts, Vec3{ 0, 0, 1 });
 		}
 
 		static Vec3 ButtonMulPoint(const Matrix4x4& m, Vec3 p)
@@ -1490,6 +1718,171 @@ namespace
 				WriteBoundQuad(i, p, ButtonNormalize(n, b.corner[0].normal));
 			}
 
+			hasZipperPull = false;
+			if (!staleGarment && zipperVertexCount > 0 && zipperSamples.size() >= 2)
+			{
+				const size_t nSamples = zipperSamples.size();
+				bool zipAppendagesLoaded = false;
+				const ZipperSample* samples = zipperSamples.data();
+				Vec3 samplePos[ZIPPER_MAX_SAMPLES];
+				Vec3 sampleNrm[ZIPPER_MAX_SAMPLES];
+
+				for (size_t i = 0; i < nSamples; i++)
+				{
+					const ZipperSample& s = samples[i];
+					Dolls::Skinning::ISkeletonPose* pose = bodyPose;
+					if (s.appendage >= 0)
+					{
+						if (!zipAppendagesLoaded)
+						{
+							zipAppendagesLoaded = true;
+							for (int32 ai = 0; ai < Apparel::MAX_DOLL_APPENDAGES; ai++)
+							{
+								Components::ROID id = dresser->AppendageId(ai);
+								if (!id || !platform.world.ECS.IsActive(id)) continue;
+								auto sk = Components::API::ForISkeletonComponent::Get(id);
+								appendagePoses[ai] = sk ? sk->DollPose() : nullptr;
+							}
+						}
+						pose = s.appendage < Apparel::MAX_DOLL_APPENDAGES ? appendagePoses[s.appendage] : nullptr;
+						if (!pose) Throw(0, "The neck of %s has no pose for its zipper", ownerName.c_str());
+					}
+					int32 boneCount = pose->BoneCount();
+					const float bary[3] = { s.bary.x, s.bary.y, s.bary.z };
+					Vec3 p{ 0, 0, 0 };
+					Vec3 n{ 0, 0, 0 };
+					for (int32 k = 0; k < 3; k++)
+					{
+						const Apparel::AttachmentCorner& c = s.corner[k];
+						Vec3 cp{ 0, 0, 0 };
+						Vec3 cn{ 0, 0, 0 };
+						float total = 0.0f;
+						for (int32 j = 0; j < 4; j++)
+						{
+							float w = c.weight[j];
+							if (w <= 0.0f) continue;
+							int32 bone = c.bone[j];
+							if (bone < 0 || bone >= boneCount) Throw(0, "A zipper sample of %s is bound to a bone outside the skeleton", ownerName.c_str());
+							Matrix4x4 m = pose->GetSkinMatrix(bone);
+							cp += ButtonMulPoint(m, c.position) * w;
+							cn += ButtonMulDir(m, c.normal) * w;
+							total += w;
+						}
+						if (total > 1.0e-5f)
+						{
+							float inv = 1.0f / total;
+							cp = cp * inv;
+							cn = cn * inv;
+						}
+						else
+						{
+							cp = c.position;
+							cn = c.normal;
+						}
+						p += cp * bary[k];
+						n += cn * bary[k];
+					}
+					samplePos[i] = p;
+					sampleNrm[i] = ButtonNormalize(n, s.corner[0].normal);
+				}
+
+				const float colT[ZIPPER_COLUMNS] = { -zipperStripHalfW, -zipperLipHalfW, 0.0f, zipperLipHalfW, zipperStripHalfW };
+				const float colLift[ZIPPER_COLUMNS] = { ZIPPER_OUTER_LIFT, ZIPPER_LIP_LIFT, ZIPPER_CLEFT_LIFT, ZIPPER_LIP_LIFT, ZIPPER_OUTER_LIFT };
+
+				Vec3 rowPts[ZIPPER_MAX_SAMPLES][ZIPPER_COLUMNS];
+				Vec3 rowDown[ZIPPER_MAX_SAMPLES];
+				Vec3 rowRight[ZIPPER_MAX_SAMPLES];
+				for (size_t i = 0; i < nSamples; i++)
+				{
+					Vec3 n = sampleNrm[i];
+					Vec3 dRaw = i == 0 ? (samplePos[1] - samplePos[0])
+						: (i + 1 == nSamples ? (samplePos[i] - samplePos[i - 1]) : (samplePos[i + 1] - samplePos[i - 1]));
+					dRaw = dRaw - n * Dot(dRaw, n);
+					Vec3 down = ButtonNormalize(dRaw, -placementUp);
+					Vec3 right = ButtonNormalize(Cross(n, down), Cross(n, -placementUp));
+					rowDown[i] = down;
+					rowRight[i] = right;
+					for (int32 c = 0; c < ZIPPER_COLUMNS; c++)
+					{
+						rowPts[i][c] = samplePos[i] + n * colLift[c] + right * colT[c];
+					}
+				}
+
+				Vec3* outP = posedPos.data() + zipperVertexStart;
+				Vec3* outN = posedNrm.data() + zipperVertexStart;
+				for (size_t r = 0; r + 1 < nSamples; r++)
+				{
+					const Vec3 n0 = sampleNrm[r];
+					const Vec3 n1 = sampleNrm[r + 1];
+					for (int32 c = 0; c < ZIPPER_COLUMNS - 1; c++)
+					{
+						const Vec3 tl = rowPts[r][c];
+						const Vec3 tr = rowPts[r][c + 1];
+						const Vec3 bl = rowPts[r + 1][c];
+						const Vec3 br = rowPts[r + 1][c + 1];
+						outP[0] = bl; outP[1] = tr; outP[2] = br;
+						outN[0] = n1; outN[1] = n0; outN[2] = n1;
+						outP[3] = bl; outP[4] = tl; outP[5] = tr;
+						outN[3] = n1; outN[4] = n0; outN[5] = n0;
+						outP += 6;
+						outN += 6;
+					}
+				}
+
+				// Interpolate frame at zipperPullS for the 3D metal slider body + hanging pull tab
+				size_t seg = 0;
+				while (seg + 2 < nSamples && samples[seg + 1].s < zipperPullS) seg++;
+				float s0 = samples[seg].s;
+				float s1 = samples[seg + 1].s;
+				float frac = s1 > s0 + 1.0e-6f ? clamp((zipperPullS - s0) / (s1 - s0), 0.0f, 1.0f) : 0.0f;
+				Vec3 pullP = samplePos[seg] * (1.0f - frac) + samplePos[seg + 1] * frac;
+				Vec3 pullN = ButtonNormalize(sampleNrm[seg] * (1.0f - frac) + sampleNrm[seg + 1] * frac, sampleNrm[seg]);
+				Vec3 pullD = ButtonNormalize(rowDown[seg] * (1.0f - frac) + rowDown[seg + 1] * frac, rowDown[seg]);
+				pullD = ButtonNormalize(pullD - pullN * Dot(pullD, pullN), pullD);
+				Vec3 pullR = ButtonNormalize(Cross(pullN, pullD), rowRight[seg]);
+
+				auto writeBox = [&](Vec3 centre, Vec3 axR, Vec3 axU, Vec3 axN, float hR, float hU, float hN)
+				{
+					auto emitFace = [&](Vec3 fCentre, Vec3 fu, Vec3 fv, Vec3 fn)
+					{
+						Vec3 bl = fCentre - fu - fv;
+						Vec3 br = fCentre + fu - fv;
+						Vec3 tr = fCentre + fu + fv;
+						Vec3 tl = fCentre - fu + fv;
+						outP[0] = bl; outP[1] = tr; outP[2] = br;
+						outP[3] = bl; outP[4] = tl; outP[5] = tr;
+						for (int32 k = 0; k < 6; k++) outN[k] = fn;
+						outP += 6;
+						outN += 6;
+					};
+					Vec3 r = axR * hR;
+					Vec3 u = axU * hU;
+					Vec3 n = axN * hN;
+					emitFace(centre + n,  r,  u,  axN);
+					emitFace(centre - n, -r,  u, -axN);
+					emitFace(centre + r, -n,  u,  axR);
+					emitFace(centre - r,  n,  u, -axR);
+					emitFace(centre + u,  r, -n,  axU);
+					emitFace(centre - u,  r,  n, -axU);
+				};
+
+				// Slider body sitting proud of the closure cleft
+				Vec3 sliderCentre = pullP + pullN * 0.0026f + pullD * 0.0040f;
+				writeBox(sliderCentre, pullR, -pullD, pullN, 0.0028f, 0.0042f, 0.0016f);
+
+				// Hanging pull tab attached below the slider bridge, angled slightly off the back so it clears the fabric
+				Vec3 tabDir = ButtonNormalize(pullD * 0.96f + pullN * 0.28f, pullD);
+				Vec3 tabN = ButtonNormalize(Cross(tabDir, pullR), pullN);
+				Vec3 tabCentre = pullP + pullN * 0.0044f + pullD * 0.0135f;
+				writeBox(tabCentre, pullR, -tabDir, tabN, 0.0023f, 0.0068f, 0.0007f);
+
+				zipperPullLocalPos[0] = pullP + pullD * 0.0040f;
+				zipperPullLocalNrm[0] = pullN;
+				zipperPullLocalPos[1] = pullP + pullD * 0.0135f;
+				zipperPullLocalNrm[1] = pullN;
+				hasZipperPull = true;
+			}
+
 			if (!staleGarment && !posedPos.empty())
 			{
 				platform.graphics.renderer.Meshes().UpdateDynamicPositionsAndNormals(meshId, posedPos.data(), posedNrm.data(), (uint32)posedPos.size());
@@ -1503,9 +1896,11 @@ namespace
 			ButtonTextureCache& cache = ButtonCache();
 			try
 			{
-				if (!cache.generated) EnsureTextures();
-				if (TexturesReady(cache) != sectionBound) BindSection();
-				else BindTextures();
+				const bool hasButtons = zipperVertexStart > 0;
+				if (hasButtons && !cache.generated) EnsureTextures();
+				bool ready = !hasButtons || TexturesReady(cache);
+				if (ready != sectionBound) BindSection();
+				else if (hasButtons) BindTextures();
 				FollowGarments(bodyId);
 			}
 			catch (IException& ex)
@@ -1546,6 +1941,11 @@ namespace
 			h = Mix(h, (uint32)b.collar);
 			h = Mix(h, (uint32)b.halterTop);
 			h = Mix(h, (uint32)b.halterAuto);
+			h = Mix(h, (uint32)b.bodywearClosure);
+			h = Mix(h, (uint32)b.zipperMetal);
+			h = Mix(h, FloatBits(b.zipperLengthMm));
+			h = Mix(h, FloatBits(b.zipperPullPosition));
+			h = Mix(h, FloatBits(b.zipperToothSizeMm));
 			h = Mix(h, FloatBits(garment.bodywear.extrusionMm));
 			h = Mix(h, FloatBits(garment.bodywear.meshBodysuitThicknessMm));
 			h = Mix(h, FloatBits(garment.shirt.fit));
@@ -1590,14 +1990,15 @@ namespace
 						dresser->InspectClothShirt([&](const Apparel::IClothShirtGeometry& cloth) { mixRevision(cloth.AttachmentRevision()); });
 					}
 				}
-				if (garment.showBodywear && (b.sleeveEnds || HalterButtonsOn(b, garment)))
+				if (garment.showBodywear && (b.sleeveEnds || HalterButtonsOn(b, garment) || BodywearZipperOn(b, garment)))
 				{
 					dresser->InspectBodywear([&](const Apparel::IBodywearGeometry& bodywear) { mixRevision(bodywear.AttachmentRevision()); });
 					h = Mix(h, (uint32)dresser->InspectTights([](const Apparel::ITightsGeometry&) {}));
-					if (HalterButtonsOn(b, garment))
+					if (HalterButtonsOn(b, garment) || BodywearZipperOn(b, garment))
 					{
 						RGBAb c = Apparel::BodywearMaterial(garment.bodywear).colour;
 						h = Mix(h, (uint32)c.red | ((uint32)c.green << 8) | ((uint32)c.blue << 16));
+						h = Mix(h, FloatBits(garment.bodywear.gloss));
 					}
 				}
 			}
@@ -1653,6 +2054,11 @@ namespace
 			verts.clear();
 			indices.clear();
 			bindings.clear();
+			zipperSamples.clear();
+			zipperTotalLength = 0.0f;
+			zipperVertexStart = 0;
+			zipperVertexCount = 0;
+			hasZipperPull = false;
 			hasSignature = false;
 		}
 
@@ -1672,7 +2078,7 @@ namespace
 			const ArmourSettings::ButtonSettings& b = settings.buttons;
 			// Changing only the shadow does not place the buttons again
 			shadowStrength = clamp(b.shadowStrength, 0.0f, 1.0f);
-			if ((!b.sleeveEnds && !b.shirtFront && !b.collar && !HalterButtonsOn(b, garment)) || !bodyId)
+			if ((!b.sleeveEnds && !b.shirtFront && !b.collar && !HalterButtonsOn(b, garment) && !BodywearZipperOn(b, garment)) || !bodyId)
 			{
 				Destroy();
 				ClearBuildError();
@@ -1707,7 +2113,7 @@ namespace
 					buildStage = "placing the buttons";
 					ReportBuildMessage("animatrix.buttons", problem);
 				}
-				else if (!indices.empty()) ClearBuildError();
+				else if (!indices.empty() || zipperVertexCount > 0) ClearBuildError();
 			}
 			catch (IException& ex)
 			{
@@ -1749,6 +2155,7 @@ namespace
 			const Vec3* normals = posedNrm.data();
 			size_t count = bindings.size();
 			if (posedPos.size() < count * 6 || posedNrm.size() < count * 6) return;
+			if (count == 0 && !hasZipperPull) return;
 
 			const Matrix4x4 model = body->Model();
 			const Vec3 scale = body->Scale();
@@ -1781,6 +2188,22 @@ namespace
 					data.buttonCount++;
 					lo = Vec3{ min(lo.x, world.x), min(lo.y, world.y), min(lo.z, world.z) };
 					hi = Vec3{ max(hi.x, world.x), max(hi.y, world.y), max(hi.z, world.z) };
+				}
+				if (garmentKind == 1 && hasZipperPull)
+				{
+					const float pullRadii[2] = { 0.0045f * radiusScale, 0.0038f * radiusScale };
+					for (int32 p = 0; p < 2 && data.buttonCount < Graphics::BUTTON_SHADOW_MAX_BUTTONS; p++)
+					{
+						Vec3 local = zipperPullLocalPos[p];
+						Vec3 n = zipperPullLocalNrm[p];
+						Vec3 world = ButtonMulPoint(model, Vec3{ local.x * scale.x, local.y * scale.y, local.z * scale.z });
+						Vec3 worldN = ButtonNormalize(ButtonMulDir(model, Vec3{ n.x * inverseX, n.y * inverseY, n.z * inverseZ }), n);
+						data.buttons[2 * data.buttonCount] = Vec4{ world.x, world.y, world.z, pullRadii[p] };
+						data.buttons[2 * data.buttonCount + 1] = Vec4{ worldN.x, worldN.y, worldN.z, 0.0f };
+						data.buttonCount++;
+						lo = Vec3{ min(lo.x, world.x), min(lo.y, world.y), min(lo.z, world.z) };
+						hi = Vec3{ max(hi.x, world.x), max(hi.y, world.y), max(hi.z, world.z) };
+					}
 				}
 				int32 added = data.buttonCount - first;
 				if (added == 0) continue;

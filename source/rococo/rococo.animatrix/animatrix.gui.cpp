@@ -376,9 +376,16 @@ namespace
 			case EAnimatrixAction::ButtonsShirtOn: return t.armour.buttons.shirtFront;
 			case EAnimatrixAction::ButtonsCollarOff: return !t.armour.buttons.collar;
 			case EAnimatrixAction::ButtonsCollarOn: return t.armour.buttons.collar;
-			case EAnimatrixAction::ButtonsHalterOff: return !t.armour.buttons.halterAuto && !t.armour.buttons.halterTop;
-			case EAnimatrixAction::ButtonsHalterOn: return !t.armour.buttons.halterAuto && t.armour.buttons.halterTop;
-			case EAnimatrixAction::ButtonsHalterAuto: return t.armour.buttons.halterAuto;
+			case EAnimatrixAction::ButtonsHalterOff: return t.armour.buttons.bodywearClosure == ArmourSettings::EBodywearClosure::None;
+			case EAnimatrixAction::ButtonsHalterOn: return t.armour.buttons.bodywearClosure == ArmourSettings::EBodywearClosure::Buttons;
+			case EAnimatrixAction::ButtonsHalterAuto: return t.armour.buttons.bodywearClosure == ArmourSettings::EBodywearClosure::Auto;
+			case EAnimatrixAction::BodywearClosureAuto: return t.armour.buttons.bodywearClosure == ArmourSettings::EBodywearClosure::Auto;
+			case EAnimatrixAction::BodywearClosureButtons: return t.armour.buttons.bodywearClosure == ArmourSettings::EBodywearClosure::Buttons;
+			case EAnimatrixAction::BodywearClosureZip: return t.armour.buttons.bodywearClosure == ArmourSettings::EBodywearClosure::Zip;
+			case EAnimatrixAction::BodywearClosureNone: return t.armour.buttons.bodywearClosure == ArmourSettings::EBodywearClosure::None;
+			case EAnimatrixAction::ZipperMetalBrass: return t.armour.buttons.zipperMetal == ArmourSettings::EZipperMetal::Brass;
+			case EAnimatrixAction::ZipperMetalNickel: return t.armour.buttons.zipperMetal == ArmourSettings::EZipperMetal::Nickel;
+			case EAnimatrixAction::ZipperMetalGunmetal: return t.armour.buttons.zipperMetal == ArmourSettings::EZipperMetal::Gunmetal;
 		case EAnimatrixAction::BodywearLeotardSleeveSleeveless: return t.bodywear.leotardSleeve == ELeotardSleeve::Sleeveless;
 		case EAnimatrixAction::BodywearLeotardSleeveCap: return t.bodywear.leotardSleeve == ELeotardSleeve::Cap;
 		case EAnimatrixAction::BodywearLeotardSleeveShort: return t.bodywear.leotardSleeve == ELeotardSleeve::Short;
@@ -1106,9 +1113,12 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		int32 meshBodysuitParamRowCount = 0;
 		int32 meshBodysuitParamRowsFighter[96] = { 0 };
 		int32 leotardRowCount = 0;
-		IGRWidgetDivision* halterButtonRows[4] = { nullptr }; // Shown for the Halter neckline of a leotard only
+		IGRWidgetDivision* halterButtonRows[4] = { nullptr }; // Kept for layout compatibility
 		int32 halterButtonRowsFighter[4] = { 0 };
 		int32 halterButtonRowCount = 0;
+		IGRWidgetDivision* zipperRows[16] = { nullptr }; // Shown when the leotard centre-back closure resolves to Zip
+		int32 zipperRowsFighter[16] = { 0 };
+		int32 zipperRowCount = 0;
 		int32 leotardRowsFighter[96] = { 0 }; // Which fighter each of those rows belongs to
 		enum { MAX_HEADWEAR_ROWS = 24 };
 		IGRWidgetDivision* hwCommonRows[MAX_HEADWEAR_ROWS] = { nullptr };
@@ -2174,17 +2184,26 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				BeginClothingSection("Bodywear", false);
 				AddButtonRow("Bodywear", ERowKind::Toggle, { ButtonSpec{ "Bodywear", EAnimatrixAction::ToggleStageBodywear } });
 				AddBodywearGenerationControls(12, 15, 17);
-				AddComboRow("Halter buttons", {
-					ButtonSpec{ "Auto", EAnimatrixAction::ButtonsHalterAuto },
-					ButtonSpec{ "On", EAnimatrixAction::ButtonsHalterOn },
-					ButtonSpec{ "Off", EAnimatrixAction::ButtonsHalterOff }
+				AddComboRow("Closure", {
+					ButtonSpec{ "Auto", EAnimatrixAction::BodywearClosureAuto },
+					ButtonSpec{ "Buttons", EAnimatrixAction::BodywearClosureButtons },
+					ButtonSpec{ "Zip", EAnimatrixAction::BodywearClosureZip },
+					ButtonSpec{ "None", EAnimatrixAction::BodywearClosureNone }
 				});
-				if (halterButtonRowCount < 4)
-				{
-					halterButtonRows[halterButtonRowCount] = lastRow;
-					halterButtonRowsFighter[halterButtonRowCount] = buildingApparelFighter;
-					halterButtonRowCount++;
-				}
+				if (leotardRowCount < MAX_LEOTARD_ROWS) leotardRows[leotardRowCount++] = lastRow;
+				if (leotardRowCount > 0 && leotardRowCount <= 96) leotardRowsFighter[leotardRowCount - 1] = buildingApparelFighter;
+				AddComboRow("Zip metal", {
+					ButtonSpec{ "Brass", EAnimatrixAction::ZipperMetalBrass },
+					ButtonSpec{ "Nickel", EAnimatrixAction::ZipperMetalNickel },
+					ButtonSpec{ "Gunmetal", EAnimatrixAction::ZipperMetalGunmetal }
+				});
+				if (zipperRowCount < 16) { zipperRows[zipperRowCount] = lastRow; zipperRowsFighter[zipperRowCount] = buildingApparelFighter; zipperRowCount++; }
+				AddSlider("Zip length", EAnimatrixSetting::ZipperLength, 60.0, 450.0, 5.0, 1.0, "%.0f mm");
+				if (zipperRowCount < 16) { zipperRows[zipperRowCount] = lastRow; zipperRowsFighter[zipperRowCount] = buildingApparelFighter; zipperRowCount++; }
+				AddSlider("Pull position", EAnimatrixSetting::ZipperPullPosition, 0.0, 100.0, 1.0, 0.01, "%.0f%%");
+				if (zipperRowCount < 16) { zipperRows[zipperRowCount] = lastRow; zipperRowsFighter[zipperRowCount] = buildingApparelFighter; zipperRowCount++; }
+				AddSlider("Zip tooth size", EAnimatrixSetting::ZipperToothSize, 2.0, 8.0, 0.5, 1.0, "%.1f mm");
+				if (zipperRowCount < 16) { zipperRows[zipperRowCount] = lastRow; zipperRowsFighter[zipperRowCount] = buildingApparelFighter; zipperRowCount++; }
 
 				buildingClothingGroup = EClothingGroup::Shoes;
 				BeginClothingSection("Footwear", false);
@@ -5314,6 +5333,9 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixSetting::ButtonSize: return t.armour.buttons.sizeMm;
 			case EAnimatrixSetting::ButtonSpacing: return t.armour.buttons.spacingMm;
 			case EAnimatrixSetting::ButtonShadow: return t.armour.buttons.shadowStrength;
+			case EAnimatrixSetting::ZipperLength: return t.armour.buttons.zipperLengthMm;
+			case EAnimatrixSetting::ZipperPullPosition: return t.armour.buttons.zipperPullPosition;
+			case EAnimatrixSetting::ZipperToothSize: return t.armour.buttons.zipperToothSizeMm;
 			case EAnimatrixSetting::ShoeFootBend: return shoeDesignShown.footBendDegrees;
 			case EAnimatrixSetting::ShirtGloss: return t.shirt.gloss;
 			case EAnimatrixSetting::TrouserGloss: return t.trousers.gloss;
@@ -5367,6 +5389,12 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				const StageTelemetry& a = ApparelTelemetry(halterButtonRowsFighter[i], t);
 				bool showHalter = a.bodywear.style == EBodywearStyle::Leotard && a.bodywear.leotardNeckline == Apparel::ELeotardNeckline::Halter;
 				if (halterButtonRows[i]) halterButtonRows[i]->Panel().SetCollapsed(!showHalter);
+			}
+			for (int32 i = 0; i < zipperRowCount; i++)
+			{
+				const StageTelemetry& a = ApparelTelemetry(zipperRowsFighter[i], t);
+				bool showZip = ResolveBodywearClosure(a.armour.buttons, a.bodywear) == ArmourSettings::EBodywearClosure::Zip;
+				if (zipperRows[i]) zipperRows[i]->Panel().SetCollapsed(!showZip);
 			}
 			for (int32 i = 0; i < meshBodysuitParamRowCount; i++)
 			{

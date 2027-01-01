@@ -268,6 +268,11 @@ namespace Rococo::Animatrix
 			b.AddAtomicAttribute("ButtonsCollar", eq.armourSettings.buttons.collar);
 			b.AddAtomicAttribute("ButtonsHalterTop", !eq.armourSettings.buttons.halterAuto && eq.armourSettings.buttons.halterTop);
 			b.AddAtomicAttribute("ButtonsHalterAuto", eq.armourSettings.buttons.halterAuto);
+			b.AddAtomicAttribute("BodywearClosure", (int32)eq.armourSettings.buttons.bodywearClosure);
+			b.AddAtomicAttribute("ZipperMetal", (int32)eq.armourSettings.buttons.zipperMetal);
+			AppendFloatAttr(b, "ZipperLengthMm", eq.armourSettings.buttons.zipperLengthMm);
+			AppendFloatAttr(b, "ZipperPullPosition", eq.armourSettings.buttons.zipperPullPosition);
+			AppendFloatAttr(b, "ZipperToothSizeMm", eq.armourSettings.buttons.zipperToothSizeMm);
 			AppendFloatAttr(b, "ButtonSizeMm", eq.armourSettings.buttons.sizeMm);
 			AppendFloatAttr(b, "ButtonSpacingMm", eq.armourSettings.buttons.spacingMm);
 			b.AddAtomicAttribute("ButtonRed", (int32)eq.armourSettings.buttons.colour.red);
@@ -382,6 +387,13 @@ namespace Rococo::Animatrix
 		eq.armourSettings.buttons.halterTop = ParseBoolAttr(d, "ButtonsHalterTop", false);
 		// Recordings made before Auto existed saved false by default; those load as Auto
 		eq.armourSettings.buttons.halterAuto = ParseBoolAttr(d, "ButtonsHalterAuto", !eq.armourSettings.buttons.halterTop);
+		int32 legacyClosure = eq.armourSettings.buttons.halterAuto ? (int32)ArmourSettings::EBodywearClosure::Auto
+			: (eq.armourSettings.buttons.halterTop ? (int32)ArmourSettings::EBodywearClosure::Buttons : (int32)ArmourSettings::EBodywearClosure::None);
+		eq.armourSettings.buttons.bodywearClosure = (ArmourSettings::EBodywearClosure)clamp(ParseIntAttr(d, "BodywearClosure", legacyClosure), 0, 3);
+		eq.armourSettings.buttons.zipperMetal = (ArmourSettings::EZipperMetal)clamp(ParseIntAttr(d, "ZipperMetal", (int32)eq.armourSettings.buttons.zipperMetal), 0, 2);
+		eq.armourSettings.buttons.zipperLengthMm = clamp(ParseFloatAttr(d, "ZipperLengthMm", eq.armourSettings.buttons.zipperLengthMm), 60.0f, 450.0f);
+		eq.armourSettings.buttons.zipperPullPosition = clamp(ParseFloatAttr(d, "ZipperPullPosition", eq.armourSettings.buttons.zipperPullPosition), 0.0f, 1.0f);
+		eq.armourSettings.buttons.zipperToothSizeMm = clamp(ParseFloatAttr(d, "ZipperToothSizeMm", eq.armourSettings.buttons.zipperToothSizeMm), 2.0f, 8.0f);
 		eq.armourSettings.buttons.sizeMm = clamp(ParseFloatAttr(d, "ButtonSizeMm", eq.armourSettings.buttons.sizeMm), 4.0f, 30.0f);
 		eq.armourSettings.buttons.spacingMm = clamp(ParseFloatAttr(d, "ButtonSpacingMm", eq.armourSettings.buttons.spacingMm), 6.0f, 80.0f);
 		eq.armourSettings.buttons.colour.red = (uint8)clamp(ParseIntAttr(d, "ButtonRed", eq.armourSettings.buttons.colour.red), 0, 255);

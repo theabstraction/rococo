@@ -568,18 +568,40 @@ namespace Rococo::Animatrix
 		RGBAb strapColour{ 92, 58, 36, 255 };
 		float metalGloss = 0.78f;
 
-		// Garment buttons, drawn as sprite quads like chainmail. Each placement is off until it is chosen.
+		// Centre-back closure of a leotard: Auto follows the neckline (Halter -> Buttons, Turtleneck -> Zip, others -> None)
+		enum class EBodywearClosure : int32
+		{
+			Auto = 0,
+			Buttons = 1,
+			Zip = 2,
+			None = 3
+		};
+
+		// Metal finish preset of the concealed leotard zipper
+		enum class EZipperMetal : int32
+		{
+			Brass = 0,
+			Nickel = 1,
+			Gunmetal = 2
+		};
+
+		// Garment buttons and concealed leotard zipper. Each shirt placement is off until chosen; leotard closure defaults to Auto.
 		struct ButtonSettings
 		{
 			bool sleeveEnds = false; // A short row along the cuff or hem of shirt sleeves and leotard sleeves
 			bool shirtFront = false; // Down the front placket of a shirt
 			bool collar = false;     // Collar points of a lapel, or along the collar band of a shirt collar
-			bool halterTop = false;  // Explicit On for the centre-back fastening of a halter leotard
-			bool halterAuto = true;  // Auto: halter buttons come with the Halter neckline. False: halterTop chooses On or Off
+			bool halterTop = false;  // Legacy flag synced with bodywearClosure for older presets and recordings
+			bool halterAuto = true;  // Legacy flag synced with bodywearClosure for older presets and recordings
 			RGBAb colour{ 232, 226, 210, 255 }; // Button colour, applied as the vertex colour. The button image itself is greyscale
 			float sizeMm = 11.0f;    // Button diameter, millimetres
 			float spacingMm = 28.0f; // Centre spacing of neighbouring buttons, millimetres
 			float shadowStrength = 0.35f; // Contact shadow around each button: fraction of ambient light removed at its edge, 0 to 1
+			EBodywearClosure bodywearClosure = EBodywearClosure::Auto; // Leotard centre-back closure: Auto, Buttons, Zip or None
+			EZipperMetal zipperMetal = EZipperMetal::Brass;            // Metal finish for the concealed leotard zipper
+			float zipperLengthMm = 260.0f;                             // Target length of the concealed back zipper, 60 to 450 mm
+			float zipperPullPosition = 0.0f;                           // Position of the zipper pull along the closure, 0 (top) to 1 (bottom)
+			float zipperToothSizeMm = 4.0f;                            // Pitch of the interlocking zipper teeth, 2 to 8 mm
 		};
 		ButtonSettings buttons;
 
@@ -588,6 +610,15 @@ namespace Rococo::Animatrix
 			return headwear.type != EHeadwearType::None || showCuirass || showCuisse || showPoleyn || showGreave || showRerebrace || showCouter || showVambrace || showGauntlets || showSabatons || shieldType != EShieldType::None || mailType != EMailType::None;
 		}
 	};
+
+	[[nodiscard]] inline ArmourSettings::EBodywearClosure ResolveBodywearClosure(const ArmourSettings::ButtonSettings& b, const Apparel::BodywearSettings& bw)
+	{
+		if (bw.style != Apparel::EBodywearStyle::Leotard) return ArmourSettings::EBodywearClosure::None;
+		if (b.bodywearClosure != ArmourSettings::EBodywearClosure::Auto) return b.bodywearClosure;
+		if (bw.leotardNeckline == Apparel::ELeotardNeckline::Halter) return ArmourSettings::EBodywearClosure::Buttons;
+		if (bw.leotardNeckline == Apparel::ELeotardNeckline::Turtleneck) return ArmourSettings::EBodywearClosure::Zip;
+		return ArmourSettings::EBodywearClosure::None;
+	}
 	struct ClothingGlossSettings
 	{
 		float shirt = 0.05f;
@@ -2606,7 +2637,14 @@ namespace Rococo::Animatrix
 		ButtonsCollarOn,
 		ButtonsHalterOff,
 		ButtonsHalterOn,
-		ButtonsHalterAuto
+		ButtonsHalterAuto,
+		BodywearClosureAuto,
+		BodywearClosureButtons,
+		BodywearClosureZip,
+		BodywearClosureNone,
+		ZipperMetalBrass,
+		ZipperMetalNickel,
+		ZipperMetalGunmetal
 	};
 
 	// The values the panel's sliders set
@@ -2808,7 +2846,10 @@ namespace Rococo::Animatrix
 		ButtonSize = 193,                    // 4 to 30 mm, diameter of a garment button
 		ButtonSpacing = 194,                 // 6 to 80 mm, centre spacing of neighbouring garment buttons
 		ButtonShadow = 195,                  // 0 to 1, contact shadow of the garment buttons
-		Count = 196
+		ZipperLength = 196,                  // 60 to 450 mm, length of the concealed leotard back zipper
+		ZipperPullPosition = 197,            // 0 to 1, position of the zipper pull along the closure (0 top, 1 bottom)
+		ZipperToothSize = 198,               // 2 to 8 mm, pitch of the interlocking metal zipper teeth
+		Count = 199
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range
