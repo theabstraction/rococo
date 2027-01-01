@@ -888,7 +888,35 @@ namespace Rococo::Animatrix
 		Vec3 walkerAnkles[2] = { Vec3{ 0.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 0.0f } };   // Walker ankle targets, world
 		int32 onGrip[2] = { 0, 0 };            // 1 when that hand, left then right, holds its grip of the weapon as drawn
 		int32 captureWasOnGrip[2] = { 0, 0 };  // 1 when that hand held its grip when the recovery blend pose was captured
+
+		// Unarmed arm diagnostics, recorded so a twitch of the guard hands can be traced to the guard motion, the defence, the neutralised push,
+		// the strike, the recovery spread or the grip clamp. Logs saved before these fields existed load with the defaults below.
+		uint8 unarmedMotionLogged = 0;       // 1 when the unarmed guard motion fields below were filled
+		uint8 unarmedRelaxed = 0;            // Out of range: her guard hands hang relaxed
+		uint8 spreadActive = 0;              // The recovery velocity spread is holding the drawn weapon back toward where it was
+		uint8 gripClampActive = 0;           // A grip reach clamp or the grip enforcement moved the weapon or a gripping hand this frame
+		uint8 handTargetValid[2] = { 0, 0 }; // That arm, left then right, was given a limb target this frame
+		char unarmedTargetGuard[32] = { 0 }; // The guard the unarmed guard motion is blending toward, or "Relaxed"
+		char defenceChoiceName[16] = { 0 };  // None, Block, Slip, Weave, Dodge or the armed parry or evade name
+		char strikePhaseName[16] = { 0 };    // None, Approach, WindUp, Strike, FollowThrough or Recovery
+		float unarmedBlendProgress = 0.0f;   // 0 at the start of the guard-motion blend to 1 at its target
+		float unarmedSwitchShare = 0.0f;     // The share of the blend at which she sets off for another guard
+		float unarmedBlendStart = 0.0f;      // Seconds on the guard-motion clock when this blend started
+		float unarmedBlendElapsed = 0.0f;    // Seconds since this blend started
+		float unarmedRelaxWeight = 0.0f;     // 0 guard arms, 1 relaxed arms
+		float unarmedDistance = 0.0f;        // Distance to the target's post, less her travel, metres
+		float unarmedRelaxOut = 0.0f;        // She relaxes beyond this distance, metres
+		float unarmedRelaxIn = 0.0f;         // She takes her guard again inside this distance, metres
+		float defenceWeight = 0.0f;          // Ramp weight of the reactive defence, 0 to 1
+		float neutralisedPush = 0.0f;        // Unarmed: the push of her blocking arm after a neutralised hit, 1 down to 0
+		float strikeWeight = 0.0f;           // The largest unarmed punch, jab or kick weight this frame
+		float spreadPull = 0.0f;             // Metres the velocity spread held the drawn weapon back from its target
+		int32 strikePhase = 0;               // ESwingPhase of her swing
+		int32 defenceChoice = 0;             // EReactiveDefenceOption
+		Vec3 handTarget[2] = { Vec3{ 0.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 0.0f } }; // Limb target of each hand, model space, left then right
+		Vec3 handSolved[2] = { Vec3{ 0.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 0.0f } }; // Where each hand bone was drawn, model space
 	};
+
 
 	struct CombatFrameHeader
 	{

@@ -1,7 +1,7 @@
 // Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
 // Garment buttons for Animatrix, placed and drawn like the chainmail point sprites.
-// One sprite quad per button is laid on the bind-pose body surface, in the body's tangent plane, a little outside the fabric, and skinned with the body.
-// The bind-pose quads and their bone weights are uploaded once, and the vertex shader skins them with the body palette, as the default chainmail path does.
+// One sprite quad per button is bound to a triangle of the shirt or bodywear surface, a little outside the fabric.
+// Each frame the dynamic mesh moves with those garment triangles.
 // The button image is generated once on the GPU by buttons.cs: a greyscale dome, a raised rim and four thread holes, with a normal map and a gloss.
 // The alpha of that image is a stencil. The pixel shader g.buttons.ps discards transparent texels and tints the greyscale by the vertex colour,
 // which carries the button colour from the settings. No colour is baked into the image or the shader.
@@ -17,6 +17,7 @@
 #include <components/rococo.components.body.h>
 #include <components/rococo.components.skeleton.h>
 #include <RAL/RAL.h>
+#include <rococo.apparel.materials.h>
 #include <vector>
 #include <exception>
 #include <algorithm>
@@ -37,8 +38,7 @@ namespace
 	constexpr uint32 BUTTON_SPAN = 128;          // Texels across the GPU generated button image
 	constexpr uint32 BUTTON_GROUP = 8;           // Matches [numthreads(8, 8, 1)] in buttons.cs.hlsl
 	constexpr int32 BUTTON_MAX = 256;            // Most buttons one fighter can wear
-	constexpr float BUTTON_LIFT_SHIRT = 0.024f;  // Metres outside the body, past the shirt's ease
-	constexpr float BUTTON_LIFT_BODYWEAR = 0.008f; // Metres outside the body, past the bodywear
+	constexpr float BUTTON_LIFT = 0.0012f;       // Metres outside the drawn garment surface
 	constexpr float BUTTON_RAY_START = 0.28f;    // Metres outside the target from which a ray is cast inward onto the body
 	constexpr int32 CALLS_BETWEEN_RETRIES = 60;  // Updates or builds between retries after the generator fails
 	constexpr cstr BUTTON_COMPUTE_SHADER = "!shaders/compiled/buttons.cs";
@@ -107,18 +107,9 @@ namespace
 
 		std::vector<ButtonVertex> verts;
 		std::vector<int32> indices;
-		std::vector<int32> foldTargets;
-		std::vector<int32> dollBoneToPalette;
-		std::vector<SkinWeights4> bodyWeights;
 
-		bool gpuSkinned = false;
-		std::vector<int32> usedBones;
-		std::vector<int32> boneToCompact;
-		std::vector<Matrix4x4> skinMatrices;
 		std::vector<Vec3> posedPos;
 		std::vector<Vec3> posedNrm;
-		std::vector<Vec3> scratchPos;
-		std::vector<Vec3> scratchNrm;
 
 		uint64 signature = 0;
 		bool hasSignature = false;
@@ -153,7 +144,7 @@ namespace
 		void ReportBuildMessage(cstr file, cstr detail)
 		{
 			char message[1024] = { 0 };
-			Strings::SafeFormat(message, "Error: buttons of %s removed while %s: %s", ownerName.c_str(), buildStage, detail);
+			Strings::SafeFormat(message, "Error: buttons of %s failed while %s: %s", ownerName.c_str(), buildStage, detail);
 			if (strcmp(message, lastBuildError) == 0 && strcmp(file, lastBuildErrorFile) == 0) return;
 			if (lastBuildError[0]) platform.graphics.gui.ClearFileError(lastBuildErrorFile);
 			memcpy(lastBuildError, message, sizeof(lastBuildError));
@@ -313,150 +304,6 @@ namespace
 			return (int32)verts.size() - 1;
 		}
 
-		static SkinWeights4 BlendWeights(const SkinWeights4& a, const SkinWeights4& b, const SkinWeights4& c, float wa, float wb, float wc)
-		{
-			int32 bones[12] = { 0 };
-			float ws[12] = { 0 };
-			int32 n = 0;
-			const SkinWeights4* src[3] = { &a, &b, &c };
-			float sw[3] = { wa, wb, wc };
-			for (int32 s = 0; s < 3; s++)
-			{
-				for (int32 k = 0; k < 4; k++)
-				{
-					float w = (float)src[s]->weight[k] * sw[s];
-					if (w <= 0.0f) continue;
-					int32 bone = src[s]->bone[k];
-					int32 found = -1;
-					for (int32 i = 0; i < n; i++) if (bones[i] == bone) { found = i; break; }
-					if (found >= 0) ws[found] += w;
-					else if (n < 12) { bones[n] = bone; ws[n] = w; n++; }
-				}
-			}
-			SkinWeights4 out{};
-			float total = 0.0f;
-			for (int32 k = 0; k < 4; k++)
-			{
-				int32 best = -1;
-				for (int32 i = 0; i < n; i++)
-				{
-					if (ws[i] > 0.0f && (best < 0 || ws[i] > ws[best])) best = i;
-				}
-				if (best < 0) break;
-				out.bone[k] = bones[best];
-				total += ws[best];
-				ws[best] = -ws[best];
-			}
-			if (total <= 0.0f)
-			{
-				out.bone[0] = a.bone[0];
-				out.weight[0] = 65535;
-				return out;
-			}
-			int32 sum = 0;
-			for (int32 k = 0; k < 4; k++)
-			{
-				float w = 0.0f;
-				for (int32 i = 0; i < n; i++)
-				{
-					if (ws[i] < 0.0f && bones[i] == out.bone[k]) { w = -ws[i]; break; }
-				}
-				out.weight[k] = (uint16)clamp((int32)(w / total * 65535.0f + 0.5f), 0, 65535);
-				sum += out.weight[k];
-			}
-			out.weight[0] = (uint16)clamp((int32)out.weight[0] + (65535 - sum), 0, 65535);
-			return out;
-		}
-
-		struct SurfaceHit
-		{
-			bool hit = false;
-			Vec3 pos{ 0, 0, 0 };
-			Vec3 nrm{ 0, 0, 1 };
-			SkinWeights4 weights{};
-		};
-
-		// Closest intersection of the ray origin + dir * t, t > 0, with the body LOD 0
-		SurfaceHit RayBody(const ILod& lod, const ArrayInternal<Vertex>& bodyVerts, Vec3 origin, Vec3 dir) const
-		{
-			SurfaceHit best;
-			float bestT = 1.0e9f;
-			for (int32 s = 0; s < lod.GetSectionCount(); s++)
-			{
-				auto tris = lod.GetSection(s).GetTriangleArray();
-				for (int32 ti = 0; ti < (int32)tris.nElements; ti++)
-				{
-					const Dolls::Geometry::Triangle& t = tris.data[ti];
-					if (t.A < 0 || t.B < 0 || t.C < 0 || t.A >= (int32)bodyVerts.nElements || t.B >= (int32)bodyVerts.nElements || t.C >= (int32)bodyVerts.nElements) continue;
-					Vec3 a = bodyVerts.data[t.A].position;
-					Vec3 e1 = bodyVerts.data[t.B].position - a;
-					Vec3 e2 = bodyVerts.data[t.C].position - a;
-					Vec3 pv = Cross(dir, e2);
-					float det = Dot(e1, pv);
-					if (fabsf(det) < 1.0e-12f) continue;
-					float inv = 1.0f / det;
-					Vec3 tv = origin - a;
-					float u = Dot(tv, pv) * inv;
-					if (u < -1.0e-5f || u > 1.0f + 1.0e-5f) continue;
-					Vec3 qv = Cross(tv, e1);
-					float v = Dot(dir, qv) * inv;
-					if (v < -1.0e-5f || u + v > 1.0f + 1.0e-5f) continue;
-					float hitT = Dot(e2, qv) * inv;
-					if (hitT <= 1.0e-5f || hitT >= bestT) continue;
-					bestT = hitT;
-					float wa = 1.0f - u - v;
-					best.hit = true;
-					best.pos = origin + dir * hitT;
-					Vec3 faceN = Cross(e1, e2);
-					Vec3 avgN = bodyVerts.data[t.A].normal * wa + bodyVerts.data[t.B].normal * u + bodyVerts.data[t.C].normal * v;
-					best.nrm = ButtonNormalize(avgN, ButtonNormalize(faceN, Vec3{ 0, 0, 1 }));
-					if (Dot(best.nrm, dir) > 0.0f) best.nrm = -best.nrm;
-					best.weights = BlendWeights(bodyWeights[(size_t)t.A], bodyWeights[(size_t)t.B], bodyWeights[(size_t)t.C], wa, u, v);
-				}
-			}
-			return best;
-		}
-
-		void AddButton(Vec3 centre, Vec3 nrm, const SkinWeights4& w, float quadHalf, Vec3 up, Vec3 fwd)
-		{
-			if ((int32)(indices.size() / 6) >= BUTTON_MAX) return;
-			Vec3 ty = up - nrm * Dot(up, nrm);
-			if (Dot(ty, ty) < 1.0e-4f) ty = fwd - nrm * Dot(fwd, nrm);
-			ty = ButtonNormalize(ty, Vec3{ 0, 0, 1 });
-			Vec3 tx = ButtonNormalize(Cross(ty, nrm), Vec3{ 1, 0, 0 });
-			ty = ButtonNormalize(Cross(nrm, tx), ty);
-
-			Vec3 c0 = centre - tx * quadHalf - ty * quadHalf;
-			Vec3 c1 = centre + tx * quadHalf - ty * quadHalf;
-			Vec3 c2 = centre + tx * quadHalf + ty * quadHalf;
-			Vec3 c3 = centre - tx * quadHalf + ty * quadHalf;
-			int32 i0 = AddVertex(c0, nrm, Vec2{ 0, 1 }, w);
-			int32 i1 = AddVertex(c1, nrm, Vec2{ 1, 1 }, w);
-			int32 i2 = AddVertex(c2, nrm, Vec2{ 1, 0 }, w);
-			int32 i3 = AddVertex(c3, nrm, Vec2{ 0, 0 }, w);
-			Vec3 cr = Cross(c1 - c0, c2 - c0);
-			bool clockwiseFromOutside = Dot(cr, nrm) < 0.0f;
-			if (clockwiseFromOutside)
-			{
-				indices.push_back(i0); indices.push_back(i1); indices.push_back(i2);
-				indices.push_back(i0); indices.push_back(i2); indices.push_back(i3);
-			}
-			else
-			{
-				indices.push_back(i0); indices.push_back(i2); indices.push_back(i1);
-				indices.push_back(i0); indices.push_back(i3); indices.push_back(i2);
-			}
-		}
-
-		void PlaceOnRay(const ILod& lod, const ArrayInternal<Vertex>& bodyVerts, Vec3 target, Vec3 outward, float lift, float quadHalf, Vec3 up, Vec3 fwd)
-		{
-			outward = ButtonNormalize(outward, Vec3{ 1, 0, 0 });
-			Vec3 origin = target + outward * BUTTON_RAY_START;
-			SurfaceHit h = RayBody(lod, bodyVerts, origin, -outward);
-			if (!h.hit) return;
-			AddButton(h.pos + h.nrm * lift, h.nrm, h.weights, quadHalf, up, fwd);
-		}
-
 		[[nodiscard]] bool BoneOrigin(Dolls::Skinning::ISkeletonPose* pose, const std::vector<int32>& chain, size_t index, OUT Vec3& origin) const
 		{
 			if (!pose || index >= chain.size()) return false;
@@ -464,110 +311,793 @@ namespace
 			return true;
 		}
 
-		void PlaceSleeveRow(const ILod& lod, const ArrayInternal<Vertex>& bodyVerts, Dolls::Skinning::ISkeletonPose* pose, const ISubModel& body, cstr chainText, int32 side, float endS, float lift, float quadHalf, float spacing, Vec3 up, Vec3 fwd, Vec3 left)
+		enum class EBindGarment : int32 { Shirt, Cloth, Bodywear };
+
+		struct BoundSurface
+		{
+			std::vector<Apparel::AttachmentTriangle> tris;
+		};
+
+		struct GarmentHit
+		{
+			bool hit = false;
+			int32 triangle = -1;
+			Vec3 pos{ 0, 0, 0 };
+			Vec3 nrm{ 0, 0, 1 };
+			Vec3 bary{ 0, 0, 0 };
+			float distance = 0.0f;
+		};
+
+		// One button or one short piece of the halter closure seam, bound to a garment triangle
+		struct ButtonBinding
+		{
+			EBindGarment garment = EBindGarment::Shirt;
+			int32 particle[3] = { -1, -1, -1 };
+			int32 clothTriangle = -1;
+			int32 appendage = -1;
+			Vec3 bary{ 1, 0, 0 };
+			Apparel::AttachmentCorner corner[3];
+			float halfU = 0.0f;
+			float halfV = 0.0f;
+			float lift = BUTTON_LIFT;
+			bool seam = false;
+			uint8 colour[3] = { 0, 0, 0 };
+		};
+
+		BoundSurface shirtSurface;
+		BoundSurface bodywearSurface;
+		std::vector<ButtonBinding> bindings;
+		bool shirtIsCloth = false;
+		Components::ROID placementBody;
+		Apparel::ShirtAttachment bindShirt;
+		Vec3 placementUp{ 0, 0, 1 };
+		Vec3 placementFwd{ 1, 0, 0 };
+		float placementSize = 0.011f;
+		float placementQuadHalf = 0.006f;
+		uint64 boundShirtRevision = 0;
+		uint64 boundBodywearRevision = 0;
+		char placementProblem[1024] = { 0 };
+		bool staleGarment = false;
+
+		void NotePlacementProblem(cstr garmentName, int32 placed, int32 wanted)
+		{
+			if (placed >= wanted) return;
+			char line[256] = { 0 };
+			Strings::SafeFormat(line, "%s%s: %d of %d buttons placed on the garment", placementProblem[0] ? "; " : "", garmentName, placed, wanted);
+			size_t used = strlen(placementProblem);
+			size_t room = sizeof(placementProblem) - 1 - used;
+			size_t len = min(strlen(line), room);
+			memcpy(placementProblem + used, line, len);
+			placementProblem[used + len] = 0;
+		}
+
+		static Apparel::IDollDresser* DresserOf(Components::ROID bodyId)
+		{
+			if (!bodyId) return nullptr;
+			auto component = Components::API::ForIDollDresserComponent::Get(bodyId);
+			return component ? &component->Dresser() : nullptr;
+		}
+
+		static void ClothTransform(const Apparel::IDollDresser& dresser, Components::ROID bodyId, OUT Matrix4x4& inverseModel, OUT Vec3& scale, OUT float& lift)
+		{
+			auto body = Components::API::ForIBodyComponent::Get(bodyId);
+			if (!body) Throw(0, "The cloth shirt buttons have no doll body");
+			inverseModel = InvertMatrix(body->Model());
+			scale = body->Scale();
+			lift = 0.0f;
+			Components::ROID shirtId = dresser.ShirtEntityId();
+			if (shirtId)
+			{
+				auto clothBody = Components::API::ForIBodyComponent::Get(shirtId);
+				if (clothBody) lift = ButtonMulPoint(clothBody->Model(), Vec3{ 0, 0, 0 }).z;
+			}
+			if (fabsf(scale.x) < 1.0e-8f || fabsf(scale.y) < 1.0e-8f || fabsf(scale.z) < 1.0e-8f) Throw(0, "The doll scale is zero, so the cloth buttons cannot be placed");
+		}
+
+		static Vec3 ClothPoint(const Matrix4x4& inverseModel, Vec3 scale, float lift, Vec3 world)
+		{
+			Vec3 p = ButtonMulPoint(inverseModel, world + Vec3{ 0, 0, lift });
+			return Vec3{ p.x / scale.x, p.y / scale.y, p.z / scale.z };
+		}
+
+		static Vec3 ClothNormal(const Matrix4x4& inverseModel, Vec3 scale, Vec3 world)
+		{
+			Vec3 n = ButtonMulDir(inverseModel, world);
+			return ButtonNormalize(Vec3{ n.x / scale.x, n.y / scale.y, n.z / scale.z }, Vec3{ 0, 0, 1 });
+		}
+
+		static Vec3 ShirtParticle(const Vec3* positions, const Vec3* normals, const Apparel::ShirtAttachment& shirt, int32 i)
+		{
+			Vec3 p = positions[i];
+			if (shirt.seamProfile) p = p + normals[i] * (shirt.seamProfile[i] * shirt.seamDepth);
+			return p;
+		}
+
+		static void EvalShirt(const Apparel::ShirtAttachment& shirt, const int32* idx, Vec3 bary, bool current, OUT Vec3& position, OUT Vec3& normal)
+		{
+			const Vec3* p = current ? shirt.current : shirt.bind;
+			const Vec3* n = current ? shirt.currentNormals : shirt.bindNormals;
+			int32 a = idx[0], b = idx[1], c = idx[2];
+			Vec3 p0 = ShirtParticle(p, n, shirt, a);
+			Vec3 p1 = ShirtParticle(p, n, shirt, b);
+			Vec3 p2 = ShirtParticle(p, n, shirt, c);
+			Vec3 q = shirt.curved ? Apparel::ShirtWeave::EvalPhongPosition(p0, p1, p2, n[a], n[b], n[c], bary.x, bary.y, bary.z)
+				: p0 * bary.x + p1 * bary.y + p2 * bary.z;
+			Vec3 face = -Cross(p1 - p0, p2 - p0);
+			normal = ButtonNormalize(n[a] * bary.x + n[b] * bary.y + n[c] * bary.z, ButtonNormalize(face, Vec3{ 0, 0, 1 }));
+			position = q + normal * shirt.faceOffset;
+		}
+
+		// Closest outward-facing intersection with the selected parts of a garment
+		static GarmentHit RayGarment(const BoundSurface& surface, Vec3 origin, Vec3 dir, uint32 kindMask, float maxDistance = 2.0f)
+		{
+			GarmentHit best;
+			float bestT = maxDistance;
+			const Apparel::AttachmentTriangle* tris = surface.tris.data();
+			for (size_t ti = 0, n = surface.tris.size(); ti < n; ti++)
+			{
+				const Apparel::AttachmentTriangle& tr = tris[ti];
+				if ((kindMask & (1u << tr.kind)) == 0) continue;
+				const Apparel::AttachmentCorner& c0 = tr.corner[0];
+				const Apparel::AttachmentCorner& c1 = tr.corner[1];
+				const Apparel::AttachmentCorner& c2 = tr.corner[2];
+				Vec3 e1 = c1.position - c0.position;
+				Vec3 e2 = c2.position - c0.position;
+				Vec3 pv = Cross(dir, e2);
+				float det = Dot(e1, pv);
+				if (fabsf(det) < 1.0e-12f) continue;
+				float inv = 1.0f / det;
+				Vec3 tv = origin - c0.position;
+				float u = Dot(tv, pv) * inv;
+				if (u < -1.0e-5f || u > 1.0f + 1.0e-5f) continue;
+				Vec3 qv = Cross(tv, e1);
+				float v = Dot(dir, qv) * inv;
+				if (v < -1.0e-5f || u + v > 1.0f + 1.0e-5f) continue;
+				float hitT = Dot(e2, qv) * inv;
+				if (hitT <= 1.0e-5f || hitT >= bestT) continue;
+				float wa = 1.0f - u - v;
+				Vec3 avgN = c0.normal * wa + c1.normal * u + c2.normal * v;
+				Vec3 nrm = ButtonNormalize(avgN, ButtonNormalize(-Cross(e1, e2), -dir));
+				if (Dot(nrm, dir) >= 0.0f) continue;
+				bestT = hitT;
+				best.hit = true;
+				best.triangle = (int32)ti;
+				best.pos = origin + dir * hitT;
+				best.nrm = nrm;
+				best.bary = Vec3{ wa, u, v };
+				best.distance = hitT;
+			}
+			return best;
+		}
+
+		static void ButtonFrame(Vec3 nrm, Vec3 up, Vec3 fwd, OUT Vec3& tx, OUT Vec3& ty)
+		{
+			ty = up - nrm * Dot(up, nrm);
+			if (Dot(ty, ty) < 1.0e-4f) ty = fwd - nrm * Dot(fwd, nrm);
+			ty = ButtonNormalize(ty, Vec3{ 0, 0, 1 });
+			tx = ButtonNormalize(Cross(ty, nrm), Vec3{ 1, 0, 0 });
+			ty = ButtonNormalize(Cross(nrm, tx), ty);
+		}
+
+		// The whole visible button must lie on this garment: its centre, its outline and the ring between them
+		bool FootprintOnGarment(const BoundSurface& surface, uint32 mask, const GarmentHit& h)
+		{
+			Vec3 tx{ 0, 0, 0 }, ty{ 0, 0, 0 };
+			ButtonFrame(h.nrm, placementUp, placementFwd, OUT tx, OUT ty);
+			float radius = placementSize * 0.5f;
+			for (int32 ring = 0; ring < 2; ring++)
+			{
+				float r = ring == 0 ? radius * 0.5f : radius;
+				for (int32 k = 0; k < 8; k++)
+				{
+					float angle = (float)k * BUTTON_PI * 0.25f;
+					Vec3 offset = tx * (cosf(angle) * r) + ty * (sinf(angle) * r);
+					Vec3 origin = h.pos + offset + h.nrm * 0.03f;
+					GarmentHit edge = RayGarment(surface, origin, -h.nrm, mask, 0.06f);
+					if (!edge.hit) return false;
+					if (fabsf(edge.distance - 0.03f) > max(0.008f, radius)) return false;
+					if (!shirtIsCloth && &surface == &shirtSurface && bindShirt.tucked && bindShirt.unlayeredBind)
+					{
+						const Apparel::AttachmentTriangle& et = surface.tris[(size_t)edge.triangle];
+						Vec3 b0 = bindShirt.unlayeredBind[et.particle[0]];
+						Vec3 b1 = bindShirt.unlayeredBind[et.particle[1]];
+						Vec3 b2 = bindShirt.unlayeredBind[et.particle[2]];
+						Vec3 bp = b0 * edge.bary.x + b1 * edge.bary.y + b2 * edge.bary.z;
+						if (Dot(bp, bindShirt.up) < bindShirt.tuckCutoff) return false;
+					}
+				}
+			}
+			return true;
+		}
+
+		void BindQuad(const BoundSurface& surface, const GarmentHit& h, bool seam, float halfU, float halfV, float lift)
+		{
+			const Apparel::AttachmentTriangle& tr = surface.tris[(size_t)h.triangle];
+			ButtonBinding binding;
+			binding.garment = &surface == &bodywearSurface ? EBindGarment::Bodywear : shirtIsCloth ? EBindGarment::Cloth : EBindGarment::Shirt;
+			for (int32 k = 0; k < 3; k++)
+			{
+				binding.particle[k] = tr.particle[k];
+				binding.corner[k] = tr.corner[k];
+			}
+			binding.clothTriangle = tr.source;
+			binding.appendage = tr.appendage;
+			binding.bary = h.bary;
+			binding.halfU = halfU;
+			binding.halfV = halfV;
+			binding.lift = lift;
+			binding.seam = seam;
+
+			Vec3 pos = h.pos;
+			Vec3 nrm = h.nrm;
+			if (binding.garment == EBindGarment::Shirt) EvalShirt(bindShirt, binding.particle, h.bary, false, OUT pos, OUT nrm);
+
+			Vec3 tx{ 0, 0, 0 }, ty{ 0, 0, 0 };
+			ButtonFrame(nrm, placementUp, placementFwd, OUT tx, OUT ty);
+			Vec3 centre = pos + nrm * lift;
+			Vec3 c0 = centre - tx * halfU - ty * halfV;
+			Vec3 c1 = centre + tx * halfU - ty * halfV;
+			Vec3 c2 = centre + tx * halfU + ty * halfV;
+			Vec3 c3 = centre - tx * halfU + ty * halfV;
+			SkinWeights4 w{};
+			w.weight[0] = 65535;
+			float u0 = seam ? 2.0f : 0.0f;
+			int32 i0 = AddVertex(c0, nrm, Vec2{ u0, 1 }, w);
+			int32 i1 = AddVertex(c1, nrm, Vec2{ u0 + 1, 1 }, w);
+			int32 i2 = AddVertex(c2, nrm, Vec2{ u0 + 1, 0 }, w);
+			int32 i3 = AddVertex(c3, nrm, Vec2{ u0, 0 }, w);
+			indices.push_back(i0); indices.push_back(i2); indices.push_back(i1);
+			indices.push_back(i0); indices.push_back(i3); indices.push_back(i2);
+			bindings.push_back(binding);
+		}
+
+		[[nodiscard]] bool PlaceOnGarment(const BoundSurface& surface, uint32 mask, Vec3 target, Vec3 outward, float reach = BUTTON_RAY_START)
+		{
+			int32 buttonCount = 0;
+			for (size_t i = 0; i < bindings.size(); i++) if (!bindings[i].seam) buttonCount++;
+			if (buttonCount >= BUTTON_MAX) return false;
+			outward = ButtonNormalize(outward, Vec3{ 1, 0, 0 });
+			GarmentHit h = RayGarment(surface, target + outward * reach, -outward, mask, reach + 0.12f);
+			if (!h.hit) return false;
+			if (!FootprintOnGarment(surface, mask, h)) return false;
+			BindQuad(surface, h, false, placementQuadHalf, placementQuadHalf, BUTTON_LIFT);
+			return true;
+		}
+
+		// Cuts the garment with a vertical centre plane and returns the lowest and highest points of the cut, on the side facing outward
+		static bool CentreProfile(const BoundSurface& surface, uint32 mask, Vec3 left, Vec3 fwd, float lateral, float side, OUT float& low, OUT float& high)
+		{
+			low = 1.0e9f;
+			high = -1.0e9f;
+			const Apparel::AttachmentTriangle* tris = surface.tris.data();
+			for (size_t ti = 0, n = surface.tris.size(); ti < n; ti++)
+			{
+				const Apparel::AttachmentTriangle& tr = tris[ti];
+				if ((mask & (1u << tr.kind)) == 0) continue;
+				Vec3 nn = tr.corner[0].normal + tr.corner[1].normal + tr.corner[2].normal;
+				if (Dot(nn, fwd) * side <= 0.0f) continue;
+				for (int32 k = 0; k < 3; k++)
+				{
+					Vec3 a = tr.corner[k].position;
+					Vec3 b = tr.corner[(k + 1) % 3].position;
+					float da = Dot(a, left) - lateral;
+					float db = Dot(b, left) - lateral;
+					Vec3 q{ 0, 0, 0 };
+					bool cut = false;
+					if (fabsf(da) < 1.0e-6f) { q = a; cut = true; }
+					else if ((da < 0.0f && db > 0.0f) || (da > 0.0f && db < 0.0f))
+					{
+						q = a + (b - a) * (da / (da - db));
+						cut = true;
+					}
+					if (cut)
+					{
+						low = min(low, q.z);
+						high = max(high, q.z);
+					}
+				}
+			}
+			return low <= high;
+		}
+
+		static Vec3 SurfaceCentre(const BoundSurface& surface, uint32 mask, Vec3 fallback)
+		{
+			Vec3 lo{ 1.0e9f, 1.0e9f, 1.0e9f };
+			Vec3 hi{ -1.0e9f, -1.0e9f, -1.0e9f };
+			bool any = false;
+			const Apparel::AttachmentTriangle* tris = surface.tris.data();
+			for (size_t i = 0, n = surface.tris.size(); i < n; i++)
+			{
+				if ((mask & (1u << tris[i].kind)) == 0) continue;
+				for (int32 k = 0; k < 3; k++)
+				{
+					Vec3 p = tris[i].corner[k].position;
+					lo.x = min(lo.x, p.x); lo.y = min(lo.y, p.y); lo.z = min(lo.z, p.z);
+					hi.x = max(hi.x, p.x); hi.y = max(hi.y, p.y); hi.z = max(hi.z, p.z);
+					any = true;
+				}
+			}
+			return any ? (lo + hi) * 0.5f : fallback;
+		}
+
+		void PlaceShirtFront(float spacing, Vec3 centre, Vec3 fwd, Vec3 left)
+		{
+			const uint32 bodice = 1u << 0;
+			float radius = placementSize * 0.5f;
+			float margin = radius + 0.003f;
+			float centreLateral = Dot(centre, left);
+
+			// Closed fronts close on the centre line. An open front is fastened along one of its two edges
+			float chosen = centreLateral;
+			float low = 0.0f, high = -1.0f;
+			float bestLength = -1.0f;
+			for (int32 candidate = 0; candidate < 9; candidate++)
+			{
+				float step = (float)((candidate + 1) / 2) * (radius * 0.75f + 0.002f);
+				float lateral = centreLateral + ((candidate & 1) ? step : -step);
+				float lo = 0.0f, hi = -1.0f;
+				if (!CentreProfile(shirtSurface, bodice, left, fwd, lateral, 1.0f, OUT lo, OUT hi)) continue;
+				if (!shirtIsCloth && bindShirt.tucked) lo = max(lo, bindShirt.tuckCutoff);
+				float length = hi - lo;
+				if (length > bestLength)
+				{
+					bestLength = length;
+					chosen = lateral;
+					low = lo;
+					high = hi;
+				}
+				// Prefer the centre line unless it misses a large part of the front
+				if (candidate == 0 && length > 0.0f)
+				{
+					Vec3 midProbe = fwd * Dot(centre, fwd) + left * lateral + placementUp * (0.5f * (lo + hi));
+					GarmentHit probe = RayGarment(shirtSurface, midProbe + fwd * BUTTON_RAY_START, -fwd, bodice, BUTTON_RAY_START + 0.15f);
+					if (probe.hit) break;
+				}
+			}
+			float top = high - margin;
+			float bottom = low + margin;
+			if (bestLength <= 0.0f || top < bottom)
+			{
+				NotePlacementProblem("shirt front", 0, 2);
+				return;
+			}
+
+			float range = top - bottom;
+			int32 count = clamp((int32)floorf(range / max(spacing, placementSize) + 0.5f) + 1, 2, 32);
+			int32 placed = 0;
+			for (int32 i = 0; i < count; i++)
+			{
+				float t = (float)i / (float)(count - 1);
+				float z = top + (bottom - top) * t;
+				Vec3 target = fwd * Dot(centre, fwd) + left * chosen + placementUp * z;
+				if (PlaceOnGarment(shirtSurface, bodice, target, fwd, 0.5f)) placed++;
+			}
+			NotePlacementProblem("shirt front", placed, count);
+		}
+
+		void PlaceShirtCollar(const ButtonGarment& garment, float spacing, Vec3 shirtCentre, Vec3 fwd, Vec3 left)
+		{
+			const uint32 collarMask = (1u << 4) | (1u << 5);
+			Vec3 collarCentre = SurfaceCentre(shirtSurface, collarMask, shirtCentre);
+			const Apparel::AttachmentTriangle* tris = shirtSurface.tris.data();
+			size_t n = shirtSurface.tris.size();
+			float low = 1.0e9f, high = -1.0e9f;
+			for (size_t i = 0; i < n; i++)
+			{
+				if ((collarMask & (1u << tris[i].kind)) == 0) continue;
+				for (int32 k = 0; k < 3; k++)
+				{
+					low = min(low, tris[i].corner[k].position.z);
+					high = max(high, tris[i].corner[k].position.z);
+				}
+			}
+			bool lapel = garment.shirt.collar == Apparel::EShirtCollar::Lapel;
+			int32 count = lapel ? 2 : clamp((int32)(0.16f / max(spacing, 0.006f)) + 1, 2, 6);
+			int32 placed = 0;
+			if (low > high)
+			{
+				NotePlacementProblem("shirt collar", 0, count);
+				return;
+			}
+
+			// The neck opening is the upper bodice; its centre gives the axis the collar rays converge on
+			Vec3 axis = collarCentre;
+			{
+				float sumW = 0.0f;
+				Vec3 sum{ 0, 0, 0 };
+				for (size_t i = 0; i < n; i++)
+				{
+					uint8 kind = tris[i].kind;
+					if (kind != 4 && kind != 5) continue;
+					Vec3 c = (tris[i].corner[0].position + tris[i].corner[1].position + tris[i].corner[2].position) * (1.0f / 3.0f);
+					sum += c;
+					sumW += 1.0f;
+				}
+				if (lapel)
+				{
+					// Lapels are only on the front; use the middle of the shirt for the axis
+					axis = shirtCentre;
+				}
+				else if (sumW > 0.0f) axis = sum * (1.0f / sumW);
+			}
+
+			for (int32 i = 0; i < count; i++)
+			{
+				bool done = false;
+				Vec3 desired{ 0, 0, 0 };
+				if (lapel)
+				{
+					float side = i == 0 ? 1.0f : -1.0f;
+					// A point partway down this lapel, on its outer fabric
+					float targetH = low + (high - low) * 0.30f;
+					float bestScore = 1.0e9f;
+					for (size_t t = 0; t < n; t++)
+					{
+						if (tris[t].kind != 4) continue;
+						Vec3 c = (tris[t].corner[0].position + tris[t].corner[1].position + tris[t].corner[2].position) * (1.0f / 3.0f);
+						if (Dot(c - shirtCentre, left) * side <= 0.0f) continue;
+						float score = fabsf(c.z - targetH);
+						if (score < bestScore) { bestScore = score; desired = c; }
+					}
+					if (bestScore == 1.0e9f) continue;
+					Vec3 outward = ButtonNormalize(fwd + left * (0.35f * side), fwd);
+					const float shifts[5] = { 0.0f, 0.004f, -0.004f, 0.008f, -0.008f };
+					for (int32 s = 0; s < 5 && !done; s++)
+					{
+						desired.z = clamp(desired.z, low, high);
+						done = PlaceOnGarment(shirtSurface, collarMask, desired + placementUp * shifts[s], outward, 0.35f);
+					}
+					if (!done)
+					{
+						done = PlaceOnGarment(shirtSurface, collarMask, desired, ButtonNormalize(desired - Vec3{ shirtCentre.x, shirtCentre.y, desired.z }, outward), 0.35f);
+					}
+				}
+				else
+				{
+					float t = (float)i / (float)(count - 1);
+					float angle = -0.9f + 1.8f * t;
+					Vec3 radial = ButtonNormalize(fwd * cosf(angle) + left * sinf(angle), fwd);
+					const float fractions[5] = { 0.5f, 0.4f, 0.6f, 0.3f, 0.7f };
+					for (int32 s = 0; s < 5 && !done; s++)
+					{
+						Vec3 target{ axis.x, axis.y, low + (high - low) * fractions[s] };
+						done = PlaceOnGarment(shirtSurface, collarMask, target, radial, 0.30f);
+					}
+					// A collar band that folds outward faces upward; cast down onto its fabric from above
+					for (size_t collarTri = 0; collarTri < n && !done; collarTri += max((size_t)1, n / 400))
+					{
+						if (tris[collarTri].kind != 4) continue;
+						Vec3 c = (tris[collarTri].corner[0].position + tris[collarTri].corner[1].position + tris[collarTri].corner[2].position) * (1.0f / 3.0f);
+						Vec3 d = c - axis;
+						d.z = 0.0f;
+						if (Dot(ButtonNormalize(d, radial), radial) < 0.96f) continue;
+						Vec3 cn = ButtonNormalize(tris[collarTri].corner[0].normal + tris[collarTri].corner[1].normal + tris[collarTri].corner[2].normal, radial);
+						done = PlaceOnGarment(shirtSurface, collarMask, c, cn, 0.03f);
+					}
+				}
+				if (done) placed++;
+			}
+			NotePlacementProblem("shirt collar", placed, count);
+		}
+
+		static float ArmDistance(Vec3 p, Vec3 shoulder, Vec3 elbow, Vec3 upperDir, Vec3 foreDir, float upperLen, bool hasWrist)
+		{
+			float s = Dot(p - shoulder, upperDir);
+			if (!hasWrist || s <= upperLen) return s;
+			return upperLen + Dot(p - elbow, foreDir);
+		}
+
+		void PlaceSleeveRow(const BoundSurface& surface, uint32 mask, Dolls::Skinning::ISkeletonPose* pose, const ISubModel& body, cstr chainText, int32 side, float spacing, Vec3 fwd, Vec3 left, Vec3 centre)
 		{
 			std::vector<int32> chain;
 			ParseButtonBoneChain(body, chainText, chain);
 			Vec3 shoulder{ 0, 0, 0 };
 			Vec3 elbow{ 0, 0, 0 };
-			if (!BoneOrigin(pose, chain, 0, OUT shoulder) || !BoneOrigin(pose, chain, 1, OUT elbow)) return;
+			if (!BoneOrigin(pose, chain, 0, OUT shoulder) || !BoneOrigin(pose, chain, 1, OUT elbow))
+			{
+				NotePlacementProblem(side == 0 ? "left sleeve" : "right sleeve", 0, 1);
+				return;
+			}
 			Vec3 wrist = elbow;
 			bool hasWrist = BoneOrigin(pose, chain, 2, OUT wrist);
 			Vec3 upper = elbow - shoulder;
 			float upperLen = Length(upper);
-			if (upperLen < 0.02f) return;
+			if (upperLen < 0.02f)
+			{
+				NotePlacementProblem(side == 0 ? "left sleeve" : "right sleeve", 0, 1);
+				return;
+			}
 			Vec3 upperDir = upper * (1.0f / upperLen);
 			Vec3 foreDir = upperDir;
-			float foreLen = upperLen;
 			if (hasWrist)
 			{
 				Vec3 fore = wrist - elbow;
-				foreLen = Length(fore);
-				if (foreLen > 0.02f) foreDir = fore * (1.0f / foreLen);
+				hasWrist = Length(fore) > 0.02f;
+				if (hasWrist) foreDir = ButtonNormalize(fore, upperDir);
 			}
 
-			Vec3 axisPoint = shoulder;
-			Vec3 axisDir = upperDir;
-			if (endS <= upperLen || !hasWrist)
+			float sideSign = side == 0 ? 1.0f : -1.0f;
+			float shoulderLateral = Dot(shoulder - centre, left) * sideSign;
+			float minLateral = max(0.02f, shoulderLateral * 0.55f);
+
+			// The actual end of this sleeve, from the garment's own sleeve and cuff triangles
+			BoundSurface sleeve;
+			float endS = -1.0e9f;
+			const Apparel::AttachmentTriangle* tris = surface.tris.data();
+			for (size_t i = 0, n = surface.tris.size(); i < n; i++)
 			{
-				axisPoint = shoulder + upperDir * endS;
-				axisDir = upperDir;
+				const Apparel::AttachmentTriangle& tr = tris[i];
+				if ((mask & (1u << tr.kind)) == 0) continue;
+				Vec3 c = (tr.corner[0].position + tr.corner[1].position + tr.corner[2].position) * (1.0f / 3.0f);
+				if (Dot(c - centre, left) * sideSign < minLateral) continue;
+				if (ArmDistance(c, shoulder, elbow, upperDir, foreDir, upperLen, hasWrist) < -0.03f) continue;
+				sleeve.tris.push_back(tr);
+				for (int32 k = 0; k < 3; k++)
+				{
+					endS = max(endS, ArmDistance(tr.corner[k].position, shoulder, elbow, upperDir, foreDir, upperLen, hasWrist));
+				}
+			}
+
+			int32 count = clamp((int32)(0.055f / max(spacing, 0.004f) + 0.5f), 1, 4);
+			int32 placed = 0;
+			if (!sleeve.tris.empty())
+			{
+				float step = max(spacing, placementSize + 0.002f);
+				for (int32 i = 0; i < count; i++)
+				{
+					float s = endS - placementSize * 0.5f - 0.003f - (float)i * step;
+					if (s < 0.0f) break;
+					Vec3 axisPoint = shoulder + upperDir * s;
+					Vec3 axisDir = upperDir;
+					if (hasWrist && s > upperLen)
+					{
+						axisPoint = elbow + foreDir * (s - upperLen);
+						axisDir = foreDir;
+					}
+					Vec3 outward = left * sideSign;
+					outward = outward - axisDir * Dot(outward, axisDir);
+					if (Dot(outward, outward) < 1.0e-6f) outward = fwd - axisDir * Dot(fwd, axisDir);
+					outward = ButtonNormalize(outward, fwd);
+					Vec3 around = ButtonNormalize(Cross(axisDir, outward), placementUp);
+					// Limit the ray to this arm, so a miss cannot land on the torso or the other sleeve
+					const float angles[3] = { 0.0f, 0.35f, -0.35f };
+					bool done = false;
+					for (int32 a = 0; a < 3 && !done; a++)
+					{
+						Vec3 radial = ButtonNormalize(outward * cosf(angles[a]) + around * sinf(angles[a]), outward);
+						GarmentHit h = RayGarment(sleeve, axisPoint + radial * 0.12f, -radial, mask, 0.15f);
+						if (!h.hit) continue;
+						if (!FootprintOnGarment(sleeve, mask, h)) continue;
+						if ((int32)bindings.size() >= BUTTON_MAX) break;
+						// Bind against the original surface so the garment kind is preserved
+						GarmentHit original = RayGarment(surface, h.pos + h.nrm * 0.002f, -h.nrm, mask, 0.006f);
+						if (!original.hit) continue;
+						BindQuad(surface, original, false, placementQuadHalf, placementQuadHalf, BUTTON_LIFT);
+						done = true;
+					}
+					if (done) placed++;
+				}
+			}
+			NotePlacementProblem(side == 0 ? "left sleeve" : "right sleeve", placed, count);
+		}
+		void PlaceHalter(const ButtonGarment& garment, Vec3 axis, float collarTop, float keyholeTop, float neckBase, float spacing, Vec3 fwd, Vec3 left)
+		{
+			const uint32 leotard = 1u << 0; // The leotard itself; the mesh bodysuit seen through the keyhole is not a fastening surface
+			float radius = placementSize * 0.5f;
+			float edge = radius + 0.002f;
+			float bottom = keyholeTop + edge;
+			float top = collarTop - edge;
+			float minStep = placementSize + 0.0015f;
+
+			Vec3 centre = fwd * Dot(axis, fwd) + left * Dot(axis, left);
+			auto at = [&](float z) { return centre + placementUp * z; };
+
+			// Use the continuous run of fabric on the centre back between the keyhole and the collar edge
+			float available = top - bottom;
+			if (available < 0.0f)
+			{
+				NotePlacementProblem("halter (no room between the keyhole and the collar for this button size)", 0, 1);
+				return;
+			}
+
+			int32 capacity = 1 + (int32)floorf(available / minStep);
+			int32 lowerCount = 3;
+			int32 collarCount = (collarTop - neckBase) >= 2.0f * placementSize ? 2 : 1;
+			while (lowerCount + collarCount > capacity)
+			{
+				if (collarCount > 1) collarCount--;
+				else if (lowerCount > 2) lowerCount--;
+				else if (collarCount > 0 && lowerCount >= 1)
+				{
+					if (lowerCount > collarCount) lowerCount--;
+					else collarCount--;
+				}
+				else break;
+			}
+			int32 count = lowerCount + collarCount;
+			int32 placed = 0;
+
+			// The collar buttons fasten the nape band; the others run down the centre back to just above the keyhole
+			float collarStart = clamp(neckBase, bottom, top);
+			float collarTopButton = top;
+			float collarBottomButton = collarCount > 1 ? min(top, max(collarStart, top - max(minStep, min(spacing, top - collarStart)))) : top;
+			if (collarCount == 1 && collarTop - neckBase < 2.0f * edge)
+			{
+				collarTopButton = top;
+				collarBottomButton = top;
+			}
+
+			float heights[5] = { 0, 0, 0, 0, 0 };
+			int32 n = 0;
+			float lowerTop = (collarCount > 0 ? collarBottomButton : top + minStep) - minStep;
+			if (lowerCount > 0)
+			{
+				float desiredLowerTop = bottom + (float)(lowerCount - 1) * max(minStep, min(spacing, placementSize * 1.6f));
+				float lowerEnd = min(lowerTop, desiredLowerTop);
+				if (lowerCount == 1) lowerEnd = bottom;
+				if (lowerEnd < bottom && lowerCount > 1) lowerEnd = bottom;
+				for (int32 i = 0; i < lowerCount; i++)
+				{
+					float t = lowerCount == 1 ? 0.0f : (float)i / (float)(lowerCount - 1);
+					heights[n++] = bottom + (lowerEnd - bottom) * t;
+				}
+			}
+			for (int32 i = 0; i < collarCount; i++)
+			{
+				float t = collarCount == 1 ? 1.0f : (float)i / (float)(collarCount - 1);
+				heights[n++] = collarBottomButton + (collarTopButton - collarBottomButton) * t;
+			}
+
+			for (int32 i = 0; i < n; i++)
+			{
+				if (PlaceOnGarment(bodywearSurface, leotard, at(heights[i]), -fwd, 0.22f)) placed++;
+			}
+			NotePlacementProblem("halter", placed, count);
+			if (placed == 0) return;
+
+			// A narrow overlap edge beside the buttons, in a shade of the leotard's own colour
+			RGBAb fabric = Apparel::BodywearMaterial(garment.bodywear).colour;
+			int32 luminance = ((int32)fabric.red * 3 + (int32)fabric.green * 6 + (int32)fabric.blue) / 10;
+			float shade = luminance < 80 ? 1.0f : 0.72f;
+			RGBAb seamColour = fabric;
+			if (luminance < 80)
+			{
+				seamColour.red = (uint8)min(255, (int32)fabric.red + 34);
+				seamColour.green = (uint8)min(255, (int32)fabric.green + 34);
+				seamColour.blue = (uint8)min(255, (int32)fabric.blue + 34);
 			}
 			else
 			{
-				axisPoint = elbow + foreDir * (endS - upperLen);
-				axisDir = foreDir;
+				seamColour.red = (uint8)((float)fabric.red * shade);
+				seamColour.green = (uint8)((float)fabric.green * shade);
+				seamColour.blue = (uint8)((float)fabric.blue * shade);
 			}
-			// Sit a little up the sleeve from its end, on the cuff or the hem
-			axisPoint = axisPoint - axisDir * 0.012f;
 
-			Vec3 outward = side == 0 ? left : -left;
-			outward = outward - axisDir * Dot(outward, axisDir);
-			if (Dot(outward, outward) < 1.0e-6f) outward = fwd - axisDir * Dot(fwd, axisDir);
-			outward = ButtonNormalize(outward, fwd);
-			Vec3 around = ButtonNormalize(Cross(axisDir, outward), up);
-
-			float armRadius = 0.045f;
-			int32 count = clamp((int32)(0.055f / max(spacing, 0.004f) + 0.5f), 1, 4);
-			for (int32 i = 0; i < count; i++)
+			float seamLow = keyholeTop + 0.002f;
+			float seamHigh = collarTop - 0.002f;
+			int32 segments = clamp((int32)ceilf((seamHigh - seamLow) / 0.008f), 1, 40);
+			float segmentH = (seamHigh - seamLow) / (float)segments;
+			for (int32 i = 0; i < segments; i++)
 			{
-				float along = count == 1 ? 0.0f : ((float)i - 0.5f * (float)(count - 1)) * spacing;
-				float angle = along / armRadius;
-				Vec3 radial = ButtonNormalize(outward * cosf(angle) + around * sinf(angle), outward);
-				PlaceOnRay(lod, bodyVerts, axisPoint, radial, lift, quadHalf, up, fwd);
+				float z = seamLow + ((float)i + 0.5f) * segmentH;
+				Vec3 target = at(z) + left * (radius + 0.004f);
+				GarmentHit h = RayGarment(bodywearSurface, target - fwd * 0.22f, fwd, leotard, 0.30f);
+				if (!h.hit) continue;
+				Vec3 tx{ 0, 0, 0 }, ty{ 0, 0, 0 };
+				ButtonFrame(h.nrm, placementUp, fwd, OUT tx, OUT ty);
+				float along = max(0.3f, Dot(ty, placementUp));
+				float halfV = segmentH * 0.55f / along;
+				Vec3 a = h.pos + ty * halfV - fwd * 0.02f;
+				Vec3 b = h.pos - ty * halfV - fwd * 0.02f;
+				GarmentHit ha = RayGarment(bodywearSurface, a, fwd, leotard, 0.04f);
+				GarmentHit hb = RayGarment(bodywearSurface, b, fwd, leotard, 0.04f);
+				if (!ha.hit || !hb.hit) continue;
+				BindQuad(bodywearSurface, h, true, 0.0006f, halfV, 0.0004f);
+				ButtonBinding& seam = bindings.back();
+				seam.colour[0] = seamColour.red;
+				seam.colour[1] = seamColour.green;
+				seam.colour[2] = seamColour.blue;
 			}
+		}
+
+		// Marks the arm bones of a skeleton: the first bone of each arm chain and everything under it
+		void FindArmBones(const ISubModel& body, const ISubModel& skeleton, Dolls::Skinning::ISkeletonPose* pose, const DollSettings& doll, std::vector<uint8>& out)
+		{
+			auto bones = skeleton.GetBoneArray();
+			out.assign((size_t)bones.nElements, (uint8)0);
+			for (int32 side = 0; side < 2; side++)
+			{
+				cstr chain = side == 0 ? doll.leftArm.c_str() : doll.rightArm.c_str();
+				std::vector<int32> arm;
+				ParseButtonBoneChain(body, chain, arm);
+				if (arm.empty()) continue;
+				int32 root = skeleton.GetBoneIndex(body.GetBoneArray().data[arm[0]].boneName);
+				if (root < 0) continue;
+				for (int32 i = 0; i < (int32)bones.nElements; i++)
+				{
+					if (&skeleton == &body && pose && i < pose->BoneCount())
+					{
+						int32 p = i;
+						for (int32 guard = 0; p >= 0 && p < pose->BoneCount() && guard < (int32)bones.nElements; guard++)
+						{
+							if (p == root) { out[(size_t)i] = 1; break; }
+							p = pose->Parent(p);
+						}
+					}
+					else
+					{
+						int32 p = i;
+						for (int32 guard = 0; p >= 0 && p < (int32)bones.nElements && guard < (int32)bones.nElements; guard++)
+						{
+							if (p == root) { out[(size_t)i] = 1; break; }
+							p = bones.data[p].parentBoneId;
+						}
+					}
+				}
+			}
+		}
+
+		void RemoveArmTriangles(Apparel::IDollDresser& dresser, const ISubModel& body, Dolls::Skinning::ISkeletonPose* pose, const DollSettings& doll)
+		{
+			std::vector<uint8> bodyArms;
+			FindArmBones(body, body, pose, doll, bodyArms);
+			std::vector<uint8> appendageArms[Apparel::MAX_DOLL_APPENDAGES];
+			for (int32 ai = 0; ai < Apparel::MAX_DOLL_APPENDAGES; ai++)
+			{
+				Components::ROID id = dresser.AppendageId(ai);
+				if (!id) continue;
+				auto sk = Components::API::ForISkeletonComponent::Get(id);
+				if (sk && sk->DollSubModel()) FindArmBones(body, *sk->DollSubModel(), sk->DollPose(), doll, appendageArms[ai]);
+			}
+			auto& tris = bodywearSurface.tris;
+			size_t kept = 0;
+			for (size_t i = 0; i < tris.size(); i++)
+			{
+				const Apparel::AttachmentTriangle& tr = tris[i];
+				const std::vector<uint8>& arms = tr.appendage < 0 ? bodyArms : appendageArms[tr.appendage < Apparel::MAX_DOLL_APPENDAGES ? tr.appendage : 0];
+				float armWeight = 0.0f;
+				for (int32 k = 0; k < 3; k++)
+				{
+					for (int32 b = 0; b < 4; b++)
+					{
+						int32 bone = tr.corner[k].bone[b];
+						if (tr.corner[k].weight[b] > 0.0f && bone >= 0 && (size_t)bone < arms.size() && arms[(size_t)bone]) armWeight += tr.corner[k].weight[b];
+					}
+				}
+				if (armWeight > 1.5f) continue; // More than half of the three corners' weight is on an arm
+				if (kept != i) tris[kept] = tr;
+				kept++;
+			}
+			tris.resize(kept);
+		}
+
+		static bool HalterButtonsOn(const ArmourSettings::ButtonSettings& b, const ButtonGarment& garment)
+		{
+			return garment.showBodywear && garment.bodywear.style == Apparel::EBodywearStyle::Leotard
+				&& garment.bodywear.leotardNeckline == Apparel::ELeotardNeckline::Halter && (b.halterAuto || b.halterTop);
 		}
 
 		void PlaceButtons(const ISubModel& body, const DollSettings& doll, const ArmourSettings& settings, const ButtonGarment& garment, Dolls::Skinning::ISkeletonPose* pose)
 		{
 			verts.clear();
 			indices.clear();
-			if (body.GetLODCount() <= 0) return;
-			const ILod& lod = body.Lod(0);
-			auto bodyVerts = lod.GetVertexArray();
-			if (bodyVerts.nElements == 0) return;
+			bindings.clear();
+			shirtSurface.tris.clear();
+			bodywearSurface.tris.clear();
+			placementProblem[0] = 0;
+			bindShirt = Apparel::ShirtAttachment();
+			shirtIsCloth = false;
 
 			const ArmourSettings::ButtonSettings& bs = settings.buttons;
-			float size = clamp(bs.sizeMm, 4.0f, 30.0f) * 0.001f;
-			float quadHalf = size * 0.5f / BUTTON_OUTLINE_FRACTION;
+			placementSize = clamp(bs.sizeMm, 4.0f, 30.0f) * 0.001f;
+			placementQuadHalf = placementSize * 0.5f / BUTTON_OUTLINE_FRACTION;
 			float spacing = clamp(bs.spacingMm, 6.0f, 80.0f) * 0.001f;
 
 			Vec3 fwd = ButtonNormalize(doll.modelForward, Vec3{ 1, 0, 0 });
 			Vec3 up{ 0, 0, 1 };
 			Vec3 left = ButtonNormalize(Cross(up, fwd), Vec3{ 0, 1, 0 });
-
-			{
-				auto bones = body.GetBoneArray();
-				int32 n = (int32)bones.nElements;
-				foldTargets.resize((size_t)n);
-				for (int32 i = 0; i < n; i++) foldTargets[(size_t)i] = i;
-				for (int32 s = 0; s < doll.skinFoldCount; s++)
-				{
-					if (Strings::EqI(doll.skinFolds[s].subModel.c_str(), body.Name()) && doll.skinFolds[s].helperBones.length() > 0)
-					{
-						try { (void)MapSkinFolds(bones, doll.skinFolds[s].helperBones.c_str(), foldTargets.data(), n); }
-						catch (IException&) { for (int32 i = 0; i < n; i++) foldTargets[(size_t)i] = i; }
-						break;
-					}
-				}
-			}
-			ArrayInternal<int32> foldArr{ foldTargets.data(), foldTargets.size() };
-			bodyWeights.resize((size_t)bodyVerts.nElements);
-			for (int32 i = 0; i < (int32)bodyVerts.nElements; i++)
-			{
-				bodyWeights[(size_t)i] = SelectTopInfluences(bodyVerts.data[i].influences, Vertex::MAX_INFLUENCES, foldArr);
-			}
-
-			float zMin = 1.0e9f;
-			float zMax = -1.0e9f;
-			Vec3 centreSum{ 0, 0, 0 };
-			for (int32 i = 0; i < (int32)bodyVerts.nElements; i++)
-			{
-				zMin = min(zMin, bodyVerts.data[i].position.z);
-				zMax = max(zMax, bodyVerts.data[i].position.z);
-				centreSum += bodyVerts.data[i].position;
-			}
-			Vec3 bodyCentre = centreSum * (1.0f / (float)bodyVerts.nElements);
+			placementUp = up;
+			placementFwd = fwd;
 
 			bool shirtOn = garment.showShirt;
 			bool bodywearOn = garment.showBodywear;
@@ -575,157 +1105,144 @@ namespace
 			bool halter = leotard && garment.bodywear.leotardNeckline == Apparel::ELeotardNeckline::Halter;
 			bool leotardSleeves = leotard && !halter && garment.bodywear.leotardSleeve != Apparel::ELeotardSleeve::Sleeveless;
 			bool bodysuitSleeves = bodywearOn && garment.bodywear.leotardMeshBodysuit && garment.bodywear.meshBodysuitSleeves == Apparel::EMeshBodysuitSleeves::Sleeved;
+			bool wantShirtSleeves = bs.sleeveEnds && shirtOn;
+			bool wantBodywearSleeves = bs.sleeveEnds && (leotardSleeves || (bodysuitSleeves && !shirtOn));
+			bool wantShirt = shirtOn && (bs.shirtFront || (bs.collar && garment.shirt.collar != Apparel::EShirtCollar::None) || wantShirtSleeves);
+			bool wantHalter = HalterButtonsOn(bs, garment);
+			bool wantBodywear = wantHalter || wantBodywearSleeves;
 
-			if (bs.sleeveEnds && (shirtOn || leotardSleeves || bodysuitSleeves))
+			if (!wantShirt && !wantBodywear)
 			{
-				for (int32 side = 0; side < 2; side++)
-				{
-					cstr chain = side == 0 ? doll.leftArm.c_str() : doll.rightArm.c_str();
-					std::vector<int32> bones;
-					ParseButtonBoneChain(body, chain, bones);
-					Vec3 shoulder{ 0, 0, 0 };
-					Vec3 elbow{ 0, 0, 0 };
-					if (!BoneOrigin(pose, bones, 0, OUT shoulder) || !BoneOrigin(pose, bones, 1, OUT elbow)) continue;
-					float upperLen = max(Length(elbow - shoulder), 0.05f);
-					Vec3 wrist{ 0, 0, 0 };
-					bool hasWrist = BoneOrigin(pose, bones, 2, OUT wrist);
-					float foreLen = hasWrist ? max(Length(wrist - elbow), 0.05f) : upperLen * 0.85f;
+				NotePlacementProblem("selected garment is hidden or has no collar or sleeves", 0, 1);
+				return;
+			}
 
-					if (shirtOn)
+			buildStage = "loading the garment surfaces";
+			Apparel::IDollDresser* dresser = DresserOf(placementBody);
+			if (!dresser) Throw(0, "The doll of %s has no doll dresser, so its buttons cannot find the garments", ownerName.c_str());
+
+			if (wantShirt)
+			{
+				bool found = dresser->InspectSkinnedShirt([&](const Apparel::ISkinnedShirtGeometry& shirt)
+				{
+					if (!shirt.GetAttachmentSurface(OUT bindShirt)) return;
+					boundShirtRevision = bindShirt.revision;
+					shirtSurface.tris.reserve((size_t)bindShirt.triangleCount);
+					for (int32 t = 0; t < bindShirt.triangleCount; t++)
 					{
-						float sl = clamp(garment.shirt.sleeveLength, 0.20f, 1.95f);
-						float endS = sl <= 1.0f ? upperLen * sl : upperLen + foreLen * (sl - 1.0f);
-						PlaceSleeveRow(lod, bodyVerts, pose, body, chain, side, endS, BUTTON_LIFT_SHIRT, quadHalf, spacing, up, fwd, left);
-					}
-					if (leotardSleeves)
-					{
-						float endS = upperLen * 0.52f;
-						switch (garment.bodywear.leotardSleeve)
+						uint8 kind = bindShirt.kinds[t];
+						if (kind == 3 || kind > 5) continue;
+						Apparel::AttachmentTriangle tr;
+						tr.kind = kind;
+						bool valid = true;
+						bool hidden = bindShirt.tucked;
+						for (int32 k = 0; k < 3; k++)
 						{
-						case Apparel::ELeotardSleeve::Cap: endS = upperLen * 0.24f; break;
-						case Apparel::ELeotardSleeve::Short: endS = upperLen * 0.52f; break;
-						case Apparel::ELeotardSleeve::Long: endS = hasWrist ? upperLen + foreLen * 0.96f : upperLen * 1.85f; break;
-						default: break;
+							int32 p = bindShirt.corners[3 * t + k];
+							if (p < 0 || p >= bindShirt.particleCount) { valid = false; break; }
+							tr.particle[k] = p;
+							tr.corner[k].normal = bindShirt.bindNormals[p];
+							tr.corner[k].position = ShirtParticle(bindShirt.bind, bindShirt.bindNormals, bindShirt, p) + tr.corner[k].normal * bindShirt.faceOffset;
+							if (hidden && Dot(bindShirt.unlayeredBind[p], bindShirt.up) >= bindShirt.tuckCutoff) hidden = false;
 						}
-						PlaceSleeveRow(lod, bodyVerts, pose, body, chain, side, endS, BUTTON_LIFT_BODYWEAR, quadHalf, spacing, up, fwd, left);
+						if (valid && !hidden) shirtSurface.tris.push_back(tr);
 					}
-					else if (bodysuitSleeves && !shirtOn)
-					{
-						float endS = hasWrist ? upperLen + foreLen * 0.96f : upperLen * 1.85f;
-						PlaceSleeveRow(lod, bodyVerts, pose, body, chain, side, endS, BUTTON_LIFT_BODYWEAR, quadHalf, spacing, up, fwd, left);
-					}
-				}
-			}
-
-			Vec3 neck{ bodyCentre.x, bodyCentre.y, zMin + 0.86f * (zMax - zMin) };
-			{
-				std::vector<int32> head;
-				ParseButtonBoneChain(body, doll.spine.c_str(), head);
-				Vec3 neckBone{ 0, 0, 0 };
-				if (!head.empty() && BoneOrigin(pose, head, head.size() - 1, OUT neckBone)) neck = neckBone;
-			}
-
-			if (bs.shirtFront && shirtOn)
-			{
-				float top = neck.z - 0.045f;
-				float bottom = zMin + 0.58f * (zMax - zMin);
-				if (bottom > top - spacing) bottom = top - spacing;
-				int32 count = clamp((int32)((top - bottom) / max(spacing, 0.006f)) + 1, 2, 12);
-				for (int32 i = 0; i < count; i++)
+				});
+				if (!found)
 				{
-					float t = count == 1 ? 0.0f : (float)i / (float)(count - 1);
-					float z = top + (bottom - top) * t;
-					Vec3 target{ neck.x, neck.y, z };
-					PlaceOnRay(lod, bodyVerts, target, fwd, BUTTON_LIFT_SHIRT, quadHalf, up, fwd);
+					Matrix4x4 inverse = Matrix4x4::Identity();
+					Vec3 scale{ 1, 1, 1 };
+					float lift = 0.0f;
+					found = dresser->InspectClothShirt([&](const Apparel::IClothShirtGeometry& cloth)
+					{
+						if (!cloth.IsBuilt()) return;
+						shirtIsCloth = true;
+						boundShirtRevision = cloth.AttachmentRevision();
+						ClothTransform(*dresser, placementBody, OUT inverse, OUT scale, OUT lift);
+						cloth.GetAttachmentSurface(shirtSurface.tris);
+						Apparel::AttachmentTriangle* tr = shirtSurface.tris.data();
+						for (size_t i = 0, n = shirtSurface.tris.size(); i < n; i++)
+						{
+							for (int32 k = 0; k < 3; k++)
+							{
+								tr[i].corner[k].position = ClothPoint(inverse, scale, lift, tr[i].corner[k].position);
+								tr[i].corner[k].normal = ClothNormal(inverse, scale, tr[i].corner[k].normal);
+							}
+						}
+					});
 				}
+				if (!found || shirtSurface.tris.empty()) Throw(0, "The shirt of %s is shown but its surface could not be read for the buttons", ownerName.c_str());
 			}
 
-			if (bs.collar && shirtOn && garment.shirt.collar != Apparel::EShirtCollar::None)
+			Vec3 collarAxis{ 0, 0, 0 };
+			float collarTop = 0.0f, keyholeTop = 0.0f, neckBase = 0.0f;
+			if (wantBodywear)
 			{
-				if (garment.shirt.collar == Apparel::EShirtCollar::Lapel)
+				bool overTights = dresser->InspectTights([](const Apparel::ITightsGeometry&) {});
+				bool found = dresser->InspectBodywear([&](const Apparel::IBodywearGeometry& bodywear)
+				{
+					boundBodywearRevision = bodywear.AttachmentRevision();
+					bodywear.GetAttachmentSurface(garment.bodywear, overTights, bodywearSurface.tris);
+					bodywear.GetHalterClosure(OUT collarAxis, OUT collarTop, OUT keyholeTop, OUT neckBase);
+				});
+				if (!found || bodywearSurface.tris.empty()) Throw(0, "The bodywear of %s is shown but its surface could not be read for the buttons", ownerName.c_str());
+			}
+
+			buildStage = "placing the buttons";
+			Vec3 bodyCentre{ 0, 0, 0 };
+			const ILod& lod = body.Lod(0);
+			auto bodyVerts = lod.GetVertexArray();
+			if (bodyVerts.nElements == 0) Throw(0, "The body of %s has no vertices", ownerName.c_str());
+			{
+				Vec3 lo = bodyVerts.data[0].position;
+				Vec3 hi = lo;
+				for (size_t i = 1; i < (size_t)bodyVerts.nElements; i++)
+				{
+					Vec3 p = bodyVerts.data[i].position;
+					lo.x = min(lo.x, p.x); lo.y = min(lo.y, p.y); lo.z = min(lo.z, p.z);
+					hi.x = max(hi.x, p.x); hi.y = max(hi.y, p.y); hi.z = max(hi.z, p.z);
+				}
+				bodyCentre = (lo + hi) * 0.5f;
+			}
+
+			if (wantShirt)
+			{
+				Vec3 shirtCentre = SurfaceCentre(shirtSurface, 1u << 0, bodyCentre);
+				if (bs.shirtFront) PlaceShirtFront(spacing, shirtCentre, fwd, left);
+				if (bs.collar && garment.shirt.collar != Apparel::EShirtCollar::None) PlaceShirtCollar(garment, spacing, shirtCentre, fwd, left);
+				if (wantShirtSleeves)
 				{
 					for (int32 side = 0; side < 2; side++)
 					{
-						Vec3 sideDir = side == 0 ? left : -left;
-						Vec3 target = neck + sideDir * 0.055f + fwd * 0.035f - up * 0.02f;
-						Vec3 outward = ButtonNormalize(sideDir * 0.45f + fwd, fwd);
-						PlaceOnRay(lod, bodyVerts, target, outward, BUTTON_LIFT_SHIRT, quadHalf, up, fwd);
-					}
-				}
-				else
-				{
-					int32 count = clamp((int32)(0.16f / max(spacing, 0.006f)) + 1, 2, 6);
-					for (int32 i = 0; i < count; i++)
-					{
-						float t = count == 1 ? 0.5f : (float)i / (float)(count - 1);
-						float angle = (-0.9f + 1.8f * t);
-						Vec3 radial = ButtonNormalize(fwd * cosf(angle) + left * sinf(angle), fwd);
-						Vec3 target = neck + radial * 0.06f - up * 0.01f;
-						PlaceOnRay(lod, bodyVerts, target, radial, BUTTON_LIFT_SHIRT, quadHalf, up, fwd);
+						PlaceSleeveRow(shirtSurface, (1u << 1) | (1u << 2), pose, body, side == 0 ? doll.leftArm.c_str() : doll.rightArm.c_str(), side, spacing, fwd, left, shirtCentre);
 					}
 				}
 			}
 
-			if (bs.halterTop && halter)
+			if (wantBodywearSleeves)
 			{
-				int32 count = clamp((int32)(0.14f / max(spacing, 0.006f)) + 1, 3, 7);
-				for (int32 i = 0; i < count; i++)
+				uint32 mask = leotardSleeves ? (1u << 0) : (1u << 1);
+				for (int32 side = 0; side < 2; side++)
 				{
-					float t = count == 1 ? 0.5f : (float)i / (float)(count - 1);
-					// Back and sides of the neck: from the left side, round the back, to the right side
-					float angle = 0.55f * BUTTON_PI + t * 0.90f * BUTTON_PI;
-					Vec3 radial = ButtonNormalize(fwd * cosf(angle) + left * sinf(angle), -fwd);
-					Vec3 target = neck + radial * 0.055f + up * 0.035f;
-					PlaceOnRay(lod, bodyVerts, target, radial, BUTTON_LIFT_BODYWEAR, quadHalf, up, fwd);
+					PlaceSleeveRow(bodywearSurface, mask, pose, body, side == 0 ? doll.leftArm.c_str() : doll.rightArm.c_str(), side, spacing, fwd, left, bodyCentre);
 				}
 			}
+
+			if (wantHalter)
+			{
+				RemoveArmTriangles(*dresser, body, pose, doll);
+				PlaceHalter(garment, collarAxis, collarTop, keyholeTop, neckBase, spacing, fwd, left);
+			}
+
+			// Placement is finished; the bindings hold what each frame needs
+			shirtSurface.tris.clear();
+			shirtSurface.tris.shrink_to_fit();
+			bodywearSurface.tris.clear();
+			bodywearSurface.tris.shrink_to_fit();
+			bindShirt = Apparel::ShirtAttachment();
 		}
 
-		[[nodiscard]] bool MapBonesToBodyPalette(Components::ROID bodyId, const ISubModel& body)
-		{
-			dollBoneToPalette.clear();
-			auto bones = body.GetBoneArray();
-			int32 boneCount = (int32)bones.nElements;
-			auto bodySkeleton = Components::API::ForISkeletonComponent::Get(bodyId);
-			const Matrix4x4* bodyPalette = nullptr;
-			uint32 bodyPaletteCount = 0;
-			if (boneCount <= 0 || body.GetLODCount() <= 0 || !bodySkeleton) return false;
-			if (!bodySkeleton->TryGetBonePalette(OUT bodyPalette, OUT bodyPaletteCount) || bodyPaletteCount == 0) return false;
-			try
-			{
-				ArrayInternal<int32> foldArr{ foldTargets.data(), foldTargets.size() };
-				AutoFree<ISubModelSkin> bodySkin = BuildSubModelSkin(body.Lod(0), boneCount, Graphics::BoneMatrices::BONE_MATRIX_CAPACITY, foldArr);
-				auto paletteBones = bodySkin->PaletteBones();
-				if (paletteBones.nElements != (size_t)bodyPaletteCount) return false;
-				dollBoneToPalette.assign((size_t)boneCount, -1);
-				int32* map = dollBoneToPalette.data();
-				for (size_t pi = 0; pi < paletteBones.nElements; pi++)
-				{
-					int32 b = paletteBones.data[pi];
-					if (b >= 0 && b < boneCount) map[b] = (int32)pi;
-				}
-			}
-			catch (IException&)
-			{
-				dollBoneToPalette.clear();
-				return false;
-			}
-			const ButtonVertex* v = verts.data();
-			const int32* map = dollBoneToPalette.data();
-			int32 mapCount = (int32)dollBoneToPalette.size();
-			for (size_t i = 0, n = verts.size(); i < n; i++)
-			{
-				for (int32 k = 0; k < 4; k++)
-				{
-					if (v[i].weights.weight[k] == 0) continue;
-					int32 b = v[i].weights.bone[k];
-					if (b < 0 || b >= mapCount || map[b] < 0) return false;
-				}
-			}
-			return true;
-		}
-
-		void Upload(Components::ROID bodyId, const ISubModel& bodySubModel, const ArmourSettings& settings)
+		void Upload(Components::ROID bodyId, const ArmourSettings& settings)
 		{
 			if (indices.empty())
 			{
@@ -734,65 +1251,40 @@ namespace
 			}
 			EnsureTextures();
 			buildStage = "uploading the button mesh";
-			bool useGpuSkin = MapBonesToBodyPalette(bodyId, bodySubModel);
 			Strings::Format(meshName, "%s.buttons", ownerName.c_str());
 			auto& mb = platform.graphics.meshes;
 			mb.Begin(to_fstring(meshName.c_str()));
 			RGBAb tint = settings.buttons.colour;
 			const ButtonVertex* vertData = verts.data();
 			const int32* indexData = indices.data();
-			const int32* paletteMap = useGpuSkin ? dollBoneToPalette.data() : nullptr;
 			for (size_t k = 0, cornerCount = indices.size(); k + 2 < cornerCount; k += 3)
 			{
 				ObjectVertex ov[3];
-				Graphics::BoneWeights bw[3] = {};
+				const ButtonBinding& binding = bindings[k / 6];
+				RGBAb colour = tint;
+				if (binding.seam) colour = RGBAb(binding.colour[0], binding.colour[1], binding.colour[2], 255);
 				for (int32 c = 0; c < 3; c++)
 				{
 					const ButtonVertex& mv = vertData[indexData[k + (size_t)c]];
 					ov[c].position = mv.pos;
 					ov[c].normal = mv.nrm;
 					ov[c].uv = mv.uv;
-					ov[c].material = MaterialVertexData::Untextured(tint, 0.72f);
-					ov[c].material.colour = tint;
-					if (useGpuSkin)
-					{
-						for (int32 j = 0; j < Graphics::BoneWeights::MAX_BONES_PER_VERTEX; j++)
-						{
-							int32 b = mv.weights.bone[j];
-							bool mapped = b >= 0 && b < (int32)dollBoneToPalette.size() && paletteMap[b] >= 0;
-							bw[c].index[j] = (uint16)(mapped ? paletteMap[b] : 0);
-							bw[c].weight[j] = mv.weights.weight[j];
-						}
-					}
+					ov[c].material = MaterialVertexData::Untextured(colour, binding.seam ? 0.2f : 0.72f);
+					ov[c].material.colour = colour;
 				}
 				mb.AddTriangle(ov[0], ov[1], ov[2]);
-				if (useGpuSkin) mb.AddBoneWeights(bw[0], bw[1], bw[2]);
 			}
-			mb.End(!useGpuSkin, false);
+			mb.End(true, false);
 			mb.SetShadowCasting(to_fstring(meshName.c_str()), true);
 			buildStage = "loading g.buttons.ps and the button vertex shader";
 			loadingPixelShader = true;
-			if (useGpuSkin)
-			{
-				mb.SetSpecialAmbientShader(to_fstring(meshName.c_str()), "!shaders/compiled/skinned_2bone.ambient.vs"_fstring, "!shaders/compiled/g.buttons.ps"_fstring, false);
-				mb.SetSpecialSpotlightShader(to_fstring(meshName.c_str()), "!shaders/compiled/skinned_2bone.vs"_fstring, "!shaders/compiled/g.buttons.ps"_fstring, false);
-			}
-			else
-			{
-				mb.SetSpecialAmbientShader(to_fstring(meshName.c_str()), "!shaders/compiled/object.vs"_fstring, "!shaders/compiled/g.buttons.ps"_fstring, false);
-				mb.SetSpecialSpotlightShader(to_fstring(meshName.c_str()), "!shaders/compiled/object.vs"_fstring, "!shaders/compiled/g.buttons.ps"_fstring, false);
-			}
-
+			mb.SetSpecialAmbientShader(to_fstring(meshName.c_str()), "!shaders/compiled/object.vs"_fstring, "!shaders/compiled/g.buttons.ps"_fstring, false);
+			mb.SetSpecialSpotlightShader(to_fstring(meshName.c_str()), "!shaders/compiled/object.vs"_fstring, "!shaders/compiled/g.buttons.ps"_fstring, false);
 			loadingPixelShader = false;
 			buildStage = "attaching the button mesh";
 			AABB bounds;
 			hasMesh = mb.TryGetByName(meshName.c_str(), meshId, bounds);
-			if (!hasMesh)
-			{
-				ReportBuildError("the mesh builder did not return the uploaded mesh");
-				Destroy();
-				return;
-			}
+			if (!hasMesh) Throw(0, "The mesh builder did not return the uploaded button mesh of %s", ownerName.c_str());
 			BindSection();
 
 			if (!entityId || !platform.world.ECS.IsActive(entityId))
@@ -806,48 +1298,10 @@ namespace
 				body->SetMeshByName(to_fstring(meshName.c_str()));
 			}
 			FollowDollModel(bodyId, entityId);
-
-			gpuSkinned = useGpuSkin;
-			if (gpuSkinned)
-			{
-				auto buttonSkeleton = Components::API::ForISkeletonComponent::Get(entityId);
-				if (!buttonSkeleton) buttonSkeleton = Components::API::ForISkeletonComponent::Add(entityId);
-				if (buttonSkeleton) buttonSkeleton->SharePaletteFrom(bodyId);
-				usedBones.clear();
-				boneToCompact.clear();
-				skinMatrices.clear();
-				posedPos.clear();
-				posedNrm.clear();
-				scratchPos.clear();
-				scratchNrm.clear();
-				return;
-			}
 			if (auto buttonSkeleton = Components::API::ForISkeletonComponent::Get(entityId))
 			{
 				buttonSkeleton->SharePaletteFrom(Components::ROID());
 			}
-
-			usedBones.clear();
-			int32 maxBone = 0;
-			for (const ButtonVertex& v : verts)
-			{
-				for (int32 k = 0; k < 4; k++) if (v.weights.weight[k] > 0) maxBone = max(maxBone, v.weights.bone[k]);
-			}
-			boneToCompact.assign((size_t)(maxBone + 1), -1);
-			for (const ButtonVertex& v : verts)
-			{
-				for (int32 k = 0; k < 4; k++)
-				{
-					if (v.weights.weight[k] == 0) continue;
-					int32 b = v.weights.bone[k];
-					if (b >= 0 && (size_t)b < boneToCompact.size() && boneToCompact[(size_t)b] < 0)
-					{
-						boneToCompact[(size_t)b] = (int32)usedBones.size();
-						usedBones.push_back(b);
-					}
-				}
-			}
-			skinMatrices.resize(usedBones.size());
 			posedPos.assign(indices.size(), Vec3{ 0, 0, 0 });
 			posedNrm.assign(indices.size(), Vec3{ 0, 0, 1 });
 		}
@@ -864,6 +1318,152 @@ namespace
 			return Vec3{ r.x, r.y, r.z };
 		}
 
+		void WriteBoundQuad(size_t index, Vec3 pos, Vec3 nrm)
+		{
+			const ButtonBinding& binding = bindings[index];
+			Vec3 tx{ 0, 0, 0 }, ty{ 0, 0, 0 };
+			ButtonFrame(nrm, placementUp, placementFwd, OUT tx, OUT ty);
+			Vec3 centre = pos + nrm * binding.lift;
+			Vec3 u = tx * binding.halfU;
+			Vec3 v = ty * binding.halfV;
+			Vec3 c0 = centre - u - v;
+			Vec3 c1 = centre + u - v;
+			Vec3 c2 = centre + u + v;
+			Vec3 c3 = centre - u + v;
+			Vec3* outPos = posedPos.data() + index * 6;
+			Vec3* outNrm = posedNrm.data() + index * 6;
+			outPos[0] = c0; outPos[1] = c2; outPos[2] = c1;
+			outPos[3] = c0; outPos[4] = c3; outPos[5] = c2;
+			for (int32 k = 0; k < 6; k++) outNrm[k] = nrm;
+		}
+
+		// Each frame only the garment triangles the buttons are bound to are read
+		void FollowGarments(Components::ROID bodyId)
+		{
+			buildStage = "moving the buttons with the garments";
+			Apparel::IDollDresser* dresser = DresserOf(bodyId);
+			if (!dresser) Throw(0, "The doll of %s lost its doll dresser", ownerName.c_str());
+			auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
+			auto* bodyPose = skeleton ? skeleton->DollPose() : nullptr;
+			if (!bodyPose) Throw(0, "The doll of %s has no pose for its buttons", ownerName.c_str());
+
+			bool needShirt = false, needCloth = false;
+			staleGarment = false;
+			const ButtonBinding* bind = bindings.data();
+			size_t count = bindings.size();
+			for (size_t i = 0; i < count; i++)
+			{
+				if (bind[i].garment == EBindGarment::Shirt) needShirt = true;
+				else if (bind[i].garment == EBindGarment::Cloth) needCloth = true;
+			}
+
+			if (needShirt)
+			{
+				bool found = dresser->InspectSkinnedShirt([&](const Apparel::ISkinnedShirtGeometry& shirt)
+				{
+					Apparel::ShirtAttachment surface;
+					if (!shirt.GetAttachmentSurface(OUT surface)) Throw(0, "The shirt of %s could not be read", ownerName.c_str());
+					if (surface.revision != boundShirtRevision) { hasSignature = false; staleGarment = true; return; }
+					for (size_t i = 0; i < count; i++)
+					{
+						if (bind[i].garment != EBindGarment::Shirt) continue;
+						Vec3 p{ 0, 0, 0 }, n{ 0, 0, 1 };
+						EvalShirt(surface, bind[i].particle, bind[i].bary, true, OUT p, OUT n);
+						WriteBoundQuad(i, p, n);
+					}
+				});
+				if (!found) Throw(0, "The shirt of %s is not available for its buttons", ownerName.c_str());
+			}
+
+			if (needCloth)
+			{
+				Matrix4x4 inverse = Matrix4x4::Identity();
+				Vec3 scale{ 1, 1, 1 };
+				float lift = 0.0f;
+				ClothTransform(*dresser, bodyId, OUT inverse, OUT scale, OUT lift);
+				bool found = dresser->InspectClothShirt([&](const Apparel::IClothShirtGeometry& cloth)
+				{
+					if (cloth.AttachmentRevision() != boundShirtRevision) { hasSignature = false; staleGarment = true; return; }
+					for (size_t i = 0; i < count; i++)
+					{
+						if (bind[i].garment != EBindGarment::Cloth) continue;
+						Vec3 p{ 0, 0, 0 }, n{ 0, 0, 1 };
+						if (!cloth.EvalAttachment(bind[i].clothTriangle, bind[i].bary, OUT p, OUT n)) Throw(0, "The cloth shirt of %s no longer has a triangle its buttons use", ownerName.c_str());
+						WriteBoundQuad(i, ClothPoint(inverse, scale, lift, p), ClothNormal(inverse, scale, n));
+					}
+				});
+				if (!found) Throw(0, "The cloth shirt of %s is not available for its buttons", ownerName.c_str());
+			}
+
+			Dolls::Skinning::ISkeletonPose* appendagePoses[Apparel::MAX_DOLL_APPENDAGES] = {};
+			for (int32 ai = 0; ai < Apparel::MAX_DOLL_APPENDAGES; ai++) appendagePoses[ai] = nullptr;
+			bool appendagesRead = false;
+
+			for (size_t i = 0; i < count; i++)
+			{
+				const ButtonBinding& b = bind[i];
+				if (b.garment != EBindGarment::Bodywear) continue;
+				Dolls::Skinning::ISkeletonPose* pose = bodyPose;
+				if (b.appendage >= 0)
+				{
+					if (!appendagesRead)
+					{
+						appendagesRead = true;
+						for (int32 ai = 0; ai < Apparel::MAX_DOLL_APPENDAGES; ai++)
+						{
+							Components::ROID id = dresser->AppendageId(ai);
+							if (!id || !platform.world.ECS.IsActive(id)) continue;
+							auto sk = Components::API::ForISkeletonComponent::Get(id);
+							appendagePoses[ai] = sk ? sk->DollPose() : nullptr;
+						}
+					}
+					pose = b.appendage < Apparel::MAX_DOLL_APPENDAGES ? appendagePoses[b.appendage] : nullptr;
+					if (!pose) Throw(0, "The neck of %s has no pose for its halter buttons", ownerName.c_str());
+				}
+				int32 boneCount = pose->BoneCount();
+				const float bary[3] = { b.bary.x, b.bary.y, b.bary.z };
+				Vec3 p{ 0, 0, 0 };
+				Vec3 n{ 0, 0, 0 };
+				for (int32 k = 0; k < 3; k++)
+				{
+					const Apparel::AttachmentCorner& c = b.corner[k];
+					Vec3 cp{ 0, 0, 0 };
+					Vec3 cn{ 0, 0, 0 };
+					float total = 0.0f;
+					for (int32 j = 0; j < 4; j++)
+					{
+						float w = c.weight[j];
+						if (w <= 0.0f) continue;
+						int32 bone = c.bone[j];
+						if (bone < 0 || bone >= boneCount) Throw(0, "A button of %s is bound to a bone outside the skeleton", ownerName.c_str());
+						Matrix4x4 m = pose->GetSkinMatrix(bone);
+						cp += ButtonMulPoint(m, c.position) * w;
+						cn += ButtonMulDir(m, c.normal) * w;
+						total += w;
+					}
+					if (total > 1.0e-5f)
+					{
+						float inv = 1.0f / total;
+						cp = cp * inv;
+						cn = cn * inv;
+					}
+					else
+					{
+						cp = c.position;
+						cn = c.normal;
+					}
+					p += cp * bary[k];
+					n += cn * bary[k];
+				}
+				WriteBoundQuad(i, p, ButtonNormalize(n, b.corner[0].normal));
+			}
+
+			if (!staleGarment && !posedPos.empty())
+			{
+				platform.graphics.renderer.Meshes().UpdateDynamicPositionsAndNormals(meshId, posedPos.data(), posedNrm.data(), (uint32)posedPos.size());
+			}
+		}
+
 		void PoseButtons(Components::ROID bodyId)
 		{
 			if (!EntityId() || !bodyId) return;
@@ -874,6 +1474,7 @@ namespace
 				if (!cache.generated) EnsureTextures();
 				if (TexturesReady(cache) != sectionBound) BindSection();
 				else BindTextures();
+				FollowGarments(bodyId);
 			}
 			catch (IException& ex)
 			{
@@ -881,70 +1482,13 @@ namespace
 				buildRetryDelay = CALLS_BETWEEN_RETRIES;
 				ReportBuildError(ex.Message());
 				Destroy();
-				return;
 			}
-			if (gpuSkinned)
+			catch (const std::exception& ex)
 			{
-				auto buttonSkeleton = Components::API::ForISkeletonComponent::Get(entityId);
-				if (buttonSkeleton) buttonSkeleton->SharePaletteFrom(bodyId);
-				return;
-			}
-
-			auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
-			auto* pose = skeleton ? skeleton->DollPose() : nullptr;
-			if (!pose || usedBones.empty()) return;
-			auto* bodySubModel = skeleton->DollSubModel();
-			if (!bodySubModel) return;
-			int32 boneCount = (int32)bodySubModel->GetBoneArray().nElements;
-			const int32* used = usedBones.data();
-			Matrix4x4* matrices = skinMatrices.data();
-			for (size_t i = 0, n = usedBones.size(); i < n; i++)
-			{
-				int32 b = used[i];
-				matrices[i] = (b >= 0 && b < boneCount) ? pose->GetSkinMatrix(b) : Matrix4x4::Identity();
-			}
-			constexpr float INV_W = 1.0f / 65535.0f;
-			scratchPos.resize(verts.size());
-			scratchNrm.resize(verts.size());
-			Vec3* sp = scratchPos.data();
-			Vec3* sn = scratchNrm.data();
-			const ButtonVertex* vertData = verts.data();
-			const int32* compact = boneToCompact.data();
-			for (size_t vi = 0, n = verts.size(); vi < n; vi++)
-			{
-				const ButtonVertex& v = vertData[vi];
-				Vec3 p{ 0, 0, 0 };
-				Vec3 nn{ 0, 0, 0 };
-				float wsum = 0.0f;
-				for (int32 k = 0; k < 4; k++)
-				{
-					uint16 w16 = v.weights.weight[k];
-					if (w16 == 0) continue;
-					float wf = (float)w16 * INV_W;
-					int32 b = v.weights.bone[k];
-					if (b < 0 || b >= (int32)boneToCompact.size()) continue;
-					int32 ci = compact[b];
-					if (ci < 0) continue;
-					const Matrix4x4& m = matrices[ci];
-					p += ButtonMulPoint(m, v.pos) * wf;
-					nn += ButtonMulDir(m, v.nrm) * wf;
-					wsum += wf;
-				}
-				if (wsum <= 0.0f) { p = v.pos; nn = v.nrm; }
-				sp[vi] = p;
-				sn[vi] = ButtonNormalize(nn, v.nrm);
-			}
-			Vec3* outPos = posedPos.data();
-			Vec3* outNrm = posedNrm.data();
-			const int32* indexData = indices.data();
-			for (size_t k = 0, n = indices.size(); k < n; k++)
-			{
-				outPos[k] = sp[indexData[k]];
-				outNrm[k] = sn[indexData[k]];
-			}
-			if (!posedPos.empty())
-			{
-				platform.graphics.renderer.Meshes().UpdateDynamicPositionsAndNormals(meshId, posedPos.data(), posedNrm.data(), (uint32)posedPos.size());
+				failedSignature = signature;
+				buildRetryDelay = CALLS_BETWEEN_RETRIES;
+				ReportBuildError(ex.what());
+				Destroy();
 			}
 		}
 
@@ -952,6 +1496,13 @@ namespace
 		{
 			h ^= (uint64)v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
 			return h;
+		}
+
+		static uint32 FloatBits(float value)
+		{
+			uint32 bits = 0;
+			memcpy(&bits, &value, sizeof(bits));
+			return bits;
 		}
 
 		static uint64 SignatureOf(const ArmourSettings& settings, const ButtonGarment& garment, Components::ROID bodyId)
@@ -962,6 +1513,17 @@ namespace
 			h = Mix(h, (uint32)b.shirtFront);
 			h = Mix(h, (uint32)b.collar);
 			h = Mix(h, (uint32)b.halterTop);
+			h = Mix(h, (uint32)b.halterAuto);
+			h = Mix(h, FloatBits(garment.bodywear.extrusionMm));
+			h = Mix(h, FloatBits(garment.bodywear.meshBodysuitThicknessMm));
+			h = Mix(h, FloatBits(garment.shirt.fit));
+			h = Mix(h, FloatBits(garment.shirt.lengthBelowWaist));
+			h = Mix(h, FloatBits(garment.shirt.cuffHeight));
+			h = Mix(h, FloatBits(garment.shirt.seamDepth));
+			h = Mix(h, (uint32)garment.shirt.front);
+			h = Mix(h, (uint32)garment.shirt.tucked);
+			h = Mix(h, (uint32)garment.shirt.meshDensityExp);
+			h = Mix(h, (uint32)garment.shirt.boning);
 			h = Mix(h, (uint32)b.colour.red | ((uint32)b.colour.green << 8) | ((uint32)b.colour.blue << 16));
 			uint32 sizeBits = 0;
 			uint32 spacingBits = 0;
@@ -981,6 +1543,32 @@ namespace
 			memcpy(&sleeveBits, &garment.shirt.sleeveLength, sizeof(sleeveBits));
 			h = Mix(h, sleeveBits);
 			h = Mix(h, (uint32)bodyId.index);
+			Apparel::IDollDresser* dresser = DresserOf(bodyId);
+			if (dresser)
+			{
+				auto mixRevision = [&](uint64 revision)
+				{
+					h = Mix(h, (uint32)revision);
+					h = Mix(h, (uint32)(revision >> 32));
+				};
+				if (garment.showShirt && (b.sleeveEnds || b.shirtFront || b.collar))
+				{
+					if (!dresser->InspectSkinnedShirt([&](const Apparel::ISkinnedShirtGeometry& shirt) { mixRevision(shirt.AttachmentRevision()); }))
+					{
+						dresser->InspectClothShirt([&](const Apparel::IClothShirtGeometry& cloth) { mixRevision(cloth.AttachmentRevision()); });
+					}
+				}
+				if (garment.showBodywear && (b.sleeveEnds || HalterButtonsOn(b, garment)))
+				{
+					dresser->InspectBodywear([&](const Apparel::IBodywearGeometry& bodywear) { mixRevision(bodywear.AttachmentRevision()); });
+					h = Mix(h, (uint32)dresser->InspectTights([](const Apparel::ITightsGeometry&) {}));
+					if (HalterButtonsOn(b, garment))
+					{
+						RGBAb c = Apparel::BodywearMaterial(garment.bodywear).colour;
+						h = Mix(h, (uint32)c.red | ((uint32)c.green << 8) | ((uint32)c.blue << 16));
+					}
+				}
+			}
 			return h;
 		}
 
@@ -1009,55 +1597,62 @@ namespace
 			meshId = ID_SYS_MESH();
 			hasMesh = false;
 			sectionBound = false;
-			gpuSkinned = false;
 			verts.clear();
 			indices.clear();
+			bindings.clear();
 			hasSignature = false;
 		}
 
+	private:
+		void ClearBuildError()
+		{
+			if (lastBuildError[0])
+			{
+				platform.graphics.gui.ClearFileError(lastBuildErrorFile);
+				lastBuildError[0] = 0;
+			}
+		}
+
+	public:
 		void Build(Components::ROID bodyId, const DollSettings& doll, const ArmourSettings& settings, const ButtonGarment& garment) override
 		{
 			const ArmourSettings::ButtonSettings& b = settings.buttons;
-			if ((!b.sleeveEnds && !b.shirtFront && !b.collar && !b.halterTop) || !bodyId)
+			if ((!b.sleeveEnds && !b.shirtFront && !b.collar && !HalterButtonsOn(b, garment)) || !bodyId)
 			{
 				Destroy();
+				ClearBuildError();
 				return;
 			}
 			uint64 sig = SignatureOf(settings, garment, bodyId);
-			if (hasSignature && sig == signature && EntityId()) return;
+			if (hasSignature && sig == signature) return;
 			if (buildRetryDelay > 0 && failedSignature == sig)
 			{
 				buildRetryDelay--;
 				return;
 			}
 			buildRetryDelay = 0;
-			auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
-			auto* bodySubModel = skeleton ? skeleton->DollSubModel() : nullptr;
-			auto* pose = skeleton ? skeleton->DollPose() : nullptr;
-			if (!bodySubModel || bodySubModel->GetLODCount() <= 0)
-			{
-				Destroy();
-				return;
-			}
 			try
 			{
-				buildStage = "placing the buttons";
+				buildStage = "loading the doll body";
 				loadingPixelShader = false;
+				auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
+				auto* bodySubModel = skeleton ? skeleton->DollSubModel() : nullptr;
+				auto* pose = skeleton ? skeleton->DollPose() : nullptr;
+				if (!bodySubModel || bodySubModel->GetLODCount() <= 0) Throw(0, "The doll of %s has no body mesh to put buttons on", ownerName.c_str());
+				placementBody = bodyId;
 				PlaceButtons(*bodySubModel, doll, settings, garment, pose);
-				if (indices.empty())
-				{
-					buildStage = "placing the buttons (check that the selected garment is shown)";
-					ReportBuildMessage("animatrix.buttons", "no button quads were placed on the garments that are shown");
-				}
-				Upload(bodyId, *bodySubModel, settings);
+				char problem[1024];
+				memcpy(problem, placementProblem, sizeof(problem));
+				Upload(bodyId, settings);
 				signature = sig;
-				hasSignature = EntityId() != Components::ROID();
+				hasSignature = true; // Also remember an empty placement; a change of settings or garment places the buttons again
 				if (EntityId()) PoseButtons(bodyId);
-				if (EntityId() && lastBuildError[0])
+				if (problem[0])
 				{
-					platform.graphics.gui.ClearFileError(lastBuildErrorFile);
-					lastBuildError[0] = 0;
+					buildStage = "placing the buttons";
+					ReportBuildMessage("animatrix.buttons", problem);
 				}
+				else if (!indices.empty()) ClearBuildError();
 			}
 			catch (IException& ex)
 			{

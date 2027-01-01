@@ -10,10 +10,13 @@
 #include <rococo.dolls.skinning.h>
 #include <rococo.dolls.weapons.h>
 #include <vector>
+#include <atomic>
 #include <rococo.time.h>
 
 namespace Rococo::Apparel
 {
+	// A new value each time a garment is built or cleared, so buttons bound to an earlier garment are placed again
+	uint64 NextAttachmentRevision();
 
 	class BindDollTailoring final : public Tailor::ITailoringBody
 	{

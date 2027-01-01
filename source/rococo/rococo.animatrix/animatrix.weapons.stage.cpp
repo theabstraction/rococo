@@ -550,6 +550,7 @@ namespace
 			float relaxWeight = 0.0f;      // 0 guard arms, 1 relaxed arms, eased
 			float clock = 0.0f;            // Seconds of guard motion, for the twitches
 			float twitchPhase[6] = { 0, 0, 0, 0, 0, 0 };
+			float blendStartClock = 0.0f;  // Seconds on clock when this blend started, for the combat log
 			Vec3 from[2];                  // Offsets at the start of the blend, left arm then right
 			Vec3 drawn[2];                 // Offsets of her guard hands as drawn last frame
 			Vec3 offset[2];                // Offsets of her guard hands this frame
@@ -774,6 +775,11 @@ namespace
 		bool poseLogStrikeRepose = false;
 		bool poseLogStrafeFinished = false;
 		Matrix4x4 poseLogBodyAfterStep = Matrix4x4::Identity();
+		// Unarmed arm diagnostics for the combat log. Written while she is posed and read when the frame is recorded; they never change the pose
+		Vec3 poseLogHandTarget[2] = { Vec3{ 0.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 0.0f } }; // Last limb target of each arm this frame, model space
+		bool poseLogHandTargetValid[2] = { false, false };
+		bool poseLogGripClamp = false;   // A grip reach clamp or the grip enforcement moved the weapon or a gripping hand this frame
+		float poseLogSpreadPull = 0.0f;  // Metres the velocity spread held the drawn weapon back from its target this frame
 
 		enum class ETauntType : int32
 		{
@@ -3189,6 +3195,10 @@ namespace
 			poseLogBlendSkipCount = 0;
 			poseLogStrikeRepose = false;
 			poseLogStrafeFinished = false;
+			poseLogHandTargetValid[0] = false;
+			poseLogHandTargetValid[1] = false;
+			poseLogGripClamp = false;
+			poseLogSpreadPull = 0.0f;
 			poseLogBodyAfterStep = Matrix4x4::Identity();
 
 			UpdateTargetView();
@@ -6030,6 +6040,7 @@ namespace
 				{
 					Vec3 shift = (m.rootWorld + delta * (maxReach / dist)) - gripPos;
 					frame.SetPosition(frame.GetPosition() + shift);
+					poseLogGripClamp = true;
 				}
 				return;
 			}
@@ -6064,6 +6075,7 @@ namespace
 				{
 					Maths::Kinematics::RigidMotion motion = Maths::Kinematics::SolveTwoPointReach(problem);
 					Maths::Kinematics::ApplyRigidMotion(motion, frame);
+					poseLogGripClamp = true;
 				}
 				else if (pass > 0)
 				{
@@ -8058,6 +8070,7 @@ namespace
 				float lo = clamp(ai.unarmedGuardSwitchMinShare, 0.10f, 0.99f);
 				float hi = clamp(ai.unarmedGuardSwitchMaxShare, lo, 0.99f);
 				m.switchAt = Random::NextFloat(attackRng, lo, hi);
+				m.blendStartClock = m.clock;
 				m.isStarted = true;
 			}
 
@@ -8115,6 +8128,7 @@ namespace
 					m.progress = 0.0f;
 					m.switchAt = Random::NextFloat(attackRng, clamp(ai.unarmedGuardSwitchMinShare, 0.10f, 0.99f), clamp(ai.unarmedGuardSwitchMaxShare, 0.10f, 0.99f));
 					for (int32 k = 0; k < 6; k++) m.twitchPhase[k] = Random::NextFloat(attackRng, 0.0f, 6.2832f);
+					m.blendStartClock = m.clock;
 					m.isStarted = true;
 				}
 				else if (m.wasStriking && !StrikingOrTaunting())
@@ -8536,6 +8550,8 @@ namespace
 					float across = i == 0 ? -g.target.y : g.target.y;
 					Vec3 elbowPole = GripElbowPole(shoulder, g.target, forward, sideAxis, across);
 					rig->Limbs().SetLimbTarget(arm, g.target, elbowPole, 1.0f);
+					poseLogHandTarget[i] = g.target;
+					poseLogHandTargetValid[i] = true;
 					rig->Limbs().SetLimbEndOrientation(arm, g.fingers, g.palm, 1.0f);
 					gripsOf[i] = g;
 					isOnGrip[i] = true;
@@ -8577,6 +8593,8 @@ namespace
 						// Outer shield face is on the dorsal side (-palmNormal), so palm faces -faceOut and fingers follow the forearm across (-sideAxis)
 						Vec3 fingersDir = NormalizeOr(-sideAxis - faceOut * Dot(-sideAxis, faceOut), -sideAxis);
 						rig->Limbs().SetLimbTarget(arm, shieldTarget, elbowPole, 1.0f);
+						poseLogHandTarget[i] = shieldTarget;
+						poseLogHandTargetValid[i] = true;
 						rig->Limbs().SetLimbEndOrientation(arm, fingersDir, -faceOut, 1.0f);
 					}
 					else if (IsUnarmed())
@@ -8804,6 +8822,8 @@ namespace
 							handPalm = NormalizeOr(Lerp(handPalm, forward, gw), handPalm);
 						}
 						rig->Limbs().SetLimbTarget(arm, handTarget, elbowPole, 1.0f);
+						poseLogHandTarget[i] = handTarget;
+						poseLogHandTargetValid[i] = true;
 						rig->Limbs().SetLimbEndOrientation(arm, handFingers, handPalm, 1.0f);
 					}
 					else
@@ -8849,6 +8869,8 @@ namespace
 						}
 						Vec3 elbowPole = (shoulder + rest) * 0.5f + sideAxis * 0.3f - forward * 0.2f;
 						rig->Limbs().SetLimbTarget(arm, rest, elbowPole, armWeight);
+						poseLogHandTarget[i] = rest;
+						poseLogHandTargetValid[i] = true;
 						rig->Limbs().SetLimbEndOrientation(arm, fingersDir, palmDir, orientWeight);
 					}
 				}
@@ -9460,6 +9482,7 @@ namespace
 
 			if (LengthSq(output - target) > 1.0e-10f)
 			{
+				poseLogSpreadPull = Length(target - output);
 				relative.SetPosition(output);
 				weaponFrame = pelvisInPlacement * relative;
 				if (EnforceWeaponGrips(*pose, model)) SolveGrasps(*pose, model, weapon);
@@ -11049,6 +11072,8 @@ namespace
 						Vec3 fingers = NormalizeOr(edgeDir, headingFwd);
 						Vec3 elbowPole = GripElbowPole(shoulder, gripPt, headingFwd, sideAxis, 0.0f);
 						rig->Limbs().SetLimbTarget(arm, gripPt, elbowPole, 1.0f);
+						poseLogHandTarget[i] = gripPt;
+						poseLogHandTargetValid[i] = true;
 						rig->Limbs().SetLimbEndOrientation(arm, fingers, palm, 1.0f);
 						isOnGrip[i] = true;
 					}
@@ -11058,6 +11083,8 @@ namespace
 						Vec3 freeRest = shoulder + headingFwd * 0.22f + sideAxis * 0.14f + Vec3{ 0, 0, -0.22f };
 						Vec3 elbowPole = (shoulder + freeRest) * 0.5f + sideAxis * 0.25f - headingFwd * 0.15f;
 						rig->Limbs().SetLimbTarget(arm, freeRest, elbowPole, 0.65f);
+						poseLogHandTarget[i] = freeRest;
+						poseLogHandTargetValid[i] = true;
 					}
 				}
 			}
@@ -12460,6 +12487,7 @@ namespace
 				maxErr = max(maxErr, Length(palmNow - WeaponPointAt(*weapon, weaponFrame, alongs[k])));
 			}
 			if (maxErr <= GRIP_SEAT_TOLERANCE) return false;
+			poseLogGripClamp = true;
 
 			// First bring weaponFrame within pure arm reach of the current shoulders (no collision push-back: grip wins)
 			Matrix4x4 oldWeaponFrame = weaponFrame;
@@ -16222,6 +16250,75 @@ namespace
 						ff.hasPelvisCorrection = 1;
 						ff.pelvisCorrection = corr;
 					}
+				}
+			}
+
+			// Unarmed arm diagnostics
+			ff.spreadActive = isSpreadingDrawnJump ? 1 : 0;
+			ff.spreadPull = poseLogSpreadPull;
+			ff.gripClampActive = poseLogGripClamp ? 1 : 0;
+			ff.neutralisedPush = unarmedBlockRecoil;
+			ff.defenceChoice = (int32)reactiveDefence.option;
+			ff.defenceWeight = reactiveDefence.parryWeight;
+			ff.strikePhase = (int32)phase;
+			ff.strikeWeight = max(max(unarmedState.punchWeight, unarmedState.jabWeight), max(unarmedState.kickWeight, unarmedState.lowKickWeight));
+			switch (reactiveDefence.option)
+			{
+			case EReactiveDefenceOption::None: CopyFixedText(ff.defenceChoiceName, sizeof(ff.defenceChoiceName), "None"); break;
+			case EReactiveDefenceOption::ParryOutside: CopyFixedText(ff.defenceChoiceName, sizeof(ff.defenceChoiceName), "ParryOutside"); break;
+			case EReactiveDefenceOption::ParryInside: CopyFixedText(ff.defenceChoiceName, sizeof(ff.defenceChoiceName), "ParryInside"); break;
+			case EReactiveDefenceOption::ParryHigh: CopyFixedText(ff.defenceChoiceName, sizeof(ff.defenceChoiceName), "ParryHigh"); break;
+			case EReactiveDefenceOption::ParryLow: CopyFixedText(ff.defenceChoiceName, sizeof(ff.defenceChoiceName), "ParryLow"); break;
+			case EReactiveDefenceOption::EvadeBack: CopyFixedText(ff.defenceChoiceName, sizeof(ff.defenceChoiceName), "DodgeBack"); break;
+			case EReactiveDefenceOption::EvadeSide: CopyFixedText(ff.defenceChoiceName, sizeof(ff.defenceChoiceName), "DodgeSide"); break;
+			case EReactiveDefenceOption::Block: CopyFixedText(ff.defenceChoiceName, sizeof(ff.defenceChoiceName), "Block"); break;
+			case EReactiveDefenceOption::Slip: CopyFixedText(ff.defenceChoiceName, sizeof(ff.defenceChoiceName), "Slip"); break;
+			case EReactiveDefenceOption::Weave: CopyFixedText(ff.defenceChoiceName, sizeof(ff.defenceChoiceName), "Weave"); break;
+			default: CopyFixedText(ff.defenceChoiceName, sizeof(ff.defenceChoiceName), "Unknown"); break;
+			}
+			switch (phase)
+			{
+			case ESwingPhase::None: CopyFixedText(ff.strikePhaseName, sizeof(ff.strikePhaseName), "None"); break;
+			case ESwingPhase::Approach: CopyFixedText(ff.strikePhaseName, sizeof(ff.strikePhaseName), "Approach"); break;
+			case ESwingPhase::WindUp: CopyFixedText(ff.strikePhaseName, sizeof(ff.strikePhaseName), "WindUp"); break;
+			case ESwingPhase::Strike: CopyFixedText(ff.strikePhaseName, sizeof(ff.strikePhaseName), "Strike"); break;
+			case ESwingPhase::FollowThrough: CopyFixedText(ff.strikePhaseName, sizeof(ff.strikePhaseName), "FollowThrough"); break;
+			case ESwingPhase::Recovery: CopyFixedText(ff.strikePhaseName, sizeof(ff.strikePhaseName), "Recovery"); break;
+			default: CopyFixedText(ff.strikePhaseName, sizeof(ff.strikePhaseName), "Unknown"); break;
+			}
+			if (IsUnarmed() && unarmedMotion.isStarted)
+			{
+				ff.unarmedMotionLogged = 1;
+				ff.unarmedRelaxed = unarmedMotion.isRelaxed ? 1 : 0;
+				ff.unarmedBlendProgress = unarmedMotion.progress;
+				ff.unarmedSwitchShare = unarmedMotion.switchAt;
+				ff.unarmedBlendStart = unarmedMotion.blendStartClock;
+				ff.unarmedBlendElapsed = max(0.0f, unarmedMotion.clock - unarmedMotion.blendStartClock);
+				ff.unarmedRelaxWeight = unarmedMotion.relaxWeight;
+				if (unarmedMotion.toGuard < 0)
+				{
+					CopyFixedText(ff.unarmedTargetGuard, sizeof(ff.unarmedTargetGuard), "Relaxed");
+				}
+				else if (unarmedMotion.toGuard < guardCount)
+				{
+					CopyFixedText(ff.unarmedTargetGuard, sizeof(ff.unarmedTargetGuard), Weapons().guards[guardIndices[unarmedMotion.toGuard]].name.c_str());
+				}
+				float post = 0.0f;
+				if (TryGetTargetPost(OUT post))
+				{
+					ff.unarmedDistance = post - ((footwork && IsAIOn()) ? footwork->Travel() : 0.0f);
+				}
+				float guardDist = PairGuardStandOffDistance();
+				ff.unarmedRelaxIn = guardDist;
+				ff.unarmedRelaxOut = guardDist + max(0.0f, Weapons().fighter.unarmedRelaxMargin);
+			}
+			for (int32 i = 0; i < 2; i++)
+			{
+				ff.handTarget[i] = poseLogHandTarget[i];
+				ff.handTargetValid[i] = poseLogHandTargetValid[i] ? 1 : 0;
+				if (pose && handBones[i] >= 0 && handBones[i] < pose->BoneCount())
+				{
+					ff.handSolved[i] = (lastModel * pose->GetBoneWorld(handBones[i])).GetPosition();
 				}
 			}
 

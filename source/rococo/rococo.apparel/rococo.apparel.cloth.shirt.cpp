@@ -55,6 +55,7 @@ namespace Rococo::Apparel
 		std::vector<uint32> bodyTriangleRegions;
 
 		bool hasShirt = false;
+		uint64 attachmentRevision = 0;
 		std::vector<uint8> shirtTriangleKinds;       // The Apparel::EShirtMaterialKind of each shirt triangle, in the physics' triangle order
 		std::vector<uint32> shirtParticleRegions;
 		std::vector<Tailor::ShirtSeamEdge> shirtSeamEdges;
@@ -654,6 +655,7 @@ namespace Rococo::Apparel
 
 		void Clear() override
 		{
+			attachmentRevision = NextAttachmentRevision();
 			hasShirt = false;
 			shirtSeamEdges.clear();
 			shirtPinnedFlags.clear();
@@ -717,6 +719,66 @@ namespace Rococo::Apparel
 
 
 	public:
+		uint64 AttachmentRevision() const override { return attachmentRevision; }
+
+		bool EvalAttachment(int32 triangle, Vec3 bary, OUT Vec3& position, OUT Vec3& normal) const override
+		{
+			if (!hasShirt || triangle < 0 || triangle >= shirt->TriangleCount()) return false;
+			const auto* particles = shirt->Particles();
+			const auto& t = shirt->Triangles()[triangle];
+			int32 n = shirt->ParticleCount();
+			if (!particles || t.a < 0 || t.b < 0 || t.c < 0 || t.a >= n || t.b >= n || t.c >= n) return false;
+			Vec3 a = LayeredPosition(particles, t.a);
+			Vec3 b = LayeredPosition(particles, t.b);
+			Vec3 c = LayeredPosition(particles, t.c);
+			const auto* particleNormals = shirt->Normals();
+			Vec3 face = Cross(b - a, c - a);
+			float fl = Length(face);
+			Vec3 fallback = fl > 1.0e-12f ? face * (1.0f / fl) : Vec3{ 0, 0, 1 };
+			Vec3 nn = particleNormals ? particleNormals[t.a] * bary.x + particleNormals[t.b] * bary.y + particleNormals[t.c] * bary.z : fallback;
+			float len = Length(nn);
+			normal = len > 1.0e-8f ? nn * (1.0f / len) : fallback;
+			position = a * bary.x + b * bary.y + c * bary.z + normal * FACE_OFFSET;
+			return true;
+		}
+
+		void GetAttachmentSurface(std::vector<AttachmentTriangle>& triangles) const override
+		{
+			triangles.clear();
+			if (!hasShirt) return;
+			const auto* particles = shirt->Particles();
+			const auto* trs = shirt->Triangles();
+			const auto* particleNormals = shirt->Normals();
+			int32 n = shirt->ParticleCount();
+			if (!particles || !trs) return;
+			for (int32 i = 0; i < shirt->TriangleCount(); i++)
+			{
+				const auto& t = trs[i];
+				int32 idx[3] = { t.a, t.b, t.c };
+				if (idx[0] < 0 || idx[1] < 0 || idx[2] < 0 || idx[0] >= n || idx[1] >= n || idx[2] >= n) continue;
+				uint8 kind = (size_t)i < shirtTriangleKinds.size() ? shirtTriangleKinds[(size_t)i] : (uint8)0;
+				if (kind == 3) continue;
+				AttachmentTriangle out;
+				out.kind = kind;
+				out.source = i;
+				Vec3 p[3] = { LayeredPosition(particles, idx[0]), LayeredPosition(particles, idx[1]), LayeredPosition(particles, idx[2]) };
+				Vec3 face = Cross(p[1] - p[0], p[2] - p[0]);
+				float fl = Length(face);
+				if (fl < 1.0e-12f) continue;
+				int32 hidden = 0;
+				for (int32 k = 0; k < 3; k++)
+				{
+					if (clipTucked && (size_t)idx[k] < clipHeights.size() && clipHeights[(size_t)idx[k]] < tuckCutoff) hidden++;
+					Vec3 nn = particleNormals ? particleNormals[idx[k]] : face * (1.0f / fl);
+					out.corner[k].position = p[k] + nn * FACE_OFFSET;
+					out.corner[k].normal = nn;
+					out.particle[k] = idx[k];
+				}
+				if (hidden == 3) continue;
+				triangles.push_back(out);
+			}
+		}
+
 		void UpdateDrawArrays() override
 		{
 			RefreshDrawArrays();

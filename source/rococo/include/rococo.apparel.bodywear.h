@@ -5,6 +5,7 @@
 
 #include <rococo.apparel.h>
 #include <rococo.apparel.common.h>
+#include <vector>
 
 namespace Rococo::Apparel
 {
@@ -203,6 +204,10 @@ namespace Rococo::Apparel
 		virtual void SetPaintedTriangles(const TriangleColourOverride* overrides, int32 count) = 0;
 		[[nodiscard]] virtual int32 CollectPaintFillTriangles(int32 seedTriangle, EShoePaintFillMode fillMode, OUT int32* outTriangles, int32 maxOut) const = 0;
 		virtual void Clear() = 0;
+		// The outer fabric as drawn, cut to the garment's edges and moved out by the extrusion, the clearance and any mesh bodysuit thickness
+		virtual void GetAttachmentSurface(const BodywearSettings& settings, bool overTights, std::vector<AttachmentTriangle>& triangles) const = 0;
+		virtual void GetHalterClosure(OUT Vec3& collarAxis, OUT float& collarTop, OUT float& keyholeTop, OUT float& neckBase) const = 0;
+		[[nodiscard]] virtual uint64 AttachmentRevision() const = 0;
 		virtual void Free() = 0;
 	};
 

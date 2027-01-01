@@ -202,6 +202,8 @@ namespace Rococo::Apparel
 
 		// The body entity the dresser was made for
 		[[nodiscard]] virtual Components::ROID BodyId() const = 0;
+		// The entity of an appendage, such as the face that carries the lower neck, or a null ROID
+		[[nodiscard]] virtual Components::ROID AppendageId(int32 index) const = 0;
 
 		// Puts the body's own mesh back, takes the garment entities away and frees the doll dresser
 		virtual void Free() = 0;

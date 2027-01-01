@@ -10,12 +10,20 @@ GBufferOutput main(ObjectPixelVertex p)
     ClipScreenDoor(p.position);
 
     float2 uv = p.uv_and_gloss.xy;
+    // u from 2 to 3 marks the narrow overlap edge of the halter's centre-back fastening, in a shade of the leotard colour
+    bool isSeam = uv.x > 1.5f;
+    uv.x = isSeam ? uv.x - 2.0f : uv.x;
     float4 c = tx_dollColour.Sample(matSampler, uv);
+    if (isSeam)
+    {
+        c = float4(1.0f, 1.0f, 1.0f, 1.0f);
+    }
 
     // Stencil of the outline and the four thread holes
     clip(c.a - 0.5f);
 
     float4 nTex = tx_dollNormal.Sample(matSampler, uv);
+    if (isSeam) nTex = float4(0.5f, 0.5f, 1.0f, 0.8f);
     float3 tn = normalize(nTex.xyz * 2.0f - 1.0f + float3(0.0f, 0.0f, 1e-4f));
 
     float3 N = normalize(p.worldNormal.xyz);

@@ -845,6 +845,11 @@ namespace
 			return IsLiveShirt() && clothShirt->IsCreated() ? clothShirt->MeshMs() : 0.0f;
 		}
 
+		Components::ROID AppendageId(int32 index) const override
+		{
+			return index >= 0 && (size_t)index < appendageIds.size() ? appendageIds[(size_t)index] : Components::ROID();
+		}
+
 		// The body's own mesh goes back while the body is still there, and the garment entities go. The garment and covered body objects are freed with the dresser
 		void Free() override
 		{

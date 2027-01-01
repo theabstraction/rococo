@@ -2884,6 +2884,7 @@ namespace
 		case EAnimatrixAction::ButtonsCollarOn:
 		case EAnimatrixAction::ButtonsHalterOff:
 		case EAnimatrixAction::ButtonsHalterOn:
+		case EAnimatrixAction::ButtonsHalterAuto:
 				{
 					StageTelemetry t{};
 					ReadApparelTelemetry(t);
@@ -2922,8 +2923,9 @@ namespace
 				case EAnimatrixAction::ButtonsShirtOn: ar.buttons.shirtFront = true; break;
 				case EAnimatrixAction::ButtonsCollarOff: ar.buttons.collar = false; break;
 				case EAnimatrixAction::ButtonsCollarOn: ar.buttons.collar = true; break;
-				case EAnimatrixAction::ButtonsHalterOff: ar.buttons.halterTop = false; break;
-				case EAnimatrixAction::ButtonsHalterOn: ar.buttons.halterTop = true; break;
+				case EAnimatrixAction::ButtonsHalterOff: ar.buttons.halterAuto = false; ar.buttons.halterTop = false; break;
+				case EAnimatrixAction::ButtonsHalterOn: ar.buttons.halterAuto = false; ar.buttons.halterTop = true; break;
+				case EAnimatrixAction::ButtonsHalterAuto: ar.buttons.halterAuto = true; ar.buttons.halterTop = false; break;
 					default: break;
 					}
 					ApplyArmourSettings(ar);

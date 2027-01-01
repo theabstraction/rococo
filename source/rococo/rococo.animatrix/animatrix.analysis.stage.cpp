@@ -739,7 +739,9 @@ namespace Rococo::Animatrix
 				}
 
 				const ArmourSettings::ButtonSettings& btn = eq.armourSettings.buttons;
-				if (btn.sleeveEnds || btn.shirtFront || btn.collar || btn.halterTop)
+				bool halterButtons = eq.showBodywear && eq.bodywearSettings.style == Apparel::EBodywearStyle::Leotard
+					&& eq.bodywearSettings.leotardNeckline == Apparel::ELeotardNeckline::Halter && (btn.halterAuto || btn.halterTop);
+				if (btn.sleeveEnds || btn.shirtFront || btn.collar || halterButtons)
 				{
 					if (!rf.buttons)
 					{
@@ -1011,7 +1013,19 @@ namespace Rococo::Animatrix
 					}
 					if (rf.buttons)
 					{
+						const Components::ROID previousButtons = rf.buttons->EntityId();
+						if (rf.hasAppliedEquip)
+						{
+							const CombatFighterEquipment& eq = rf.appliedEquip;
+							ButtonGarment garment;
+							garment.showShirt = eq.showShirt;
+							garment.shirt = eq.shirtSettings;
+							garment.showBodywear = eq.showBodywear;
+							garment.bodywear = eq.bodywearSettings;
+							rf.buttons->Build(rf.bodyId, config.doll, eq.armourSettings, garment);
+						}
 						rf.buttons->Update(rf.bodyId);
+						if (previousButtons != rf.buttons->EntityId()) sceneDirty = true;
 					}
 				}
 

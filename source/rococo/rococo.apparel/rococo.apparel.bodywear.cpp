@@ -23,6 +23,11 @@
 
 namespace Rococo::Apparel
 {
+	uint64 NextAttachmentRevision()
+	{
+		static std::atomic<uint64> revision{ 0 };
+		return ++revision;
+	}
 	namespace
 	{
 		constexpr float BODYWEAR_OVER_TIGHTS_CLEARANCE = 0.0009f; // 0.9 mm outside body mesh (0.5 mm proud of tights' 0.4 mm) when layered over tights
@@ -319,6 +324,7 @@ namespace Rococo::Apparel
 			std::vector<StoredCorner> fabric;
 			std::vector<uint8> fabricIsRim;
 			std::vector<uint8> fabricZone;
+			std::vector<int32> attachmentPalette;
 			std::vector<StoredCorner> nude;
 			std::vector<StoredCorner> neckTrim;
 			std::vector<uint8> covered;
@@ -329,6 +335,11 @@ namespace Rococo::Apparel
 		bool meshBodysuitActive = false;
 		float studioThickness = 0.0f;
 		float builtExtrusionMeters = 0.0f;
+		uint64 attachmentRevision = 0;
+		Vec3 attachmentCollarAxis{ 0, 0, 0 };
+		float attachmentCollarTop = 0.0f;
+		float attachmentKeyholeTop = 0.0f;
+		float attachmentNeckBase = 0.0f;
 
 		void BuildBodysuitRims(const std::vector<StoredCorner>& corners, const std::vector<uint8>& zones, const std::vector<uint8>& rimFlags,
 			const std::vector<int32>* bodyTris, std::vector<BodysuitRim>& out)
@@ -628,6 +639,7 @@ namespace Rococo::Apparel
 
 		void Clear() override
 		{
+			attachmentRevision = NextAttachmentRevision();
 			isBuilt = false;
 			topHeight = 0.0f;
 			paletteBones.clear();
@@ -2377,6 +2389,8 @@ namespace Rococo::Apparel
 						appendageNormals[i] = normalGrid.QueryWeldedNormal(appendagePos[i], rawAppendageNormals[i], NormalizeOr(av.data[i].normal, Vec3{ 0, 0, 1 }));
 					}
 					auto& out = appendageBodysuits[(size_t)ai];
+					auto apPalette = appendageSkin->PaletteBones();
+					out.attachmentPalette.assign(apPalette.data, apPalette.data + apPalette.nElements);
 					out.covered.assign(appendageTriCount, 0);
 					if (hasUpperTorsoOverlay)
 					{
@@ -3063,6 +3077,16 @@ namespace Rococo::Apparel
 				}
 			}
 
+			attachmentCollarAxis = measurements.torsoAxis + forwardAxis * neckAxisX + leftAxis * chestMidY;
+			{
+				float attachmentSpan = max(neckCutH - measurements.neckBaseHeight, 0.025f);
+				attachmentNeckBase = measurements.neckBaseHeight;
+				attachmentCollarTop = min(measurements.neckBaseHeight + attachmentSpan * 0.82f, neckCutH);
+				attachmentKeyholeTop = measurements.neckBaseHeight - torsoSpanShared * 0.05f;
+				float attachmentBackFloor = armpitHShared + torsoSpanShared * 0.06f;
+				if (attachmentKeyholeTop <= attachmentBackFloor + 0.02f) attachmentKeyholeTop = attachmentBackFloor;
+			}
+
 			SyncPosedFromBind();
 			isBuilt = true;
 			bodywearPhase.Next(EApparelProfileSlot::GenBodywearOverlay);
@@ -3516,6 +3540,66 @@ namespace Rococo::Apparel
 			if (appendageIndex < 0 || (size_t)appendageIndex >= appendageBodysuits.size()) return;
 			WriteSurfaceCorners(appendageBodysuits[(size_t)appendageIndex].neckTrim, 0.0f, corners, capacity);
 		}
+
+		void GetAttachmentSurface(const BodywearSettings& settings, bool overTights, std::vector<AttachmentTriangle>& triangles) const override
+		{
+			triangles.clear();
+			if (!isBuilt) return;
+			float thickness = MeshBodysuitThickness(meshBodysuitActive, settings);
+			float deltaExtrusion = (settings.style == EBodywearStyle::Leotard || settings.style == EBodywearStyle::VCutBriefs) ? clamp(settings.extrusionMm, 0.0f, 3.0f) * 0.001f - builtExtrusionMeters : 0.0f;
+			auto add = [&](const std::vector<StoredCorner>& src, size_t t, EBodywearFabricZone zone, float offset, const std::vector<int32>& palette, int32 appendage)
+			{
+				bool under = zone == EBodywearFabricZone::MeshBodysuit;
+				AttachmentTriangle tr;
+				tr.kind = under ? (uint8)1 : (uint8)0;
+				tr.appendage = appendage;
+				for (int32 k = 0; k < 3; k++)
+				{
+					const StoredCorner& sc = src[3 * t + (size_t)k];
+					AttachmentCorner& dst = tr.corner[k];
+					float o = under ? thickness : offset + deltaExtrusion;
+					dst.position = sc.position + sc.pushNormal * o;
+					dst.normal = sc.normal;
+					for (int32 b = 0; b < 4; b++)
+					{
+						int32 pi = (int32)sc.boneWeights.index[b];
+						uint16 w = sc.boneWeights.weight[b];
+						if (w == 0) continue;
+						if (pi < 0 || (size_t)pi >= palette.size()) Throw(0, "IBodywearGeometry::GetAttachmentSurface: a garment corner uses a bone outside its palette");
+						dst.bone[b] = palette[(size_t)pi];
+						dst.weight[b] = (float)w * (1.0f / 65535.0f);
+					}
+				}
+				triangles.push_back(tr);
+			};
+			float offset = (overTights ? BODYWEAR_OVER_TIGHTS_CLEARANCE : (nudeBodysuit ? BODYWEAR_OVER_NUDE_CLEARANCE : 0.0f)) + thickness;
+			for (size_t t = 0; t < triMeta.size() && 3 * t + 2 < fabricCorners.size(); t++)
+			{
+				if (triMeta[t].isRim) continue;
+				add(fabricCorners, t, triMeta[t].zone, offset, paletteBones, -1);
+			}
+			for (size_t ai = 0; ai < appendageBodysuits.size(); ai++)
+			{
+				const auto& ap = appendageBodysuits[ai];
+				float apOffset = (overTights ? BODYWEAR_OVER_TIGHTS_CLEARANCE : BODYWEAR_OVER_NUDE_CLEARANCE) + thickness;
+				for (size_t t = 0; t < ap.fabric.size() / 3; t++)
+				{
+					if (t < ap.fabricIsRim.size() && ap.fabricIsRim[t]) continue;
+					EBodywearFabricZone zone = t < ap.fabricZone.size() ? (EBodywearFabricZone)ap.fabricZone[t] : EBodywearFabricZone::Base;
+					add(ap.fabric, t, zone, apOffset, ap.attachmentPalette, (int32)ai);
+				}
+			}
+		}
+
+		void GetHalterClosure(OUT Vec3& collarAxis, OUT float& collarTop, OUT float& keyholeTop, OUT float& neckBase) const override
+		{
+			collarAxis = attachmentCollarAxis;
+			collarTop = attachmentCollarTop;
+			keyholeTop = attachmentKeyholeTop;
+			neckBase = attachmentNeckBase;
+		}
+
+		uint64 AttachmentRevision() const override { return attachmentRevision; }
 
 		float TopHeight() const override { return topHeight; }
 

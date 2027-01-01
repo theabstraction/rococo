@@ -157,6 +157,8 @@ namespace Rococo::Apparel
 		// The settled cloth of the shirt. False, with data cleared, while the shirt is not built or has no skinned particles or triangles
 		virtual bool GetClothData(OUT ShirtCloth& data) const = 0;
 		virtual void Clear() = 0;
+		[[nodiscard]] virtual bool GetAttachmentSurface(OUT ShirtAttachment& surface) const = 0;
+		[[nodiscard]] virtual uint64 AttachmentRevision() const = 0;
 		virtual void Free() = 0;
 	};
 
@@ -248,6 +250,10 @@ namespace Rococo::Apparel
 		virtual void WriteSolidDrawCorners(const GarmentMaterial& baseMaterial, const ShirtSettings& settings, IApparelDrawSink& sink) const = 0;
 		// Per-triangle colour overrides (front-face draw triangle indices). Null or count <= 0 clears overrides
 		virtual void SetPaintedTriangles(const TriangleColourOverride* overrides, int32 count) = 0;
+		// The live cloth in world space, and one point of its drawn outer face
+		virtual void GetAttachmentSurface(std::vector<AttachmentTriangle>& triangles) const = 0;
+		[[nodiscard]] virtual bool EvalAttachment(int32 triangle, Vec3 bary, OUT Vec3& position, OUT Vec3& normal) const = 0;
+		[[nodiscard]] virtual uint64 AttachmentRevision() const = 0;
 		virtual void Free() = 0;
 	};
 

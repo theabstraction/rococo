@@ -376,8 +376,9 @@ namespace
 			case EAnimatrixAction::ButtonsShirtOn: return t.armour.buttons.shirtFront;
 			case EAnimatrixAction::ButtonsCollarOff: return !t.armour.buttons.collar;
 			case EAnimatrixAction::ButtonsCollarOn: return t.armour.buttons.collar;
-			case EAnimatrixAction::ButtonsHalterOff: return !t.armour.buttons.halterTop;
-			case EAnimatrixAction::ButtonsHalterOn: return t.armour.buttons.halterTop;
+			case EAnimatrixAction::ButtonsHalterOff: return !t.armour.buttons.halterAuto && !t.armour.buttons.halterTop;
+			case EAnimatrixAction::ButtonsHalterOn: return !t.armour.buttons.halterAuto && t.armour.buttons.halterTop;
+			case EAnimatrixAction::ButtonsHalterAuto: return t.armour.buttons.halterAuto;
 		case EAnimatrixAction::BodywearLeotardSleeveSleeveless: return t.bodywear.leotardSleeve == ELeotardSleeve::Sleeveless;
 		case EAnimatrixAction::BodywearLeotardSleeveCap: return t.bodywear.leotardSleeve == ELeotardSleeve::Cap;
 		case EAnimatrixAction::BodywearLeotardSleeveShort: return t.bodywear.leotardSleeve == ELeotardSleeve::Short;
@@ -1105,6 +1106,9 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		int32 meshBodysuitParamRowCount = 0;
 		int32 meshBodysuitParamRowsFighter[96] = { 0 };
 		int32 leotardRowCount = 0;
+		IGRWidgetDivision* halterButtonRows[4] = { nullptr }; // Shown for the Halter neckline of a leotard only
+		int32 halterButtonRowsFighter[4] = { 0 };
+		int32 halterButtonRowCount = 0;
 		int32 leotardRowsFighter[96] = { 0 }; // Which fighter each of those rows belongs to
 		enum { MAX_HEADWEAR_ROWS = 24 };
 		IGRWidgetDivision* hwCommonRows[MAX_HEADWEAR_ROWS] = { nullptr };
@@ -2118,6 +2122,24 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				AddSlider("Cuff height", EAnimatrixSetting::ShirtCuffHeight, 0.0, 0.12, 0.005, 1.0, "%.3f m");
 				AddSlider("Shirt gloss", EAnimatrixSetting::ShirtGloss, 0.0, 1.0, 0.01, 1.0, "%.2f");
 
+				buildingClothingGroup = EClothingGroup::None;
+				BeginClothingSection("Buttons", false);
+				AddComboRow("Sleeve-end buttons", {
+					ButtonSpec{ "Off", EAnimatrixAction::ButtonsSleeveOff },
+					ButtonSpec{ "On", EAnimatrixAction::ButtonsSleeveOn }
+				});
+				AddComboRow("Front buttons", {
+					ButtonSpec{ "Off", EAnimatrixAction::ButtonsShirtOff },
+					ButtonSpec{ "On", EAnimatrixAction::ButtonsShirtOn }
+				});
+				AddComboRow("Collar buttons", {
+					ButtonSpec{ "Off", EAnimatrixAction::ButtonsCollarOff },
+					ButtonSpec{ "On", EAnimatrixAction::ButtonsCollarOn }
+				});
+				AddColourRow("Button colour", 29, nullptr, EAnimatrixAction::None);
+				AddSlider("Button size", EAnimatrixSetting::ButtonSize, 4.0, 30.0, 1.0, 1.0, "%.0f mm");
+				AddSlider("Button spacing", EAnimatrixSetting::ButtonSpacing, 6.0, 80.0, 1.0, 1.0, "%.0f mm");
+
 				buildingClothingGroup = EClothingGroup::Trousers;
 				BeginClothingSection("Trousers", false);
 				AddButtonRow("Trousers", ERowKind::Toggle, { ButtonSpec{ "Trousers", EAnimatrixAction::ToggleStageTrousers }, ButtonSpec{ "Tr. links", EAnimatrixAction::CycleTrouserSkinLinks } });
@@ -2151,6 +2173,17 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				BeginClothingSection("Bodywear", false);
 				AddButtonRow("Bodywear", ERowKind::Toggle, { ButtonSpec{ "Bodywear", EAnimatrixAction::ToggleStageBodywear } });
 				AddBodywearGenerationControls(12, 15, 17);
+				AddComboRow("Halter buttons", {
+					ButtonSpec{ "Auto", EAnimatrixAction::ButtonsHalterAuto },
+					ButtonSpec{ "On", EAnimatrixAction::ButtonsHalterOn },
+					ButtonSpec{ "Off", EAnimatrixAction::ButtonsHalterOff }
+				});
+				if (halterButtonRowCount < 4)
+				{
+					halterButtonRows[halterButtonRowCount] = lastRow;
+					halterButtonRowsFighter[halterButtonRowCount] = buildingApparelFighter;
+					halterButtonRowCount++;
+				}
 
 				buildingClothingGroup = EClothingGroup::Shoes;
 				BeginClothingSection("Footwear", false);
@@ -2476,27 +2509,6 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				AddSlider("Size", EAnimatrixSetting::ArmourMailSize, 6.0, 40.0, 1.0, 0.001, "%.0f mm");
 				AddSlider("Density", EAnimatrixSetting::ArmourMailDensity, 0.40, 2.50, 0.05, 1.0, "%.2f");
 				AddColourRow("Mail colour", 24, nullptr, EAnimatrixAction::None);
-
-				BeginClothingSection("Buttons", false);
-				AddComboRow("Sleeve ends", {
-					ButtonSpec{ "Off", EAnimatrixAction::ButtonsSleeveOff },
-					ButtonSpec{ "On", EAnimatrixAction::ButtonsSleeveOn }
-				});
-				AddComboRow("Shirt front", {
-					ButtonSpec{ "Off", EAnimatrixAction::ButtonsShirtOff },
-					ButtonSpec{ "On", EAnimatrixAction::ButtonsShirtOn }
-				});
-				AddComboRow("Collar", {
-					ButtonSpec{ "Off", EAnimatrixAction::ButtonsCollarOff },
-					ButtonSpec{ "On", EAnimatrixAction::ButtonsCollarOn }
-				});
-				AddComboRow("Halter top", {
-					ButtonSpec{ "Off", EAnimatrixAction::ButtonsHalterOff },
-					ButtonSpec{ "On", EAnimatrixAction::ButtonsHalterOn }
-				});
-				AddColourRow("Button colour", 29, nullptr, EAnimatrixAction::None);
-				AddSlider("Size", EAnimatrixSetting::ButtonSize, 4.0, 30.0, 1.0, 1.0, "%.0f mm");
-				AddSlider("Spacing", EAnimatrixSetting::ButtonSpacing, 6.0, 80.0, 1.0, 1.0, "%.0f mm");
 
 				BeginClothingSection("Shields", false);
 				AddComboRow("Type", {
@@ -5347,6 +5359,12 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			{
 				const StageTelemetry& a = ApparelTelemetry(leotardRowsFighter[i], t);
 				if (leotardRows[i]) leotardRows[i]->Panel().SetCollapsed(a.bodywear.style != EBodywearStyle::Leotard);
+			}
+			for (int32 i = 0; i < halterButtonRowCount; i++)
+			{
+				const StageTelemetry& a = ApparelTelemetry(halterButtonRowsFighter[i], t);
+				bool showHalter = a.bodywear.style == EBodywearStyle::Leotard && a.bodywear.leotardNeckline == Apparel::ELeotardNeckline::Halter;
+				if (halterButtonRows[i]) halterButtonRows[i]->Panel().SetCollapsed(!showHalter);
 			}
 			for (int32 i = 0; i < meshBodysuitParamRowCount; i++)
 			{

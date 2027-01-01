@@ -99,4 +99,44 @@ namespace Rococo::Apparel
 		const Maths::Triangulation::IndexTriangle* bodyTriangles = nullptr;
 		int32 bodyTriangleCount = 0;
 	};
+
+	// Outer garment triangles in the doll's bind model space, for attaching buttons. kind is the shirt material kind; for bodywear 0 is the garment and 1 the mesh bodysuit
+	struct AttachmentCorner
+	{
+		Vec3 position{ 0, 0, 0 };
+		Vec3 normal{ 0, 0, 1 };
+		int32 bone[4] = { 0, 0, 0, 0 }; // Bone indices of the body, or of the appendage named by AttachmentTriangle::appendage
+		float weight[4] = { 0, 0, 0, 0 };
+	};
+
+	struct AttachmentTriangle
+	{
+		AttachmentCorner corner[3];
+		int32 particle[3] = { -1, -1, -1 };
+		int32 appendage = -1;
+		int32 source = 0; // Triangle index in a live cloth shirt
+		uint8 kind = 0;
+	};
+
+	// The base triangles of a skinned shirt, whose Phong-tessellated outer face is what the renderer draws
+	struct ShirtAttachment
+	{
+		uint64 revision = 0;
+		const Vec3* bind = nullptr;
+		const Vec3* unlayeredBind = nullptr;
+		const Vec3* bindNormals = nullptr;       // The lowered or raised boning is included in bind and current
+		const Vec3* current = nullptr;
+		const Vec3* currentNormals = nullptr;
+		const float* seamProfile = nullptr;
+		float seamDepth = 0.0f;
+		int32 particleCount = 0;
+		const int32* corners = nullptr;
+		const uint8* kinds = nullptr;
+		int32 triangleCount = 0;
+		bool curved = false;
+		bool tucked = false;
+		float tuckCutoff = 0.0f;
+		float faceOffset = 0.0f;
+		Vec3 up{ 0, 0, 1 };
+	};
 }

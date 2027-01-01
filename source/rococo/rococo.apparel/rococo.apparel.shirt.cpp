@@ -136,6 +136,7 @@ namespace Rococo::Apparel
 		bool drawnSkinnedValid = false;
 		bool drawMeshNeedsUpload = true;
 		bool isBuilt = false;
+		uint64 attachmentRevision = 0;
 		float tuckCutoff = 0;                // Tucked: bind-pose height below which the shirt is clipped away
 		float cuffHeight = 0.025f;
 
@@ -1717,12 +1718,20 @@ namespace Rococo::Apparel
 
 		void LayerWithTrousers(const Vec3* trouserBindPositions, int32 trouserCount, float waistHeight, cr_vec3 up, bool tucked) override
 		{
+			bool beforeTucked = hideBelowWaist;
+			float beforeCutoff = tuckCutoff;
+			size_t beforeLayered = layeredBind.size();
+			// The dresser layers the shirt every frame; only a change of the visible hem places the buttons again
 			trouserBind.clear();
 			if (trouserBindPositions && trouserCount > 0) trouserBind.assign(trouserBindPositions, trouserBindPositions + trouserCount);
 			trouserWaistHeight = waistHeight;
 			layerTucked = tucked;
 			if (LengthSq(up) > 0.5f) bodyUp = up;
 			ApplyTrouserLayer();
+			if (beforeTucked != hideBelowWaist || beforeLayered != layeredBind.size() || (hideBelowWaist && fabsf(beforeCutoff - tuckCutoff) > 0.001f))
+			{
+				attachmentRevision = NextAttachmentRevision();
+			}
 		}
 
 		void Free() override
@@ -1767,8 +1776,40 @@ namespace Rococo::Apparel
 
 		bool IsBuilt() const override { return isBuilt; }
 
+		uint64 AttachmentRevision() const override { return attachmentRevision; }
+
+		bool GetAttachmentSurface(OUT ShirtAttachment& surface) const override
+		{
+			surface = ShirtAttachment();
+			if (!isBuilt || bindPositions.empty() || bindNormals.size() != bindPositions.size() || baseCorners.size() < 3 * baseTriKind.size()) return false;
+			surface.revision = attachmentRevision;
+			surface.bind = layeredBind.size() == bindPositions.size() ? layeredBind.data() : bindPositions.data();
+			surface.bindNormals = bindNormals.data();
+			surface.unlayeredBind = bindPositions.data();
+			bool posed = hasPosed && skinnedPositions.size() == bindPositions.size() && skinnedNormals.size() == bindPositions.size();
+			surface.current = posed ? skinnedPositions.data() : surface.bind;
+			surface.currentNormals = posed ? skinnedNormals.data() : bindNormals.data();
+			surface.particleCount = (int32)bindPositions.size();
+			surface.corners = baseCorners.data();
+			surface.kinds = baseTriKind.data();
+			surface.triangleCount = (int32)baseTriKind.size();
+			surface.curved = subdivK > 1;
+			if (boningPattern != EShirtBoning::None && normalGroupCount > 0 && cornerNormalGroup.size() == 3 * baseTriKind.size()
+				&& particleSeamProfile.size() == bindPositions.size() && boningSeamDepth > 0.0f)
+			{
+				surface.seamProfile = particleSeamProfile.data();
+				surface.seamDepth = boningSeamDepth;
+			}
+			surface.tucked = hideBelowWaist;
+			surface.tuckCutoff = tuckCutoff;
+			surface.faceOffset = FACE_OFFSET;
+			surface.up = NormalizeOr(bodyUp, Vec3{ 0, 0, 1 });
+			return true;
+		}
+
 		void Clear() override
 		{
+			attachmentRevision = NextAttachmentRevision();
 			isBuilt = false;
 			bindPositions.clear();
 			bindNormals.clear();

@@ -574,7 +574,8 @@ namespace Rococo::Animatrix
 			bool sleeveEnds = false; // A short row along the cuff or hem of shirt sleeves and leotard sleeves
 			bool shirtFront = false; // Down the front placket of a shirt
 			bool collar = false;     // Collar points of a lapel, or along the collar band of a shirt collar
-			bool halterTop = false;  // Along the top of a halter collar, at the back and the sides of the neck
+			bool halterTop = false;  // Explicit On for the centre-back fastening of a halter leotard
+			bool halterAuto = true;  // Auto: halter buttons come with the Halter neckline. False: halterTop chooses On or Off
 			RGBAb colour{ 232, 226, 210, 255 }; // Button colour, applied as the vertex colour. The button image itself is greyscale
 			float sizeMm = 11.0f;    // Button diameter, millimetres
 			float spacingMm = 28.0f; // Centre spacing of neighbouring buttons, millimetres
@@ -2603,7 +2604,8 @@ namespace Rococo::Animatrix
 		ButtonsCollarOff,
 		ButtonsCollarOn,
 		ButtonsHalterOff,
-		ButtonsHalterOn
+		ButtonsHalterOn,
+		ButtonsHalterAuto
 	};
 
 	// The values the panel's sliders set

@@ -739,6 +739,7 @@ namespace
 		ButtonsShirtFront,
 		ButtonsCollar,
 		ButtonsHalterTop,
+		ButtonsHalterAuto,
 		ButtonSizeMm,
 		ButtonSpacingMm,
 		ButtonColour,
@@ -841,6 +842,7 @@ namespace
 		{ "ButtonSizeMm", EClothingKey::ButtonSizeMm },
 		{ "ButtonSpacingMm", EClothingKey::ButtonSpacingMm },
 		{ "ButtonsCollar", EClothingKey::ButtonsCollar },
+		{ "ButtonsHalterAuto", EClothingKey::ButtonsHalterAuto },
 		{ "ButtonsHalterTop", EClothingKey::ButtonsHalterTop },
 		{ "ButtonsShirtFront", EClothingKey::ButtonsShirtFront },
 		{ "ButtonsSleeveEnds", EClothingKey::ButtonsSleeveEnds },
@@ -922,7 +924,16 @@ namespace
 		for (size_t i = 0; i < d.NumberOfAttributes(); i++)
 		{
 			auto& a = d.GetAttributeByIndex(i);
-			switch (LookupClothingKey(a.Name()))
+			EClothingKey clothingKey = LookupClothingKey(a.Name());
+			if (clothingKey == EClothingKey::ButtonsHalterAuto)
+			{
+				cstr value = GetString(a);
+				if (!Eq(value, "true") && !Eq(value, "false")) Throw(0, "ButtonsHalterAuto must be true or false, not %s", value);
+				clothing.armour.buttons.halterAuto = Eq(value, "true");
+				clothing.hasArmour = true;
+				continue;
+			}
+			switch (clothingKey)
 			{
 				case EClothingKey::ShirtGloss: clothing.shirt = clamp(GetFloat(a), 0.0f, 1.0f); break;
 				case EClothingKey::TrouserGloss: clothing.trousers = clamp(GetFloat(a), 0.0f, 1.0f); break;
@@ -1420,7 +1431,20 @@ namespace
 				{ clothing.armour.buttons.collar = Eq(GetString(a), "true"); clothing.hasArmour = true; }
 				break;
 				case EClothingKey::ButtonsHalterTop:
-				{ clothing.armour.buttons.halterTop = Eq(GetString(a), "true"); clothing.hasArmour = true; }
+				{
+					auto& buttons = clothing.armour.buttons;
+					cstr value = GetString(a);
+					buttons.halterTop = Eq(value, "true");
+					// Old presets saved false as the default, so a legacy false becomes Auto. New presets save ButtonsHalterAuto beside this key
+					buttons.halterAuto = !buttons.halterTop;
+					const auto* autoAttribute = d.FindAttributeByName("ButtonsHalterAuto");
+					if (autoAttribute)
+					{
+						buttons.halterAuto = Eq(GetString(*autoAttribute), "true");
+					}
+					if (Eq(value, "auto")) buttons.halterAuto = true;
+					clothing.hasArmour = true;
+				}
 				break;
 				case EClothingKey::ButtonSizeMm:
 				{ clothing.armour.buttons.sizeMm = clamp(GetFloat(a), 4.0f, 30.0f); clothing.hasArmour = true; }
@@ -3362,7 +3386,8 @@ namespace Rococo::Animatrix
 		b.AddAtomicAttribute("ButtonsSleeveEnds", btn.sleeveEnds ? "true" : "false");
 		b.AddAtomicAttribute("ButtonsShirtFront", btn.shirtFront ? "true" : "false");
 		b.AddAtomicAttribute("ButtonsCollar", btn.collar ? "true" : "false");
-		b.AddAtomicAttribute("ButtonsHalterTop", btn.halterTop ? "true" : "false");
+		b.AddAtomicAttribute("ButtonsHalterTop", !btn.halterAuto && btn.halterTop ? "true" : "false");
+		b.AddAtomicAttribute("ButtonsHalterAuto", btn.halterAuto ? "true" : "false");
 		AppendNumber(b, "ButtonSizeMm", btn.sizeMm);
 		AppendNumber(b, "ButtonSpacingMm", btn.spacingMm);
 		char btnHex[16];

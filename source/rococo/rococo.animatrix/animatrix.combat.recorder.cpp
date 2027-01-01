@@ -266,7 +266,8 @@ namespace Rococo::Animatrix
 			b.AddAtomicAttribute("ButtonsSleeveEnds", eq.armourSettings.buttons.sleeveEnds);
 			b.AddAtomicAttribute("ButtonsShirtFront", eq.armourSettings.buttons.shirtFront);
 			b.AddAtomicAttribute("ButtonsCollar", eq.armourSettings.buttons.collar);
-			b.AddAtomicAttribute("ButtonsHalterTop", eq.armourSettings.buttons.halterTop);
+			b.AddAtomicAttribute("ButtonsHalterTop", !eq.armourSettings.buttons.halterAuto && eq.armourSettings.buttons.halterTop);
+			b.AddAtomicAttribute("ButtonsHalterAuto", eq.armourSettings.buttons.halterAuto);
 			AppendFloatAttr(b, "ButtonSizeMm", eq.armourSettings.buttons.sizeMm);
 			AppendFloatAttr(b, "ButtonSpacingMm", eq.armourSettings.buttons.spacingMm);
 			b.AddAtomicAttribute("ButtonRed", (int32)eq.armourSettings.buttons.colour.red);
@@ -379,6 +380,8 @@ namespace Rococo::Animatrix
 		eq.armourSettings.buttons.shirtFront = ParseBoolAttr(d, "ButtonsShirtFront", false);
 		eq.armourSettings.buttons.collar = ParseBoolAttr(d, "ButtonsCollar", false);
 		eq.armourSettings.buttons.halterTop = ParseBoolAttr(d, "ButtonsHalterTop", false);
+		// Recordings made before Auto existed saved false by default; those load as Auto
+		eq.armourSettings.buttons.halterAuto = ParseBoolAttr(d, "ButtonsHalterAuto", !eq.armourSettings.buttons.halterTop);
 		eq.armourSettings.buttons.sizeMm = clamp(ParseFloatAttr(d, "ButtonSizeMm", eq.armourSettings.buttons.sizeMm), 4.0f, 30.0f);
 		eq.armourSettings.buttons.spacingMm = clamp(ParseFloatAttr(d, "ButtonSpacingMm", eq.armourSettings.buttons.spacingMm), 6.0f, 80.0f);
 		eq.armourSettings.buttons.colour.red = (uint8)clamp(ParseIntAttr(d, "ButtonRed", eq.armourSettings.buttons.colour.red), 0, 255);
@@ -1246,6 +1249,35 @@ namespace Rococo::Animatrix
 					FormatVec3Attr(b, "WalkerFootL", ff.walkerAnkles[0]);
 					FormatVec3Attr(b, "WalkerFootR", ff.walkerAnkles[1]);
 
+					// Unarmed arm diagnostics. Readers of older builds ignore attributes they do not know, and older logs load with the defaults
+					b.AddAtomicAttribute("UGLogged", ff.unarmedMotionLogged != 0);
+					b.AddStringLiteral("UGTarget", ff.unarmedTargetGuard);
+					AppendFloatAttr(b, "UGProgress", ff.unarmedBlendProgress);
+					AppendFloatAttr(b, "UGSwitchShare", ff.unarmedSwitchShare);
+					AppendFloatAttr(b, "UGBlendStart", ff.unarmedBlendStart);
+					AppendFloatAttr(b, "UGBlendElapsed", ff.unarmedBlendElapsed);
+					b.AddAtomicAttribute("UGRelaxed", ff.unarmedRelaxed != 0);
+					AppendFloatAttr(b, "UGRelaxWeight", ff.unarmedRelaxWeight);
+					AppendFloatAttr(b, "UGDist", ff.unarmedDistance);
+					AppendFloatAttr(b, "UGRelaxOut", ff.unarmedRelaxOut);
+					AppendFloatAttr(b, "UGRelaxIn", ff.unarmedRelaxIn);
+					b.AddStringLiteral("DefChoice", ff.defenceChoiceName);
+					b.AddAtomicAttribute("DefChoiceId", ff.defenceChoice);
+					AppendFloatAttr(b, "DefWeight", ff.defenceWeight);
+					AppendFloatAttr(b, "NeutralPush", ff.neutralisedPush);
+					b.AddStringLiteral("StrikePhase", ff.strikePhaseName);
+					b.AddAtomicAttribute("StrikePhaseId", ff.strikePhase);
+					AppendFloatAttr(b, "StrikeWeight", ff.strikeWeight);
+					b.AddAtomicAttribute("SpreadActive", ff.spreadActive != 0);
+					AppendFloatAttr(b, "SpreadPull", ff.spreadPull);
+					b.AddAtomicAttribute("GripClamp", ff.gripClampActive != 0);
+					b.AddAtomicAttribute("HandTargetLValid", ff.handTargetValid[0] != 0);
+					b.AddAtomicAttribute("HandTargetRValid", ff.handTargetValid[1] != 0);
+					FormatVec3Attr(b, "HandTargetL", ff.handTarget[0]);
+					FormatVec3Attr(b, "HandSolvedL", ff.handSolved[0]);
+					FormatVec3Attr(b, "HandTargetR", ff.handTarget[1]);
+					FormatVec3Attr(b, "HandSolvedR", ff.handSolved[1]);
+
 					if (bonePoses && nBones > 0)
 					{
 						const CombatBonePose* fb = bonePoses + ((size_t)i * COMBAT_LOG_MAX_FIGHTERS + (size_t)f) * (size_t)nBones;
@@ -1604,6 +1636,34 @@ namespace Rococo::Animatrix
 									ff.poseBodyAnkles[1] = ParseVec3Attr(pdir, "PoseBodyAnkleR");
 									ff.walkerAnkles[0] = ParseVec3Attr(pdir, "WalkerFootL");
 									ff.walkerAnkles[1] = ParseVec3Attr(pdir, "WalkerFootR");
+
+									ff.unarmedMotionLogged = ParseBoolAttr(pdir, "UGLogged", false) ? 1 : 0;
+									ParseStrAttr(pdir, "UGTarget", ff.unarmedTargetGuard, sizeof(ff.unarmedTargetGuard));
+									ff.unarmedBlendProgress = ParseFloatAttr(pdir, "UGProgress", 0.0f);
+									ff.unarmedSwitchShare = ParseFloatAttr(pdir, "UGSwitchShare", 0.0f);
+									ff.unarmedBlendStart = ParseFloatAttr(pdir, "UGBlendStart", 0.0f);
+									ff.unarmedBlendElapsed = ParseFloatAttr(pdir, "UGBlendElapsed", 0.0f);
+									ff.unarmedRelaxed = ParseBoolAttr(pdir, "UGRelaxed", false) ? 1 : 0;
+									ff.unarmedRelaxWeight = ParseFloatAttr(pdir, "UGRelaxWeight", 0.0f);
+									ff.unarmedDistance = ParseFloatAttr(pdir, "UGDist", 0.0f);
+									ff.unarmedRelaxOut = ParseFloatAttr(pdir, "UGRelaxOut", 0.0f);
+									ff.unarmedRelaxIn = ParseFloatAttr(pdir, "UGRelaxIn", 0.0f);
+									ParseStrAttr(pdir, "DefChoice", ff.defenceChoiceName, sizeof(ff.defenceChoiceName));
+									ff.defenceChoice = ParseIntAttr(pdir, "DefChoiceId", 0);
+									ff.defenceWeight = ParseFloatAttr(pdir, "DefWeight", 0.0f);
+									ff.neutralisedPush = ParseFloatAttr(pdir, "NeutralPush", 0.0f);
+									ParseStrAttr(pdir, "StrikePhase", ff.strikePhaseName, sizeof(ff.strikePhaseName));
+									ff.strikePhase = ParseIntAttr(pdir, "StrikePhaseId", 0);
+									ff.strikeWeight = ParseFloatAttr(pdir, "StrikeWeight", 0.0f);
+									ff.spreadActive = ParseBoolAttr(pdir, "SpreadActive", false) ? 1 : 0;
+									ff.spreadPull = ParseFloatAttr(pdir, "SpreadPull", 0.0f);
+									ff.gripClampActive = ParseBoolAttr(pdir, "GripClamp", false) ? 1 : 0;
+									ff.handTargetValid[0] = ParseBoolAttr(pdir, "HandTargetLValid", false) ? 1 : 0;
+									ff.handTargetValid[1] = ParseBoolAttr(pdir, "HandTargetRValid", false) ? 1 : 0;
+									ff.handTarget[0] = ParseVec3Attr(pdir, "HandTargetL");
+									ff.handSolved[0] = ParseVec3Attr(pdir, "HandSolvedL");
+									ff.handTarget[1] = ParseVec3Attr(pdir, "HandTargetR");
+									ff.handSolved[1] = ParseVec3Attr(pdir, "HandSolvedR");
 
 									if (nBones > 0)
 									{
