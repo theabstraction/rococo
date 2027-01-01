@@ -4443,6 +4443,157 @@ namespace Rococo::Apparel
 		static constexpr float LINING_MEET_GAP = 0.00002f;
 
 		// The highest outer upper surface of one foot over (x, y), in bind model space. False if no outer upper triangle covers the point
+		// A uniform grid over the XY footprint of the triangles of one foot and one surface group, for the highest triangle over a point (x, y).
+		// The lining passes ask this once per lining corner, sample point and foot vertex, and scanning every shoe triangle for each made them
+		// quadratic. The query uses raw pointers, so a Debug build pays no checked indexing. The winner is the triangle a scan in corner order
+		// picks: the highest, and on equal heights the earliest corner
+		struct ShoeXYTriGrid
+		{
+			static constexpr float CELL = 0.006f;     // Grid cell size, metres: a few shoe triangles per cell
+			static constexpr float MARGIN = 0.002f;   // Metres added round each triangle's XY bounds, covering the 1e-6 bounds slack and the -1e-4 barycentric slack of the point tests
+			static constexpr int32 MAX_CELLS = 128;   // Most cells along one axis
+			float x0 = 0.0f, y0 = 0.0f;
+			float invCell = 1.0f / CELL;
+			int32 nx = 1, ny = 1;
+			std::vector<int32> start;    // Cell c holds items[start[c] .. start[c + 1]), as indices into tris
+			std::vector<int32> items;
+			std::vector<int32> tris;     // First corner of each triangle of the foot and whichGroup, in corner order
+			mutable std::vector<uint32> stamp;
+			mutable uint32 curStamp = 0;
+
+			int32 CellOf(float v, float o, int32 n) const
+			{
+				return clamp((int32)floorf((v - o) * invCell), 0, n - 1);
+			}
+
+			void Build(const Vec3* corners, const int32* footOfCorner, const uint8* groupOfCorner, size_t cornerCount, int32 whichSide, uint8 whichGroup)
+			{
+				start.clear();
+				items.clear();
+				tris.clear();
+				stamp.clear();
+				curStamp = 0;
+				for (size_t c = 0; c + 2 < cornerCount; c += 3)
+				{
+					if (footOfCorner[c] != whichSide || groupOfCorner[c] != whichGroup) continue;
+					tris.push_back((int32)c);
+				}
+				if (tris.empty()) return;
+				const int32* triPtr = tris.data();
+				const int32 triCount = (int32)tris.size();
+
+				float minX = 1.0e9f, minY = 1.0e9f, maxX = -1.0e9f, maxY = -1.0e9f;
+				for (int32 i = 0; i < triCount; i++)
+				{
+					for (int32 k = 0; k < 3; k++)
+					{
+						const Vec3& p = corners[triPtr[i] + k];
+						minX = min(minX, p.x); maxX = max(maxX, p.x);
+						minY = min(minY, p.y); maxY = max(maxY, p.y);
+					}
+				}
+				x0 = minX - MARGIN;
+				y0 = minY - MARGIN;
+				float cell = CELL;
+				float span = max(maxX + MARGIN - x0, maxY + MARGIN - y0);
+				if (span / cell > (float)(MAX_CELLS - 1)) cell = span / (float)(MAX_CELLS - 1);
+				invCell = 1.0f / cell;
+				nx = clamp((int32)floorf((maxX + MARGIN - x0) * invCell) + 1, 1, MAX_CELLS);
+				ny = clamp((int32)floorf((maxY + MARGIN - y0) * invCell) + 1, 1, MAX_CELLS);
+
+				int32 cells = nx * ny;
+				start.assign((size_t)cells + 1, 0);
+				int32* startPtr = start.data();
+				for (int32 pass = 0; pass < 2; pass++)
+				{
+					if (pass == 1)
+					{
+						for (int32 c = 0; c < cells; c++) startPtr[c + 1] += startPtr[c];
+						items.assign((size_t)startPtr[cells], 0);
+					}
+					int32* itemPtr = items.data();
+					std::vector<int32> fill;
+					int32* fillPtr = nullptr;
+					if (pass == 1)
+					{
+						fill.assign(start.begin(), start.end() - 1);
+						fillPtr = fill.data();
+					}
+					for (int32 i = 0; i < triCount; i++)
+					{
+						int32 c = triPtr[i];
+						float tMinX = min(corners[c].x, min(corners[c + 1].x, corners[c + 2].x)) - MARGIN;
+						float tMaxX = max(corners[c].x, max(corners[c + 1].x, corners[c + 2].x)) + MARGIN;
+						float tMinY = min(corners[c].y, min(corners[c + 1].y, corners[c + 2].y)) - MARGIN;
+						float tMaxY = max(corners[c].y, max(corners[c + 1].y, corners[c + 2].y)) + MARGIN;
+						int32 xa = CellOf(tMinX, x0, nx), xb = CellOf(tMaxX, x0, nx);
+						int32 ya = CellOf(tMinY, y0, ny), yb = CellOf(tMaxY, y0, ny);
+						for (int32 y = ya; y <= yb; y++)
+						{
+							for (int32 x = xa; x <= xb; x++)
+							{
+								int32 cellIndex = y * nx + x;
+								if (pass == 0) startPtr[cellIndex + 1]++;
+								else itemPtr[fillPtr[cellIndex]++] = i;
+							}
+						}
+					}
+				}
+				stamp.assign((size_t)triCount, 0);
+			}
+
+			// The highest triangle over (x, y): its first corner and barycentric weights, as the scan in OuterUpperZAt and LiftLiningOverFoot finds it
+			bool HighestAt(const Vec3* corners, float x, float y, OUT size_t& tri, OUT float l[3], OUT float& z) const
+			{
+				if (items.empty() || tris.empty()) return false;
+				const int32* startPtr = start.data();
+				const int32* itemPtr = items.data();
+				const int32* triPtr = tris.data();
+				uint32* stampPtr = stamp.data();
+				if (++curStamp == 0)
+				{
+					for (size_t k = 0; k < stamp.size(); k++) stampPtr[k] = 0;
+					curStamp = 1;
+				}
+				int32 cell = CellOf(y, y0, ny) * nx + CellOf(x, x0, nx);
+				bool found = false;
+				int32 bestTri = 0x7FFFFFFF;
+				float best = 0.0f;
+				for (int32 s = startPtr[cell]; s < startPtr[cell + 1]; s++)
+				{
+					int32 i = itemPtr[s];
+					if (stampPtr[i] == curStamp) continue;
+					stampPtr[i] = curStamp;
+					int32 c = triPtr[i];
+					const Vec3& a = corners[c];
+					const Vec3& b = corners[c + 1];
+					const Vec3& d = corners[c + 2];
+					if (x < min(a.x, min(b.x, d.x)) - 1.0e-6f || x > max(a.x, max(b.x, d.x)) + 1.0e-6f) continue;
+					if (y < min(a.y, min(b.y, d.y)) - 1.0e-6f || y > max(a.y, max(b.y, d.y)) + 1.0e-6f) continue;
+					float det = (b.y - d.y) * (a.x - d.x) + (d.x - b.x) * (a.y - d.y);
+					if (fabsf(det) < 1.0e-12f) continue;
+					float w1 = ((b.y - d.y) * (x - d.x) + (d.x - b.x) * (y - d.y)) / det;
+					float w2 = ((d.y - a.y) * (x - d.x) + (a.x - d.x) * (y - d.y)) / det;
+					float w3 = 1.0f - w1 - w2;
+					if (w1 < -1.0e-4f || w2 < -1.0e-4f || w3 < -1.0e-4f) continue;
+					float zz = w1 * a.z + w2 * b.z + w3 * d.z;
+					if (!found || zz > best || (zz == best && c < bestTri))
+					{
+						found = true;
+						best = zz;
+						bestTri = c;
+						l[0] = w1; l[1] = w2; l[2] = w3;
+					}
+				}
+				if (found)
+				{
+					tri = (size_t)bestTri;
+					z = best;
+				}
+				return found;
+			}
+		};
+
 		bool OuterUpperZAt(int32 side, float x, float y, float& z) const
 		{
 			bool found = false;
@@ -4518,6 +4669,17 @@ namespace Rococo::Apparel
 				const FootGeometry& foot = feet[side];
 				if (foot.outline.size() < 3) continue;
 
+				// Only z moves in these passes, so the XY grid of the outer upper is built once for the side
+				ShoeXYTriGrid outerGrid;
+				outerGrid.Build(bindCorners.data(), cornerFoot.data(), cornerGroup.data(), bindCorners.size(), side, UPPER_OUTER);
+				const Vec3* cornerPtr = bindCorners.data();
+				auto outerZAt = [&](float x, float y, float& z) -> bool
+				{
+					size_t tri = 0;
+					float l[3] = { 0.0f, 0.0f, 0.0f };
+					return outerGrid.HighestAt(cornerPtr, x, y, tri, l, z);
+				};
+
 				std::unordered_map<PositionKey, std::vector<size_t>, PositionKeyHash> cornersAt;
 				std::unordered_set<PositionKey, PositionKeyHash> outerPositions;
 				auto mapCorners = [&]()
@@ -4554,7 +4716,7 @@ namespace Rococo::Apparel
 						if (cornerFoot[c] != side || cornerGroup[c] != UPPER_INNER) continue;
 						Vec3 p = bindCorners[c];
 						float zo = 0;
-						if (!OuterUpperZAt(side, p.x, p.y, zo)) continue;
+						if (!outerZAt(p.x, p.y, zo)) continue;
 						float limit = LiningLimitZ(foot, p.x, p.y, zo);
 						if (p.z > limit) { lowerTo(p, limit); changed = true; }
 					}
@@ -4572,7 +4734,7 @@ namespace Rococo::Apparel
 						for (const Vec3& s : samples)
 						{
 							float zo = 0;
-							if (!OuterUpperZAt(side, s.x, s.y, zo)) continue;
+							if (!outerZAt(s.x, s.y, zo)) continue;
 							excess = max(excess, s.z - LiningLimitZ(foot, s.x, s.y, zo));
 						}
 						if (excess <= 0.0f) continue;
@@ -4595,6 +4757,18 @@ namespace Rococo::Apparel
 			{
 				const FootGeometry& foot = feet[side];
 				if (settings.upperStyle == EShoeUpperStyle::None || settings.upperStyle == EShoeUpperStyle::Sandal || settings.upperStyle == EShoeUpperStyle::HeeledShoe || foot.outline.size() < 3) continue;
+
+				// Only z moves in these passes, so the XY grids of the lining and the outer upper are built once for the side
+				ShoeXYTriGrid outerGrid, innerGrid;
+				outerGrid.Build(bindCorners.data(), cornerFoot.data(), cornerGroup.data(), bindCorners.size(), side, UPPER_OUTER);
+				innerGrid.Build(bindCorners.data(), cornerFoot.data(), cornerGroup.data(), bindCorners.size(), side, UPPER_INNER);
+				const Vec3* cornerPtr = bindCorners.data();
+				auto outerZAt = [&](float x, float y, float& z) -> bool
+				{
+					size_t tri = 0;
+					float l[3] = { 0.0f, 0.0f, 0.0f };
+					return outerGrid.HighestAt(cornerPtr, x, y, tri, l, z);
+				};
 				float minX = 1.0e9f, maxX = -1.0e9f;
 				for (auto& q : foot.outline) { minX = min(minX, q.x); maxX = max(maxX, q.x); }
 				float x0 = minX + 0.0015f, span = max(maxX - 0.0015f - x0, 0.01f);
@@ -4634,28 +4808,9 @@ namespace Rococo::Apparel
 				// The highest triangle of a group over (x, y): its index and barycentric weights. False if none covers the point
 				auto topTriangleAt = [&](uint8 group, float x, float y, size_t& tri, float l[3]) -> bool
 				{
-					bool found = false;
-					float best = 0;
-					for (size_t c = 0; c + 2 < bindCorners.size(); c += 3)
-					{
-						if (cornerFoot[c] != side || cornerGroup[c] != group) continue;
-						const Vec3& a = bindCorners[c];
-						const Vec3& b = bindCorners[c + 1];
-						const Vec3& d = bindCorners[c + 2];
-						if (x < min(a.x, min(b.x, d.x)) - 1.0e-6f || x > max(a.x, max(b.x, d.x)) + 1.0e-6f) continue;
-						if (y < min(a.y, min(b.y, d.y)) - 1.0e-6f || y > max(a.y, max(b.y, d.y)) + 1.0e-6f) continue;
-						float det = (b.y - d.y) * (a.x - d.x) + (d.x - b.x) * (a.y - d.y);
-						if (fabsf(det) < 1.0e-12f) continue;
-						float w1 = ((b.y - d.y) * (x - d.x) + (d.x - b.x) * (y - d.y)) / det;
-						float w2 = ((d.y - a.y) * (x - d.x) + (a.x - d.x) * (y - d.y)) / det;
-						float w3 = 1.0f - w1 - w2;
-						if (w1 < -1.0e-4f || w2 < -1.0e-4f || w3 < -1.0e-4f) continue;
-						float zz = w1 * a.z + w2 * b.z + w3 * d.z;
-						if (!found || zz > best) { found = true; best = zz; tri = c; l[0] = w1; l[1] = w2; l[2] = w3; }
-					}
-					return found;
+					float z = 0.0f;
+					return (group == UPPER_INNER ? innerGrid : outerGrid).HighestAt(cornerPtr, x, y, tri, l, z);
 				};
-
 				for (int32 pass = 0; pass < 8; pass++)
 				{
 					mapCorners();
@@ -4679,7 +4834,7 @@ namespace Rococo::Apparel
 						// The highest the lining may go over the foot vertex
 						float limit = target;
 						float zo = 0;
-						bool hasOuter = OuterUpperZAt(side, p.x, p.y, zo);
+						bool hasOuter = outerZAt(p.x, p.y, zo);
 						if (hasOuter) limit = LiningLimitZ(foot, p.x, p.y, zo);
 						float want = min(target, limit);
 						if (want <= z) continue;
@@ -4691,7 +4846,7 @@ namespace Rococo::Apparel
 						{
 							const Vec3& v = bindCorners[tri + k];
 							float zv = 0;
-							room[k] = OuterUpperZAt(side, v.x, v.y, zv) ? max(LiningLimitZ(foot, v.x, v.y, zv) - v.z, 0.0f) : 1.0e9f;
+							room[k] = outerZAt(v.x, v.y, zv) ? max(LiningLimitZ(foot, v.x, v.y, zv) - v.z, 0.0f) : 1.0e9f;
 							float w = max(l[k], 0.0f);
 							sumWL += w * room[k];
 							sumW2 += w * w;
@@ -6476,6 +6631,7 @@ namespace Rococo::Apparel
 		// the winding (OrientWindingToNormals), so each layer's normals must point to its true visible side: out of the shoe for the sole, the outer upper,
 		// the quarter walls, the boot shaft, the rim caps and the collar rim, and into the shoe cavity for the lining
 
+
 		struct ShoeTriInfo
 		{
 			Vec3 c{ 0, 0, 0 };       // Centroid, bind model space
@@ -6492,6 +6648,133 @@ namespace Rococo::Apparel
 			area = 0.5f * len;
 			return len > 1.0e-12f ? -fn / len : Vec3{ 0, 0, 0 };
 		}
+
+		// A uniform 3D grid of triangle centroids of one foot, for the nearest triangle centroid of given groups. OrientShoeLayersOutward asked this
+		// for nearly every triangle and scanned every other triangle each time, which was quadratic in the shoe's triangle count. Raw pointers in the
+		// query keep it cheap in Debug. The result is the one the scan in increasing triangle order found: the nearest, and on equal distances the earliest
+		struct ShoeCentroidGrid
+		{
+			static constexpr float CELL = 0.006f;    // Grid cell size, metres
+			static constexpr int32 MAX_CELLS = 128;  // Most cells along one axis
+			Vec3 lo{ 0, 0, 0 };
+			float cell = CELL;
+			float invCell = 1.0f / CELL;
+			int32 nx = 1, ny = 1, nz = 1;
+			std::vector<int32> start;
+			std::vector<int32> items;    // Triangle indices, grouped by cell
+			std::vector<int32> order;    // Every triangle of the foot, for the scan when the nearest is farther than the rings search cheaply
+
+			int32 CellOf(float v, float o, int32 n) const
+			{
+				return clamp((int32)floorf((v - o) * invCell), 0, n - 1);
+			}
+
+			int32 Index(int32 x, int32 y, int32 z) const { return (z * ny + y) * nx + x; }
+
+			void Build(const ShoeTriInfo* info, size_t triCount, int32 side)
+			{
+				start.clear();
+				items.clear();
+				order.clear();
+				for (size_t t = 0; t < triCount; t++) if (info[t].side == side) order.push_back((int32)t);
+				if (order.empty()) return;
+				const int32* ord = order.data();
+				const int32 count = (int32)order.size();
+				Vec3 bMin = info[ord[0]].c, bMax = bMin;
+				for (int32 i = 1; i < count; i++)
+				{
+					const Vec3& q = info[ord[i]].c;
+					bMin.x = min(bMin.x, q.x); bMin.y = min(bMin.y, q.y); bMin.z = min(bMin.z, q.z);
+					bMax.x = max(bMax.x, q.x); bMax.y = max(bMax.y, q.y); bMax.z = max(bMax.z, q.z);
+				}
+				lo = bMin;
+				cell = CELL;
+				float span = max(bMax.x - bMin.x, max(bMax.y - bMin.y, bMax.z - bMin.z));
+				if (span / cell > (float)(MAX_CELLS - 1)) cell = span / (float)(MAX_CELLS - 1);
+				invCell = 1.0f / cell;
+				auto countAxis = [&](float a, float b) { return clamp((int32)floorf((b - a) * invCell) + 1, 1, MAX_CELLS); };
+				nx = countAxis(bMin.x, bMax.x);
+				ny = countAxis(bMin.y, bMax.y);
+				nz = countAxis(bMin.z, bMax.z);
+				int32 cells = nx * ny * nz;
+				start.assign((size_t)cells + 1, 0);
+				int32* startPtr = start.data();
+				for (int32 i = 0; i < count; i++)
+				{
+					const Vec3& q = info[ord[i]].c;
+					startPtr[Index(CellOf(q.x, lo.x, nx), CellOf(q.y, lo.y, ny), CellOf(q.z, lo.z, nz)) + 1]++;
+				}
+				for (int32 c = 0; c < cells; c++) startPtr[c + 1] += startPtr[c];
+				items.assign((size_t)startPtr[cells], 0);
+				std::vector<int32> fill(start.begin(), start.end() - 1);
+				int32* fillPtr = fill.data();
+				int32* itemPtr = items.data();
+				for (int32 i = 0; i < count; i++)
+				{
+					const Vec3& q = info[ord[i]].c;
+					itemPtr[fillPtr[Index(CellOf(q.x, lo.x, nx), CellOf(q.y, lo.y, ny), CellOf(q.z, lo.z, nz))]++] = ord[i];
+				}
+			}
+
+			int32 Nearest(const ShoeTriInfo* info, size_t t, uint32 groupMask, float minDistance) const
+			{
+				int32 best = -1;
+				float bestD = 1.0e9f;
+				if (items.empty()) return best;
+				const int32* startPtr = start.data();
+				const int32* itemPtr = items.data();
+				const Vec3 p = info[t].c;
+				const int32 side = info[t].side;
+				auto consider = [&](int32 u)
+				{
+					if ((size_t)u == t || info[u].side != side || ((groupMask >> info[u].group) & 1u) == 0) return;
+					float d = Length(info[u].c - p);
+					if (d < minDistance) return;
+					if (d < bestD || (d == bestD && best >= 0 && u < best)) { bestD = d; best = u; }
+				};
+				int32 cx = CellOf(p.x, lo.x, nx), cy = CellOf(p.y, lo.y, ny), cz = CellOf(p.z, lo.z, nz);
+				int32 maxRing = max(nx, max(ny, nz));
+				// Rings beyond this many cells cost more to walk than a scan of the foot's triangles
+				constexpr int32 MAX_RINGS_BEFORE_SCAN = 6;
+				for (int32 r = 0; r <= maxRing; r++)
+				{
+					if (best >= 0)
+					{
+						// Every cell outside this ring is at least (r - 1) cells away from p
+						float minPossible = (float)(r - 1) * cell;
+						if (r > 1 && minPossible > bestD) return best;
+					}
+					if (r > MAX_RINGS_BEFORE_SCAN)
+					{
+						best = -1;
+						bestD = 1.0e9f;
+						const int32* ord = order.data();
+						for (size_t i = 0; i < order.size(); i++) consider(ord[i]);
+						return best;
+					}
+					int32 x0 = cx - r, x1 = cx + r, y0 = cy - r, y1 = cy + r, z0 = cz - r, z1 = cz + r;
+					for (int32 z = z0; z <= z1; z++)
+					{
+						if (z < 0 || z >= nz) continue;
+						bool zShell = (z == z0 || z == z1);
+						for (int32 y = y0; y <= y1; y++)
+						{
+							if (y < 0 || y >= ny) continue;
+							bool yzShell = zShell || (y == y0 || y == y1);
+							for (int32 x = x0; x <= x1; x++)
+							{
+								if (x < 0 || x >= nx) continue;
+								if (!yzShell && x != x0 && x != x1) continue;
+								int32 c = Index(x, y, z);
+								for (int32 k = startPtr[c]; k < startPtr[c + 1]; k++) consider(itemPtr[k]);
+							}
+						}
+					}
+				}
+				return best;
+			}
+		};
+
 
 		// The horizontal outward direction of the sole outline at the outline point nearest to (x, y), in the foot frame. The outline is anticlockwise
 		static Vec2 OutlineOutwardAt(const FootGeometry& foot, float x, float y)
@@ -6538,18 +6821,13 @@ namespace Rococo::Apparel
 
 			// Nearest triangle centroid of the given groups on the same foot, ignoring triangles closer than minDistance (a rim cap shares its edges
 			// with the surfaces it joins, so their centroids are the nearest ones lying inside the material)
+			ShoeCentroidGrid centroidGrid[2];
+			centroidGrid[0].Build(info.data(), triCount, 0);
+			centroidGrid[1].Build(info.data(), triCount, 1);
+			const ShoeTriInfo* infoPtr = info.data();
 			auto nearestOf = [&](size_t t, uint32 groupMask, float minDistance) -> int32
 			{
-				int32 best = -1;
-				float bestD = 1.0e9f;
-				for (size_t u = 0; u < triCount; u++)
-				{
-					if (u == t || info[u].side != info[t].side || ((groupMask >> info[u].group) & 1u) == 0) continue;
-					float d = Length(info[u].c - info[t].c);
-					if (d < minDistance) continue;
-					if (d < bestD) { bestD = d; best = (int32)u; }
-				}
-				return best;
+				return centroidGrid[infoPtr[t].side == 1 ? 1 : 0].Nearest(infoPtr, t, groupMask, minDistance);
 			};
 			const uint32 INNER_BIT = 1u << UPPER_INNER;
 			const uint32 OUTER_BITS = (1u << UPPER_OUTER) | (1u << UPPER_WALL);
