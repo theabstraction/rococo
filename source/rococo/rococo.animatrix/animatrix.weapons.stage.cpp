@@ -565,6 +565,21 @@ namespace
 		};
 		UnarmedGuardMotion unarmedMotion;
 
+		// Unarmed one-two: a fast weak lead jab, then a rear-hand cross launched part way through the jab's retraction
+		enum class EOneTwoStep : int32 { None = 0, Jab = 1, Cross = 2 };
+		enum class EOneTwoConfirm : int32 { None = 0, Pending = 1, Blocked = 2, Slipped = 3, GuardShift = 4, Clean = 5, Missed = 6 };
+		EOneTwoStep oneTwoStep = EOneTwoStep::None;
+		EOneTwoConfirm oneTwoConfirm = EOneTwoConfirm::None;
+		float oneTwoCrossSeconds = 0.0f;     // Seconds since the cross launched
+		float oneTwoForceScale = 1.0f;       // Force of the blow under way, as a share of a plain punch
+		int32 oneTwoHitsAtStart = 0;         // Her hit count when the jab started, to see whether the jab landed
+		int32 oneTwoOpponentGuard = -1;      // The opponent's guard when the jab started, to see a guard shift
+		int32 oneTwoBlockArm = -1;           // The opponent's blocking arm, 0 left, 1 right, or -1
+		Vec3 oneTwoJabAim{ 0, 0, 0 };        // Intended jab target, facing space
+		Vec3 oneTwoCrossAim{ 0, 0, 0 };      // Intended cross target, facing space
+		char oneTwoOpening[20] = { 0 };      // Straight, PastBlock, PastSlip or PastGuardShift
+		bool oneTwoCrossAimSet = false;
+
 		BodyCapsule capsules[MAX_BODY_CAPSULES];
 		int32 capsuleCount = 0;
 		WeaponContact contacts[MAX_CONTACTS];
@@ -788,6 +803,14 @@ namespace
 		bool poseLogHandTargetValid[2] = { false, false };
 		bool poseLogGripClamp = false;   // A grip reach clamp or the grip enforcement moved the weapon or a gripping hand this frame
 		float poseLogSpreadPull = 0.0f;  // Metres the velocity spread held the drawn weapon back from its target this frame
+		// Hard hand-target stages for the combat log, model space, left then right. They never change the pose
+		Vec3 poseLogRawGuard[2] = {};       // Guard-motion target before the relaxed twitch and before any later adjustment
+		Vec3 poseLogAfterTwitch[2] = {};    // After the relaxed twitch
+		Vec3 poseLogAfterBlock[2] = {};     // After the unarmed block
+		Vec3 poseLogAfterRecoil[2] = {};    // After the neutralised push
+		Vec3 poseLogAfterTrunk[2] = {};     // After the trunk push
+		Vec3 poseLogSpringIn[2] = {};       // The target fed to the smoothing spring
+		bool poseLogStagesValid[2] = { false, false };
 
 		enum class ETauntType : int32
 		{
@@ -3205,6 +3228,8 @@ namespace
 			poseLogStrafeFinished = false;
 			poseLogHandTargetValid[0] = false;
 			poseLogHandTargetValid[1] = false;
+			poseLogStagesValid[0] = false;
+			poseLogStagesValid[1] = false;
 			poseLogGripClamp = false;
 			poseLogSpreadPull = 0.0f;
 			poseLogBodyAfterStep = Matrix4x4::Identity();
@@ -4754,9 +4779,31 @@ namespace
 						phase = ESwingPhase::Recovery;
 					}
 				}
-				swingSeconds += dt * swingSpeed;
-				if (sample.isFinished)
+				float oneTwoRate = 1.0f;
+				if (oneTwoStep == EOneTwoStep::Jab) oneTwoRate = clamp(Weapons().fighter.unarmedOneTwoJabSpeed, 0.5f, 3.0f);
+				swingSeconds += dt * swingSpeed * oneTwoRate;
+				bool holdOneTwo = false;
+				if (oneTwoStep == EOneTwoStep::Jab && sample.isFinished)
 				{
+					// The jab's swing is over before the cross has been launched: launch the cross and keep the swing open
+					oneTwoStep = EOneTwoStep::Cross;
+					oneTwoCrossSeconds = 0.0f;
+					oneTwoForceScale = clamp(Weapons().fighter.unarmedOneTwoCrossForce, 0.2f, 3.0f);
+					isStrikeResolved = false;
+					holdOneTwo = true;
+				}
+				else if (oneTwoStep == EOneTwoStep::Cross)
+				{
+					float crossEnd = max(0.06f, Weapons().fighter.unarmedOneTwoCrossSeconds) + max(0.06f, Weapons().fighter.unarmedOneTwoCrossRecovery);
+					if (oneTwoCrossSeconds < crossEnd) holdOneTwo = true;
+				}
+				if (sample.isFinished && !holdOneTwo)
+				{
+					if (oneTwoStep != EOneTwoStep::None)
+					{
+						oneTwoStep = EOneTwoStep::None;
+						oneTwoForceScale = 1.0f;
+					}
 					if (rearStrikeAdvance > 0)
 					{
 						rearFootHeld = rearStrikeAdvance;
@@ -7582,6 +7629,87 @@ namespace
 			}
 		}
 
+		static cstr OneTwoConfirmName(EOneTwoConfirm c)
+		{
+			switch (c)
+			{
+			case EOneTwoConfirm::Pending: return "Pending";
+			case EOneTwoConfirm::Blocked: return "Blocked";
+			case EOneTwoConfirm::Slipped: return "Slipped";
+			case EOneTwoConfirm::GuardShift: return "GuardShift";
+			case EOneTwoConfirm::Clean: return "Clean";
+			case EOneTwoConfirm::Missed: return "Missed";
+			default: return "None";
+			}
+		}
+
+		// Watches the jab of a one-two, launches the cross part way through the jab's retraction, and ends the cross
+		void AdvanceOneTwo(float dt)
+		{
+			if (oneTwoStep == EOneTwoStep::None) return;
+			auto& ai = Weapons().fighter;
+			if (oneTwoStep == EOneTwoStep::Jab)
+			{
+				if (opponent)
+				{
+					auto opt = opponent->reactiveDefence.option;
+					if (opt == EReactiveDefenceOption::Block && opponent->reactiveDefence.parryWeight > 0.15f)
+					{
+						oneTwoConfirm = EOneTwoConfirm::Blocked;
+						oneTwoBlockArm = opponent->reactiveDefence.blockArm;
+					}
+					else if (oneTwoConfirm == EOneTwoConfirm::Pending && (opt == EReactiveDefenceOption::Slip || opt == EReactiveDefenceOption::Weave || opt == EReactiveDefenceOption::EvadeBack || opt == EReactiveDefenceOption::EvadeSide))
+					{
+						oneTwoConfirm = EOneTwoConfirm::Slipped;
+					}
+					else if (oneTwoConfirm == EOneTwoConfirm::Pending && oneTwoOpponentGuard >= 0 && opponent->guardChoice != oneTwoOpponentGuard)
+					{
+						oneTwoConfirm = EOneTwoConfirm::GuardShift;
+					}
+					if (opponent->unarmedBlockRecoil > 0.2f && oneTwoConfirm != EOneTwoConfirm::Clean)
+					{
+						oneTwoConfirm = EOneTwoConfirm::Blocked;
+						if (oneTwoBlockArm < 0) oneTwoBlockArm = opponent->reactiveDefence.blockArm;
+					}
+				}
+				if (score.hits > oneTwoHitsAtStart) oneTwoConfirm = EOneTwoConfirm::Clean;
+
+				auto* sw = Swing();
+				if (sw && isSwinging)
+				{
+					float dur = max(0.05f, sw->duration);
+					float rec = max(0.05f, sw->recovery);
+					float share = clamp(ai.unarmedOneTwoCrossShare, 0.05f, 0.95f);
+					float launchAt = dur + share * rec;
+					if (swingSeconds >= launchAt)
+					{
+						if (oneTwoConfirm == EOneTwoConfirm::Pending) oneTwoConfirm = EOneTwoConfirm::Missed;
+						oneTwoStep = EOneTwoStep::Cross;
+						oneTwoCrossSeconds = 0.0f;
+						oneTwoForceScale = clamp(ai.unarmedOneTwoCrossForce, 0.2f, 3.0f);
+						isStrikeResolved = false;
+						oneTwoCrossAimSet = false;
+					}
+				}
+			}
+			else if (oneTwoStep == EOneTwoStep::Cross)
+			{
+				oneTwoCrossSeconds += max(0.0f, dt);
+				float contactAt = max(0.06f, ai.unarmedOneTwoCrossSeconds);
+				if (oneTwoCrossSeconds < contactAt * 0.45f) phase = ESwingPhase::WindUp;
+				else if (oneTwoCrossSeconds <= contactAt + 0.04f) phase = ESwingPhase::Strike;
+				else phase = ESwingPhase::Recovery;
+				float crossEnd = max(0.06f, ai.unarmedOneTwoCrossSeconds) + max(0.06f, ai.unarmedOneTwoCrossRecovery);
+				if (oneTwoCrossSeconds >= crossEnd)
+				{
+					oneTwoStep = EOneTwoStep::None;
+					oneTwoForceScale = 1.0f;
+					isSwinging = false;
+					phase = ESwingPhase::None;
+				}
+			}
+		}
+
 		// Computes limb targets and body mechanics for an active unarmed kickboxing move
 		UnarmedStrikeState ComputeUnarmedStrikeState(cr_vec3 carry, cr_vec3 aim) const
 		{
@@ -7969,6 +8097,43 @@ namespace
 				s.isActive = false;
 				break;
 			}
+			if (oneTwoStep == EOneTwoStep::Jab && s.isActive)
+			{
+				// The one-two jab is fast and weak: it does not drive the body as far as a plain jab
+				float weak = clamp(Weapons().fighter.unarmedOneTwoJabForce, 0.05f, 1.0f);
+				s.jabWeight *= Lerp(0.72f, 1.0f, weak);
+				s.punchWeight *= Lerp(0.72f, 1.0f, weak);
+				s.hipYawDeg *= weak;
+				s.spineTwistDeg *= weak;
+			}
+			if (oneTwoStep == EOneTwoStep::Cross)
+			{
+				// Rear-hand cross: the rear heel pivots and the hips and shoulders turn through the blow
+				bool crossLeftLead = stance.lead == EWeaponHand::Left;
+				float crossLeadSign = crossLeftLead ? 1.0f : -1.0f;
+				int32 crossRearIdx = crossLeftLead ? 1 : 0;
+				float contact = max(0.06f, Weapons().fighter.unarmedOneTwoCrossSeconds);
+				float recovery = max(0.06f, Weapons().fighter.unarmedOneTwoCrossRecovery);
+				float drive = 0.0f;
+				if (oneTwoCrossSeconds <= contact) drive = Maths::SmoothStep01(oneTwoCrossSeconds / contact);
+				else drive = 1.0f - Maths::SmoothStep01(clamp((oneTwoCrossSeconds - contact) / recovery, 0.0f, 1.0f));
+				s = UnarmedStrikeState();
+				s.isActive = true;
+				s.move = EUnarmedMove::StraightJab;
+				s.punchArm = crossRearIdx;
+				s.straightRearPunch = true;
+				s.punchWeight = drive;
+				s.punchLock = drive;
+				s.punchTarget = target;
+				// The rear hip turns the rear shoulder forward, the opposite way to the lead jab
+				s.hipYawDeg = 38.0f * crossLeadSign * drive;
+				s.spineTwistDeg = 22.0f * crossLeadSign * drive;
+				s.spineLeanDeg = 4.0f * drive;
+				s.punchChestTurnDeg = s.hipYawDeg + s.spineTwistDeg;
+				s.supportLeg = crossRearIdx;
+				s.supportFootPivotDeg = 42.0f * crossLeadSign * drive;
+				s.pelvisShiftX = 0.06f * drive;
+			}
 			return s;
 		}
 
@@ -8205,6 +8370,7 @@ namespace
 					// The guard she is moving to. The output spring, on the final hand target, carries the hand there without a jump
 					Vec3 o = target;
 					m.offset[i] = o;
+					poseLogRawGuard[i] = o; // Offset before the relaxed twitch; turned into a point when the hand is posed
 					if (m.toGuard < 0 || m.relaxWeight > 0.0f)
 					{
 						// Small twitches of the relaxed hands, a few centimetres, each arm on its own phases
@@ -8709,6 +8875,8 @@ namespace
 						}
 
 						Vec3 handTarget = guardTarget;
+						poseLogAfterTwitch[i] = guardTarget;
+						poseLogRawGuard[i] = shoulder + poseLogRawGuard[i];
 						Vec3 elbowPole = (shoulder + handTarget) * 0.5f + sideAxis * 0.16f + Vec3{ 0.0f, 0.0f, -0.28f };
 						if (isDefensivePunchArm)
 						{
@@ -8843,11 +9011,14 @@ namespace
 							meet.z = clamp(meet.z, shoulder.z - 0.30f, shoulder.z + 0.22f);
 							handTarget = Lerp(handTarget, meet, bw);
 						}
+						poseLogAfterBlock[i] = handTarget;
 						if (unarmedBlockRecoil > 1.0e-4f && !unarmedState.isActive)
 						{
 							handTarget = handTarget - forward * (0.04f * unarmedBlockRecoil);
 						}
+						poseLogAfterRecoil[i] = handTarget;
 						handTarget = PushOutOfTrunk(handTarget, 0.04f);
+						poseLogAfterTrunk[i] = handTarget;
 						if (useLowKickKF)
 						{
 							const auto& kf = *authoredKick;
@@ -8874,6 +9045,8 @@ namespace
 							bool handDriven = (unarmedState.isActive && unarmedState.punchArm == i && (unarmedState.punchWeight > 0.02f || unarmedState.jabWeight > 0.02f))
 								|| (tauntState.isActive && tauntState.weight > 0.02f)
 								|| useLowKickKF;
+							poseLogSpringIn[i] = handTarget;
+							poseLogStagesValid[i] = true;
 							Vec3 desired = handTarget - shoulder;
 							if (!unarmedMotion.hasShown[i] || handDriven || dt <= 0.0f)
 							{
@@ -9583,9 +9756,35 @@ namespace
 			carry.z += WornHeelBodyRise();
 			Vec3 aim = isAttacking && isAttackLaunched ? aimShift * swingExtension : Vec3{ 0, 0, 0 };
 			TrackPunchSpot(dt);
+			AdvanceOneTwo(dt);
 			unarmedState = ComputeUnarmedStrikeState(carry, aim);
 			AdvanceUnarmedGuardMotion(dt);
 			UpdatePunchAim(dt);
+			if (oneTwoStep == EOneTwoStep::Jab && punchAimUsable) oneTwoJabAim = punchAimPoint;
+			if (oneTwoStep == EOneTwoStep::Cross && punchAimUsable)
+			{
+				if (!oneTwoCrossAimSet)
+				{
+					oneTwoCrossAim = punchAimPoint;
+					float opening = max(0.0f, Weapons().fighter.unarmedOneTwoOpeningMetres);
+					if (oneTwoConfirm == EOneTwoConfirm::Blocked || oneTwoConfirm == EOneTwoConfirm::Slipped || oneTwoConfirm == EOneTwoConfirm::GuardShift)
+					{
+						// The jab moved her guard: aim the cross past the arm that moved, on the side that arm left open
+						float side = 1.0f;
+						if (oneTwoConfirm == EOneTwoConfirm::Blocked && oneTwoBlockArm == 0) side = -1.0f;
+						if (oneTwoConfirm == EOneTwoConfirm::Blocked && oneTwoBlockArm == 1) side = 1.0f;
+						oneTwoCrossAim.y += side * opening;
+						cstr name = oneTwoConfirm == EOneTwoConfirm::Blocked ? "PastBlock" : (oneTwoConfirm == EOneTwoConfirm::Slipped ? "PastSlip" : "PastGuardShift");
+						CopyFixedText(oneTwoOpening, sizeof(oneTwoOpening), name);
+					}
+					else
+					{
+						CopyFixedText(oneTwoOpening, sizeof(oneTwoOpening), "Straight");
+					}
+					oneTwoCrossAimSet = true;
+				}
+				punchAimPoint = oneTwoCrossAim;
+			}
 			UpdateKickAim(dt);
 			Degrees counter = Radians{ counterTurn };
 			Degrees hipYaw{ stance.hipYaw.degrees + counter.degrees + unarmedState.hipYawDeg };
@@ -13769,7 +13968,7 @@ namespace
 							strikeMass = (w->mass > 0.0f ? w->mass : 1.2f) + attacker.Weapons().armPhysics.handMass;
 						}
 						float impactSpeed = clamp(max(rawSpeed, 2.0f), 1.5f, 14.0f);
-						float impulseMag = strikeMass * impactSpeed;
+						float impulseMag = strikeMass * impactSpeed * attacker.oneTwoForceScale;
 
 						// Equal and opposite impulse on the attacker through the weapon
 						Matrix4x4 worldToAttacker = InvertMatrix(attacker.placement);
@@ -15361,6 +15560,28 @@ namespace
 				rearFootHeld = 0;
 				rearFootReturnSeconds = 0.001f;
 			}
+			// One-two: sometimes the AI's jab is the first blow of a jab and a rear-hand cross. The jab has no lead-foot wind-up, and is thrown faster
+			oneTwoStep = EOneTwoStep::None;
+			oneTwoConfirm = EOneTwoConfirm::None;
+			oneTwoCrossSeconds = 0.0f;
+			oneTwoForceScale = 1.0f;
+			oneTwoCrossAimSet = false;
+			oneTwoOpening[0] = 0;
+			if (IsUnarmed() && IsAIOn() && !isCrosspieceJab && swing->unarmedMove == EUnarmedMove::StraightJab)
+			{
+				float chance = clamp(Weapons().fighter.unarmedOneTwoChance, 0.0f, 1.0f);
+				if (chance > 0.0f && Random::NextFloat(attackRng, 0.0f, 1.0f) < chance)
+				{
+					oneTwoStep = EOneTwoStep::Jab;
+					oneTwoConfirm = EOneTwoConfirm::Pending;
+					oneTwoForceScale = clamp(Weapons().fighter.unarmedOneTwoJabForce, 0.05f, 1.0f);
+					oneTwoHitsAtStart = score.hits;
+					oneTwoOpponentGuard = opponent ? opponent->guardChoice : -1;
+					oneTwoBlockArm = -1;
+					jabPrepSeconds = 0.0f;
+					jabBackStep = 0.0f;
+				}
+			}
 			if (defence) defence->Cancel();
 		}
 
@@ -16380,6 +16601,28 @@ namespace
 				ff.unarmedRelaxIn = guardDist;
 				ff.unarmedRelaxOut = guardDist + max(0.0f, Weapons().fighter.unarmedRelaxMargin);
 			}
+			ff.handStagesLogged = (poseLogStagesValid[0] || poseLogStagesValid[1]) ? 1 : 0;
+			ff.lastModelYawDeg = atan2f(lastModel.row0.y, lastModel.row0.x) * 57.2957795f;
+			for (int32 i = 0; i < 2; i++)
+			{
+				ff.handRawGuard[i] = poseLogRawGuard[i];
+				ff.handAfterTwitch[i] = poseLogAfterTwitch[i];
+				ff.handAfterBlock[i] = poseLogAfterBlock[i];
+				ff.handAfterRecoil[i] = poseLogAfterRecoil[i];
+				ff.handAfterTrunk[i] = poseLogAfterTrunk[i];
+				ff.handSpringIn[i] = poseLogSpringIn[i];
+				ff.handSpringPos[i] = unarmedMotion.shown[i];
+				ff.handSpringVel[i] = unarmedMotion.shownVelocity[i];
+				ff.drawnSkeleton[i] = unarmedMotion.drawn[i];
+				ff.drawnFacing[i] = TransformDirection(lastModel, unarmedMotion.drawn[i]);
+			}
+			ff.comboStep = (int32)oneTwoStep;
+			CopyFixedText(ff.comboStepName, sizeof(ff.comboStepName), oneTwoStep == EOneTwoStep::Jab ? "Jab" : (oneTwoStep == EOneTwoStep::Cross ? "Cross" : "None"));
+			CopyFixedText(ff.comboConfirm, sizeof(ff.comboConfirm), OneTwoConfirmName(oneTwoConfirm));
+			CopyFixedText(ff.comboOpening, sizeof(ff.comboOpening), oneTwoOpening[0] ? oneTwoOpening : "None");
+			ff.comboJabAim = oneTwoJabAim;
+			ff.comboCrossAim = oneTwoCrossAim;
+
 			for (int32 i = 0; i < 2; i++)
 			{
 				ff.handTarget[i] = poseLogHandTarget[i];

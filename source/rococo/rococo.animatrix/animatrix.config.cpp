@@ -2010,6 +2010,16 @@ namespace
 			else if (Eq(name, "UnarmedGuardBlendSeconds")) f.unarmedGuardBlendSeconds = clamp(GetFloat(a), 0.05f, 2.0f);
 			else if (Eq(name, "UnarmedGuardSwitchMinShare")) f.unarmedGuardSwitchMinShare = clamp(GetFloat(a), 0.10f, 0.99f);
 			else if (Eq(name, "UnarmedGuardSwitchMaxShare")) f.unarmedGuardSwitchMaxShare = clamp(GetFloat(a), 0.10f, 0.99f);
+			else if (Eq(name, "UnarmedGuardMinSwitchSeconds")) f.unarmedGuardMinSwitchSeconds = clamp(GetFloat(a), 0.0f, 2.0f);
+			else if (Eq(name, "UnarmedGuardSpringHz")) f.unarmedGuardSpringHz = clamp(GetFloat(a), 0.4f, 6.0f);
+			else if (Eq(name, "UnarmedOneTwoChance")) f.unarmedOneTwoChance = clamp(GetFloat(a), 0.0f, 1.0f);
+			else if (Eq(name, "UnarmedOneTwoJabSpeed")) f.unarmedOneTwoJabSpeed = clamp(GetFloat(a), 0.5f, 3.0f);
+			else if (Eq(name, "UnarmedOneTwoJabForce")) f.unarmedOneTwoJabForce = clamp(GetFloat(a), 0.05f, 1.0f);
+			else if (Eq(name, "UnarmedOneTwoCrossForce")) f.unarmedOneTwoCrossForce = clamp(GetFloat(a), 0.2f, 3.0f);
+			else if (Eq(name, "UnarmedOneTwoCrossShare")) f.unarmedOneTwoCrossShare = clamp(GetFloat(a), 0.05f, 0.95f);
+			else if (Eq(name, "UnarmedOneTwoCrossSeconds")) f.unarmedOneTwoCrossSeconds = clamp(GetFloat(a), 0.06f, 0.60f);
+			else if (Eq(name, "UnarmedOneTwoCrossRecovery")) f.unarmedOneTwoCrossRecovery = clamp(GetFloat(a), 0.06f, 0.80f);
+			else if (Eq(name, "UnarmedOneTwoOpeningMetres")) f.unarmedOneTwoOpeningMetres = clamp(GetFloat(a), 0.0f, 0.30f);
 			else if (Eq(name, "UnarmedRelaxMargin")) f.unarmedRelaxMargin = clamp(GetFloat(a), 0.0f, 3.0f);
 			else if (Eq(name, "UnarmedRelaxSeconds")) f.unarmedRelaxSeconds = clamp(GetFloat(a), 0.05f, 3.0f);
 			else if (Eq(name, "UnarmedPunchBlockShare")) f.unarmedPunchBlockShare = clamp(GetFloat(a), 0.0f, 1.0f);

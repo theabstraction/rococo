@@ -1277,6 +1277,36 @@ namespace Rococo::Animatrix
 					FormatVec3Attr(b, "HandSolvedL", ff.handSolved[0]);
 					FormatVec3Attr(b, "HandTargetR", ff.handTarget[1]);
 					FormatVec3Attr(b, "HandSolvedR", ff.handSolved[1]);
+					if (ff.handStagesLogged)
+					{
+						FormatVec3Attr(b, "HTRawGuardL", ff.handRawGuard[0]);
+						FormatVec3Attr(b, "HTRawGuardR", ff.handRawGuard[1]);
+						FormatVec3Attr(b, "HTAfterTwitchL", ff.handAfterTwitch[0]);
+						FormatVec3Attr(b, "HTAfterTwitchR", ff.handAfterTwitch[1]);
+						FormatVec3Attr(b, "HTAfterBlockL", ff.handAfterBlock[0]);
+						FormatVec3Attr(b, "HTAfterBlockR", ff.handAfterBlock[1]);
+						FormatVec3Attr(b, "HTAfterRecoilL", ff.handAfterRecoil[0]);
+						FormatVec3Attr(b, "HTAfterRecoilR", ff.handAfterRecoil[1]);
+						FormatVec3Attr(b, "HTAfterTrunkL", ff.handAfterTrunk[0]);
+						FormatVec3Attr(b, "HTAfterTrunkR", ff.handAfterTrunk[1]);
+						FormatVec3Attr(b, "HTSpringInL", ff.handSpringIn[0]);
+						FormatVec3Attr(b, "HTSpringInR", ff.handSpringIn[1]);
+						FormatVec3Attr(b, "SpringPosL", ff.handSpringPos[0]);
+						FormatVec3Attr(b, "SpringPosR", ff.handSpringPos[1]);
+						FormatVec3Attr(b, "SpringVelL", ff.handSpringVel[0]);
+						FormatVec3Attr(b, "SpringVelR", ff.handSpringVel[1]);
+						FormatVec3Attr(b, "DrawnSkelL", ff.drawnSkeleton[0]);
+						FormatVec3Attr(b, "DrawnSkelR", ff.drawnSkeleton[1]);
+						FormatVec3Attr(b, "DrawnFacingL", ff.drawnFacing[0]);
+						FormatVec3Attr(b, "DrawnFacingR", ff.drawnFacing[1]);
+						AppendFloatAttr(b, "LastModelYaw", ff.lastModelYawDeg);
+					}
+					b.AddStringLiteral("ComboStep", ff.comboStepName);
+					b.AddAtomicAttribute("ComboStepId", ff.comboStep);
+					b.AddStringLiteral("ComboConfirm", ff.comboConfirm);
+					b.AddStringLiteral("ComboOpening", ff.comboOpening);
+					FormatVec3Attr(b, "ComboJabAim", ff.comboJabAim);
+					FormatVec3Attr(b, "ComboCrossAim", ff.comboCrossAim);
 
 					if (bonePoses && nBones > 0)
 					{
@@ -1664,6 +1694,33 @@ namespace Rococo::Animatrix
 									ff.handSolved[0] = ParseVec3Attr(pdir, "HandSolvedL");
 									ff.handTarget[1] = ParseVec3Attr(pdir, "HandTargetR");
 									ff.handSolved[1] = ParseVec3Attr(pdir, "HandSolvedR");
+									ff.handRawGuard[0] = ParseVec3Attr(pdir, "HTRawGuardL");
+									ff.handRawGuard[1] = ParseVec3Attr(pdir, "HTRawGuardR");
+									ff.handAfterTwitch[0] = ParseVec3Attr(pdir, "HTAfterTwitchL");
+									ff.handAfterTwitch[1] = ParseVec3Attr(pdir, "HTAfterTwitchR");
+									ff.handAfterBlock[0] = ParseVec3Attr(pdir, "HTAfterBlockL");
+									ff.handAfterBlock[1] = ParseVec3Attr(pdir, "HTAfterBlockR");
+									ff.handAfterRecoil[0] = ParseVec3Attr(pdir, "HTAfterRecoilL");
+									ff.handAfterRecoil[1] = ParseVec3Attr(pdir, "HTAfterRecoilR");
+									ff.handAfterTrunk[0] = ParseVec3Attr(pdir, "HTAfterTrunkL");
+									ff.handAfterTrunk[1] = ParseVec3Attr(pdir, "HTAfterTrunkR");
+									ff.handSpringIn[0] = ParseVec3Attr(pdir, "HTSpringInL");
+									ff.handSpringIn[1] = ParseVec3Attr(pdir, "HTSpringInR");
+									ff.handSpringPos[0] = ParseVec3Attr(pdir, "SpringPosL");
+									ff.handSpringPos[1] = ParseVec3Attr(pdir, "SpringPosR");
+									ff.handSpringVel[0] = ParseVec3Attr(pdir, "SpringVelL");
+									ff.handSpringVel[1] = ParseVec3Attr(pdir, "SpringVelR");
+									ff.drawnSkeleton[0] = ParseVec3Attr(pdir, "DrawnSkelL");
+									ff.drawnSkeleton[1] = ParseVec3Attr(pdir, "DrawnSkelR");
+									ff.drawnFacing[0] = ParseVec3Attr(pdir, "DrawnFacingL");
+									ff.drawnFacing[1] = ParseVec3Attr(pdir, "DrawnFacingR");
+									ff.lastModelYawDeg = ParseFloatAttr(pdir, "LastModelYaw", 0.0f);
+									ParseStrAttr(pdir, "ComboStep", ff.comboStepName, sizeof(ff.comboStepName));
+									ff.comboStep = ParseIntAttr(pdir, "ComboStepId", 0);
+									ParseStrAttr(pdir, "ComboConfirm", ff.comboConfirm, sizeof(ff.comboConfirm));
+									ParseStrAttr(pdir, "ComboOpening", ff.comboOpening, sizeof(ff.comboOpening));
+									ff.comboJabAim = ParseVec3Attr(pdir, "ComboJabAim");
+									ff.comboCrossAim = ParseVec3Attr(pdir, "ComboCrossAim");
 
 									if (nBones > 0)
 									{

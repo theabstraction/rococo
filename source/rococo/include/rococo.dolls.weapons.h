@@ -302,6 +302,14 @@ namespace Rococo::Dolls::Weapons
 		float unarmedGuardSwitchMaxShare = 0.99f;
 		float unarmedGuardMinSwitchSeconds = 0.30f; // Unarmed: shortest time a guard-hand blend runs before she may set off for another guard, seconds
 		float unarmedGuardSpringHz = 1.8f;         // Unarmed: frequency of the critically damped spring that carries her guard hands toward the guard, hertz
+		float unarmedOneTwoChance = 0.35f;         // Unarmed: chance that a jab the AI throws is the first blow of a one-two, the rear-hand cross following it
+		float unarmedOneTwoJabSpeed = 1.35f;       // Unarmed one-two: how much faster the jab is thrown than a plain jab
+		float unarmedOneTwoJabForce = 0.45f;       // Unarmed one-two: force of the jab, as a share of a plain jab. The jab is there to draw a guard, not to hurt
+		float unarmedOneTwoCrossForce = 1.35f;     // Unarmed one-two: force of the cross, as a share of a plain punch
+		float unarmedOneTwoCrossShare = 0.50f;     // Unarmed one-two: share of the jab's retraction at which the cross launches
+		float unarmedOneTwoCrossSeconds = 0.18f;   // Unarmed one-two: seconds from the launch of the cross to its contact
+		float unarmedOneTwoCrossRecovery = 0.24f;  // Unarmed one-two: seconds for the cross to return to the guard
+		float unarmedOneTwoOpeningMetres = 0.09f;  // Unarmed one-two: how far the cross is aimed past a guard arm the jab moved, metres
 		float unarmedRelaxMargin = 0.25f;         // Unarmed: metres beyond the guard distance at which she drops her arms to the relaxed hang. She raises them again inside the guard distance
 		float unarmedRelaxSeconds = 0.45f;        // Unarmed: seconds to ease the relaxed twitches in or out
 		float unarmedTauntCooldownMin = 14.0f;  // Unarmed: seconds from the end of one taunt to the next taunt being allowed, at random between these

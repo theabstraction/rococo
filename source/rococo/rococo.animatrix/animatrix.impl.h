@@ -917,6 +917,24 @@ namespace Rococo::Animatrix
 		int32 strikePhase = 0;               // ESwingPhase of her swing
 		int32 defenceChoice = 0;             // EReactiveDefenceOption
 		Vec3 handTarget[2] = { Vec3{ 0.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 0.0f } }; // Limb target of each hand, model space, left then right
+		uint8 handStagesLogged = 0;          // 1 when the hard target stages below were filled
+		Vec3 handRawGuard[2] = {};                // Guard target before the relaxed twitch and later adjustments, model space
+		Vec3 handAfterTwitch[2] = {};             // After the relaxed twitch
+		Vec3 handAfterBlock[2] = {};              // After the unarmed block
+		Vec3 handAfterRecoil[2] = {};             // After the neutralised push
+		Vec3 handAfterTrunk[2] = {};              // After the trunk push
+		Vec3 handSpringIn[2] = {};                // Target fed to the smoothing spring
+		Vec3 handSpringPos[2] = {};               // Spring position, offset from the shoulder, facing space
+		Vec3 handSpringVel[2] = {};               // Spring velocity, metres per second
+		Vec3 drawnSkeleton[2] = {};               // Drawn hand offset from the shoulder, skeleton space
+		Vec3 drawnFacing[2] = {};                 // The same offset turned into facing space by lastModel
+		float lastModelYawDeg = 0.0f;        // Yaw of lastModel, degrees
+		int32 comboStep = 0;                 // One-two: 0 none, 1 jab, 2 cross
+		char comboStepName[12] = { 0 };
+		char comboConfirm[16] = { 0 };       // Pending, Blocked, Slipped, GuardShift, Clean, Missed or None
+		char comboOpening[20] = { 0 };       // Straight, PastBlock, PastSlip or PastGuardShift
+		Vec3 comboJabAim{ 0, 0, 0 };         // Intended jab target, facing space
+		Vec3 comboCrossAim{ 0, 0, 0 };       // Intended cross target, facing space
 		Vec3 handSolved[2] = { Vec3{ 0.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 0.0f } }; // Where each hand bone was drawn, model space
 	};
 
