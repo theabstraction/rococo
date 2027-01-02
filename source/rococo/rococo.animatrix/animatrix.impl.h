@@ -851,6 +851,8 @@ namespace Rococo::Animatrix
 		float aimCarryComp = 0.0f;           // Metres the armed aim raised (+) or lowered (-) the weapon to make up the footwork's dip, as applied this frame
 		float aimWeight = 0.0f;              // 0 to 1: how far the aim correction has come in, full from the Strike key to the end of the swing
 		float aimTipGap = -1.0f;             // Distance from the weapon's tip to the attacked spot, metres. Below 0 while she is not attacking with a weapon
+		float aimStrikeZ = 0.0f;             // Height of the chosen attack's striking point as carried by the footwork, facing space, metres. 0 while she is not attacking
+		float aimLimit = 0.0f;               // The most the chosen attack may be raised or lowered to meet its spot, metres
 	};
 
 	struct CombatFighterFrame

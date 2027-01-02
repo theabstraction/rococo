@@ -1410,6 +1410,8 @@ namespace Rococo::Animatrix
 							AppendFloatAttr(b, "AimCarryComp", rs.aimCarryComp);
 							AppendFloatAttr(b, "AimWeight", rs.aimWeight);
 							AppendFloatAttr(b, "AimTipGap", rs.aimTipGap);
+							AppendFloatAttr(b, "AimStrikeZ", rs.aimStrikeZ);
+							AppendFloatAttr(b, "AimLimit", rs.aimLimit);
 					}
 
 					if (bonePoses && nBones > 0)
@@ -1878,6 +1880,8 @@ namespace Rococo::Animatrix
 											rs.aimCarryComp = ParseFloatAttr(pdir, "AimCarryComp", 0.0f);
 											rs.aimWeight = ParseFloatAttr(pdir, "AimWeight", 0.0f);
 											rs.aimTipGap = ParseFloatAttr(pdir, "AimTipGap", -1.0f);
+											rs.aimStrikeZ = ParseFloatAttr(pdir, "AimStrikeZ", 0.0f);
+											rs.aimLimit = ParseFloatAttr(pdir, "AimLimit", 0.0f);
 									}
 
 									if (nBones > 0)

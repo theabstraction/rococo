@@ -398,6 +398,7 @@
 	(MinStandOff 1.0)         // She never comes closer to the dummy's post than this
 	(MaxAimShift 0.18)        // Metres the strike is moved towards the live spot
 	(ThrustMaxAimShift 0.38)  // The same for an armed thrust, which may also have to make up the dip of her lunge and brake, metres
+	(AimAngleDegrees 75)      // The most an armed strike is turned about the grip to bring its point or edge to a spot above or below its authored line, degrees
 	(CentreOfMassHeight 0.95) // For the balance limit of the brake: g times SupportAhead over this
 	(SupportAhead 0.32)
 )
