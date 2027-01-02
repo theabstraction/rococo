@@ -1034,6 +1034,7 @@ namespace Rococo::Animatrix
 		Vec3 comboJabAim{ 0, 0, 0 };         // Intended jab target, facing space
 		Vec3 comboCrossAim{ 0, 0, 0 };       // Intended cross target, facing space
 		Vec3 handSolved[2] = { Vec3{ 0.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 0.0f } }; // Where each hand bone was drawn, model space
+		Vec3 elbowPole[2] = { Vec3{ 0.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 0.0f } }; // Unit direction of the elbow pole given to IK, across the shoulder-to-hand line, model space
 		CombatRootShift rootShift;
 	};
 

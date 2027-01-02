@@ -1132,6 +1132,11 @@ namespace
 		// Unarmed arm diagnostics for the combat log. Written while she is posed and read when the frame is recorded; they never change the pose
 		Vec3 poseLogHandTarget[2] = { Vec3{ 0.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 0.0f } }; // Last limb target of each arm this frame, model space
 		bool poseLogHandTargetValid[2] = { false, false };
+		Vec3 poseLogElbowPole[2] = { Vec3{ 0.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 0.0f } }; // Unit bend direction of each arm, across the shoulder-to-hand line, model space
+		Vec3 unarmedPoleDirection[2] = { Vec3{ 0.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 0.0f } }; // Last unarmed elbow bend direction of each arm, facing space
+		int32 unarmedPoleMode[2] = { 0, 0 };       // Specialised poles of each unarmed arm last frame: 1 punch, 2 uppercut, 4 defensive, 8 kick. 0 is guard
+		float unarmedPoleBlendLeft[2] = { 0.0f, 0.0f }; // Seconds left in each arm's handover between elbow poles
+		bool hasUnarmedPole[2] = { false, false }; // Each unarmed arm has a previous elbow direction to blend from
 		bool poseLogGripClamp = false;   // A grip reach clamp or the grip enforcement moved the weapon or a gripping hand this frame
 		float poseLogSpreadPull = 0.0f;  // Metres the velocity spread held the drawn weapon back from its target this frame
 		// Hard hand-target stages for the combat log, model space, left then right. They never change the pose
@@ -3941,6 +3946,8 @@ namespace
 			poseLogStrafeFinished = false;
 			poseLogHandTargetValid[0] = false;
 			poseLogHandTargetValid[1] = false;
+			poseLogElbowPole[0] = Vec3{ 0.0f, 0.0f, 0.0f };
+			poseLogElbowPole[1] = Vec3{ 0.0f, 0.0f, 0.0f };
 			poseLogStagesValid[0] = false;
 			poseLogStagesValid[1] = false;
 			poseLogGripClamp = false;
@@ -9625,6 +9632,95 @@ namespace
 			m.wasStriking = StrikingOrTaunting();
 		}
 
+		// Unit direction in which the elbow bends, across the line from the shoulder to the hand. Zero if the pole lies on that line
+		static Vec3 ArmPoleDirection(cr_vec3 shoulderPos, cr_vec3 handPos, cr_vec3 polePos)
+		{
+			const Vec3 zero{ 0.0f, 0.0f, 0.0f };
+			Vec3 axis = NormalizeOr(handPos - shoulderPos, zero);
+			if (LengthSq(axis) < 0.5f) return zero;
+			Vec3 poleOffset = polePos - (shoulderPos + handPos) * 0.5f;
+			return NormalizeOr(poleOffset - axis * Dot(poleOffset, axis), zero);
+		}
+
+		void LogArmIK(int32 armIndex, cr_vec3 shoulderPos, cr_vec3 handPos, cr_vec3 polePos)
+		{
+			poseLogHandTarget[armIndex] = handPos;
+			poseLogElbowPole[armIndex] = ArmPoleDirection(shoulderPos, handPos, polePos);
+			poseLogHandTargetValid[armIndex] = true;
+		}
+
+		// Turn the unarmed elbow gradually around the shoulder-to-hand line. Guard elbows follow the smoothed hand; punches, defensive arms
+		// and kicks keep their own poles once the handover to them has finished
+		Vec3 BlendUnarmedPole(int32 armIndex, float stepSeconds, bool previewPose, int32 poleMode, cr_vec3 shoulderPos, cr_vec3 handPos, cr_vec3 polePos)
+		{
+			const Vec3 zero{ 0.0f, 0.0f, 0.0f };
+			Vec3 axis = NormalizeOr(handPos - shoulderPos, zero);
+			Vec3 wanted = ArmPoleDirection(shoulderPos, handPos, polePos);
+			if (LengthSq(axis) < 0.5f) return polePos;
+
+			const bool advance = !previewPose && stepSeconds > 0.0f;
+			if (!hasUnarmedPole[armIndex])
+			{
+				if (advance && LengthSq(wanted) > 0.5f)
+				{
+					unarmedPoleDirection[armIndex] = wanted;
+					unarmedPoleMode[armIndex] = poleMode;
+					unarmedPoleBlendLeft[armIndex] = 0.0f;
+					hasUnarmedPole[armIndex] = true;
+				}
+				return polePos;
+			}
+
+			constexpr float HANDOVER_SECONDS = 0.15f;       // Seconds to hand the elbow over to or between specialised poles
+			constexpr float GUARD_POLE_RATE = 10.0f;        // Per second: how quickly a guard elbow follows changes of the guard pole
+			constexpr float POLE_LENGTH_METRES = 0.3f;      // Metres from the middle of the shoulder-to-hand line to the blended pole
+			Vec3 previous = unarmedPoleDirection[armIndex];
+			previous = NormalizeOr(previous - axis * Dot(previous, axis), wanted);
+			if (LengthSq(wanted) < 0.5f) wanted = previous;
+
+			float blendLeft = unarmedPoleBlendLeft[armIndex];
+			if (poleMode != unarmedPoleMode[armIndex]) blendLeft = HANDOVER_SECONDS;
+
+			Vec3 resultPole = polePos;
+			Vec3 resultDir = wanted;
+			if (!advance)
+			{
+				if (poleMode == 0 || blendLeft > 0.0f)
+				{
+					resultDir = LengthSq(previous) > 0.5f ? previous : wanted;
+					resultPole = (shoulderPos + handPos) * 0.5f + resultDir * POLE_LENGTH_METRES;
+				}
+			}
+			else if (poleMode == 0 || blendLeft > 0.0f)
+			{
+				float fraction = 1.0f;
+				if (poleMode == 0)
+				{
+					fraction = Maths::Smoothing::GetEaseFraction(GUARD_POLE_RATE, stepSeconds);
+					blendLeft = max(0.0f, blendLeft - stepSeconds);
+				}
+				else
+				{
+					fraction = clamp(stepSeconds / blendLeft, 0.0f, 1.0f);
+					blendLeft = max(0.0f, blendLeft - stepSeconds);
+				}
+				if (fraction < 1.0f && LengthSq(previous) > 0.5f)
+				{
+					// Turn around the arm rather than through it, even when the old and new elbows are on opposite sides
+					float turn = atan2f(Dot(axis, Cross(previous, wanted)), Dot(previous, wanted)) * fraction;
+					resultDir = NormalizeOr(previous * cosf(turn) + Cross(axis, previous) * sinf(turn), wanted);
+					resultPole = (shoulderPos + handPos) * 0.5f + resultDir * POLE_LENGTH_METRES;
+				}
+			}
+			if (advance)
+			{
+				unarmedPoleDirection[armIndex] = resultDir;
+				unarmedPoleMode[armIndex] = poleMode;
+				unarmedPoleBlendLeft[armIndex] = blendLeft;
+			}
+			return resultPole;
+		}
+
 		void PoseBody(float dt, cr_m4x4 model, bool preview)
 		{
 			auto* pose = BodyPose();
@@ -10044,8 +10140,7 @@ namespace
 					float across = i == 0 ? -g.target.y : g.target.y;
 					Vec3 elbowPole = GripElbowPole(shoulder, g.target, forward, sideAxis, across);
 					rig->Limbs().SetLimbTarget(arm, g.target, elbowPole, 1.0f);
-					poseLogHandTarget[i] = g.target;
-					poseLogHandTargetValid[i] = true;
+					LogArmIK(i, shoulder, g.target, elbowPole);
 					rig->Limbs().SetLimbEndOrientation(arm, g.fingers, g.palm, 1.0f);
 					gripsOf[i] = g;
 					isOnGrip[i] = true;
@@ -10087,8 +10182,7 @@ namespace
 						// Outer shield face is on the dorsal side (-palmNormal), so palm faces -faceOut and fingers follow the forearm across (-sideAxis)
 						Vec3 fingersDir = NormalizeOr(-sideAxis - faceOut * Dot(-sideAxis, faceOut), -sideAxis);
 						rig->Limbs().SetLimbTarget(arm, shieldTarget, elbowPole, 1.0f);
-						poseLogHandTarget[i] = shieldTarget;
-						poseLogHandTargetValid[i] = true;
+						LogArmIK(i, shoulder, shieldTarget, elbowPole);
 						rig->Limbs().SetLimbEndOrientation(arm, fingersDir, -faceOut, 1.0f);
 					}
 					else if (IsUnarmed())
@@ -10170,6 +10264,7 @@ namespace
 							elbowPole = shoulder + Vec3{ poleOffset.x * c - poleOffset.y * sn, poleOffset.x * sn + poleOffset.y * c, poleOffset.z };
 						}
 
+						const Vec3 baseGuardPole = elbowPole; // Guard or defensive pole before a punch or kick takes over
 						if (unarmedState.isActive && unarmedState.punchArm == i && unarmedState.punchWeight > 1.0e-4f)
 						{
 							float pw = unarmedState.punchWeight;
@@ -10371,9 +10466,40 @@ namespace
 							}
 							handTarget = shoulder + unarmedMotion.shown[i];
 						}
+						// The hands' spring smooths the hand, so the guard elbow follows that same hand. Punches and kicks keep their own poles;
+						// a kick that is still blending starts from the guard pole of the smoothed hand
+						{
+							constexpr float GUARD_POLE_OUT_METRES = 0.16f;   // Metres the guard elbow pole lies out to the arm's own side
+							constexpr float GUARD_POLE_DOWN_METRES = 0.28f;  // Metres the guard elbow pole lies below the middle of the arm
+							bool polePunch = unarmedState.isActive && unarmedState.punchArm == i && unarmedState.punchWeight > 1.0e-4f;
+							bool poleUppercut = unarmedState.isActive && unarmedState.punchArm == i && unarmedState.move == EUnarmedMove::Uppercut;
+							Vec3 smoothedGuardPole = (shoulder + handTarget) * 0.5f + sideAxis * GUARD_POLE_OUT_METRES + Vec3{ 0.0f, 0.0f, -GUARD_POLE_DOWN_METRES };
+							if (isDefensivePunchArm)
+							{
+								float defensiveTurn = unarmedState.punchChestTurnDeg * 3.14159265f / 180.0f;
+								float dc = cosf(defensiveTurn);
+								float ds = sinf(defensiveTurn);
+								Vec3 defensiveOffset = smoothedGuardPole - shoulder;
+								smoothedGuardPole = shoulder + Vec3{ defensiveOffset.x * dc - defensiveOffset.y * ds, defensiveOffset.x * ds + defensiveOffset.y * dc, defensiveOffset.z };
+							}
+							if (!polePunch && !poleUppercut)
+							{
+								if (useLowKickKF)
+								{
+									float kickShare = unarmedState.lowKickWeight;
+									elbowPole = elbowPole + (smoothedGuardPole - baseGuardPole) * (1.0f - kickShare);
+								}
+								else
+								{
+									elbowPole = smoothedGuardPole;
+								}
+							}
+							// Each bit names a specialised pole, so a change of any of them starts a handover blend
+							int32 poleMode = (polePunch ? 1 : 0) | (poleUppercut ? 2 : 0) | (isDefensivePunchArm ? 4 : 0) | (useLowKickKF ? 8 : 0);
+							elbowPole = BlendUnarmedPole(i, dt, preview, poleMode, shoulder, handTarget, elbowPole);
+						}
 						rig->Limbs().SetLimbTarget(arm, handTarget, elbowPole, 1.0f);
-						poseLogHandTarget[i] = handTarget;
-						poseLogHandTargetValid[i] = true;
+						LogArmIK(i, shoulder, handTarget, elbowPole);
 						rig->Limbs().SetLimbEndOrientation(arm, handFingers, handPalm, 1.0f);
 					}
 					else
@@ -10419,8 +10545,7 @@ namespace
 						}
 						Vec3 elbowPole = (shoulder + rest) * 0.5f + sideAxis * 0.3f - forward * 0.2f;
 						rig->Limbs().SetLimbTarget(arm, rest, elbowPole, armWeight);
-						poseLogHandTarget[i] = rest;
-						poseLogHandTargetValid[i] = true;
+						LogArmIK(i, shoulder, rest, elbowPole);
 						rig->Limbs().SetLimbEndOrientation(arm, fingersDir, palmDir, orientWeight);
 					}
 				}
@@ -12854,8 +12979,7 @@ namespace
 						Vec3 fingers = NormalizeOr(edgeDir, headingFwd);
 						Vec3 elbowPole = GripElbowPole(shoulder, gripPt, headingFwd, sideAxis, 0.0f);
 						rig->Limbs().SetLimbTarget(arm, gripPt, elbowPole, 1.0f);
-						poseLogHandTarget[i] = gripPt;
-						poseLogHandTargetValid[i] = true;
+						LogArmIK(i, shoulder, gripPt, elbowPole);
 						rig->Limbs().SetLimbEndOrientation(arm, fingers, palm, 1.0f);
 						isOnGrip[i] = true;
 					}
@@ -12865,8 +12989,7 @@ namespace
 						Vec3 freeRest = shoulder + headingFwd * 0.22f + sideAxis * 0.14f + Vec3{ 0, 0, -0.22f };
 						Vec3 elbowPole = (shoulder + freeRest) * 0.5f + sideAxis * 0.25f - headingFwd * 0.15f;
 						rig->Limbs().SetLimbTarget(arm, freeRest, elbowPole, 0.65f);
-						poseLogHandTarget[i] = freeRest;
-						poseLogHandTargetValid[i] = true;
+						LogArmIK(i, shoulder, freeRest, elbowPole);
 					}
 				}
 			}
@@ -12883,9 +13006,9 @@ namespace
 					Vec3 sideAxis{ 0.0f, i == 0 ? 1.0f : -1.0f, 0.0f };
 					Vec3 handTarget = shoulder + unarmedMotion.posedDesired[i];
 					Vec3 elbowPole = (shoulder + handTarget) * 0.5f + sideAxis * 0.16f + Vec3{ 0.0f, 0.0f, -0.28f };
+					elbowPole = BlendUnarmedPole(i, dt, false, 0, shoulder, handTarget, elbowPole);
 					rig->Limbs().SetLimbTarget(ArmOf((EWeaponHand)i), handTarget, elbowPole, 1.0f);
-					poseLogHandTarget[i] = handTarget;
-					poseLogHandTargetValid[i] = true;
+					LogArmIK(i, shoulder, handTarget, elbowPole);
 				}
 			}
 
@@ -18352,6 +18475,7 @@ namespace
 			{
 				ff.handTarget[i] = poseLogHandTarget[i];
 				ff.handTargetValid[i] = poseLogHandTargetValid[i] ? 1 : 0;
+				ff.elbowPole[i] = poseLogElbowPole[i];
 				if (pose && handBones[i] >= 0 && handBones[i] < pose->BoneCount())
 				{
 					ff.handSolved[i] = (lastModel * pose->GetBoneWorld(handBones[i])).GetPosition();

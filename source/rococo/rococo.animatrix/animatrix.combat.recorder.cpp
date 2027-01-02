@@ -1323,6 +1323,10 @@ namespace Rococo::Animatrix
 					FormatVec3Attr(b, "HandSolvedL", ff.handSolved[0]);
 					FormatVec3Attr(b, "HandTargetR", ff.handTarget[1]);
 					FormatVec3Attr(b, "HandSolvedR", ff.handSolved[1]);
+					FormatVec3Attr(b, "IKHandL", ff.handTargetValid[0] ? ff.handTarget[0] : Vec3{ 0.0f, 0.0f, 0.0f });
+					FormatVec3Attr(b, "IKHandR", ff.handTargetValid[1] ? ff.handTarget[1] : Vec3{ 0.0f, 0.0f, 0.0f });
+					FormatVec3Attr(b, "ElbowPoleL", ff.elbowPole[0]);
+					FormatVec3Attr(b, "ElbowPoleR", ff.elbowPole[1]);
 					if (ff.handStagesLogged || ff.unarmedMotionLogged)
 					{
 						FormatVec3Attr(b, "HTRawGuardL", ff.handRawGuard[0]);
@@ -1813,6 +1817,8 @@ namespace Rococo::Animatrix
 									ff.handSolved[0] = ParseVec3Attr(pdir, "HandSolvedL");
 									ff.handTarget[1] = ParseVec3Attr(pdir, "HandTargetR");
 									ff.handSolved[1] = ParseVec3Attr(pdir, "HandSolvedR");
+									ff.elbowPole[0] = ParseVec3Attr(pdir, "ElbowPoleL");
+									ff.elbowPole[1] = ParseVec3Attr(pdir, "ElbowPoleR");
 									ff.handRawGuard[0] = ParseVec3Attr(pdir, "HTRawGuardL");
 									ff.handRawGuard[1] = ParseVec3Attr(pdir, "HTRawGuardR");
 									ff.handAfterTwitch[0] = ParseVec3Attr(pdir, "HTAfterTwitchL");
