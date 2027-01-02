@@ -2686,6 +2686,10 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 					r.slopeRoll = Degrees{ f.turn.slopeRoll / DEGREES_TO_RADIANS_QUOTIENT() };
 					r.reach = f.reach;
 					r.isPlanted = !swings[i].active;
+				r.swingPhase = swings[i].active ? swings[i].t : 0.0f;
+				const float swingX = swings[i].toPos.x - swings[i].fromPos.x;
+				const float swingY = swings[i].toPos.y - swings[i].fromPos.y;
+				r.swingStride = sqrtf(swingX * swingX + swingY * swingY);
 				}
 
 				report.velocity = Forward(travelYaw) * speed;

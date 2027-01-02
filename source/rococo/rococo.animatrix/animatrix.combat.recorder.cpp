@@ -31,6 +31,40 @@ namespace Rococo::Animatrix
 		constexpr cstr COMBAT_LOG_DIR_PING = "!animatrix/combat-logs";
 		constexpr cstr COMBAT_LOG_EXT = ".combat.sexml";
 		constexpr int32 BONE_CHUNK_SIZE = 32;
+		constexpr cstr ROOT_SHIFT_ATTRIBUTES[ROOT_SHIFT_COUNT] =
+		{
+			"RootShiftCharge",
+			"RootShiftChargeBraking",
+			"RootShiftTravelClamp",
+			"RootShiftApproachStep",
+			"RootShiftSeparation",
+			"RootShiftFootworkAdvance",
+			"RootShiftFootworkRetreat",
+			"RootShiftFootworkWeave",
+			"RootShiftFootworkVertical",
+			"RootShiftStrikeLunge",
+			"RootShiftUnarmedDrive",
+			"RootShiftRecoveryReturn",
+			"RootShiftBalance",
+			"RootShiftPosture",
+			"RootShiftKickBlend",
+			"RootShiftStrafe",
+			"RootShiftLocomotion",
+			"RootShiftHandoff",
+			"RootShiftRagdoll",
+			"RootShiftGetUp",
+			"RootShiftWeaponRepose",
+			"RootShiftResetTeleport"
+		};
+		constexpr cstr PELVIS_SHIFT_ATTRIBUTES[PELVIS_SHIFT_COUNT] =
+		{
+			"PelvisShiftPose",
+			"PelvisShiftRagdoll",
+			"PelvisShiftGetUp",
+			"PelvisShiftRecoveryBlend",
+			"PelvisShiftStrafe",
+			"PelvisShiftLocomotion"
+		};
 
 		float SanitizeFloat(float v)
 		{
@@ -1339,6 +1373,38 @@ namespace Rococo::Animatrix
 					FormatVec3Attr(b, "ComboJabAim", ff.comboJabAim);
 					FormatVec3Attr(b, "ComboCrossAim", ff.comboCrossAim);
 
+					{
+						const CombatRootShift& rs = ff.rootShift;
+						b.AddAtomicAttribute("RootShiftValid", rs.valid);
+						b.AddAtomicAttribute("RootWrites", rs.writes);
+						FormatVec3Attr(b, "RootWorld", rs.root);
+						FormatVec3Attr(b, "RootDelta", rs.total);
+						FormatVec3Attr(b, "RootAttributed", rs.attributed);
+						FormatVec3Attr(b, "RootUnattributed", rs.unattributed);
+						for (int32 k = 0; k < ROOT_SHIFT_COUNT; k++) FormatVec3Attr(b, ROOT_SHIFT_ATTRIBUTES[k], rs.source[k]);
+						FormatVec3Attr(b, "PelvisWorld", rs.pelvis);
+						FormatVec3Attr(b, "PelvisDelta", rs.pelvisTotal);
+						FormatVec3Attr(b, "PelvisShiftTurn", rs.pelvisTurn);
+						for (int32 k = 0; k < PELVIS_SHIFT_COUNT; k++) FormatVec3Attr(b, PELVIS_SHIFT_ATTRIBUTES[k], rs.pelvisSource[k]);
+						FormatVec3Attr(b, "PelvisAttributed", rs.pelvisAttributed);
+						FormatVec3Attr(b, "PelvisUnattributed", rs.pelvisUnattributed);
+						for (int32 k = 0; k < 2; k++)
+						{
+							static constexpr cstr FOOT_ATTRIBUTES[2][6] =
+							{
+								{ "RootFootWorldL", "RootFootPlantedL", "RootFootSwingL", "RootFootSlideL", "RootFootStepPhaseL", "RootFootStrideL" },
+								{ "RootFootWorldR", "RootFootPlantedR", "RootFootSwingR", "RootFootSlideR", "RootFootStepPhaseR", "RootFootStrideR" },
+							};
+							FormatVec3Attr(b, FOOT_ATTRIBUTES[k][0], rs.foot[k]);
+							b.AddAtomicAttribute(FOOT_ATTRIBUTES[k][1], rs.footPlanted[k]);
+							b.AddAtomicAttribute(FOOT_ATTRIBUTES[k][2], rs.footSwing[k]);
+							AppendFloatAttr(b, FOOT_ATTRIBUTES[k][3], rs.footSlide[k]);
+							AppendFloatAttr(b, FOOT_ATTRIBUTES[k][4], rs.footPhase[k]);
+							AppendFloatAttr(b, FOOT_ATTRIBUTES[k][5], rs.footStride[k]);
+						}
+						AppendFloatAttr(b, "RootFeetGap", rs.feetGap);
+					}
+
 					if (bonePoses && nBones > 0)
 					{
 						const CombatBonePose* fb = bonePoses + ((size_t)i * COMBAT_LOG_MAX_FIGHTERS + (size_t)f) * (size_t)nBones;
@@ -1767,6 +1833,38 @@ namespace Rococo::Animatrix
 									ParseStrAttr(pdir, "ComboOpening", ff.comboOpening, sizeof(ff.comboOpening));
 									ff.comboJabAim = ParseVec3Attr(pdir, "ComboJabAim");
 									ff.comboCrossAim = ParseVec3Attr(pdir, "ComboCrossAim");
+
+									{
+										CombatRootShift& rs = ff.rootShift;
+										rs.valid = ParseIntAttr(pdir, "RootShiftValid", 0);
+										rs.writes = ParseIntAttr(pdir, "RootWrites", 0);
+										rs.root = ParseVec3Attr(pdir, "RootWorld");
+										rs.total = ParseVec3Attr(pdir, "RootDelta");
+										rs.attributed = ParseVec3Attr(pdir, "RootAttributed");
+										rs.unattributed = ParseVec3Attr(pdir, "RootUnattributed");
+										for (int32 k = 0; k < ROOT_SHIFT_COUNT; k++) rs.source[k] = ParseVec3Attr(pdir, ROOT_SHIFT_ATTRIBUTES[k]);
+										rs.pelvis = ParseVec3Attr(pdir, "PelvisWorld");
+										rs.pelvisTotal = ParseVec3Attr(pdir, "PelvisDelta");
+										rs.pelvisTurn = ParseVec3Attr(pdir, "PelvisShiftTurn");
+										for (int32 k = 0; k < PELVIS_SHIFT_COUNT; k++) rs.pelvisSource[k] = ParseVec3Attr(pdir, PELVIS_SHIFT_ATTRIBUTES[k]);
+										rs.pelvisAttributed = ParseVec3Attr(pdir, "PelvisAttributed");
+										rs.pelvisUnattributed = ParseVec3Attr(pdir, "PelvisUnattributed");
+										for (int32 k = 0; k < 2; k++)
+										{
+											static constexpr cstr FOOT_ATTRIBUTES[2][6] =
+											{
+												{ "RootFootWorldL", "RootFootPlantedL", "RootFootSwingL", "RootFootSlideL", "RootFootStepPhaseL", "RootFootStrideL" },
+												{ "RootFootWorldR", "RootFootPlantedR", "RootFootSwingR", "RootFootSlideR", "RootFootStepPhaseR", "RootFootStrideR" },
+											};
+											rs.foot[k] = ParseVec3Attr(pdir, FOOT_ATTRIBUTES[k][0]);
+											rs.footPlanted[k] = ParseIntAttr(pdir, FOOT_ATTRIBUTES[k][1], 0);
+											rs.footSwing[k] = ParseIntAttr(pdir, FOOT_ATTRIBUTES[k][2], 0);
+											rs.footSlide[k] = ParseFloatAttr(pdir, FOOT_ATTRIBUTES[k][3], 0.0f);
+											rs.footPhase[k] = ParseFloatAttr(pdir, FOOT_ATTRIBUTES[k][4], 0.0f);
+											rs.footStride[k] = ParseFloatAttr(pdir, FOOT_ATTRIBUTES[k][5], 0.0f);
+										}
+										rs.feetGap = ParseFloatAttr(pdir, "RootFeetGap", 0.0f);
+									}
 
 									if (nBones > 0)
 									{

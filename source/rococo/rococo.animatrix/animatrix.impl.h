@@ -781,6 +781,71 @@ namespace Rococo::Animatrix
 		bool reachMeasured = false;   // True when her standing reach was measured from her body, false when it is the authored reach or could not be measured
 	};
 
+	enum class ERootShift : int32
+	{
+		Charge,
+		ChargeBraking,
+		TravelClamp,
+		ApproachStep,
+		Separation,
+		FootworkAdvance,
+		FootworkRetreat,
+		FootworkWeave,
+		FootworkVertical,
+		StrikeLunge,
+		UnarmedDrive,
+		RecoveryReturn,
+		Balance,
+		Posture,
+		KickBlend,
+		Strafe,
+		Locomotion,
+		Handoff,
+		Ragdoll,
+		GetUp,
+		WeaponRepose,
+		ResetTeleport,
+		Count
+	};
+	constexpr int32 ROOT_SHIFT_COUNT = (int32)ERootShift::Count;
+
+	enum class EPelvisShift : int32
+	{
+		Pose = 0,
+		Ragdoll,
+		GetUp,
+		RecoveryBlend,
+		Strafe,
+		Locomotion,
+		Count
+	};
+	constexpr int32 PELVIS_SHIFT_COUNT = (int32)EPelvisShift::Count;
+
+	// World-space translation diagnostics between two recorded frames. Metres, Z up
+	struct CombatRootShift
+	{
+		int32 valid = 0;                     // 0 on the first recorded frame, which only sets the starting point
+		int32 writes = 0;                    // Writes of her body matrix by instrumented paths
+		Vec3 root{ 0, 0, 0 };
+		Vec3 total{ 0, 0, 0 };
+		Vec3 attributed{ 0, 0, 0 };
+		Vec3 unattributed{ 0, 0, 0 };
+		Vec3 source[ROOT_SHIFT_COUNT] = {};
+		Vec3 pelvis{ 0, 0, 0 };
+		Vec3 pelvisTotal{ 0, 0, 0 };
+		Vec3 pelvisTurn{ 0, 0, 0 };
+		Vec3 pelvisSource[PELVIS_SHIFT_COUNT] = {};
+		Vec3 pelvisAttributed{ 0, 0, 0 };
+		Vec3 pelvisUnattributed{ 0, 0, 0 };
+		Vec3 foot[2] = {};                  // Left and right drawn foot bones, world
+		int32 footPlanted[2] = {};
+		int32 footSwing[2] = {};
+		float footSlide[2] = {};            // Horizontal distance a foot planted in both frames moved, metres
+		float footPhase[2] = {};
+		float footStride[2] = {};           // Length of the current or latest step of that foot, metres
+		float feetGap = 0;                   // Horizontal distance between the drawn feet, metres
+	};
+
 	struct CombatFighterFrame
 	{
 		Matrix4x4 bodyToWorld = Matrix4x4::Identity();
@@ -947,6 +1012,7 @@ namespace Rococo::Animatrix
 		Vec3 comboJabAim{ 0, 0, 0 };         // Intended jab target, facing space
 		Vec3 comboCrossAim{ 0, 0, 0 };       // Intended cross target, facing space
 		Vec3 handSolved[2] = { Vec3{ 0.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 0.0f } }; // Where each hand bone was drawn, model space
+		CombatRootShift rootShift;
 	};
 
 

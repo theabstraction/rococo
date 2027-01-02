@@ -182,6 +182,8 @@ namespace Rococo::Dolls::IK
 		Degrees slopeRoll;   // The roll of the floor alignment about the foot's forward, after the ankle limits
 		float reach;         // Hip to ankle target as a fraction of the leg's length, thigh plus calf at the bind pose. 1 or more is out of reach
 		bool isPlanted;
+		float swingPhase = 0;    // Diagnostic: 0 to 1 through this foot's swing, 0 when planted
+		float swingStride = 0;   // Diagnostic: horizontal length of this foot's latest swing, metres
 	};
 
 	struct WalkReport

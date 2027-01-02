@@ -64,6 +64,13 @@ namespace
 		float footFrom = 0;
 		float footTo = 0;
 
+		// Diagnostics for the combat log; nothing in the simulation reads these
+		bool logWasReset = true;
+		float logChargeX = 0;
+		float logClampX = 0;
+		Vec3 logPreviousBody{ 0, 0, 0 };
+		float logPreviousTravel = 0;
+
 	public:
 		BoxerFootwork(const FootworkSettings& _settings, const AttackSettings& _attack) : settings(_settings), attack(_attack)
 		{
@@ -78,6 +85,7 @@ namespace
 
 		void Reset(EFootworkSet newSet) override
 		{
+			logWasReset = true;
 			set = newSet;
 			arched = set == EFootworkSet::Arched ? 1.0f : 0.0f;
 			travel = leadAt = rearAt = 0;
@@ -191,9 +199,12 @@ namespace
 		void UpdateCharge(float step, float& leadX, float& rearX, float& leadLift, float& rearLift)
 		{
 			bodySpeed = chargeSpeed;
+			const float logBefore = travel;
 			travel += bodySpeed * step;
+			logChargeX = travel - logBefore;
 			if (travel >= limitAhead)
 			{
+				logClampX = limitAhead - travel;
 				travel = limitAhead;
 				bodySpeed = 0;
 			}
@@ -316,6 +327,12 @@ namespace
 
 		void Update(float dt, OUT FootworkPose& pose) override
 		{
+			const Vec3 logPrevious = logPreviousBody;
+			const float logPrevTravel = logPreviousTravel;
+			const float logStartTravel = travel;
+			const EFighterMove logMove = move;
+			logChargeX = 0;
+			logClampX = 0;
 			pose = FootworkPose();
 			float step = max(0.0f, dt);
 
@@ -461,6 +478,92 @@ namespace
 			pose.isCharging = wasCharging && !isBraking;
 			pose.isBraking = wasCharging && isBraking;
 			pose.speed = bodySpeed;
+
+			// Diagnostics: split the change from the previous pose into the sources above
+			Vec3* logD = pose.logShift;
+			Vec3 logFrom = logPrevious;
+			float logFromTravel = logPrevTravel;
+			if (logWasReset)
+			{
+				logD[(int32)EFootworkLog::Reset] = -logPrevious;
+				logFrom = Vec3{ 0, 0, 0 };
+				logFromTravel = 0;
+				logWasReset = false;
+			}
+			const float logDiscontinuity = logStartTravel - logFromTravel;
+			logD[(int32)EFootworkLog::Reset].x += logDiscontinuity;
+			logD[(int32)(isBraking ? EFootworkLog::ChargeBraking : EFootworkLog::Charge)].x += logChargeX;
+			logD[(int32)EFootworkLog::ChargeClamp].x += logClampX;
+			const float logRemaining = (pose.bodyShift.x - logFrom.x) - logDiscontinuity - logChargeX - logClampX;
+			if (logRemaining != 0.0f)
+			{
+				if (wasEntering)
+				{
+					EFootworkLog tag = EFootworkLog::ApproachStep;
+					if (entryShown != Combat::EAttackEntry::Step)
+					{
+						tag = entryClock > strikeSeconds ? EFootworkLog::EntryRecovery : EFootworkLog::EntryLunge;
+					}
+					logD[(int32)tag].x += logRemaining;
+				}
+				else if (logMove == EFighterMove::Advance)
+				{
+					logD[(int32)EFootworkLog::Advance].x += logRemaining;
+				}
+				else if (logMove == EFighterMove::Retreat)
+				{
+					logD[(int32)EFootworkLog::Retreat].x += logRemaining;
+				}
+				// Any other change is left out, and the combat log shows it as unattributed
+			}
+			logD[(int32)EFootworkLog::Weave].y = pose.bodyShift.y - logFrom.y;
+			logD[(int32)EFootworkLog::Vertical].z = pose.bodyShift.z - logFrom.z;
+			pose.logTravel = travel;
+			pose.logPreviousBody = logPrevious;
+			logPreviousBody = pose.bodyShift;
+			logPreviousTravel = travel;
+
+			if (isFootStepping)
+			{
+				int32 i = isLeadStepping ? 0 : 1;
+				pose.logSwinging[i] = true;
+				pose.logStepPhase[i] = clamp(footClock / max(0.08f, attack.chargeStepSeconds), 0.0f, 1.0f);
+				pose.logStride[i] = fabsf(footTo - footFrom);
+			}
+			if (isEntering)
+			{
+				const float c = entryClock;
+				const float T = strikeSeconds;
+				if (entry == Combat::EAttackEntry::Step)
+				{
+					const float t[2] = { clamp((c - 0.15f * T) / (0.85f * T), 0.0f, 1.0f), clamp((c - T) / (0.6f * recoverySeconds), 0.0f, 1.0f) };
+					for (int32 i = 0; i < 2; i++)
+					{
+						if (t[i] > 0.0f && t[i] < 1.0f)
+						{
+							pose.logSwinging[i] = true;
+							pose.logStepPhase[i] = t[i];
+							pose.logStride[i] = fabsf(entryMetres);
+						}
+					}
+				}
+				else if (c > 0.1f * T && fabsf(entryMetres) > 0.0f)
+				{
+					pose.logSwinging[0] = true;
+					pose.logStepPhase[0] = c < T ? clamp((c - 0.1f * T) / (0.9f * T), 0.0f, 1.0f) : clamp((c - T) / recoverySeconds, 0.0f, 1.0f);
+					pose.logStride[0] = fabsf(entryMetres);
+				}
+			}
+			if ((logMove == EFighterMove::Advance || logMove == EFighterMove::Retreat) && move != EFighterMove::Hold)
+			{
+				const float t = moveSeconds > 0 ? clamp(moveClock / moveSeconds, 0.0f, 1.0f) : 1.0f;
+				const bool firstHalf = t < 0.5f;
+				const bool lead = (logMove == EFighterMove::Advance) == firstHalf;
+				const int32 i = lead ? 0 : 1;
+				pose.logSwinging[i] = true;
+				pose.logStepPhase[i] = firstHalf ? t * 2.0f : t * 2.0f - 1.0f;
+				pose.logStride[i] = fabsf(stepLength);
+			}
 		}
 	};
 

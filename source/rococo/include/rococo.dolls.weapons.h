@@ -565,6 +565,24 @@ namespace Rococo::Dolls::Weapons
 	// ---- rococo.dolls.weapons.footwork.cpp ----
 
 	// What the footwork does to her this frame, added to the guard's stance. Facing space, metres
+	// Sources of the body shift of one footwork update, for the combat log only
+	enum class EFootworkLog : int32
+	{
+		Charge = 0,
+		ChargeBraking,
+		ChargeClamp,
+		ApproachStep,
+		EntryLunge,
+		EntryRecovery,
+		Advance,
+		Retreat,
+		Weave,
+		Vertical,
+		Reset,
+		Count
+	};
+	constexpr int32 FOOTWORK_LOG_COUNT = (int32)EFootworkLog::Count;
+
 	struct FootworkPose
 	{
 		Vec3 leadFootShift{ 0, 0, 0 };   // Added to the lead ankle: the travel, the step and, in z, the lift of a stepping foot
@@ -582,6 +600,12 @@ namespace Rococo::Dolls::Weapons
 		bool isCharging = false;         // She runs in
 		bool isBraking = false;          // She brakes a charge into a planted base
 		float speed = 0;                 // Of her body forward, metres a second
+		Vec3 logShift[FOOTWORK_LOG_COUNT] = {}; // Diagnostic: this update's change of bodyShift by source, metres in facing space
+		Vec3 logPreviousBody{ 0, 0, 0 }; // Diagnostic: the body shift this update's logShift starts from
+		float logTravel = 0;             // Diagnostic: travel when this pose was made, metres
+		bool logSwinging[2] = {};        // Diagnostic: lead and rear foot are in a step
+		float logStepPhase[2] = {};      // Diagnostic: 0 to 1 through the current step of the lead and rear foot
+		float logStride[2] = {};         // Diagnostic: planned length of that step, metres
 	};
 
 	// The boxer's footwork of the AI mode, a system of its own: the two sets, the step-drags, the bounce, the bobs and the weaves. One move at a time

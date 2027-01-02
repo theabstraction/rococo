@@ -1093,6 +1093,308 @@ namespace
 		};
 		PendingHitRagdoll pendingHitRagdoll;
 		Matrix4x4 posedBodyToWorld = Matrix4x4::Identity(); // Her body's model matrix as last posed, kept while she is dead: the ragdoll is mapped back through it
+		enum class ERootPath : int32 { None, Normal, Strafe, Locomotion, Ragdoll, GetUp, Repose };
+
+		struct RootNormalParts
+		{
+			Matrix4x4 placement = Matrix4x4::Identity();
+			Vec3 footwork{ 0, 0, 0 };
+			Vec3 lunge{ 0, 0, 0 };
+			Vec3 balance{ 0, 0, 0 };
+			Vec3 unarmed{ 0, 0, 0 };
+			Vec3 posture{ 0, 0, 0 };
+			Vec3 kick{ 0, 0, 0 };
+			bool ai = false;
+
+			Vec3 Sum() const
+			{
+				return footwork + lunge + balance + unarmed + posture + kick;
+			}
+		};
+
+		// Fixed storage for attributing each fighter's translation to the path that wrote it
+		struct RootTrace
+		{
+			Vec3 source[ROOT_SHIFT_COUNT] = {};
+			Vec3 pendingFootwork[ROOT_SHIFT_COUNT] = {};
+			RootNormalParts normal;       // Components of the last normal pose written to the body
+			RootNormalParts next;         // Components of the normal pose PoseDoll is making
+			ERootPath path = ERootPath::None;
+			ERootPath posePath = ERootPath::None;
+			bool handoff = false;
+			bool placementReset = false;
+			bool bodyCreated = false;
+			bool separation = false;
+			int32 writes = 0;
+			Vec3 lastWritten{ 0, 0, 0 };
+
+			bool captured = false;
+			Matrix4x4 previousBody = Matrix4x4::Identity();
+			Vec3 previousPelvisLocal{ 0, 0, 0 };
+			bool previousPelvisValid = false;
+			Vec3 previousPelvis{ 0, 0, 0 };
+			Vec3 previousFoot[2] = {};
+			bool previousPlanted[2] = {};
+			float stride[2] = {};
+		};
+		RootTrace rootTrace;
+
+		Vec3& RootSource(ERootShift tag)
+		{
+			return rootTrace.source[(int32)tag];
+		}
+
+		void UpdateFootworkTraced(float dt)
+		{
+			const Vec3 before = footPose.bodyShift;
+			footwork->Update(dt, footPose);
+			if (footPose.move != EFighterMove::Hold && footPose.move != EFighterMove::Retreat)
+			{
+				rootTrace.separation = false;
+			}
+			Vec3* pending = rootTrace.pendingFootwork;
+			const Vec3* d = footPose.logShift;
+			using FL = Dolls::Weapons::EFootworkLog;
+			pending[(int32)ERootShift::Charge] += d[(int32)FL::Charge];
+			pending[(int32)ERootShift::ChargeBraking] += d[(int32)FL::ChargeBraking];
+			pending[(int32)ERootShift::TravelClamp] += d[(int32)FL::ChargeClamp];
+			pending[(int32)ERootShift::ApproachStep] += d[(int32)FL::ApproachStep];
+			pending[(int32)ERootShift::StrikeLunge] += d[(int32)FL::EntryLunge];
+			pending[(int32)ERootShift::RecoveryReturn] += d[(int32)FL::EntryRecovery];
+			pending[(int32)ERootShift::FootworkAdvance] += d[(int32)FL::Advance];
+			pending[(int32)(rootTrace.separation ? ERootShift::Separation : ERootShift::FootworkRetreat)] += d[(int32)FL::Retreat];
+			pending[(int32)ERootShift::FootworkWeave] += d[(int32)FL::Weave];
+			pending[(int32)ERootShift::FootworkVertical] += d[(int32)FL::Vertical];
+			pending[(int32)ERootShift::ResetTeleport] += d[(int32)FL::Reset];
+			// The stage cleared its foot pose, or the footwork was made again, since that footwork's previous update
+			pending[(int32)ERootShift::ResetTeleport] += footPose.logPreviousBody - before;
+			if (footPose.move == EFighterMove::Hold)
+			{
+				rootTrace.separation = false;
+			}
+		}
+
+		void ClearFootPoseTraced()
+		{
+			rootTrace.pendingFootwork[(int32)ERootShift::ResetTeleport] -= footPose.bodyShift;
+			footPose = FootworkPose();
+			rootTrace.separation = false;
+		}
+
+		void ClearPendingFootworkTrace()
+		{
+			for (int32 i = 0; i < ROOT_SHIFT_COUNT; i++)
+			{
+				rootTrace.pendingFootwork[i] = Vec3{ 0, 0, 0 };
+			}
+		}
+
+		void LogNormalRootWrite(cr_vec3 before, cr_m4x4 written)
+		{
+			RootTrace& r = rootTrace;
+			const RootNormalParts& now = r.next;
+			if (r.path != ERootPath::Normal || r.handoff || r.bodyCreated)
+			{
+				const ERootShift tag = r.bodyCreated ? ERootShift::ResetTeleport : ERootShift::Handoff;
+				RootSource(tag) += written.GetPosition() - before;
+			}
+			else
+			{
+				const RootNormalParts& was = r.normal;
+				const Vec3 previousLocal = was.Sum();
+				const Vec3 placed = TransformPosition(now.placement, previousLocal) - TransformPosition(was.placement, previousLocal);
+				RootSource(ERootShift::ResetTeleport) += placed;
+
+				if (now.ai && was.ai)
+				{
+					for (int32 i = 0; i < ROOT_SHIFT_COUNT; i++)
+					{
+						r.source[i] += TransformDirection(now.placement, r.pendingFootwork[i]);
+					}
+				}
+				else if (now.ai != was.ai)
+				{
+					RootSource(ERootShift::ResetTeleport) += TransformDirection(now.placement, now.footwork - was.footwork);
+				}
+
+				const Vec3 lungeDelta = now.lunge - was.lunge;
+				const bool returning = phase == ESwingPhase::Recovery || (!isSwinging) || fabsf(now.lunge.x) < fabsf(was.lunge.x);
+				RootSource(returning ? ERootShift::RecoveryReturn : ERootShift::StrikeLunge) += TransformDirection(now.placement, lungeDelta);
+				RootSource(ERootShift::Balance) += TransformDirection(now.placement, now.balance - was.balance);
+				RootSource(phase == ESwingPhase::Recovery ? ERootShift::RecoveryReturn : ERootShift::UnarmedDrive) += TransformDirection(now.placement, now.unarmed - was.unarmed);
+				RootSource(ERootShift::Posture) += TransformDirection(now.placement, now.posture - was.posture);
+				RootSource(ERootShift::KickBlend) += TransformDirection(now.placement, now.kick - was.kick);
+			}
+			ClearPendingFootworkTrace();
+			r.normal = now;
+			r.path = ERootPath::Normal;
+			r.posePath = ERootPath::Normal;
+			r.handoff = false;
+			r.placementReset = false;
+			r.bodyCreated = false;
+			r.lastWritten = written.GetPosition();
+			r.writes++;
+		}
+
+		void LogPathRootWrite(cr_vec3 before, cr_m4x4 written, ERootShift tag, ERootPath path)
+		{
+			RootTrace& r = rootTrace;
+			RootSource(r.bodyCreated ? ERootShift::ResetTeleport : tag) += written.GetPosition() - before;
+			r.path = path;
+			r.posePath = path;
+			r.handoff = false;
+			r.placementReset = false;
+			r.bodyCreated = false;
+			r.lastWritten = written.GetPosition();
+			r.writes++;
+			// Later normal poses from another path are attributed as a handoff; keep pending footwork in step with the foot pose
+		}
+
+		void LogWeaponRepose(cr_vec3 before, cr_m4x4 written)
+		{
+			RootTrace& r = rootTrace;
+			const Vec3 delta = written.GetPosition() - before;
+			RootSource(ERootShift::WeaponRepose) += delta;
+			if (delta.x != 0.0f || delta.y != 0.0f || delta.z != 0.0f)
+			{
+				r.path = ERootPath::Repose;
+			}
+			r.lastWritten = written.GetPosition();
+			r.writes++;
+		}
+
+		void RestartRootCapture()
+		{
+			RootTrace& r = rootTrace;
+			r.captured = false;
+			r.writes = 0;
+			for (int32 i = 0; i < ROOT_SHIFT_COUNT; i++) r.source[i] = Vec3{ 0, 0, 0 };
+		}
+
+		void CaptureRootShift(OUT CombatFighterFrame& ff)
+		{
+			RootTrace& r = rootTrace;
+			if (!ff.isPresent) return;
+			CombatRootShift& out = ff.rootShift;
+			auto skeleton = API::ForISkeletonComponent::Get(bodyId);
+			auto* pose = skeleton ? skeleton->DollPose() : nullptr;
+			const Matrix4x4& body = ff.bodyToWorld;
+			const bool previous = r.captured;
+
+			out.valid = previous ? 1 : 0;
+			out.root = body.GetPosition();
+			out.writes = r.writes;
+			if (previous)
+			{
+				out.total = out.root - r.previousBody.GetPosition();
+				for (int32 i = 0; i < ROOT_SHIFT_COUNT; i++)
+				{
+					out.source[i] = r.source[i];
+					out.attributed += r.source[i];
+				}
+				out.unattributed = out.total - out.attributed;
+			}
+
+			const bool pelvisValid = pose && pelvisBone >= 0 && pelvisBone < pose->BoneCount();
+			Vec3 pelvisLocal{ 0, 0, 0 };
+			if (pelvisValid)
+			{
+				pelvisLocal = pose->GetBoneWorld(pelvisBone).GetPosition();
+				out.pelvis = TransformPosition(body, pelvisLocal);
+				if (previous && r.previousPelvisValid)
+				{
+					out.pelvisTotal = out.pelvis - r.previousPelvis;
+					out.pelvisTurn = TransformDirection(body, r.previousPelvisLocal) - TransformDirection(r.previousBody, r.previousPelvisLocal);
+					EPelvisShift tag = EPelvisShift::Pose;
+					if (r.posePath == ERootPath::Ragdoll) tag = EPelvisShift::Ragdoll;
+					else if (r.posePath == ERootPath::GetUp) tag = EPelvisShift::GetUp;
+					else if (ragdollRecoverWeight > 1.0e-4f && !ragdollRecoverFrom.empty()) tag = EPelvisShift::RecoveryBlend;
+					else if (r.posePath == ERootPath::Strafe) tag = EPelvisShift::Strafe;
+					else if (r.posePath == ERootPath::Locomotion) tag = EPelvisShift::Locomotion;
+					out.pelvisSource[(int32)tag] = TransformDirection(body, pelvisLocal - r.previousPelvisLocal);
+					out.pelvisAttributed = out.attributed + out.pelvisTurn + out.pelvisSource[(int32)tag];
+					out.pelvisUnattributed = out.pelvisTotal - out.pelvisAttributed;
+				}
+			}
+
+			const bool walking = walker && (r.posePath == ERootPath::Strafe || r.posePath == ERootPath::Locomotion);
+			const bool down = isDead || isHitRagdoll || (isRagdollRising && r.posePath == ERootPath::GetUp);
+			const bool leftLead = stance.lead == EWeaponHand::Left;
+			for (int32 i = 0; i < 2; i++)
+			{
+				bool validFoot = false;
+				if (pose && footBones[i] >= 0 && footBones[i] < pose->BoneCount())
+				{
+					out.foot[i] = TransformPosition(body, pose->GetBoneWorld(footBones[i]).GetPosition());
+					validFoot = true;
+				}
+				bool swinging = false;
+				float stepPhase = 0.0f;
+				if (walking)
+				{
+					const auto& foot = walker->Report().feet[i];
+					swinging = !foot.isPlanted;
+					stepPhase = foot.swingPhase;
+					if (foot.swingStride > 0.0f) r.stride[i] = foot.swingStride;
+				}
+				else if (!down)
+				{
+					const bool lead = (i == 0) == leftLead;
+					const int32 k = lead ? 0 : 1;
+					if (IsAIOn() && footPose.logSwinging[k])
+					{
+						swinging = true;
+						stepPhase = footPose.logStepPhase[k];
+						r.stride[i] = footPose.logStride[k];
+					}
+					if (unarmedState.isActive && unarmedState.kickLeg == i)
+					{
+						const bool keyed = unarmedState.useLowKickKeyframe || unarmedState.useRoundhouseKeyframes || unarmedState.useHighKickKeyframe;
+						const float weight = keyed ? max(unarmedState.lowKickWeight, unarmedState.kickWeight) : unarmedState.kickWeight;
+						if (weight > 1.0e-4f)
+						{
+							swinging = true;
+							stepPhase = weight;
+						}
+					}
+					if (unarmedState.isActive && unarmedState.punchStepLeg == i && unarmedState.punchStepLift > 0.0f)
+					{
+						swinging = true;
+						r.stride[i] = fabsf(unarmedState.punchStep);
+					}
+					if (isStaffLungeStep && lead && lungeLeadLift > 0.0f)
+					{
+						swinging = true;
+					}
+				}
+				const bool planted = validFoot && !down && !swinging;
+				out.footPlanted[i] = planted ? 1 : 0;
+				out.footSwing[i] = validFoot && !down && swinging ? 1 : 0;
+				out.footPhase[i] = stepPhase;
+				out.footStride[i] = r.stride[i];
+				if (previous && planted && r.previousPlanted[i])
+				{
+					const float dx = out.foot[i].x - r.previousFoot[i].x;
+					const float dy = out.foot[i].y - r.previousFoot[i].y;
+					out.footSlide[i] = sqrtf(dx * dx + dy * dy);
+				}
+				r.previousFoot[i] = out.foot[i];
+				r.previousPlanted[i] = planted;
+			}
+			const float gapX = out.foot[0].x - out.foot[1].x;
+			const float gapY = out.foot[0].y - out.foot[1].y;
+			out.feetGap = sqrtf(gapX * gapX + gapY * gapY);
+
+			r.previousBody = body;
+			r.previousPelvisLocal = pelvisLocal;
+			r.previousPelvis = out.pelvis;
+			r.previousPelvisValid = pelvisValid;
+			r.captured = true;
+			r.writes = 0;
+			r.lastWritten = body.GetPosition();
+			for (int32 i = 0; i < ROOT_SHIFT_COUNT; i++) r.source[i] = Vec3{ 0, 0, 0 };
+		}
+
 		Matrix4x4 weaponWorld = Matrix4x4::Identity();      // Her weapon in the world as last posed, and the frame before, for its velocity as it drops
 		Matrix4x4 lastWeaponWorld = Matrix4x4::Identity();
 		float weaponWorldDt = 0;
@@ -2312,6 +2614,10 @@ namespace
 					dolls.AppendDollSkinnedMeshName(populator, modelId, to_fstring(doll.body), 0);
 				}
 				bodyId = CreateBody(model, meshName);
+				RootSource(ERootShift::ResetTeleport) += model.GetPosition() - rootTrace.lastWritten;
+				rootTrace.lastWritten = model.GetPosition();
+				rootTrace.bodyCreated = true;
+				rootTrace.writes++;
 				dolls.BindSkinnedBody(bodyId, modelId, to_fstring(doll.body));
 
 				auto skeleton = API::ForISkeletonComponent::Get(bodyId);
@@ -6296,7 +6602,7 @@ namespace
 			hasBubbleIntention = false;
 			bubbleFlash = 0.0f;
 			senseLog = FighterSenseLog();
-			footPose = FootworkPose();
+			ClearFootPoseTraced();
 			CancelAttack();
 			if (gaze) gaze->Lock(Combat::TargetSpotIndex::Invalid());
 			if (exchange) exchange->Reset();
@@ -6323,7 +6629,7 @@ namespace
 			if (fighter) fighter->Reset();
 			if (footwork)
 			{
-				footwork->Update(0, footPose);
+				UpdateFootworkTraced(0);
 			}
 		}
 
@@ -6621,7 +6927,7 @@ namespace
 						unarmedRoomSpot = si;
 						unarmedRoomDir = room;
 						unarmedRoomSeconds = 0.0f;
-						if (footwork && footwork->TryStart(EFighterMove::Retreat)) lastMove = EFighterMove::Retreat;
+						if (footwork && footwork->TryStart(EFighterMove::Retreat)) { lastMove = EFighterMove::Retreat; rootTrace.separation = true; }
 						SafeFormat(attackResult, "Step back: make room");
 						return false;
 					}
@@ -6928,7 +7234,7 @@ namespace
 					strafeState.isSportBack = true;
 				}
 			}
-			footwork->Update(dt, footPose);
+			UpdateFootworkTraced(dt);
 			return true;
 		}
 
@@ -7003,7 +7309,7 @@ namespace
 			AdvanceUnarmedKickCounter(dt);
 			if (!IsAIOn())
 			{
-				footPose = FootworkPose();
+				ClearFootPoseTraced();
 				if (isAttacking) EndAttack();
 				if (gaze) gaze->Lock(Combat::TargetSpotIndex::Invalid());
 				isWithdrawing = false;
@@ -7019,7 +7325,7 @@ namespace
 				if (isAttacking) EndAttack();
 				isWithdrawing = false;
 				if (gaze) gaze->Lock(Combat::TargetSpotIndex::Invalid());
-				footwork->Update(dt, footPose);
+				UpdateFootworkTraced(dt);
 				return;
 			}
 
@@ -7035,7 +7341,7 @@ namespace
 			{
 				if (AdvanceUnarmedRoom(dt))
 				{
-					footwork->Update(dt, footPose);
+					UpdateFootworkTraced(dt);
 					return;
 				}
 			}
@@ -7180,7 +7486,7 @@ namespace
 				if (!footwork->IsBusy() && currentTravel > behindLimit + 0.05f)
 				{
 					footwork->SetFootwork(EFootworkSet::Arched);
-					if (footwork->TryStart(EFighterMove::Retreat)) lastMove = EFighterMove::Retreat;
+					if (footwork->TryStart(EFighterMove::Retreat)) { lastMove = EFighterMove::Retreat; rootTrace.separation = true; }
 				}
 				SafeFormat(senseLog.attackResult, "Retreat (restore spacing)");
 			}
@@ -7241,6 +7547,7 @@ namespace
 							if (footwork->TryStart(EFighterMove::Retreat))
 							{
 								lastMove = EFighterMove::Retreat;
+								rootTrace.separation = true;
 								intentionClock = 0.0f;
 								canSwitchIntention = false;
 								SafeFormat(senseLog.attackResult, "Retreat (too close)");
@@ -7261,6 +7568,7 @@ namespace
 						else if (canRetreat && footwork->TryStart(EFighterMove::Retreat))
 						{
 							lastMove = EFighterMove::Retreat;
+							rootTrace.separation = true;
 							intentionClock = 0.0f;
 							canSwitchIntention = false;
 							SafeFormat(senseLog.attackResult, "Retreat (too close)");
@@ -7298,7 +7606,7 @@ namespace
 								TryStartRangeTaunt();
 								intentionClock = 0.0f;
 								canSwitchIntention = false;
-								footwork->Update(dt, footPose);
+								UpdateFootworkTraced(dt);
 								return;
 							}
 							else
@@ -7407,7 +7715,7 @@ namespace
 				}
 			}
 
-			footwork->Update(dt, footPose);
+			UpdateFootworkTraced(dt);
 		}
 
 		// The mass of the weapon, a rod and a lump that put its centre of mass at its balance, and of the gripping hands and forearms at the grips, in the weapon's frame (WeaponPoseMatrix)
@@ -10077,6 +10385,16 @@ namespace
 			Degrees counter = Radians{ counterTurn };
 			Degrees hipYaw{ stance.hipYaw.degrees + counter.degrees + unarmedState.hipYawDeg };
 			Vec3 modelPos{ BodyLunge() + carry.x + balanceShift.x + unarmedState.pelvisShiftX, carry.y + balanceShift.y + unarmedState.pelvisShiftY, -stance.crouch - unarmedState.crouchDelta - lungeCrouch + carry.z - UnarmedWeaveDrop() };
+			{
+				RootNormalParts& trace = rootTrace.next;
+				trace.ai = IsAIOn();
+				trace.footwork = trace.ai ? footPose.bodyShift : Vec3{ 0, 0, 0 };
+				trace.lunge = Vec3{ BodyLunge(), 0, 0 };
+				trace.balance = Vec3{ balanceShift.x, balanceShift.y, 0 };
+				trace.unarmed = Vec3{ unarmedState.pelvisShiftX, unarmedState.pelvisShiftY, 0 };
+				trace.posture = Vec3{ 0, 0, -stance.crouch - unarmedState.crouchDelta - lungeCrouch + carry.z - trace.footwork.z - UnarmedWeaveDrop() };
+				trace.kick = Vec3{ 0, 0, 0 };
+			}
 			if (unarmedState.isActive && (unarmedState.useLowKickKeyframe || unarmedState.useRoundhouseKeyframes || unarmedState.useHighKickKeyframe) && unarmedState.kickLeg >= 0 && unarmedState.kickLeg < 2 && unarmedState.supportLeg >= 0 && unarmedState.supportLeg < 2 && (unarmedState.useHighKickKeyframe ? highKickVariants[unarmedState.kickLeg].isValid : (unarmedState.useRoundhouseKeyframes ? hasRoundhousePoses : lowKickVariants[unarmedState.kickLeg].isValid)))
 			{
 				int32 sup = unarmedState.supportLeg;
@@ -10106,6 +10424,7 @@ namespace
 				float ku = unarmedState.lowKickWeight;
 				hipYaw = Degrees{ (stance.hipYaw.degrees + counter.degrees) * (1.0f - ku) };
 				modelPos = Lerp(modelPos, unarmedState.lowKickModelOffset, ku);
+				rootTrace.next.kick = modelPos - (rootTrace.next.footwork + rootTrace.next.lunge + rootTrace.next.balance + rootTrace.next.unarmed + rootTrace.next.posture);
 			}
 			Matrix4x4 model = Maths::GetHeadingMatrix(doll.modelForward, hipYaw, modelPos);
 			lastModel = model;
@@ -10262,7 +10581,12 @@ namespace
 			// She is posed in her facing space; her placement puts her bodies in the world
 			Matrix4x4 bodyToWorld = placement * model;
 			auto body = API::ForIBodyComponent::Get(bodyId);
-			if (body) body->SetModelMatrix(bodyToWorld);
+			if (body)
+			{
+				rootTrace.next.placement = placement;
+				LogNormalRootWrite(body->Model().GetPosition(), bodyToWorld);
+				body->SetModelMatrix(bodyToWorld);
+			}
 			if (headBone >= 0)
 			{
 				Matrix4x4 headWorld = bodyToWorld * pose->GetBoneWorld(headBone);
@@ -10407,7 +10731,7 @@ namespace
 			isGuardTransition = false;
 			hasParryLine = false;
 			isParryPoseApplied = false;
-			footPose = FootworkPose();
+			ClearFootPoseTraced();
 			solve = WeaponSolveResult();
 			if (gaze) gaze->Lock(Combat::TargetSpotIndex::Invalid());
 			gazeSpot = Combat::TargetSpotIndex::Invalid();
@@ -10491,7 +10815,11 @@ namespace
 			auto skeleton = API::ForISkeletonComponent::Get(bodyId);
 			if (skeleton) skeleton->MarkPaletteStale();
 			auto body = API::ForIBodyComponent::Get(bodyId);
-			if (body) body->SetModelMatrix(posedBodyToWorld);
+			if (body)
+			{
+				LogPathRootWrite(body->Model().GetPosition(), posedBodyToWorld, ERootShift::Ragdoll, ERootPath::Ragdoll);
+				body->SetModelMatrix(posedBodyToWorld);
+			}
 
 			for (int32 i = 0; i < appendageEntityCount; i++)
 			{
@@ -10974,10 +11302,11 @@ namespace
 			}
 			float yawDeg = atan2f(newFacing.y, newFacing.x) * (180.0f / 3.14159265f);
 			placement = Maths::GetHeadingMatrix(Vec3{ 1, 0, 0 }, Degrees{ yawDeg }, endWorld);
+			rootTrace.handoff = true;
 
 			if (walker) walker->Stop();
 			if (footwork) footwork->Reset(footwork->Footwork());
-			footPose = FootworkPose();
+			ClearFootPoseTraced();
 			lastCarry = Vec3{ 0, 0, 0 };
 
 			isRagdollWalking = false;
@@ -11099,7 +11428,11 @@ namespace
 			auto skeleton = API::ForISkeletonComponent::Get(bodyId);
 			if (skeleton) skeleton->MarkPaletteStale();
 			auto body = API::ForIBodyComponent::Get(bodyId);
-			if (body) body->SetModelMatrix(bodyToWorld);
+			if (body)
+			{
+				LogPathRootWrite(body->Model().GetPosition(), bodyToWorld, ERootShift::Locomotion, ERootPath::Locomotion);
+				body->SetModelMatrix(bodyToWorld);
+			}
 
 			for (int32 i = 0; i < appendageEntityCount; i++)
 			{
@@ -11420,10 +11753,11 @@ namespace
 			}
 			float yawDeg = atan2f(newFacing.y, newFacing.x) * (180.0f / 3.14159265f);
 			placement = Maths::GetHeadingMatrix(Vec3{ 1, 0, 0 }, Degrees{ yawDeg }, endWorld);
+			rootTrace.handoff = true;
 
 			if (walker) walker->Stop();
 			if (footwork) footwork->Reset(footwork->Footwork());
-			footPose = FootworkPose();
+			ClearFootPoseTraced();
 			lastCarry = Vec3{ 0, 0, 0 };
 
 			strafeState.isActive = false;
@@ -11708,7 +12042,11 @@ namespace
 			auto skeleton = API::ForISkeletonComponent::Get(bodyId);
 			if (skeleton) skeleton->MarkPaletteStale();
 			auto body = API::ForIBodyComponent::Get(bodyId);
-			if (body) body->SetModelMatrix(bodyToWorld);
+			if (body)
+			{
+				LogPathRootWrite(body->Model().GetPosition(), bodyToWorld, ERootShift::Strafe, ERootPath::Strafe);
+				body->SetModelMatrix(bodyToWorld);
+			}
 
 			for (int32 i = 0; i < appendageEntityCount; i++)
 			{
@@ -12341,7 +12679,11 @@ namespace
 			auto skeleton = API::ForISkeletonComponent::Get(bodyId);
 			if (skeleton) skeleton->MarkPaletteStale();
 			auto body = API::ForIBodyComponent::Get(bodyId);
-			if (body) body->SetModelMatrix(bodyToWorld);
+			if (body)
+			{
+				LogPathRootWrite(body->Model().GetPosition(), bodyToWorld, ERootShift::GetUp, ERootPath::GetUp);
+				body->SetModelMatrix(bodyToWorld);
+			}
 
 			for (int32 i = 0; i < appendageEntityCount; i++)
 			{
@@ -12439,7 +12781,11 @@ namespace
 			auto skeleton = API::ForISkeletonComponent::Get(bodyId);
 			if (skeleton) skeleton->MarkPaletteStale();
 			auto body = API::ForIBodyComponent::Get(bodyId);
-			if (body) body->SetModelMatrix(posedBodyToWorld);
+			if (body)
+			{
+				LogPathRootWrite(body->Model().GetPosition(), posedBodyToWorld, ERootShift::Ragdoll, ERootPath::Ragdoll);
+				body->SetModelMatrix(posedBodyToWorld);
+			}
 
 			for (int32 i = 0; i < appendageEntityCount; i++)
 			{
@@ -13254,7 +13600,11 @@ namespace
 			if (auto body = API::ForIBodyComponent::Get(bodyId))
 			{
 				if (weapon) bodyToWorld = body->Model(); // Keep the body where this frame's pose path drew it
-				else body->SetModelMatrix(bodyToWorld);
+				else
+				{
+					LogWeaponRepose(body->Model().GetPosition(), bodyToWorld);
+					body->SetModelMatrix(bodyToWorld);
+				}
 			}
 
 			for (int32 i = 0; i < appendageEntityCount; i++)
@@ -15346,6 +15696,7 @@ namespace
 					if (footwork->TryStart(EFighterMove::Retreat))
 					{
 						lastMove = EFighterMove::Retreat;
+						rootTrace.separation = true;
 						intentionClock = 0.0f;
 						canSwitchIntention = false;
 					}
@@ -17019,11 +17370,13 @@ namespace
 			const CombatBonePose* bonePtrs[COMBAT_LOG_MAX_FIGHTERS] = { recordScratchBones[0], recordScratchBones[1] };
 
 			FillCombatFighterFrame(OUT ff[0], recordScratchBones[0], COMBAT_LOG_MAX_BONES);
+			CaptureRootShift(OUT ff[0]);
 			RefreshReachForLog();
 			FillCombatEquipment(OUT eq[0]);
 			if (opponent && opponent->hasDoll)
 			{
 				opponent->FillCombatFighterFrame(OUT ff[1], recordScratchBones[1], COMBAT_LOG_MAX_BONES);
+				opponent->CaptureRootShift(OUT ff[1]);
 				opponent->RefreshReachForLog();
 				opponent->FillCombatEquipment(OUT eq[1]);
 			}
@@ -17079,6 +17432,8 @@ namespace
 			}
 			CombatSessionHeader hdr;
 			BuildCombatSessionHeader(OUT hdr);
+			RestartRootCapture();
+			if (opponent) opponent->RestartRootCapture();
 			return combatRecorder->Start(recordBufferMB, hdr, outStatus, outStatusCapacity);
 		}
 
