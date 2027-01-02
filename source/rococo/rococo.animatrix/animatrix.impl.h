@@ -847,6 +847,10 @@ namespace Rococo::Animatrix
 		int32 sweepTest = 0;                 // 0 none, 1 dummy spot, 2 body, 3 blade, 4 fist or kick
 		float sweepFraction = 1.0f;          // Contact time between the previous frame and this one
 		int32 sweepMissedInstant = 0;        // 1 if the sweep hit and the current-frame test would have missed
+		float aimTargetZ = 0.0f;             // World height of the spot her attack is aimed at, metres. 0 while she is not attacking
+		float aimCarryComp = 0.0f;           // Metres the armed aim raised (+) or lowered (-) the weapon to make up the footwork's dip, as applied this frame
+		float aimWeight = 0.0f;              // 0 to 1: how far the aim correction has come in, full from the Strike key to the end of the swing
+		float aimTipGap = -1.0f;             // Distance from the weapon's tip to the attacked spot, metres. Below 0 while she is not attacking with a weapon
 	};
 
 	struct CombatFighterFrame
@@ -908,7 +912,7 @@ namespace Rococo::Animatrix
 		char attackSpot[24] = { 0 };
 		char gazeSpot[24] = { 0 };
 		char attackResult[32] = { 0 };
-		char lastEvent[32] = { 0 };
+		char lastEvent[96] = { 0 };          // As long as the stage's own, so "Fighter 1 hit the dummy: Abdomen" is kept whole
 		char intention[48] = { 0 };
 
 		// Pose diagnostics, recorded so a single-frame pose jump can be traced to the pose path, the IK layer and the handoff blend.

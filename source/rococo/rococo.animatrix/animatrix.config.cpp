@@ -2366,6 +2366,7 @@ namespace
 			else if (Eq(name, "BrakeWidth")) k.brakeWidth = max(0.0f, GetFloat(a));
 			else if (Eq(name, "MinStandOff")) k.minStandOff = max(0.3f, GetFloat(a));
 			else if (Eq(name, "MaxAimShift")) k.maxAimShift = max(0.0f, GetFloat(a));
+			else if (Eq(name, "ThrustMaxAimShift")) k.thrustMaxAimShift = max(0.0f, GetFloat(a));
 			else if (Eq(name, "CentreOfMassHeight")) k.centreOfMassHeight = max(0.1f, GetFloat(a));
 			else if (Eq(name, "SupportAhead")) k.supportAhead = max(0.01f, GetFloat(a));
 			else ThrowUnknown(d, a);

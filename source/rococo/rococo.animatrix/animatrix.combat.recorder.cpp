@@ -1406,6 +1406,10 @@ namespace Rococo::Animatrix
 							b.AddAtomicAttribute("SweepTest", rs.sweepTest);
 							AppendFloatAttr(b, "SweepFraction", rs.sweepFraction);
 							b.AddAtomicAttribute("SweepMissedInstant", rs.sweepMissedInstant);
+							AppendFloatAttr(b, "AimTargetZ", rs.aimTargetZ);
+							AppendFloatAttr(b, "AimCarryComp", rs.aimCarryComp);
+							AppendFloatAttr(b, "AimWeight", rs.aimWeight);
+							AppendFloatAttr(b, "AimTipGap", rs.aimTipGap);
 					}
 
 					if (bonePoses && nBones > 0)
@@ -1870,6 +1874,10 @@ namespace Rococo::Animatrix
 											rs.sweepTest = ParseIntAttr(pdir, "SweepTest", 0);
 											rs.sweepFraction = ParseFloatAttr(pdir, "SweepFraction", 1.0f);
 											rs.sweepMissedInstant = ParseIntAttr(pdir, "SweepMissedInstant", 0);
+											rs.aimTargetZ = ParseFloatAttr(pdir, "AimTargetZ", 0.0f);
+											rs.aimCarryComp = ParseFloatAttr(pdir, "AimCarryComp", 0.0f);
+											rs.aimWeight = ParseFloatAttr(pdir, "AimWeight", 0.0f);
+											rs.aimTipGap = ParseFloatAttr(pdir, "AimTipGap", -1.0f);
 									}
 
 									if (nBones > 0)

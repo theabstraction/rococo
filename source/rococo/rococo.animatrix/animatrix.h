@@ -1348,7 +1348,7 @@ namespace Rococo::Animatrix
 		char attackSpot[32] = { 0 };
 		char gazeSpot[32] = { 0 };
 		char attackResult[48] = { 0 };
-		char lastEvent[48] = { 0 };
+		char lastEvent[96] = { 0 };
 		char intention[64] = { 0 };
 		char moveName[32] = { 0 };
 		char aiSummary[160] = { 0 };

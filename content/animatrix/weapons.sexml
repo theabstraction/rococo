@@ -397,6 +397,7 @@
 	(BrakeWidth 0.05)
 	(MinStandOff 1.0)         // She never comes closer to the dummy's post than this
 	(MaxAimShift 0.18)        // Metres the strike is moved towards the live spot
+	(ThrustMaxAimShift 0.38)  // The same for an armed thrust, which may also have to make up the dip of her lunge and brake, metres
 	(CentreOfMassHeight 0.95) // For the balance limit of the brake: g times SupportAhead over this
 	(SupportAhead 0.32)
 )

@@ -425,6 +425,7 @@ namespace Rococo::Dolls::Weapons
 		float brakeWidth = 0.05f;        // Her feet go this much wider to brace
 		float minStandOff = 1.0f;        // The closest she goes to the dummy's post, metres
 		float maxAimShift = 0.18f;       // The most the strike is raised, lowered or moved aside to meet its spot, metres
+		float thrustMaxAimShift = 0.38f; // The same for an armed thrust, which may also have to make up the dip of her lunge and brake, metres
 		float centreOfMassHeight = 0.95f; // For the limit of her braking (Maths::Physics::GetMaxBalancedAcceleration)
 		float supportAhead = 0.32f;      // From her centre of mass to the toes of her lead foot as she brakes
 	};

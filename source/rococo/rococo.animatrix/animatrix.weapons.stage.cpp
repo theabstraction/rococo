@@ -974,6 +974,8 @@ namespace
 		float aggression = -1;      // Set by the panel, kept when the scene is built again. Below 0 is the weapons file's
 		float targetDistance = 0;
 		Vec3 aimShift{ 0, 0, 0 };
+		float aimCarryApplied = 0.0f;    // Metres the armed aim raised (+) or lowered (-) the weapon this frame to make up the footwork's dip, as applied
+		float aimWeightApplied = 0.0f;   // 0 to 1: how far the aim correction has come in this frame
 
 		// Unarmed attack choice and punch tracking
 		int32 unarmedRoomProfile = -1;          // The attack she is stepping back to make room for, or -1
@@ -1565,6 +1567,22 @@ namespace
 			out.sweepTest = sweepTest;
 			out.sweepFraction = sweepFraction;
 			out.sweepMissedInstant = sweepMissedInstant;
+			out.aimCarryComp = aimCarryApplied;
+			out.aimWeight = aimWeightApplied;
+			out.aimTargetZ = 0.0f;
+			out.aimTipGap = -1.0f;
+			auto* aimTarget = Target();
+			Combat::VulnerableSpot aimSpot;
+			if (isAttacking && aimTarget && aimTarget->TryGetSpot(attackSpot, OUT aimSpot))
+			{
+				out.aimTargetZ = aimSpot.worldPosition.z;
+				auto* logWeapon = HeldWeapon();
+				if (logWeapon && hasWeaponWorld)
+				{
+					Vec3 logTip = WeaponPointAt(*logWeapon, weaponWorld, logWeapon->length);
+					out.aimTipGap = Length(logTip - aimSpot.worldPosition);
+				}
+			}
 			auto skeleton = API::ForISkeletonComponent::Get(bodyId);
 			auto* pose = skeleton ? skeleton->DollPose() : nullptr;
 			const Matrix4x4& body = ff.bodyToWorld;
@@ -7313,6 +7331,31 @@ namespace
 			return distance <= reach + Weapons().attack.balance.rangeTolerance + max(0.0f, extraTravel);
 		}
 
+		// How far the aim correction has come in, 0 to 1: it grows from the start of the swing to the Strike key, stays full to the end of the swing,
+		// and goes back to 0 over the recovery, so the strike is fully aimed when it lands rather than only at the end of the swing
+		float StrikeAimWeight() const
+		{
+			auto* swing = Swing();
+			if (!isSwinging || !swing) return 0.0f;
+			float approachSeconds = hasSwingFrom ? max(0.0f, swing->approach) : 0.0f;
+			float strikeKey = 0.5f * max(0.0f, swing->duration);
+			for (int32 i = 0; i < profileCount; i++)
+			{
+				if (attackProfiles[i].id == swingChoice)
+				{
+					strikeKey = strikeKeyTimes[i];
+					break;
+				}
+			}
+			float strikeAt = approachSeconds + max(0.0f, strikeKey);
+			float end = approachSeconds + max(0.0f, swing->duration);
+			float recovery = max(0.001f, swing->recovery);
+			float f = 1.0f;
+			if (swingSeconds < strikeAt) f = strikeAt > 1.0e-4f ? swingSeconds / strikeAt : 1.0f;
+			else if (swingSeconds >= end) f = 1.0f - (swingSeconds - end) / recovery;
+			return Maths::SmoothStep01(clamp(f, 0.0f, 1.0f));
+		}
+
 		// While the attack is under way: the distance is closed by the approach, braking before range, then the entry is launched, and the strike is aimed at the live spot
 		void AdvanceAttack(float dt)
 		{
@@ -7334,9 +7377,11 @@ namespace
 			}
 			else
 			{
-				// The strike meets the spot: raised, lowered or moved aside by at most MaxAimShift, live as the dummy moves
+				// The strike meets the spot: raised, lowered or moved aside by at most MaxAimShift, live as the dummy moves.
+				// An armed thrust may move further, by ThrustMaxAimShift, as it also makes up the dip of her lunge and brake when posed
 				Vec3 strike = strikePoints[attackProfile];
-				float most = Weapons().attack.maxAimShift;
+				bool armedThrust = !IsUnarmed() && attackProfile < profileCount && attackProfiles[attackProfile].kind == Combat::EAttackKind::Thrust;
+				float most = armedThrust ? Weapons().attack.thrustMaxAimShift : Weapons().attack.maxAimShift;
 				aimShift = Vec3{ 0, clamp(spot.worldPosition.y - strike.y, -most, most), clamp(spot.worldPosition.z - strike.z, -most, most) };
 			}
 
@@ -10724,7 +10769,33 @@ namespace
 			// The AI mode carries her body and the weapon's intention by the footwork, turns her hips against the swing and shifts her pelvis over her feet
 			Vec3 carry = IsAIOn() ? footPose.bodyShift : Vec3{ 0, 0, 0 };
 			carry.z += WornHeelBodyRise();
-			Vec3 aim = isAttacking && isAttackLaunched ? aimShift * swingExtension : Vec3{ 0, 0, 0 };
+			Vec3 aim{ 0, 0, 0 };
+			aimCarryApplied = 0.0f;
+			aimWeightApplied = 0.0f;
+			auto* aimSwing = Swing();
+			bool armedAim = isAttacking && isAttackLaunched && !IsUnarmed() && !isCrosspieceJab && aimSwing;
+			bool thrustAim = armedAim && aimSwing->kind == Combat::EAttackKind::Thrust && !aimSwing->buttStrike;
+			if (isAttacking && isAttackLaunched)
+			{
+				if (armedAim)
+				{
+					// An armed strike is aimed in full by its Strike key, and makes up the lowering of the footwork's body shift, which carries the weapon down with her
+					float w = StrikeAimWeight();
+					aimWeightApplied = w;
+					aim = aimShift * w;
+					float comp = IsAIOn() ? -footPose.bodyShift.z * w : 0.0f;
+					float most = thrustAim || aimSwing->kind == Combat::EAttackKind::Thrust ? Weapons().attack.thrustMaxAimShift : Weapons().attack.maxAimShift;
+					float wantedZ = aim.z + comp;
+					aim.y = clamp(aim.y, -most, most);
+					aim.z = clamp(wantedZ, -most, most);
+					aimCarryApplied = comp - (wantedZ - aim.z);
+				}
+				else
+				{
+					aim = aimShift * swingExtension;
+					aimWeightApplied = swingExtension;
+				}
+			}
 			TrackPunchSpot(dt);
 			AdvanceOneTwo(dt);
 			unarmedState = ComputeUnarmedStrikeState(carry, aim);
@@ -10813,11 +10884,33 @@ namespace
 				Maths::Physics::StepDampedSpring(weaponRecoilOffset.y, weaponRecoilVelocity.y, 0.0f, 6.0f, 0.85f, 0.0f, dt);
 				Maths::Physics::StepDampedSpring(weaponRecoilOffset.z, weaponRecoilVelocity.z, 0.0f, 6.0f, 0.85f, 0.0f, dt);
 			}
-			weaponFrame = Matrix4x4::Translate(carry + aim) * WeaponPoseMatrix(weaponPose);
+			// A thrust raises the hand only part of the way and turns the blade about the grip for the rest, so the point goes to the spot
+			constexpr float THRUST_HAND_AIM_SHARE = 0.5f; // Share of a thrust's aim correction taken by moving the hand; the blade turns about the grip for the rest
+			Vec3 handAim = thrustAim ? aim * THRUST_HAND_AIM_SHARE : aim;
+			weaponFrame = Matrix4x4::Translate(carry + handAim) * WeaponPoseMatrix(weaponPose);
 			// A weapon strike whose target is further than its authored strike, but within her arms' reach, is carried forward to meet it,
 			// as far as her arms allow, in step with the swing. BringGripsWithinReach still holds it back if a grip would leave its arm
 			float reachCarry = StrikeReachCarry();
 			if (reachCarry != 0.0f) weaponFrame.SetPosition(weaponFrame.GetPosition() + Vec3{ reachCarry, 0.0f, 0.0f });
+			if (thrustAim && LengthSq(aim) > 1.0e-8f)
+			{
+				auto* aimWeapon = HeldWeapon();
+				if (aimWeapon)
+				{
+					Vec3 hold = weaponFrame.GetPosition();
+					Vec3 bladeDir = NormalizeOr(Maths::GetColumn(weaponFrame, 2), Vec3{ 1, 0, 0 });
+					float tipAlong = aimWeapon->length - WeaponHoldAlong(*aimWeapon); // Metres from the hold to the point
+					Vec3 tip = hold + bladeDir * tipAlong;
+					Vec3 wantedTip = tip + aim * (1.0f - THRUST_HAND_AIM_SHARE);
+					Vec3 wantedDir = wantedTip - hold;
+					if (tipAlong > 1.0e-3f && LengthSq(wantedDir) > 1.0e-8f)
+					{
+						wantedDir = NormalizeOr(wantedDir, bladeDir);
+						weaponFrame = Maths::Kinematics::RotationBetween(bladeDir, wantedDir) * weaponFrame;
+						weaponFrame.SetPosition(hold);
+					}
+				}
+			}
 			pose->ClearIKCorrections();
 			poseLogIKClearCount++;
 			PoseBody(0.0f, model, true);
