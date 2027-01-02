@@ -487,6 +487,14 @@ namespace
 		float rearFootHeld = 0;     // How far the rear foot stays forward of the stance, metres, after a rear-hand strike brought it up level with the lead foot
 		float rearFootReturn = 0;   // The held advance being eased back to the stance, metres
 		float rearFootReturnSeconds = 0; // Time into that return
+		// The rear foot's follow of a long armed lunge, made as lifted steps instead of a drag
+		float rearFollowHeld = 0.0f;       // How far the rear foot is forward of its anchored place, metres
+		float rearFollowFrom = 0.0f;       // Where the current step started, metres
+		float rearFollowClock = 0.0f;      // Seconds into the current step
+		float rearFollowLift = 0.0f;       // How high the rear foot is lifted in its step, metres
+		float rearFollowPhase = 0.0f;      // 0 to 1 through the current step
+		float rearFollowStride = 0.0f;     // Length of the current or latest step, metres
+		bool rearFollowStepping = false;   // The rear foot is in a follow or return step
 		float rearStrikeAdvance = 0; // How far a rear-hand strike under way brings the rear foot forward, metres, to level with the lead foot
 		bool jabFromParallelFeet = false; // The jab under way started with the feet near parallel, after a rear-hand strike
 		float rearFootHoldSeconds = 0; // How long the rear foot has stayed forward since its strike ended, waiting for the follow-up jab
@@ -1365,6 +1373,12 @@ namespace
 					if (isStaffLungeStep && lead && lungeLeadLift > 0.0f)
 					{
 						swinging = true;
+					}
+					if (!lead && rearFollowStepping)
+					{
+						swinging = true;
+						stepPhase = rearFollowPhase;
+						r.stride[i] = rearFollowStride;
 					}
 				}
 				const bool planted = validFoot && !down && !swinging;
@@ -9069,6 +9083,60 @@ namespace
 				if (forward > maxForward) rearLungeFollow = forward - maxForward;
 			}
 
+			// A planted rear foot stays where it is. When the split asks it to move, it steps there with a lift,
+			// forward after the lead foot's lunge and back as the lead foot returns, instead of being dragged
+			{
+				constexpr float REAR_FOLLOW_STEP_SECONDS = 0.30f;   // Length of one follow or return step, about a footwork step
+				constexpr float REAR_FOLLOW_STEP_METRES = 0.003f;   // A planted foot moves less than this, metres
+				constexpr float REAR_FOLLOW_LIFT_SCALE = 1.5f;      // Of the footwork step lift, as the lead foot of a lunge
+				const float wanted = max(0.0f, rearLungeFollow);
+				const bool advanceClock = !preview && dt > 0.0f;
+				if (!rearFollowStepping && fabsf(wanted - rearFollowHeld) > REAR_FOLLOW_STEP_METRES)
+				{
+					rearFollowStepping = true;
+					rearFollowFrom = rearFollowHeld;
+					rearFollowClock = 0.0f;
+					rearFollowStride = fabsf(wanted - rearFollowHeld);
+				}
+				if (rearFollowStepping && advanceClock)
+				{
+					rearFollowClock += dt;
+				}
+				if (rearFollowStepping)
+				{
+					float t = clamp(rearFollowClock / REAR_FOLLOW_STEP_SECONDS, 0.0f, 1.0f);
+					rearFollowPhase = t;
+					rearFollowStride = max(rearFollowStride, fabsf(wanted - rearFollowFrom));
+					if (t >= 1.0f && fabsf(wanted - rearFollowHeld) > REAR_FOLLOW_STEP_METRES)
+					{
+						// The target is still moving: stay in the air and keep closing on it, and do not land short of it
+						if (advanceClock)
+						{
+							rearFollowHeld += (wanted - rearFollowHeld) * 0.35f;
+						}
+						rearFollowLift = REAR_FOLLOW_LIFT_SCALE * max(0.0f, Weapons().footwork.stepLift);
+						rearFollowPhase = 0.5f;
+					}
+					else
+					{
+						rearFollowHeld = rearFollowFrom + (wanted - rearFollowFrom) * Maths::SmoothStep01(t);
+						rearFollowLift = REAR_FOLLOW_LIFT_SCALE * max(0.0f, Weapons().footwork.stepLift) * sinf(3.14159265f * t);
+						if (t >= 1.0f)
+						{
+							rearFollowHeld = wanted;
+							rearFollowLift = 0.0f;
+							rearFollowStepping = false;
+							rearFollowPhase = 1.0f;
+						}
+					}
+				}
+				else
+				{
+					rearFollowLift = 0.0f;
+				}
+				rearLungeFollow = rearFollowHeld;
+			}
+
 			cstr legs[2] = { doll.leftLeg.c_str(), doll.rightLeg.c_str() };
 			for (int32 i = 0; i < 2; i++)
 			{
@@ -9113,6 +9181,7 @@ namespace
 					ankle.z += shift.z + (isHeeled ? 0.0f : footPose.heelLift);
 				}
 				if (isRearLeg && rearLungeFollow > 0.0f) ankle.x += rearLungeFollow;
+				if (isRearLeg && rearFollowLift > 0.0f) ankle.z += rearFollowLift;
 				bool isKickingLeg = !useLowKickKF && unarmedState.isActive && unarmedState.kickLeg == i && unarmedState.kickWeight > 1.0e-4f;
 				float localFootPitch = footPitch;
 				Vec3 pole{ 0, 0, 0 };
