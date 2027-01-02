@@ -1327,6 +1327,14 @@ namespace Rococo::Animatrix
 					FormatVec3Attr(b, "IKHandR", ff.handTargetValid[1] ? ff.handTarget[1] : Vec3{ 0.0f, 0.0f, 0.0f });
 					FormatVec3Attr(b, "ElbowPoleL", ff.elbowPole[0]);
 					FormatVec3Attr(b, "ElbowPoleR", ff.elbowPole[1]);
+					AppendFloatAttr(b, "BustPenUpperL", ff.bustPenUpper[0]);
+					AppendFloatAttr(b, "BustPenUpperR", ff.bustPenUpper[1]);
+					AppendFloatAttr(b, "BustPenForeL", ff.bustPenFore[0]);
+					AppendFloatAttr(b, "BustPenForeR", ff.bustPenFore[1]);
+					AppendFloatAttr(b, "BustElbowFlareL", ff.bustFlare[0] * 57.29578f);
+					AppendFloatAttr(b, "BustElbowFlareR", ff.bustFlare[1] * 57.29578f);
+					AppendFloatAttr(b, "BustPenUpperAfterL", ff.bustPenUpperAfter[0]);
+					AppendFloatAttr(b, "BustPenUpperAfterR", ff.bustPenUpperAfter[1]);
 					if (ff.handStagesLogged || ff.unarmedMotionLogged)
 					{
 						FormatVec3Attr(b, "HTRawGuardL", ff.handRawGuard[0]);
@@ -1819,6 +1827,14 @@ namespace Rococo::Animatrix
 									ff.handSolved[1] = ParseVec3Attr(pdir, "HandSolvedR");
 									ff.elbowPole[0] = ParseVec3Attr(pdir, "ElbowPoleL");
 									ff.elbowPole[1] = ParseVec3Attr(pdir, "ElbowPoleR");
+									ff.bustPenUpper[0] = ParseFloatAttr(pdir, "BustPenUpperL", 0.0f);
+									ff.bustPenUpper[1] = ParseFloatAttr(pdir, "BustPenUpperR", 0.0f);
+									ff.bustPenFore[0] = ParseFloatAttr(pdir, "BustPenForeL", 0.0f);
+									ff.bustPenFore[1] = ParseFloatAttr(pdir, "BustPenForeR", 0.0f);
+									ff.bustFlare[0] = ParseFloatAttr(pdir, "BustElbowFlareL", 0.0f) * 0.017453293f;
+									ff.bustFlare[1] = ParseFloatAttr(pdir, "BustElbowFlareR", 0.0f) * 0.017453293f;
+									ff.bustPenUpperAfter[0] = ParseFloatAttr(pdir, "BustPenUpperAfterL", 0.0f);
+									ff.bustPenUpperAfter[1] = ParseFloatAttr(pdir, "BustPenUpperAfterR", 0.0f);
 									ff.handRawGuard[0] = ParseVec3Attr(pdir, "HTRawGuardL");
 									ff.handRawGuard[1] = ParseVec3Attr(pdir, "HTRawGuardR");
 									ff.handAfterTwitch[0] = ParseVec3Attr(pdir, "HTAfterTwitchL");

@@ -1137,6 +1137,15 @@ namespace
 		int32 unarmedPoleMode[2] = { 0, 0 };       // Specialised poles of each unarmed arm last frame: 1 punch, 2 uppercut, 4 defensive, 8 kick. 0 is guard
 		float unarmedPoleBlendLeft[2] = { 0.0f, 0.0f }; // Seconds left in each arm's handover between elbow poles
 		bool hasUnarmedPole[2] = { false, false }; // Each unarmed arm has a previous elbow direction to blend from
+		// Upper arm out of the bust. The flare is the angle, radians, that each elbow is swung outward about the shoulder-to-hand line, eased over frames
+		float bustFlare[2] = { 0.0f, 0.0f };
+		float bustPoseDt = 0.0f;                  // Seconds of the pose being drawn. 0 for a snapped or preview pose, which does not advance the flare
+		bool bustFlareApplied[2] = { false, false }; // Each arm's elbow was already flared in this pose. A weapon adjustment re-poses the arms without clearing IK, and must not flare twice
+		std::vector<Matrix4x4> bustSolveWorld;    // Scratch bone transforms for the flare solve, kept to avoid allocating each frame
+		float poseLogBustPenUpper[2] = { 0.0f, 0.0f };      // Metres the upper arm flesh of each arm was inside either breast before the bust correction
+		float poseLogBustPenFore[2] = { 0.0f, 0.0f };       // Metres the forearm or hand bone of each arm was inside either breast before the bust correction
+		float poseLogBustFlare[2] = { 0.0f, 0.0f };         // Radians of outward elbow flare applied to each arm this frame
+		float poseLogBustPenUpperAfter[2] = { 0.0f, 0.0f }; // Metres the upper arm flesh of each arm was still inside either breast after the correction
 		bool poseLogGripClamp = false;   // A grip reach clamp or the grip enforcement moved the weapon or a gripping hand this frame
 		float poseLogSpreadPull = 0.0f;  // Metres the velocity spread held the drawn weapon back from its target this frame
 		// Hard hand-target stages for the combat log, model space, left then right. They never change the pose
@@ -3948,6 +3957,13 @@ namespace
 			poseLogHandTargetValid[1] = false;
 			poseLogElbowPole[0] = Vec3{ 0.0f, 0.0f, 0.0f };
 			poseLogElbowPole[1] = Vec3{ 0.0f, 0.0f, 0.0f };
+			for (int32 i = 0; i < 2; i++)
+			{
+				poseLogBustPenUpper[i] = 0.0f;
+				poseLogBustPenFore[i] = 0.0f;
+				poseLogBustFlare[i] = 0.0f;
+				poseLogBustPenUpperAfter[i] = 0.0f;
+			}
 			poseLogStagesValid[0] = false;
 			poseLogStagesValid[1] = false;
 			poseLogGripClamp = false;
@@ -11179,6 +11195,9 @@ namespace
 
 		void PoseDoll(float dt)
 		{
+			bustPoseDt = dt;
+			bustFlareApplied[0] = false;
+			bustFlareApplied[1] = false;
 			UpdatePoseVariation(dt);
 			auto* pose = BodyPose();
 			auto* weapon = HeldWeapon();
@@ -14278,6 +14297,164 @@ namespace
 			SolveArmToHandPole(pose, arm, hand, BustElbowPole(pose, arm, forward, left, 1.0f));
 		}
 
+		// Distance, metres, from a point to this breast's box, in her forward, outward and up axes. Negative when the point is inside, and then it is minus the depth
+		float PointBustGap(cr_vec3 p, cr_vec3 pec, int32 breast, float scale, cr_vec3 forward, cr_vec3 left) const
+		{
+			constexpr float FRONT = 0.157f; // As PointBustDepth: the unmorphed MarySue breast box about the pec bone, as fractions of BreastScale
+			constexpr float BACK = 0.506f;
+			constexpr float OUTER = 0.202f;
+			constexpr float INNER = 0.513f;
+			constexpr float UP = 0.466f;
+			constexpr float DOWN = 0.533f;
+			if (scale < 0.04f) return 1.0e3f;
+			Vec3 v = p - pec;
+			float f = Dot(v, forward);
+			float outward = breast == 1 ? -Dot(v, left) : Dot(v, left);
+			float u = v.z;
+			float lo[3] = { -BACK * scale, -OUTER * scale, -DOWN * scale };
+			float hi[3] = { FRONT * scale, INNER * scale, UP * scale };
+			float c[3] = { f, outward, u };
+			float d2 = 0.0f;
+			bool inside = true;
+			for (int32 k = 0; k < 3; k++)
+			{
+				if (c[k] < lo[k]) { d2 += (lo[k] - c[k]) * (lo[k] - c[k]); inside = false; }
+				else if (c[k] > hi[k]) { d2 += (c[k] - hi[k]) * (c[k] - hi[k]); inside = false; }
+			}
+			if (!inside) return sqrtf(d2);
+			float depth = 1.0e3f;
+			for (int32 k = 0; k < 3; k++) depth = min(depth, min(c[k] - lo[k], hi[k] - c[k]));
+			return -depth;
+		}
+
+		// How far, metres, this arm's upper arm flesh is inside either breast: its flesh radius less the gap from the shoulder-to-elbow bone to the breast box.
+		// Zero or less when the flesh is clear. The shoulder end is left out, as the shoulder always sits beside the chest
+		float UpperArmBustPenetration(const Skinning::ISkeletonPose& pose, cr_vec3 shoulder, cr_vec3 elbow, cr_vec3 forward, cr_vec3 left) const
+		{
+			constexpr float UPPER_ARM_FLESH_RADIUS = 0.052f; // Metres, the median radius of MarySue's upper arm about its bone, measured from her mesh
+			constexpr int32 SAMPLES = 10;                    // Samples along the upper arm, from a tenth of the way down to the elbow
+			int32 nBones = pose.BoneCount();
+			float worst = -1.0e3f;
+			for (int32 breast = 0; breast < 2; breast++)
+			{
+				if (pecBones[breast] < 0 || pecBones[breast] >= nBones) continue;
+				float scale = BreastScale(pose, breast);
+				Vec3 pec = pose.GetBoneWorld(pecBones[breast]).GetPosition();
+				for (int32 k = 1; k <= SAMPLES; k++)
+				{
+					float t = (float)k / (float)SAMPLES;
+					Vec3 p = shoulder + (elbow - shoulder) * t;
+					worst = max(worst, UPPER_ARM_FLESH_RADIUS - PointBustGap(p, pec, breast, scale, forward, left));
+				}
+			}
+			return worst;
+		}
+
+		// How far, metres, this arm's upper arm bone is inside either breast box, the depth PointBustDepth gives. Zero when it is outside
+		float UpperArmBoneBustDepth(const Skinning::ISkeletonPose& pose, cr_vec3 shoulder, cr_vec3 elbow, cr_vec3 forward, cr_vec3 left) const
+		{
+			constexpr int32 SAMPLES = 10;
+			int32 nBones = pose.BoneCount();
+			float worst = 0.0f;
+			for (int32 breast = 0; breast < 2; breast++)
+			{
+				if (pecBones[breast] < 0 || pecBones[breast] >= nBones) continue;
+				float scale = BreastScale(pose, breast);
+				Vec3 pec = pose.GetBoneWorld(pecBones[breast]).GetPosition();
+				for (int32 k = 1; k <= SAMPLES; k++)
+				{
+					float t = (float)k / (float)SAMPLES;
+					worst = max(worst, PointBustDepth(shoulder + (elbow - shoulder) * t, pec, breast, scale, forward, left));
+				}
+			}
+			return worst;
+		}
+
+		// Turns a direction about a unit axis by an angle, radians
+		static Vec3 RotateAboutAxis(cr_vec3 v, cr_vec3 axis, float angle)
+		{
+			return v * cosf(angle) + Cross(axis, v) * sinf(angle) + axis * (Dot(axis, v) * (1.0f - cosf(angle)));
+		}
+
+		// SolveArmToHandPole without allocating: the scratch buffer is kept between calls
+		void SolveArmToHandPoleNoAlloc(Skinning::ISkeletonPose& pose, int32 arm, cr_m4x4 handInModel, cr_vec3 poleInModel)
+		{
+			const int32 chain[3] = { shoulderBones[arm], elbowBones[arm], handBones[arm] };
+			int32 nBones = pose.BoneCount();
+			if ((int32)bustSolveWorld.size() != nBones) bustSolveWorld.assign((size_t)nBones, Matrix4x4::Identity());
+			for (int32 b = 0; b < nBones; b++) bustSolveWorld[(size_t)b] = pose.GetBoneWorld(b);
+			SolveTwoBoneInWorld(pose, bustSolveWorld, chain[0], chain[1], chain[2], handInModel.GetPosition(), poleInModel, 1.0f);
+			Matrix4x4 wanted = handInModel;
+			wanted.SetPosition(bustSolveWorld[(size_t)chain[2]].GetPosition());
+			bustSolveWorld[(size_t)chain[2]] = wanted;
+			for (int32 k = 0; k < 3; k++)
+			{
+				int32 b = chain[k];
+				int32 parent = pose.Parent(b);
+				Matrix4x4 local = bustSolveWorld[(size_t)b];
+				if (parent >= 0 && parent < nBones) local = InvertMatrix(bustSolveWorld[(size_t)parent]) * bustSolveWorld[(size_t)b];
+				Matrix4x4 underlying = pose.GetBoneLocal(b);
+				if (fabsf(Determinant(underlying)) > 1.0e-12f) pose.SetIKCorrection(b, InvertMatrix(underlying) * local);
+			}
+		}
+
+		// Swings the elbow of one arm outward about the shoulder-to-hand line, keeping the hand where it is, so the upper arm leaves her breast.
+		// The flare is eased in and out over frames, and bounded. If no angle within the bound clears the breast, the best angle within it is taken
+		void FlareElbowOutOfBust(Skinning::ISkeletonPose& pose, int32 arm, cr_vec3 forward, cr_vec3 left)
+		{
+			constexpr float ALLOWED_OVERLAP = 0.015f;      // Metres of upper arm flesh inside a breast left alone, so light contact is not fought
+			constexpr float MAX_FLARE = 1.2217f;           // Radians, 70 degrees: the furthest the elbow is swung outward
+			constexpr int32 FLARE_STEPS = 7;               // Trial angles from none to the bound
+			constexpr float FLARE_RATE = 8.0f;             // Per second: how quickly the applied flare follows the wanted flare
+			constexpr float OUTWARD_PROBE = 0.0873f;       // Radians, 5 degrees, used to find which way round the arm is outward
+			const Vec3 zero{ 0.0f, 0.0f, 0.0f };
+			Vec3 shoulder = pose.GetBoneWorld(shoulderBones[arm]).GetPosition();
+			Vec3 elbow = pose.GetBoneWorld(elbowBones[arm]).GetPosition();
+			Vec3 hand = pose.GetBoneWorld(handBones[arm]).GetPosition();
+			Vec3 axis = NormalizeOr(hand - shoulder, zero);
+			Vec3 radial = elbow - shoulder;
+			radial = radial - axis * Dot(radial, axis);
+			float wanted = 0.0f;
+			if (LengthSq(axis) > 0.5f && LengthSq(radial) > 1.0e-6f)
+			{
+				radial = NormalizeOr(radial, zero);
+				Vec3 outward = arm == 0 ? left : left * -1.0f;
+				Vec3 probe = RotateAboutAxis(radial, axis, OUTWARD_PROBE);
+				float sign = Dot(probe - radial, outward) >= 0.0f ? 1.0f : -1.0f;
+				float bestPen = 1.0e3f;
+				for (int32 k = 0; k <= FLARE_STEPS; k++)
+				{
+					float angle = MAX_FLARE * (float)k / (float)FLARE_STEPS;
+					Vec3 trial = shoulder + RotateAboutAxis(elbow - shoulder, axis, sign * angle);
+					float pen = UpperArmBustPenetration(pose, shoulder, trial, forward, left);
+					if (pen < bestPen - 1.0e-4f)
+					{
+						bestPen = pen;
+						wanted = angle;
+					}
+					if (pen <= ALLOWED_OVERLAP) break;
+				}
+			}
+			float applied = bustFlare[arm];
+			if (bustPoseDt > 0.0f)
+			{
+				float fraction = Maths::Smoothing::GetEaseFraction(FLARE_RATE, bustPoseDt);
+				applied += (wanted - applied) * fraction;
+				if (fabsf(applied) < 1.0e-4f) applied = 0.0f;
+				bustFlare[arm] = applied;
+			}
+			poseLogBustFlare[arm] = applied;
+			if (applied > 1.0e-4f && LengthSq(axis) > 0.5f && LengthSq(radial) > 0.5f)
+			{
+				Vec3 outward = arm == 0 ? left : left * -1.0f;
+				Vec3 probe = RotateAboutAxis(radial, axis, OUTWARD_PROBE);
+				float sign = Dot(probe - radial, outward) >= 0.0f ? 1.0f : -1.0f;
+				Vec3 pole = (shoulder + hand) * 0.5f + RotateAboutAxis(radial, axis, sign * applied) * 0.3f;
+				Matrix4x4 handWorld = pose.GetBoneWorld(handBones[arm]);
+				SolveArmToHandPoleNoAlloc(pose, arm, handWorld, pole);
+			}
+		}
+
 		// Keeps both forearms and hands out of her morphed breasts. A gripping hand stays on the weapon: only the elbow is bent outward.
 		// A free hand is moved forward and out. Runs on the drawn pose, so a blend that cuts through the bust is corrected too
 		void KeepArmsOutOfBust(Skinning::ISkeletonPose& pose)
@@ -14289,11 +14466,19 @@ namespace
 			if (!BodyAxesInModel(pose, OUT forward, OUT left)) return;
 			auto* weapon = HeldWeapon();
 			constexpr float CLEAR = 0.018f; // Metres of forearm bone inside the breast box left alone, the contact of an unmorphed guard
+			// The upper arm is flared only when its bone is inside a breast box by more than this. In ordinary guards the upper arm bone passes
+			// beside or just inside the top of the breast box, by up to about 1.3 cm, while its flesh lies against the breast
+			constexpr float UPPER_BONE_CLEAR = 0.015f; // Metres of upper arm bone inside the breast box left alone
 			for (int32 arm = 0; arm < 2; arm++)
 			{
 				if (shoulderBones[arm] < 0 || elbowBones[arm] < 0 || handBones[arm] < 0) continue;
+				Vec3 shoulderNow = pose.GetBoneWorld(shoulderBones[arm]).GetPosition();
+				Vec3 elbowNow = pose.GetBoneWorld(elbowBones[arm]).GetPosition();
+				poseLogBustPenUpper[arm] = UpperArmBustPenetration(pose, shoulderNow, elbowNow, forward, left);
 				float before = ArmBustPenetration(pose, arm, forward, left);
-				if (before <= CLEAR) continue;
+				poseLogBustPenFore[arm] = before;
+				if (before > CLEAR)
+				{
 				bool gripping = weapon && IsGrippingArm(pose, *weapon, arm);
 				if (!gripping) PushFreeHandOutOfBust(pose, arm, forward, left, before);
 				for (int32 pass = 0; pass < 3; pass++)
@@ -14309,6 +14494,33 @@ namespace
 						hand.SetPosition(hand.GetPosition() + forward * 0.025f + outward * 0.035f);
 						SolveArmToHandPole(pose, arm, hand, BustElbowPole(pose, arm, forward, left, 1.4f + 0.4f * (float)pass));
 					}
+				}
+				}
+
+				// Then swing the elbow outward if the upper arm bone goes into a breast, keeping the hand where the forearm correction left it
+				shoulderNow = pose.GetBoneWorld(shoulderBones[arm]).GetPosition();
+				elbowNow = pose.GetBoneWorld(elbowBones[arm]).GetPosition();
+				if (bustFlareApplied[arm])
+				{
+					// Already flared in this pose: keep that flare and report it
+					poseLogBustFlare[arm] = bustFlare[arm];
+				}
+				else if (UpperArmBoneBustDepth(pose, shoulderNow, elbowNow, forward, left) > UPPER_BONE_CLEAR || bustFlare[arm] > 0.0f)
+				{
+					FlareElbowOutOfBust(pose, arm, forward, left);
+					bustFlareApplied[arm] = true;
+				}
+				else
+				{
+					poseLogBustFlare[arm] = 0.0f;
+				}
+				shoulderNow = pose.GetBoneWorld(shoulderBones[arm]).GetPosition();
+				elbowNow = pose.GetBoneWorld(elbowBones[arm]).GetPosition();
+				poseLogBustPenUpperAfter[arm] = UpperArmBustPenetration(pose, shoulderNow, elbowNow, forward, left);
+				if (poseLogHandTargetValid[arm])
+				{
+					Vec3 handNow = pose.GetBoneWorld(handBones[arm]).GetPosition();
+					poseLogElbowPole[arm] = ArmPoleDirection(shoulderNow, handNow, elbowNow);
 				}
 			}
 		}
@@ -18476,6 +18688,10 @@ namespace
 				ff.handTarget[i] = poseLogHandTarget[i];
 				ff.handTargetValid[i] = poseLogHandTargetValid[i] ? 1 : 0;
 				ff.elbowPole[i] = poseLogElbowPole[i];
+				ff.bustPenUpper[i] = poseLogBustPenUpper[i];
+				ff.bustPenFore[i] = poseLogBustPenFore[i];
+				ff.bustFlare[i] = poseLogBustFlare[i];
+				ff.bustPenUpperAfter[i] = poseLogBustPenUpperAfter[i];
 				if (pose && handBones[i] >= 0 && handBones[i] < pose->BoneCount())
 				{
 					ff.handSolved[i] = (lastModel * pose->GetBoneWorld(handBones[i])).GetPosition();

@@ -1035,6 +1035,10 @@ namespace Rococo::Animatrix
 		Vec3 comboCrossAim{ 0, 0, 0 };       // Intended cross target, facing space
 		Vec3 handSolved[2] = { Vec3{ 0.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 0.0f } }; // Where each hand bone was drawn, model space
 		Vec3 elbowPole[2] = { Vec3{ 0.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 0.0f } }; // Unit direction of the elbow pole given to IK, across the shoulder-to-hand line, model space
+		float bustPenUpper[2] = { 0.0f, 0.0f };      // Metres the upper arm flesh, left then right, was inside either breast before the bust correction
+		float bustPenFore[2] = { 0.0f, 0.0f };       // Metres the forearm or hand bone, left then right, was inside either breast before the bust correction
+		float bustFlare[2] = { 0.0f, 0.0f };         // Radians each elbow, left then right, was swung outward about the shoulder-to-hand line to take the upper arm out of the bust
+		float bustPenUpperAfter[2] = { 0.0f, 0.0f }; // Metres the upper arm flesh, left then right, was still inside either breast after the bust correction
 		CombatRootShift rootShift;
 	};
 
