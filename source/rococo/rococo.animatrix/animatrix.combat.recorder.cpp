@@ -1403,6 +1403,9 @@ namespace Rococo::Animatrix
 							AppendFloatAttr(b, FOOT_ATTRIBUTES[k][5], rs.footStride[k]);
 						}
 						AppendFloatAttr(b, "RootFeetGap", rs.feetGap);
+							b.AddAtomicAttribute("SweepTest", rs.sweepTest);
+							AppendFloatAttr(b, "SweepFraction", rs.sweepFraction);
+							b.AddAtomicAttribute("SweepMissedInstant", rs.sweepMissedInstant);
 					}
 
 					if (bonePoses && nBones > 0)
@@ -1864,6 +1867,9 @@ namespace Rococo::Animatrix
 											rs.footStride[k] = ParseFloatAttr(pdir, FOOT_ATTRIBUTES[k][5], 0.0f);
 										}
 										rs.feetGap = ParseFloatAttr(pdir, "RootFeetGap", 0.0f);
+											rs.sweepTest = ParseIntAttr(pdir, "SweepTest", 0);
+											rs.sweepFraction = ParseFloatAttr(pdir, "SweepFraction", 1.0f);
+											rs.sweepMissedInstant = ParseIntAttr(pdir, "SweepMissedInstant", 0);
 									}
 
 									if (nBones > 0)

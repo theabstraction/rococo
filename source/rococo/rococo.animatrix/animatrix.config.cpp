@@ -2356,6 +2356,7 @@ namespace
 			else if (Eq(name, "LungeCrouch")) k.lungeCrouch = max(0.0f, GetFloat(a));
 			else if (Eq(name, "LungeLean")) k.lungeLean = GetDegrees(a);
 			else if (Eq(name, "LungeBodyShare")) k.lungeBodyShare = clamp(GetFloat(a), 0.0f, 1.0f);
+			else if (Eq(name, "LungePlantHoldSeconds")) k.lungePlantHoldSeconds = clamp(GetFloat(a), 0.0f, 1.0f);
 			else if (Eq(name, "StepBodyShare")) k.stepBodyShare = clamp(GetFloat(a), 0.0f, 1.0f);
 			else if (Eq(name, "ChargeStepSeconds")) k.chargeStepSeconds = max(0.08f, GetFloat(a));
 			else if (Eq(name, "ChargeStepLift")) k.chargeStepLift = max(0.0f, GetFloat(a));

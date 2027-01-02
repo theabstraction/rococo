@@ -307,19 +307,29 @@ namespace
 			}
 			else
 			{
-				// The lunge: out with the lead foot over the strike, the rear foot anchored, and back to guard over the recovery
+				// The lunge: out with the lead foot over the strike, the rear foot anchored, a plant at full extension through the follow-through,
+				// then a lifted step back whose length sets its time, and her body comes back with that step
 				float outT = clamp((c - 0.1f * T) / (0.9f * T), 0.0f, 1.0f);
-				float backT = clamp((c - T) / R, 0.0f, 1.0f);
+				float hold = max(0.0f, attack.lungePlantHoldSeconds);
+				constexpr float LUNGE_RETURN_METRES_PER_SECOND = 3.5f; // A 1.2 m return takes about 0.34 s, a step rather than a glide over the whole recovery
+				constexpr float LUNGE_RETURN_MIN_SECONDS = 0.22f;
+				constexpr float LUNGE_RETURN_MAX_SECONDS = 0.42f;
+				float returnSeconds = clamp(m / LUNGE_RETURN_METRES_PER_SECOND, LUNGE_RETURN_MIN_SECONDS, LUNGE_RETURN_MAX_SECONDS);
+				float backStart = T + hold;
+				float backT = clamp((c - backStart) / returnSeconds, 0.0f, 1.0f);
 				float extension = Maths::SmoothStep01(outT) * (1.0f - Maths::SmoothStep01(backT));
 				leadX = leadAt + m * extension;
-				leadLift = 1.5f * lift * (c < T ? Hump(outT) : Hump(backT));
+				if (c < T) leadLift = 1.5f * lift * Hump(outT);
+				else if (c < backStart) leadLift = 0.0f;
+				else leadLift = max(1.5f * lift, max(0.0f, attack.chargeStepLift)) * Hump(backT);
 				bodyX = travel + m * clamp(attack.lungeBodyShare, 0.0f, 1.0f) * extension;
 				dip += max(0.0f, attack.lungeCrouch) * extension;
 				leanDegrees += attack.lungeLean.degrees * extension;
-				if (c >= T + R)
+				if (c >= backStart + returnSeconds)
 				{
 					leadX = leadAt;
 					bodyX = travel;
+					leadLift = 0.0f;
 					isEntering = false;
 				}
 			}
@@ -549,9 +559,24 @@ namespace
 				}
 				else if (c > 0.1f * T && fabsf(entryMetres) > 0.0f)
 				{
-					pose.logSwinging[0] = true;
-					pose.logStepPhase[0] = c < T ? clamp((c - 0.1f * T) / (0.9f * T), 0.0f, 1.0f) : clamp((c - T) / recoverySeconds, 0.0f, 1.0f);
-					pose.logStride[0] = fabsf(entryMetres);
+					float hold = max(0.0f, attack.lungePlantHoldSeconds);
+					constexpr float LUNGE_RETURN_METRES_PER_SECOND = 3.5f;
+					constexpr float LUNGE_RETURN_MIN_SECONDS = 0.22f;
+					constexpr float LUNGE_RETURN_MAX_SECONDS = 0.42f;
+					float returnSeconds = clamp(fabsf(entryMetres) / LUNGE_RETURN_METRES_PER_SECOND, LUNGE_RETURN_MIN_SECONDS, LUNGE_RETURN_MAX_SECONDS);
+					float backStart = T + hold;
+					if (c < T)
+					{
+						pose.logSwinging[0] = true;
+						pose.logStepPhase[0] = clamp((c - 0.1f * T) / (0.9f * T), 0.0f, 1.0f);
+						pose.logStride[0] = fabsf(entryMetres);
+					}
+					else if (c >= backStart && c < backStart + returnSeconds)
+					{
+						pose.logSwinging[0] = true;
+						pose.logStepPhase[0] = clamp((c - backStart) / returnSeconds, 0.0f, 1.0f);
+						pose.logStride[0] = fabsf(entryMetres);
+					}
 				}
 			}
 			if ((logMove == EFighterMove::Advance || logMove == EFighterMove::Retreat) && move != EFighterMove::Hold)

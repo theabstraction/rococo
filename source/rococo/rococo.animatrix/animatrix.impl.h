@@ -844,6 +844,9 @@ namespace Rococo::Animatrix
 		float footPhase[2] = {};
 		float footStride[2] = {};           // Length of the current or latest step of that foot, metres
 		float feetGap = 0;                   // Horizontal distance between the drawn feet, metres
+		int32 sweepTest = 0;                 // 0 none, 1 dummy spot, 2 body, 3 blade, 4 fist or kick
+		float sweepFraction = 1.0f;          // Contact time between the previous frame and this one
+		int32 sweepMissedInstant = 0;        // 1 if the sweep hit and the current-frame test would have missed
 	};
 
 	struct CombatFighterFrame

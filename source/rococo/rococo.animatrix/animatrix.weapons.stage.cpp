@@ -138,6 +138,266 @@ namespace
 	constexpr float FREE_CAMERA_PITCH_LIMIT_DEGREES = 89.0f; // The free camera looks up or down to within a degree of straight up or down
 	constexpr float VOLUMES_TRANSPARENCY = 0.65f;
 	constexpr int32 MAX_CONTACTS = 16;
+
+	// Swept contact between frames. A blade segment from (a0, b0) to (a1, b1) sweeps a quad, split into two triangles.
+	struct SweepHit
+	{
+		bool hit = false;
+		float fraction = 1.0f;     // 0 at the previous frame, 1 at the current frame
+		float gap = 1.0e9f;        // Closest gap over the sweep, metres, negative when overlapping
+		Vec3 point{ 0, 0, 0 };     // On the striking segment, at the contact fraction
+		Vec3 other{ 0, 0, 0 };     // On the target
+	};
+
+	bool SegmentHitsTriangle(cr_vec3 p, cr_vec3 q, cr_vec3 a, cr_vec3 b, cr_vec3 c, OUT float& tHit, OUT Vec3& point)
+	{
+		Vec3 dir = q - p;
+		Vec3 e1 = b - a;
+		Vec3 e2 = c - a;
+		Vec3 pv = Cross(dir, e2);
+		float det = Dot(e1, pv);
+		if (fabsf(det) < 1.0e-8f) return false;
+		float inv = 1.0f / det;
+		Vec3 tv = p - a;
+		float u = Dot(tv, pv) * inv;
+		if (u < 0.0f || u > 1.0f) return false;
+		Vec3 qv = Cross(tv, e1);
+		float v = Dot(dir, qv) * inv;
+		if (v < 0.0f || u + v > 1.0f) return false;
+		float t = Dot(e2, qv) * inv;
+		if (t < 0.0f || t > 1.0f) return false;
+		tHit = t;
+		point = p + dir * t;
+		return true;
+	}
+
+	float TriangleTime(cr_vec3 weights, float ta, float tb, float tc)
+	{
+		return clamp(weights.x * ta + weights.y * tb + weights.z * tc, 0.0f, 1.0f);
+	}
+
+	// Closest distance between segment pq and triangle abc, and the points
+	float SegmentTriangleDistance(cr_vec3 p, cr_vec3 q, cr_vec3 a, cr_vec3 b, cr_vec3 c, OUT Vec3& onSeg, OUT Vec3& onTri, OUT Vec3& weights)
+	{
+		float tHit = 0.0f;
+		Vec3 hit{ 0, 0, 0 };
+		if (SegmentHitsTriangle(p, q, a, b, c, OUT tHit, OUT hit))
+		{
+			onSeg = hit;
+			onTri = hit;
+			Vec3 w{ 0, 0, 0 };
+			Vec3 ignored = Maths::Physics::GetClosestPointOnTriangle(hit, a, b, c, OUT w);
+			UNUSED(ignored);
+			weights = w;
+			return 0.0f;
+		}
+		float best = 1.0e9f;
+		auto consider = [&](cr_vec3 s, cr_vec3 t, cr_vec3 w)
+		{
+			float d = Length(s - t);
+			if (d < best)
+			{
+				best = d;
+				onSeg = s;
+				onTri = t;
+				weights = w;
+			}
+		};
+		Vec3 w{ 0, 0, 0 };
+		Vec3 cp = Maths::Physics::GetClosestPointOnTriangle(p, a, b, c, OUT w);
+		consider(p, cp, w);
+		cp = Maths::Physics::GetClosestPointOnTriangle(q, a, b, c, OUT w);
+		consider(q, cp, w);
+		Vec3 onS{ 0, 0, 0 };
+		Vec3 onE{ 0, 0, 0 };
+		const Vec3* tv[3] = { &a, &b, &c };
+		for (int32 i = 0; i < 3; i++)
+		{
+			Maths::Kinematics::GetClosestPointsOfSegments(*tv[i], *tv[i], p, q, OUT onE, OUT onS);
+			Vec3 ww{ 0, 0, 0 };
+			if (i == 0) ww = Vec3{ 1, 0, 0 };
+			else if (i == 1) ww = Vec3{ 0, 1, 0 };
+			else ww = Vec3{ 0, 0, 1 };
+			consider(onS, *tv[i], ww);
+		}
+		const Vec3* ea[3] = { &a, &b, &c };
+		const Vec3* eb[3] = { &b, &c, &a };
+		for (int32 i = 0; i < 3; i++)
+		{
+			Maths::Kinematics::GetClosestPointsOfSegments(p, q, *ea[i], *eb[i], OUT onS, OUT onE);
+			Vec3 ww{ 0, 0, 0 };
+			float edgeLen = Length(*eb[i] - *ea[i]);
+			float along = edgeLen > 1.0e-6f ? clamp(Length(onE - *ea[i]) / edgeLen, 0.0f, 1.0f) : 0.0f;
+			if (i == 0) ww = Vec3{ 1.0f - along, along, 0 };
+			else if (i == 1) ww = Vec3{ 0, 1.0f - along, along };
+			else ww = Vec3{ along, 0, 1.0f - along };
+			consider(onS, onE, ww);
+		}
+		return best;
+	}
+
+	void ExpandBox(Vec3& lo, Vec3& hi, cr_vec3 p, float r)
+	{
+		lo.x = min(lo.x, p.x - r); lo.y = min(lo.y, p.y - r); lo.z = min(lo.z, p.z - r);
+		hi.x = max(hi.x, p.x + r); hi.y = max(hi.y, p.y + r); hi.z = max(hi.z, p.z + r);
+	}
+
+	bool BoxesOverlap(cr_vec3 alo, cr_vec3 ahi, cr_vec3 blo, cr_vec3 bhi)
+	{
+		return alo.x <= bhi.x && ahi.x >= blo.x && alo.y <= bhi.y && ahi.y >= blo.y && alo.z <= bhi.z && ahi.z >= blo.z;
+	}
+
+	// Swept blade quad against a sphere. Previous and current ends, sphere centre previous and current.
+	SweepHit SweepSegmentSphere(cr_vec3 a0, cr_vec3 b0, cr_vec3 a1, cr_vec3 b1, float rodRadius, cr_vec3 c0, cr_vec3 c1, float sphereRadius)
+	{
+		SweepHit out;
+		Vec3 shift = c1 - c0;
+		Vec3 a0r = a0 + shift; // Previous blade, moved so the sphere stays at c1
+		Vec3 b0r = b0 + shift;
+		float reach = rodRadius + sphereRadius;
+		Vec3 lo = a0r, hi = a0r;
+		ExpandBox(lo, hi, a0r, reach);
+		ExpandBox(lo, hi, b0r, reach);
+		ExpandBox(lo, hi, a1, reach);
+		ExpandBox(lo, hi, b1, reach);
+		Vec3 slo = c1, shi = c1;
+		ExpandBox(slo, shi, c1, sphereRadius);
+		if (!BoxesOverlap(lo, hi, slo, shi)) return out;
+
+		const Vec3 tri[2][3] = { { a0r, b0r, b1 }, { a0r, b1, a1 } };
+		const float tt[2][3] = { { 0, 0, 1 }, { 0, 1, 1 } };
+		for (int32 k = 0; k < 2; k++)
+		{
+			Vec3 w{ 0, 0, 0 };
+			Vec3 cp = Maths::Physics::GetClosestPointOnTriangle(c1, tri[k][0], tri[k][1], tri[k][2], OUT w);
+			float dist = Length(cp - c1);
+			float gap = dist - reach;
+			if (gap < out.gap)
+			{
+				out.gap = gap;
+				out.fraction = TriangleTime(w, tt[k][0], tt[k][1], tt[k][2]);
+				out.point = cp;
+				Vec3 n = dist > 1.0e-6f ? (c1 - cp) * (1.0f / dist) : Vec3{ 0, 0, 1 };
+				out.other = c1 - n * sphereRadius;
+			}
+		}
+		// A collapsed quad is the segment itself, already covered by the triangles if they degenerate onto it.
+		out.hit = out.gap <= 0.0f;
+		return out;
+	}
+
+	SweepHit SweepSegmentCapsule(cr_vec3 a0, cr_vec3 b0, cr_vec3 a1, cr_vec3 b1, float rodRadius,
+		cr_vec3 ca0, cr_vec3 cb0, cr_vec3 ca1, cr_vec3 cb1, float capsuleRadius)
+	{
+		SweepHit out;
+		Vec3 mid0 = (ca0 + cb0) * 0.5f;
+		Vec3 mid1 = (ca1 + cb1) * 0.5f;
+		Vec3 shift = mid1 - mid0;
+		Vec3 a0r = a0 + shift;
+		Vec3 b0r = b0 + shift;
+		float reach = rodRadius + capsuleRadius;
+		Vec3 lo = a0r, hi = a0r;
+		ExpandBox(lo, hi, a0r, reach);
+		ExpandBox(lo, hi, b0r, reach);
+		ExpandBox(lo, hi, a1, reach);
+		ExpandBox(lo, hi, b1, reach);
+		Vec3 clo = ca1, chi = ca1;
+		ExpandBox(clo, chi, ca1, capsuleRadius);
+		ExpandBox(clo, chi, cb1, capsuleRadius);
+		ExpandBox(clo, chi, ca0 + shift, capsuleRadius);
+		ExpandBox(clo, chi, cb0 + shift, capsuleRadius);
+		if (!BoxesOverlap(lo, hi, clo, chi)) return out;
+
+		const Vec3 tri[2][3] = { { a0r, b0r, b1 }, { a0r, b1, a1 } };
+		const float tt[2][3] = { { 0, 0, 1 }, { 0, 1, 1 } };
+		for (int32 k = 0; k < 2; k++)
+		{
+			Vec3 onSeg{ 0, 0, 0 };
+			Vec3 onTri{ 0, 0, 0 };
+			Vec3 w{ 0, 0, 0 };
+			float dist = SegmentTriangleDistance(ca1, cb1, tri[k][0], tri[k][1], tri[k][2], OUT onSeg, OUT onTri, OUT w);
+			float gap = dist - reach;
+			if (gap < out.gap)
+			{
+				out.gap = gap;
+				out.fraction = TriangleTime(w, tt[k][0], tt[k][1], tt[k][2]);
+				out.point = onTri;
+				out.other = onSeg;
+			}
+		}
+		out.hit = out.gap <= 0.0f;
+		return out;
+	}
+
+	// Continuous closest approach of two moving segments, sampled along the frame and refined. Same time on both.
+	SweepHit SweepSegmentSegment(cr_vec3 a0, cr_vec3 b0, cr_vec3 a1, cr_vec3 b1, float r0,
+		cr_vec3 c0, cr_vec3 d0, cr_vec3 c1, cr_vec3 d1, float r1, float slack)
+	{
+		SweepHit out;
+		float travel = max(Length(a1 - a0), Length(b1 - b0)) + max(Length(c1 - c0), Length(d1 - d0));
+		int32 samples = clamp((int32)ceilf(travel / 0.01f), 2, 24);
+		float bestGap = 1.0e9f;
+		float bestT = 1.0f;
+		Vec3 bestP{ 0, 0, 0 };
+		Vec3 bestQ{ 0, 0, 0 };
+		float firstT = -1.0f;
+		Vec3 firstP{ 0, 0, 0 };
+		Vec3 firstQ{ 0, 0, 0 };
+		auto gapAt = [&](float t, OUT Vec3& p, OUT Vec3& q)
+		{
+			Vec3 a = a0 + (a1 - a0) * t;
+			Vec3 b = b0 + (b1 - b0) * t;
+			Vec3 c = c0 + (c1 - c0) * t;
+			Vec3 d = d0 + (d1 - d0) * t;
+			Maths::Kinematics::GetClosestPointsOfSegments(a, b, c, d, OUT p, OUT q);
+			return Length(p - q) - r0 - r1;
+		};
+		float prevT = 0.0f;
+		Vec3 p{ 0, 0, 0 };
+		Vec3 q{ 0, 0, 0 };
+		float prevGap = gapAt(0.0f, OUT p, OUT q);
+		if (prevGap < bestGap) { bestGap = prevGap; bestT = 0.0f; bestP = p; bestQ = q; }
+		if (prevGap <= slack) { firstT = 0.0f; firstP = p; firstQ = q; }
+		for (int32 i = 1; i <= samples; i++)
+		{
+			float t = (float)i / (float)samples;
+			float gap = gapAt(t, OUT p, OUT q);
+			if (gap < bestGap) { bestGap = gap; bestT = t; bestP = p; bestQ = q; }
+			if (firstT < 0.0f && gap <= slack)
+			{
+				float lo = prevT, hi = t;
+				for (int32 k = 0; k < 6; k++)
+				{
+					float mid = 0.5f * (lo + hi);
+					Vec3 mp{ 0, 0, 0 }, mq{ 0, 0, 0 };
+					if (gapAt(mid, OUT mp, OUT mq) <= slack) hi = mid; else lo = mid;
+				}
+				Vec3 hp{ 0, 0, 0 }, hq{ 0, 0, 0 };
+				gapAt(hi, OUT hp, OUT hq);
+				firstT = hi;
+				firstP = hp;
+				firstQ = hq;
+			}
+			prevT = t;
+			prevGap = gap;
+		}
+		UNUSED(prevGap);
+		out.gap = bestGap;
+		if (firstT >= 0.0f)
+		{
+			out.hit = true;
+			out.fraction = firstT;
+			out.point = firstP;
+			out.other = firstQ;
+		}
+		else
+		{
+			out.fraction = bestT;
+			out.point = bestP;
+			out.other = bestQ;
+		}
+		return out;
+	}
 	constexpr float CHEST_HEIGHT = 1.0f;
 
 	const RGBAb STEEL_COLOUR(200, 205, 215, 255);
@@ -494,7 +754,9 @@ namespace
 		float rearFollowLift = 0.0f;       // How high the rear foot is lifted in its step, metres
 		float rearFollowPhase = 0.0f;      // 0 to 1 through the current step
 		float rearFollowStride = 0.0f;     // Length of the current or latest step, metres
+		float rearFollowTo = 0.0f;         // Where the current step is committed to land, metres
 		bool rearFollowStepping = false;   // The rear foot is in a follow or return step
+		bool rearFollowLanding = false;    // The target reversed: finish this step down before starting another
 		float rearStrikeAdvance = 0; // How far a rear-hand strike under way brings the rear foot forward, metres, to level with the lead foot
 		bool jabFromParallelFeet = false; // The jab under way started with the feet near parallel, after a rear-hand strike
 		float rearFootHoldSeconds = 0; // How long the rear foot has stayed forward since its strike ended, waiting for the follow-up jab
@@ -658,6 +920,22 @@ namespace
 		Combat::CombatScore score;
 		bool isGuardActive = false;      // She holds a guard and has settled into it: not swinging, not on her way into a guard, not parrying, her weapon at the guard
 		bool isStrikeResolved = false;   // The swing under way was parried or has hit, so it scores no more
+		bool hasPrevStrikeRod = false;   // The striking segment of the previous frame is stored, so this frame can sweep from it
+		Vec3 prevStrikeA{ 0, 0, 0 };
+		Vec3 prevStrikeB{ 0, 0, 0 };
+		float prevStrikeR = 0.0f;
+		bool hasPrevWeaponRod = false;
+		Vec3 prevRodA{ 0, 0, 0 };
+		Vec3 prevRodB{ 0, 0, 0 };
+		float prevRodR = 0.0f;
+		Vec3 prevCapsuleA[MAX_BODY_CAPSULES] = {};
+		Vec3 prevCapsuleB[MAX_BODY_CAPSULES] = {};
+		int32 prevCapsuleCount = 0;
+		Vec3 prevDummySpot[16] = {}; // MAX_DUMMY_SPOTS
+		int32 prevDummySpotCount = 0;
+		int32 sweepTest = 0;             // 0 none, 1 dummy spot, 2 body, 3 blade, 4 fist or kick
+		float sweepFraction = 1.0f;      // Contact time, 0 at the previous frame and 1 at this one
+		int32 sweepMissedInstant = 0;    // 1 if the sweep hit and the current-frame test would not
 		bool clashEffectEmitted = false; // The swing under way has already made its sparks
 		bool fleshEffectEmitted = false; // The swing under way has already made its blood, so a sport contact that scores nothing does not make it every frame
 		bool isRiposte = false;          // The attack under way is a riposte
@@ -1284,6 +1562,9 @@ namespace
 			RootTrace& r = rootTrace;
 			if (!ff.isPresent) return;
 			CombatRootShift& out = ff.rootShift;
+			out.sweepTest = sweepTest;
+			out.sweepFraction = sweepFraction;
+			out.sweepMissedInstant = sweepMissedInstant;
 			auto skeleton = API::ForISkeletonComponent::Get(bodyId);
 			auto* pose = skeleton ? skeleton->DollPose() : nullptr;
 			const Matrix4x4& body = ff.bodyToWorld;
@@ -3539,6 +3820,7 @@ namespace
 
 		void ClearPhysicalCombatState()
 		{
+			ResetSweepHistory();
 			if (walker) walker->Stop();
 			isHitRagdoll = false;
 			hitRagdollRemaining = 0.0f;
@@ -9057,6 +9339,8 @@ namespace
 			// a stride of about one leg length, and about 60 to 75 degrees between the thighs. Any further lead-foot travel is matched by the rear foot,
 			// a pass, so a wider guard or a long staff lunge does not open the split. Unarmed footwork is left as it is.
 			float rearLungeFollow = 0.0f;
+			float strideLeadX = stance.leadFoot.x;
+			float strideRearX = stance.rearFoot.x;
 			auto* heldForStride = Weapon();
 			if (heldForStride && !heldForStride->isUnarmed)
 			{
@@ -9081,20 +9365,53 @@ namespace
 				float maxForward = sqrtf(max(0.0f, maxStride * maxStride - lateral * lateral));
 				float forward = leadX - rearX;
 				if (forward > maxForward) rearLungeFollow = forward - maxForward;
+				strideLeadX = leadX;
+				strideRearX = rearX;
 			}
 
-			// A planted rear foot stays where it is. When the split asks it to move, it steps there with a lift,
-			// forward after the lead foot's lunge and back as the lead foot returns, instead of being dragged
+			// A planted rear foot stays where it is. When the split asks it to move, it steps there with a lift.
+			// While the lead foot is stepping back from a lunge the rear foot stays planted as the anchor, and only afterwards,
+			// or before the lead foot would pass it, does it take a lifted step back if the stance gap is still off.
+			// If the target reverses mid-step, the foot finishes that step down to the ground, then starts a new one.
 			{
 				constexpr float REAR_FOLLOW_STEP_SECONDS = 0.30f;   // Length of one follow or return step, about a footwork step
 				constexpr float REAR_FOLLOW_STEP_METRES = 0.003f;   // A planted foot moves less than this, metres
 				constexpr float REAR_FOLLOW_LIFT_SCALE = 1.5f;      // Of the footwork step lift, as the lead foot of a lunge
-				const float wanted = max(0.0f, rearLungeFollow);
+				constexpr float REAR_ANCHOR_GAP_MARGIN = 0.05f;     // The rear foot may step back once the lead foot is this close to the stance gap, metres
+				float wanted = max(0.0f, rearLungeFollow);
 				const bool advanceClock = !preview && dt > 0.0f;
+				if (wanted + REAR_FOLLOW_STEP_METRES < rearFollowHeld)
+				{
+					const float stanceGap = stance.leadFoot.x - stance.rearFoot.x;
+					const float gapNow = strideLeadX - (strideRearX + rearFollowHeld);
+					const bool leadStillOut = isAI && footPose.entry == Combat::EAttackEntry::Lunge && footPose.isAttacking;
+					const bool leadBack = !leadStillOut || gapNow <= stanceGap + REAR_ANCHOR_GAP_MARGIN;
+					if (!leadBack)
+					{
+						wanted = rearFollowHeld; // The rear foot stays the anchor while the lead foot steps back
+					}
+				}
+
+				if (rearFollowStepping && !rearFollowLanding)
+				{
+					const float stepDir = rearFollowTo - rearFollowFrom;
+					const float wantDir = wanted - rearFollowHeld;
+					if (stepDir * wantDir < 0.0f && fabsf(wantDir) > REAR_FOLLOW_STEP_METRES)
+					{
+						rearFollowLanding = true; // Reverse: land this step where it was going, then step the other way
+					}
+					else if (stepDir * (wanted - rearFollowTo) > 0.0f)
+					{
+						rearFollowTo = wanted; // The target moved further the same way: this step reaches it
+					}
+				}
+
 				if (!rearFollowStepping && fabsf(wanted - rearFollowHeld) > REAR_FOLLOW_STEP_METRES)
 				{
 					rearFollowStepping = true;
+					rearFollowLanding = false;
 					rearFollowFrom = rearFollowHeld;
+					rearFollowTo = wanted;
 					rearFollowClock = 0.0f;
 					rearFollowStride = fabsf(wanted - rearFollowHeld);
 				}
@@ -9106,28 +9423,16 @@ namespace
 				{
 					float t = clamp(rearFollowClock / REAR_FOLLOW_STEP_SECONDS, 0.0f, 1.0f);
 					rearFollowPhase = t;
-					rearFollowStride = max(rearFollowStride, fabsf(wanted - rearFollowFrom));
-					if (t >= 1.0f && fabsf(wanted - rearFollowHeld) > REAR_FOLLOW_STEP_METRES)
+					rearFollowStride = max(rearFollowStride, fabsf(rearFollowTo - rearFollowFrom));
+					rearFollowHeld = rearFollowFrom + (rearFollowTo - rearFollowFrom) * Maths::SmoothStep01(t);
+					rearFollowLift = REAR_FOLLOW_LIFT_SCALE * max(0.0f, Weapons().footwork.stepLift) * sinf(3.14159265f * t);
+					if (t >= 1.0f)
 					{
-						// The target is still moving: stay in the air and keep closing on it, and do not land short of it
-						if (advanceClock)
-						{
-							rearFollowHeld += (wanted - rearFollowHeld) * 0.35f;
-						}
-						rearFollowLift = REAR_FOLLOW_LIFT_SCALE * max(0.0f, Weapons().footwork.stepLift);
-						rearFollowPhase = 0.5f;
-					}
-					else
-					{
-						rearFollowHeld = rearFollowFrom + (wanted - rearFollowFrom) * Maths::SmoothStep01(t);
-						rearFollowLift = REAR_FOLLOW_LIFT_SCALE * max(0.0f, Weapons().footwork.stepLift) * sinf(3.14159265f * t);
-						if (t >= 1.0f)
-						{
-							rearFollowHeld = wanted;
-							rearFollowLift = 0.0f;
-							rearFollowStepping = false;
-							rearFollowPhase = 1.0f;
-						}
+						rearFollowHeld = rearFollowTo;
+						rearFollowLift = 0.0f;
+						rearFollowStepping = false;
+						rearFollowLanding = false;
+						rearFollowPhase = 1.0f;
 					}
 				}
 				else
@@ -14308,7 +14613,20 @@ namespace
 			Vec3 ptAtt{ 0, 0, 0 };
 			Vec3 ptDef{ 0, 0, 0 };
 			Maths::Kinematics::GetClosestPointsOfSegments(a, b, da, db, OUT ptAtt, OUT ptDef);
-			float weaponGap = Length(ptAtt - ptDef) - r - dr;
+			float instantWeaponGap = Length(ptAtt - ptDef) - r - dr;
+			Vec3 a0 = a, b0 = b, da0 = da, db0 = db;
+			if (hasPrevWeaponRod && Length(a - prevRodA) < 1.5f && Length(b - prevRodB) < 1.5f) { a0 = prevRodA; b0 = prevRodB; }
+			if (opponent->hasPrevWeaponRod && Length(da - opponent->prevRodA) < 1.5f && Length(db - opponent->prevRodB) < 1.5f) { da0 = opponent->prevRodA; db0 = opponent->prevRodB; }
+			SweepHit bladeSweep = SweepSegmentSegment(a0, b0, a, b, r, da0, db0, da, db, dr, Weapons().parry.contactRadius);
+			float weaponGap = bladeSweep.hit ? min(bladeSweep.gap, Weapons().parry.contactRadius) : bladeSweep.gap;
+			if (bladeSweep.hit)
+			{
+				ptAtt = bladeSweep.point;
+				ptDef = bladeSweep.other;
+				sweepTest = 3;
+				sweepFraction = bladeSweep.fraction;
+				sweepMissedInstant = instantWeaponGap > Weapons().parry.contactRadius ? 1 : 0;
+			}
 			if (weaponGap > Weapons().parry.contactRadius) return;
 
 			bool already = (isSwinging && clashEffectEmitted) || (opponent->isSwinging && opponent->clashEffectEmitted);
@@ -14493,7 +14811,44 @@ namespace
 			if (!attacker.TryGetStrikingWorldRod(OUT a, OUT b, OUT r)) return;
 
 			BodyContactInfo bodyContact = defender.FindBodyContact(a, b, r);
+			float instantBodyGap = bodyContact.gap;
+			Vec3 sweepA0 = a;
+			Vec3 sweepB0 = b;
+			if (attacker.hasPrevStrikeRod && Length(a - attacker.prevStrikeA) < 1.5f && Length(b - attacker.prevStrikeB) < 1.5f)
+			{
+				sweepA0 = attacker.prevStrikeA;
+				sweepB0 = attacker.prevStrikeB;
+			}
+			float sweptBodyFraction = 1.0f;
+			if (defender.prevCapsuleCount == defender.capsuleCount && defender.prevCapsuleCount > 0)
+			{
+				float bestGap = 1.0e9f;
+				for (int32 ci = 0; ci < defender.capsuleCount; ci++)
+				{
+					auto& c = defender.capsules[ci];
+					Vec3 ca1 = TransformPosition(defender.placement, c.a);
+					Vec3 cb1 = TransformPosition(defender.placement, c.b);
+					SweepHit sh = SweepSegmentCapsule(sweepA0, sweepB0, a, b, r, defender.prevCapsuleA[ci], defender.prevCapsuleB[ci], ca1, cb1, c.radius);
+					if (sh.gap < bestGap)
+					{
+						bestGap = sh.gap;
+						sweptBodyFraction = sh.fraction;
+						bodyContact.gap = sh.gap;
+						bodyContact.part = c.part;
+						bodyContact.capsule = ci;
+						bodyContact.pointOnWeapon = sh.point;
+						bodyContact.pointOnCapsule = sh.other;
+					}
+				}
+			}
+			if (instantBodyGap <= 0.0f && bodyContact.gap > 0.0f)
+			{
+				bodyContact = defender.FindBodyContact(a, b, r);
+			}
 			float bodyGap = bodyContact.gap;
+			attacker.sweepTest = attacker.IsUnarmed() ? 4 : 2;
+			attacker.sweepFraction = sweptBodyFraction;
+			attacker.sweepMissedInstant = (bodyGap <= 0.0f && instantBodyGap > 0.0f) ? 1 : 0;
 			EBodyPart part = bodyContact.part;
 			defender.defenceSense.isStrikeIncoming = true;
 			defender.defenceSense.incomingDistance = bodyGap;
@@ -14542,7 +14897,23 @@ namespace
 				Vec3 ptAtt{ 0, 0, 0 };
 				Vec3 ptDef{ 0, 0, 0 };
 				Maths::Kinematics::GetClosestPointsOfSegments(a, b, da, db, OUT ptAtt, OUT ptDef);
-				float weaponGap = Length(ptAtt - ptDef) - r - dr;
+				float instantWeaponGap = Length(ptAtt - ptDef) - r - dr;
+				Vec3 da0 = da, db0 = db;
+				if (defender.hasPrevWeaponRod && Length(da - defender.prevRodA) < 1.5f && Length(db - defender.prevRodB) < 1.5f)
+				{
+					da0 = defender.prevRodA;
+					db0 = defender.prevRodB;
+				}
+				SweepHit bladeSweep = SweepSegmentSegment(sweepA0, sweepB0, a, b, r, da0, db0, da, db, dr, attacker.Weapons().parry.contactRadius);
+				float weaponGap = bladeSweep.hit ? min(bladeSweep.gap, attacker.Weapons().parry.contactRadius) : bladeSweep.gap;
+				if (bladeSweep.hit)
+				{
+					ptAtt = bladeSweep.point;
+					ptDef = bladeSweep.other;
+					attacker.sweepTest = 3;
+					attacker.sweepFraction = bladeSweep.fraction;
+					attacker.sweepMissedInstant = instantWeaponGap > attacker.Weapons().parry.contactRadius ? 1 : 0;
+				}
 				if (weaponGap <= attacker.Weapons().parry.contactRadius && !attacker.clashEffectEmitted)
 				{
 					// Every swing that meets a weapon makes its sparks once, whether or not she was parrying, by the speed at which the two meet
@@ -14612,7 +14983,9 @@ namespace
 			cstr neutralisedRegion = nullptr;
 			if (attacker.IsUnarmed() && !attacker.isCrosspieceJab && defender.IsUnarmed())
 			{
-				neutralisedRegion = defender.NeutralisedUnarmedRegion(a, b, r, bodyContact);
+				Vec3 regionA = sweepA0 + (a - sweepA0) * attacker.sweepFraction;
+				Vec3 regionB = sweepB0 + (b - sweepB0) * attacker.sweepFraction;
+				neutralisedRegion = defender.NeutralisedUnarmedRegion(regionA, regionB, r, bodyContact);
 			}
 			if (neutralisedRegion)
 			{
@@ -14728,28 +15101,112 @@ namespace
 		// Her live strike against the dummy, which cannot parry: a hit when her weapon touches one of its spots
 		void ResolveDummyStrike()
 		{
+			sweepTest = 0;
+			sweepFraction = 1.0f;
+			sweepMissedInstant = 0;
 			if (!dummy || !IsStrikeLive()) return;
 			Vec3 a{ 0, 0, 0 };
 			Vec3 b{ 0, 0, 0 };
 			float r = 0;
 			if (!TryGetStrikingWorldRod(OUT a, OUT b, OUT r)) return;
+			Vec3 a0 = a;
+			Vec3 b0 = b;
+			if (hasPrevStrikeRod && Length(a - prevStrikeA) < 1.5f && Length(b - prevStrikeB) < 1.5f)
+			{
+				a0 = prevStrikeA;
+				b0 = prevStrikeB;
+			}
+			int32 best = -1;
+			float bestFraction = 2.0f;
+			bool bestInstant = false;
+			Combat::VulnerableSpot bestSpot;
 			for (int32 i = 0; i < dummy->SpotCount(); i++)
 			{
 				Combat::VulnerableSpot spot;
 				if (!dummy->TryGetSpot(Combat::TargetSpotIndex{ i }, OUT spot)) continue;
-				float gap = Maths::Kinematics::GetDistanceFromPointToSegment(spot.worldPosition, a, b) - r - spot.radius;
-				if (gap <= 0)
+				Vec3 c0 = spot.worldPosition;
+				if (i < prevDummySpotCount) c0 = prevDummySpot[i];
+				float instant = Maths::Kinematics::GetDistanceFromPointToSegment(spot.worldPosition, a, b) - r - spot.radius;
+				SweepHit sweep = SweepSegmentSphere(a0, b0, a, b, r, c0, spot.worldPosition, spot.radius);
+				if (instant <= 0.0f && sweep.fraction > 0.999f) sweep.fraction = 1.0f;
+				if (instant <= 0.0f)
 				{
-					isStrikeResolved = true;
-					score.hits++;
-					NoteDummySpotHit(i);
-					SafeFormat(lastEvent, "%s hit the dummy: %s", FighterName(), Combat::VulnerableSpotName(spot.spot));
-					return;
+					float startGap = Maths::Kinematics::GetDistanceFromPointToSegment(c0, a0, b0) - r - spot.radius;
+					if (startGap <= 0.0f) sweep.fraction = 0.0f;
 				}
+				if (!sweep.hit && instant <= 0.0f)
+				{
+					sweep.hit = true;
+					sweep.fraction = 1.0f;
+				}
+				if (sweep.hit && sweep.fraction < bestFraction)
+				{
+					best = i;
+					bestFraction = sweep.fraction;
+					bestInstant = instant <= 0.0f;
+					bestSpot = spot;
+				}
+			}
+			sweepTest = IsUnarmed() ? 4 : 1;
+			if (best >= 0)
+			{
+				sweepFraction = bestFraction;
+				sweepMissedInstant = bestInstant ? 0 : 1;
+				isStrikeResolved = true;
+				score.hits++;
+				NoteDummySpotHit(best);
+				SafeFormat(lastEvent, "%s hit the dummy: %s", FighterName(), Combat::VulnerableSpotName(bestSpot.spot));
 			}
 		}
 
 		// After both fighters are posed: each one's strike against the other, or hers against the dummy
+
+		void ResetSweepHistory()
+		{
+			hasPrevStrikeRod = false;
+			hasPrevWeaponRod = false;
+			prevCapsuleCount = 0;
+			prevDummySpotCount = 0;
+		}
+
+		void RememberSweepPose()
+		{
+			Vec3 a{ 0, 0, 0 };
+			Vec3 b{ 0, 0, 0 };
+			float r = 0.0f;
+			if (TryGetStrikingWorldRod(OUT a, OUT b, OUT r))
+			{
+				prevStrikeA = a;
+				prevStrikeB = b;
+				prevStrikeR = r;
+				hasPrevStrikeRod = true;
+			}
+			else hasPrevStrikeRod = false;
+			if (TryGetWorldRod(OUT a, OUT b, OUT r))
+			{
+				prevRodA = a;
+				prevRodB = b;
+				prevRodR = r;
+				hasPrevWeaponRod = true;
+			}
+			else hasPrevWeaponRod = false;
+			prevCapsuleCount = capsuleCount;
+			for (int32 i = 0; i < capsuleCount && i < MAX_BODY_CAPSULES; i++)
+			{
+				prevCapsuleA[i] = TransformPosition(placement, capsules[i].a);
+				prevCapsuleB[i] = TransformPosition(placement, capsules[i].b);
+			}
+			if (dummy)
+			{
+				prevDummySpotCount = min(dummy->SpotCount(), MAX_DUMMY_SPOTS);
+				for (int32 i = 0; i < prevDummySpotCount; i++)
+				{
+					Combat::VulnerableSpot spot;
+					if (dummy->TryGetSpot(Combat::TargetSpotIndex{ i }, OUT spot)) prevDummySpot[i] = spot.worldPosition;
+				}
+			}
+		}
+
 		void ResolveStrikes()
 		{
 			defenceSense.isStrikeIncoming = false;
@@ -14760,6 +15217,8 @@ namespace
 			{
 				// Nothing strikes her or is struck by her while she is dead
 				if (opponent) opponent->defenceSense = Combat::DefenceSense();
+				ResetSweepHistory();
+				if (opponent) opponent->ResetSweepHistory();
 				return;
 			}
 			if (opponent && opponent->hasDoll && hasDoll)
@@ -14804,6 +15263,8 @@ namespace
 			{
 				ResolveDummyStrike();
 			}
+			RememberSweepPose();
+			if (opponent) opponent->RememberSweepPose();
 		}
 
 		void ResetToStance()

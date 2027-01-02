@@ -387,6 +387,7 @@
 	(LungeCrouch 0.12)        // Metres her pelvis sinks in a lunge
 	(LungeLean 12)            // Degrees forward
 	(LungeBodyShare 0.6)      // The share of the lead foot's travel her body gains in a lunge, the rear foot anchored
+	(LungePlantHoldSeconds 0.18) // After the lead foot lands a lunge it stays planted this long, through the follow-through, before stepping back
 	(StepBodyShare 1.0)       // And in a step, the rear foot following
 	(ChargeStepSeconds 0.2)   // A stride of the arched charge
 	(ChargeStepLift 0.06)

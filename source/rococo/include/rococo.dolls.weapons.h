@@ -415,6 +415,7 @@ namespace Rococo::Dolls::Weapons
 		float lungeCrouch = 0.12f;       // How much further her pelvis sinks at the full extension of a lunge
 		Degrees lungeLean{ 12.0f };      // Her spine pitches forward this much into a lunge
 		float lungeBodyShare = 0.6f;     // Her body goes this fraction of the lead foot's lunge, the rear foot anchored
+		float lungePlantHoldSeconds = 0.18f; // After the lead foot lands a lunge, it stays planted this long, through the follow-through, before the recovery step back, seconds
 		float stepBodyShare = 1.0f;      // And of an attacking step, the rear foot following
 		float chargeStepSeconds = 0.2f;  // Each foot's quick step as she charges, arched
 		float chargeStepLift = 0.06f;
