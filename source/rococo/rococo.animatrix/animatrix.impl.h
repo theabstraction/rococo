@@ -853,6 +853,14 @@ namespace Rococo::Animatrix
 		float aimTipGap = -1.0f;             // Distance from the weapon's tip to the attacked spot, metres. Below 0 while she is not attacking with a weapon
 		float aimStrikeZ = 0.0f;             // Height of the chosen attack's striking point as carried by the footwork, facing space, metres. 0 while she is not attacking
 		float aimLimit = 0.0f;               // The most the chosen attack may be raised or lowered to meet its spot, metres
+		Vec3 aimIntentPos{ 0, 0, 0 };         // Intended weapon hold before the arm physics, world, metres
+		Vec3 aimIntentBlade{ 1, 0, 0 };       // Intended blade direction before the arm physics, world
+		Vec3 aimSwingPos{ 0, 0, 0 };          // Sampled swing hold before the aim correction, world, metres
+		Vec3 aimSwingBlade{ 1, 0, 0 };        // Sampled swing blade direction before the aim correction, world
+		float aimAppliedY = 0.0f;            // Aim correction applied sideways this frame, facing space, metres
+		float aimAppliedZ = 0.0f;            // Aim correction applied vertically this frame, facing space, metres
+		float aimTargetY = 0.0f;             // World y of the spot her attack is aimed at, metres. 0 while she is not attacking
+		int32 swingMirrored = 0;             // 1 if the armed cut was reflected across her middle so it starts on the side of the spot
 	};
 
 	struct CombatFighterFrame

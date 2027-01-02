@@ -1412,6 +1412,14 @@ namespace Rococo::Animatrix
 							AppendFloatAttr(b, "AimTipGap", rs.aimTipGap);
 							AppendFloatAttr(b, "AimStrikeZ", rs.aimStrikeZ);
 							AppendFloatAttr(b, "AimLimit", rs.aimLimit);
+							FormatVec3Attr(b, "AimIntentPos", rs.aimIntentPos);
+							FormatVec3Attr(b, "AimIntentBlade", rs.aimIntentBlade);
+							FormatVec3Attr(b, "AimSwingPos", rs.aimSwingPos);
+							FormatVec3Attr(b, "AimSwingBlade", rs.aimSwingBlade);
+							AppendFloatAttr(b, "AimAppliedY", rs.aimAppliedY);
+							AppendFloatAttr(b, "AimAppliedZ", rs.aimAppliedZ);
+							AppendFloatAttr(b, "AimTargetY", rs.aimTargetY);
+							b.AddAtomicAttribute("SwingMirrored", rs.swingMirrored);
 					}
 
 					if (bonePoses && nBones > 0)
@@ -1882,6 +1890,14 @@ namespace Rococo::Animatrix
 											rs.aimTipGap = ParseFloatAttr(pdir, "AimTipGap", -1.0f);
 											rs.aimStrikeZ = ParseFloatAttr(pdir, "AimStrikeZ", 0.0f);
 											rs.aimLimit = ParseFloatAttr(pdir, "AimLimit", 0.0f);
+											rs.aimIntentPos = ParseVec3Attr(pdir, "AimIntentPos");
+											rs.aimIntentBlade = ParseVec3Attr(pdir, "AimIntentBlade");
+											rs.aimSwingPos = ParseVec3Attr(pdir, "AimSwingPos");
+											rs.aimSwingBlade = ParseVec3Attr(pdir, "AimSwingBlade");
+											rs.aimAppliedY = ParseFloatAttr(pdir, "AimAppliedY", 0.0f);
+											rs.aimAppliedZ = ParseFloatAttr(pdir, "AimAppliedZ", 0.0f);
+											rs.aimTargetY = ParseFloatAttr(pdir, "AimTargetY", 0.0f);
+											rs.swingMirrored = ParseIntAttr(pdir, "SwingMirrored", 0);
 									}
 
 									if (nBones > 0)

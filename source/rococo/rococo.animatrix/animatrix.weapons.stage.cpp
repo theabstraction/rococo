@@ -777,6 +777,18 @@ namespace
 		WeaponPose swingTo;
 		bool hasSwingFrom = false;
 		bool hasSwingTo = false;
+		bool isSwingMirrored = false;    // The armed cut is reflected across her middle, so it starts on the side of the spot she attacks and sweeps toward it
+		bool hasSwingMirrorDecision = false; // The mirror is chosen once, on the first frame of the swing, and held until the swing ends
+		Vec3 aimIntentStrike{ 0, 0, 0 };  // Striking point of the intention the arms chase, facing space, metres, from the last frame
+		Vec3 aimDrawnStrike{ 0, 0, 0 };   // Striking point of the weapon the arms actually drew, facing space, metres, from the last frame
+		bool hasAimLag = false;          // The last frame left an intention and a drawn weapon to measure the arms' lag from
+		Vec3 logSwingPos{ 0, 0, 0 };      // Sampled swing hold before the aim correction, world, metres
+		Vec3 logSwingBlade{ 1, 0, 0 };    // Sampled swing blade direction before the aim correction, world
+		Vec3 logIntentPos{ 0, 0, 0 };     // Intended weapon hold before the arm physics, world, metres
+		Vec3 logIntentBlade{ 1, 0, 0 };   // Intended blade direction before the arm physics, world
+		float logAimY = 0.0f;            // Aim correction applied sideways this frame, facing space, metres
+		float logAimZ = 0.0f;            // Aim correction applied vertically this frame, facing space, metres
+		float logTargetY = 0.0f;         // World y of the spot her attack is aimed at, metres
 		ESwingPhase phase = ESwingPhase::None;
 		bool isSnapped = false;
 
@@ -1572,6 +1584,14 @@ namespace
 			out.aimCarryComp = aimCarryApplied;
 			out.aimStrikeZ = isAttacking ? aimStrikeZ : 0.0f;
 			out.aimLimit = isAttacking ? aimLimit : 0.0f;
+			out.aimIntentPos = logIntentPos;
+			out.aimIntentBlade = logIntentBlade;
+			out.aimSwingPos = logSwingPos;
+			out.aimSwingBlade = logSwingBlade;
+			out.aimAppliedY = logAimY;
+			out.aimAppliedZ = logAimZ;
+			out.aimTargetY = logTargetY;
+			out.swingMirrored = isSwingMirrored ? 1 : 0;
 			out.aimWeight = aimWeightApplied;
 			out.aimTargetZ = 0.0f;
 			out.aimTipGap = -1.0f;
@@ -5429,11 +5449,13 @@ namespace
 				{
 					// Keep the sword in her guard pose so ApplyJabFinalPose + hand tracking drives the crosspiece straight out
 					weaponPose = hasGuardPose ? guardPose : swingStart;
+					MirrorSideCutIfNeeded(weaponPose);
 				}
 				else
 				{
 					weaponPose = sample.pose;
 				}
+				MirrorSideCutIfNeeded(weaponPose);
 				phase = sample.phase;
 				bool lowKickKeyframed = IsUnarmed() && swing->unarmedMove == EUnarmedMove::LowKick && hasLowKickPose;
 				bool roundhouseKeyframed = IsUnarmed() && swing->unarmedMove == EUnarmedMove::RoundhouseKick && hasRoundhousePoses;
@@ -7358,6 +7380,83 @@ namespace
 			if (swingSeconds < strikeAt) f = strikeAt > 1.0e-4f ? swingSeconds / strikeAt : 1.0f;
 			else if (swingSeconds >= end) f = 1.0f - (swingSeconds - end) / recovery;
 			return Maths::SmoothStep01(clamp(f, 0.0f, 1.0f));
+		}
+
+		// Metres along the weapon, from its butt, of the point a strike is aimed by: the butt of a butt strike, the tip of a thrust, and three quarters along the blade from the hold of a cut
+		float AimedAlong(const WeaponSettings& weapon, const SwingSettings& swing) const
+		{
+			float holdAlong = WeaponHoldAlong(weapon);
+			if (swing.buttStrike) return 0.0f;
+			if (swing.kind == Combat::EAttackKind::Thrust) return weapon.length;
+			return holdAlong + 0.75f * (weapon.length - holdAlong);
+		}
+
+		// Reflect a weapon pose across her middle (the facing xz plane), keeping it a rotation: the blade and the hold change sides, and the edge follows
+		void MirrorPoseLaterally(WeaponPose& pose) const
+		{
+			Matrix4x4 m = WeaponPoseMatrix(pose);
+			Vec3 ax = Maths::GetColumn(m, 0);
+			Vec3 ay = Maths::GetColumn(m, 1);
+			Vec3 az = Maths::GetColumn(m, 2);
+			Vec3 hold = m.GetPosition();
+			hold.y = -hold.y;
+			ax.y = -ax.y;
+			ay.y = -ay.y;
+			az.y = -az.y;
+			ay = -ay; // A reflection reverses handedness; turning the flat axis back makes a rotation again
+			Matrix4x4 mirrored = Maths::FrameFromAxes(ax, ay, az, hold);
+			pose.hold = hold;
+			Matrix4x4::GetRotationQuat(mirrored, pose.rotation);
+		}
+
+		// A sideways cut starts on the side of the spot she attacks, so its sweep meets that spot before it crosses the spots on the other side.
+		// Decided once per swing from the authored keys, for any spot and either lead, and only when the cut travels sideways and the spot is off her middle.
+		void MirrorSideCutIfNeeded(WeaponPose& pose)
+		{
+			if (!isSwinging)
+			{
+				isSwingMirrored = false;
+				hasSwingMirrorDecision = false;
+				return;
+			}
+			auto* swing = Swing();
+			auto* weapon = HeldWeapon();
+			if (!swing || !weapon || weapon->isUnarmed || isCrosspieceJab || swing->kind != Combat::EAttackKind::Cut || swing->buttStrike || !isAttacking)
+			{
+				isSwingMirrored = false;
+				return;
+			}
+			if (!hasSwingMirrorDecision)
+			{
+				hasSwingMirrorDecision = true;
+				isSwingMirrored = false;
+				auto* target = Target();
+				Combat::VulnerableSpot spot;
+				if (target && swing->keyCount >= 2 && target->TryGetSpot(attackSpot, OUT spot))
+				{
+					constexpr float SIDE_CUT_TRAVEL_METRES = 0.08f; // Least sideways travel of the striking point, first key to last, for the cut to count as sideways
+					constexpr float SPOT_SIDE_BAND_METRES = 0.04f;  // A spot nearer her middle than this has no side, so the cut is left as authored
+					float holdAlong = WeaponHoldAlong(*weapon);
+					float along = AimedAlong(*weapon, *swing);
+					auto strikingY = [&](const SwingKey& key) -> float
+					{
+						Vec3 dir = NormalizeOr(key.point, Vec3{ 1, 0, 0 });
+						return key.hold.y + dir.y * (along - holdAlong);
+					};
+					float startY = strikingY(swing->keys[0]);
+					float endY = strikingY(swing->keys[swing->keyCount - 1]);
+					float travel = endY - startY;
+					Vec3 spotFacing{ 0, 0, 0 };
+					TransformPosition(InvertMatrix(placement), spot.worldPosition, spotFacing);
+					if (fabsf(travel) >= SIDE_CUT_TRAVEL_METRES && fabsf(spotFacing.y) >= SPOT_SIDE_BAND_METRES)
+					{
+						// The side the cut comes from: where its first key puts the striking point, or, if that is near her middle, the side opposite its travel
+						float fromSide = fabsf(startY) >= SPOT_SIDE_BAND_METRES ? startY : -travel;
+						isSwingMirrored = (fromSide > 0.0f) != (spotFacing.y > 0.0f);
+					}
+				}
+			}
+			if (isSwingMirrored) MirrorPoseLaterally(pose);
 		}
 
 		// While the attack is under way: the distance is closed by the approach, braking before range, then the entry is launched, and the strike is aimed at the live spot
@@ -10789,28 +10888,62 @@ namespace
 			bool pivotAim = armedAim && !aimSwing->buttStrike;
 			aimStrikeZ = 0.0f;
 			aimLimit = 0.0f;
+			logAimY = 0.0f;
+			logAimZ = 0.0f;
+			logTargetY = 0.0f;
+			logSwingPos = Vec3{ 0, 0, 0 };
+			logSwingBlade = Vec3{ 1, 0, 0 };
+			if (!isSwinging)
+			{
+				isSwingMirrored = false;
+				hasSwingMirrorDecision = false;
+			}
 			if (isAttacking && isAttackLaunched)
 			{
 				if (armedAim)
 				{
-					// An armed strike is aimed in full by its Strike key. The correction is the spot less the striking point as the footwork carries it,
-					// the dip of the body shift included, and only that full correction is clamped.
-					// Vertically the limit is her reach: her arm, the weapon beyond the hold, and the crouch and lean she can add
+					// An armed strike is aimed at the spot from where the sampled swing, carried by the footwork, puts its striking point this frame,
+					// less the lag of the arms from the last frame, so the blade the arms draw crosses the spot rather than the authored Strike key alone.
+					// Sideways and vertically the limit is her reach: her arm, the weapon beyond the hold, and the crouch and lean she can add
 					float w = StrikeAimWeight();
 					aimWeightApplied = w;
 					float carryZ = IsAIOn() ? footPose.bodyShift.z : 0.0f;
-					float comp = -carryZ * w;
 					auto& attackSettings = Weapons().attack;
 					float mostZ = 0.5f * (armLengths[0] + armLengths[1]) + stance.crouch + max(0.0f, attackSettings.lungeCrouch) + max(0.0f, attackSettings.brakeCrouch);
-					if (auto* aimWeapon = HeldWeapon())
+					auto* aimWeapon = HeldWeapon();
+					if (aimWeapon)
 					{
 						float holdAlong = WeaponHoldAlong(*aimWeapon);
 						mostZ += aimSwing->kind == Combat::EAttackKind::Thrust && !aimSwing->buttStrike ? aimWeapon->length - holdAlong : 0.75f * (aimWeapon->length - holdAlong);
 					}
-					float sideMost = Weapons().attack.maxAimShift;
-					aim.y = clamp(aimShift.y * w, -sideMost, sideMost);
-					aim.z = clamp(aimShift.z * w + comp, -mostZ, mostZ);
-					aimCarryApplied = comp;
+					bool hasLive = false;
+					auto* aimTarget = Target();
+					Combat::VulnerableSpot aimSpot;
+					if (aimWeapon && aimTarget && aimTarget->TryGetSpot(attackSpot, OUT aimSpot))
+					{
+						float reachCarryNow = StrikeReachCarry();
+						Matrix4x4 sampledFrame = Matrix4x4::Translate(carry + Vec3{ reachCarryNow, 0.0f, 0.0f }) * WeaponPoseMatrix(weaponPose);
+						Vec3 sampledStrike = WeaponPointAt(*aimWeapon, sampledFrame, AimedAlong(*aimWeapon, *aimSwing));
+						Vec3 lag{ 0, 0, 0 };
+						if (hasAimLag) lag = aimDrawnStrike - aimIntentStrike;
+						Vec3 spotFacing{ 0, 0, 0 };
+						TransformPosition(InvertMatrix(placement), aimSpot.worldPosition, spotFacing);
+						Vec3 predicted = sampledStrike + lag;
+						aim.y = clamp((spotFacing.y - predicted.y) * w, -mostZ, mostZ);
+						aim.z = clamp((spotFacing.z - predicted.z) * w, -mostZ, mostZ);
+						hasLive = true;
+						logTargetY = aimSpot.worldPosition.y;
+						Matrix4x4 sampledWorld = placement * sampledFrame;
+						logSwingPos = sampledWorld.GetPosition();
+						logSwingBlade = NormalizeOr(Maths::GetColumn(sampledWorld, 2), Vec3{ 1, 0, 0 });
+					}
+					if (!hasLive)
+					{
+						float comp = -carryZ * w;
+						aim.y = clamp(aimShift.y * w, -mostZ, mostZ);
+						aim.z = clamp(aimShift.z * w + comp, -mostZ, mostZ);
+					}
+					aimCarryApplied = -carryZ * w;
 					aimLimit = mostZ;
 					if (attackProfile >= 0 && attackProfile < profileCount) aimStrikeZ = strikePoints[attackProfile].z + carryZ;
 				}
@@ -10910,6 +11043,8 @@ namespace
 			}
 			// A thrust raises the hand only part of the way and turns the blade about the grip for the rest, so the point goes to the spot
 			constexpr float PIVOT_HAND_AIM_SHARE = 0.5f; // Share of the aim correction taken by moving the hand; the blade turns about the grip for the rest
+			logAimY = aim.y;
+			logAimZ = aim.z;
 			Vec3 handAim = pivotAim ? aim * PIVOT_HAND_AIM_SHARE : aim;
 			weaponFrame = Matrix4x4::Translate(carry + handAim) * WeaponPoseMatrix(weaponPose);
 			// A weapon strike whose target is further than its authored strike, but within her arms' reach, is carried forward to meet it,
@@ -10985,6 +11120,18 @@ namespace
 				BringGripsWithinReach(*weapon, weaponFrame, *pose, model);
 			}
 
+			// The intention the arms chase, before they lag behind it
+			{
+				Matrix4x4 intentWorld = placement * weaponFrame;
+				logIntentPos = intentWorld.GetPosition();
+				logIntentBlade = NormalizeOr(Maths::GetColumn(intentWorld, 2), Vec3{ 1, 0, 0 });
+				auto* lagSwing = Swing();
+				if (weapon && lagSwing && !weapon->isUnarmed)
+				{
+					aimIntentStrike = WeaponPointAt(*weapon, weaponFrame, AimedAlong(*weapon, *lagSwing));
+				}
+			}
+
 			// The arms and weapon chase that, the intention, with inertia (disabled in discrete Keyframes mode and keyframed crosspiece jabs)
 			if (weapon && IsPhysicsOn() && !isKeyframeMode && !isCrosspieceJab)
 			{
@@ -11000,6 +11147,18 @@ namespace
 				{
 					weaponFrame.SetPosition(weaponFrame.GetPosition() + weaponRecoilOffset);
 					BringGripsWithinReach(*weapon, weaponFrame, *pose, model);
+				}
+			}
+			{
+				auto* lagSwing = Swing();
+				if (weapon && lagSwing && !weapon->isUnarmed)
+				{
+					aimDrawnStrike = WeaponPointAt(*weapon, weaponFrame, AimedAlong(*weapon, *lagSwing));
+					hasAimLag = true;
+				}
+				else
+				{
+					hasAimLag = false;
 				}
 			}
 
