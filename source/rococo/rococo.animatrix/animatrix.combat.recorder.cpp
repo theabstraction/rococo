@@ -1420,6 +1420,11 @@ namespace Rococo::Animatrix
 							AppendFloatAttr(b, "AimAppliedZ", rs.aimAppliedZ);
 							AppendFloatAttr(b, "AimTargetY", rs.aimTargetY);
 							b.AddAtomicAttribute("SwingMirrored", rs.swingMirrored);
+							AppendFloatAttr(b, "AimPredCrossTime", rs.aimPredCrossTime);
+							FormatVec3Attr(b, "AimPredCrossPos", rs.aimPredCrossPos);
+							AppendFloatAttr(b, "AimArmDelay", rs.aimArmDelay);
+							b.AddAtomicAttribute("AimOffsetFrozen", rs.aimOffsetFrozen);
+							AppendFloatAttr(b, "AimMirrorBlend", rs.aimMirrorBlend);
 					}
 
 					if (bonePoses && nBones > 0)
@@ -1898,6 +1903,11 @@ namespace Rococo::Animatrix
 											rs.aimAppliedZ = ParseFloatAttr(pdir, "AimAppliedZ", 0.0f);
 											rs.aimTargetY = ParseFloatAttr(pdir, "AimTargetY", 0.0f);
 											rs.swingMirrored = ParseIntAttr(pdir, "SwingMirrored", 0);
+											rs.aimPredCrossTime = ParseFloatAttr(pdir, "AimPredCrossTime", -1.0f);
+											rs.aimPredCrossPos = ParseVec3Attr(pdir, "AimPredCrossPos");
+											rs.aimArmDelay = ParseFloatAttr(pdir, "AimArmDelay", 0.0f);
+											rs.aimOffsetFrozen = ParseIntAttr(pdir, "AimOffsetFrozen", 0);
+											rs.aimMirrorBlend = ParseFloatAttr(pdir, "AimMirrorBlend", 0.0f);
 									}
 
 									if (nBones > 0)

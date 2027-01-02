@@ -861,6 +861,11 @@ namespace Rococo::Animatrix
 		float aimAppliedZ = 0.0f;            // Aim correction applied vertically this frame, facing space, metres
 		float aimTargetY = 0.0f;             // World y of the spot her attack is aimed at, metres. 0 while she is not attacking
 		int32 swingMirrored = 0;             // 1 if the armed cut was reflected across her middle so it starts on the side of the spot
+		float aimPredCrossTime = -1.0f;      // Predicted crossing time into the swing, seconds (-1 when inactive)
+		Vec3 aimPredCrossPos{ 0, 0, 0 };     // Predicted crossing point used for aiming, world, metres
+		float aimArmDelay = 0.0f;            // Smoothed arm-physics time lag estimated during windup, seconds
+		int32 aimOffsetFrozen = 0;           // 1 while the aim offset is frozen from Strike through FollowThrough
+		float aimMirrorBlend = 0.0f;         // 0 to 1: blend into the mirrored swing (0 at guard, 1 through strike)
 	};
 
 	struct CombatFighterFrame
