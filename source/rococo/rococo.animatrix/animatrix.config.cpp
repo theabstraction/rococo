@@ -2076,6 +2076,7 @@ namespace
 			else if (Eq(name, "UnarmedOneTwoCrossSeconds")) f.unarmedOneTwoCrossSeconds = clamp(GetFloat(a), 0.06f, 0.60f);
 			else if (Eq(name, "UnarmedOneTwoCrossRecovery")) f.unarmedOneTwoCrossRecovery = clamp(GetFloat(a), 0.06f, 0.80f);
 			else if (Eq(name, "UnarmedOneTwoOpeningMetres")) f.unarmedOneTwoOpeningMetres = clamp(GetFloat(a), 0.0f, 0.30f);
+			else if (Eq(name, "UnarmedJabRetractSeconds")) f.unarmedJabRetractSeconds = clamp(GetFloat(a), 0.04f, 0.40f);
 			else if (Eq(name, "UnarmedRelaxMargin")) f.unarmedRelaxMargin = clamp(GetFloat(a), 0.0f, 3.0f);
 			else if (Eq(name, "UnarmedRelaxSeconds")) f.unarmedRelaxSeconds = clamp(GetFloat(a), 0.05f, 3.0f);
 			else if (Eq(name, "UnarmedArmLagMinSeconds")) f.unarmedArmLagMinSeconds = clamp(GetFloat(a), 0.0f, 1.0f);

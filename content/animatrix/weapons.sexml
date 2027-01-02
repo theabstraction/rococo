@@ -283,10 +283,11 @@
 	(UnarmedOneTwoJabSpeed 1.35) // Unarmed one-two: how much faster the jab is thrown than a plain jab
 	(UnarmedOneTwoJabForce 0.45) // Unarmed one-two: force of the jab, as a share of a plain jab
 	(UnarmedOneTwoCrossForce 1.35) // Unarmed one-two: force of the cross, as a share of a plain punch
-	(UnarmedOneTwoCrossShare 0.50) // Unarmed one-two: share of the jab's retraction at which the cross launches
+	(UnarmedOneTwoCrossShare 0.50) // Unarmed one-two: 0.50 launches the cross as the jab is back in guard; higher values delay the cross
 	(UnarmedOneTwoCrossSeconds 0.18) // Unarmed one-two: seconds from the launch of the cross to its contact
 	(UnarmedOneTwoCrossRecovery 0.24) // Unarmed one-two: seconds for the cross to return to the guard
 	(UnarmedOneTwoOpeningMetres 0.09) // Unarmed one-two: how far the cross is aimed past a guard arm the jab moved, metres
+	(UnarmedJabRetractSeconds 0.10) // Unarmed one-two: seconds for the lead jab to return to guard, starting as soon as it reaches full extension
 	(UnarmedRelaxMargin 0.25) // Unarmed only: metres beyond the guard distance at which she drops her arms relaxed by her sides. She raises them again inside the guard distance
 	(UnarmedRelaxSeconds 0.45) // Unarmed only: seconds to ease the relaxed twitches in or out
 	(UnarmedArmLagMinSeconds 0.06) // Unarmed only: seconds the second arm waits after the first before it follows a guard change, drop or raise, at random between these

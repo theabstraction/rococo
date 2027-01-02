@@ -7621,6 +7621,37 @@ namespace
 			return 0.5f * (HeelAnkleRise(0, heelRad) + HeelAnkleRise(1, heelRad));
 		}
 
+		struct OneTwoJabTiming
+		{
+			float peak = 0.12f;       // Seconds into the swing at which the fist is fully out
+			float retract = 0.135f;   // Seconds of the swing over which the fist then returns to the guard
+		};
+
+		bool IsQuickOneTwoJab() const
+		{
+			return oneTwoStep == EOneTwoStep::Jab && IsUnarmed() && !isCrosspieceJab;
+		}
+
+		// The one-two's lead jab snaps back to the guard as soon as it reaches its strike key, before the cross is thrown
+		OneTwoJabTiming GetOneTwoJabTiming(const SwingSettings& sw) const
+		{
+			const auto& ai = Weapons().fighter;
+			float dur = max(0.05f, sw.duration);
+			OneTwoJabTiming t;
+			t.peak = 0.55f * dur;
+			for (int32 k = 0; k < sw.keyCount; k++)
+			{
+				if (sw.keys[k].phase == ESwingPhase::Strike)
+				{
+					t.peak = clamp(sw.keys[k].time, 0.0f, dur);
+					break;
+				}
+			}
+			t.peak += hasSwingFrom ? max(0.0f, sw.approach) : 0.0f;
+			t.retract = clamp(ai.unarmedJabRetractSeconds, 0.04f, 0.40f) * clamp(ai.unarmedOneTwoJabSpeed, 0.5f, 3.0f);
+			return t;
+		}
+
 		// The body of the authored jab. Her hips and shoulders turn in and her weight goes forward, the fist gathers speed all the way to the strike key and is still moving as it lands,
 		// the locked arm stays in the target until the Duration ends, and the arm comes back ahead of the body over the Recovery
 		void ComputeJabBodyDrive(UnarmedStrikeState& s, float poseSeconds, float strikeAt, float endAt, float recovery, int32 leadIdx, float leadSign) const
@@ -7640,13 +7671,27 @@ namespace
 			float arm = 0.0f;
 			float body = 0.0f;
 			float foot = 0.0f;
-			if (poseSeconds <= endAt)
+			const bool quickOneTwo = IsQuickOneTwoJab();
+			float retractionStart = quickOneTwo ? strikeAt : endAt;
+			if (poseSeconds <= retractionStart)
 			{
 				float t = max(0.0f, poseSeconds / max(0.01f, strikeAt));
 				arm = min(1.0f, t * t);
 				body = Maths::SmoothStep01(t / HIPS_ARRIVE);
 				foot = Maths::SmoothStep01(poseSeconds / max(0.01f, endAt));
 				coil *= 1.0f - body;
+			}
+			else if (quickOneTwo && Swing() != nullptr)
+			{
+				// Back the whole way in UnarmedJabRetractSeconds, starting to return at once rather than easing out of the hold.
+				// The body returns with the arm, so the cross starts from the guard
+				float r = clamp((poseSeconds - retractionStart) / max(0.01f, GetOneTwoJabTiming(*Swing()).retract), 0.0f, 1.0f);
+				float back = 1.0f - r;
+				arm = back * back * (1.0f + r);
+				float release = 1.0f - Maths::SmoothStep01(r);
+				body = Maths::SmoothStep01(1.0f / HIPS_ARRIVE) * release;
+				foot = Maths::SmoothStep01(retractionStart / max(0.01f, endAt)) * release;
+				coil = 0.0f;
 			}
 			else
 			{
@@ -7736,6 +7781,15 @@ namespace
 					float rec = max(0.05f, sw->recovery);
 					float share = clamp(ai.unarmedOneTwoCrossShare, 0.05f, 0.95f);
 					float launchAt = dur + share * rec;
+					if (IsQuickOneTwoJab())
+					{
+						// Throw the cross as the lead hand reaches the guard. The jab is back before the cross takes over, so it does not snap
+						const OneTwoJabTiming timing = GetOneTwoJabTiming(*sw);
+						float returnedAt = timing.peak + timing.retract;
+						// A CrossShare above the default lets the cross wait a little longer
+						constexpr float DEFAULT_CROSS_SHARE = 0.50f;   // Default of UnarmedOneTwoCrossShare
+						launchAt = returnedAt + max(0.0f, share - DEFAULT_CROSS_SHARE) * timing.retract;
+					}
 					if (swingSeconds >= launchAt)
 					{
 						if (oneTwoConfirm == EOneTwoConfirm::Pending) oneTwoConfirm = EOneTwoConfirm::Missed;
@@ -8154,6 +8208,20 @@ namespace
 			}
 			if (oneTwoStep == EOneTwoStep::Jab && s.isActive)
 			{
+				// Without the authored jab pose, the procedural jab returns on the same quick timing
+				if (IsQuickOneTwoJab() && !s.useJabKeyframe && sw->unarmedMove == EUnarmedMove::StraightJab && poseSeconds > GetOneTwoJabTiming(*sw).peak)
+				{
+					const OneTwoJabTiming timing = GetOneTwoJabTiming(*sw);
+					float r = clamp((poseSeconds - timing.peak) / max(0.01f, timing.retract), 0.0f, 1.0f);
+					float back = 1.0f - r;
+					s.punchWeight = back * back * (1.0f + r);
+					float body = 1.0f - Maths::SmoothStep01(r);
+					s.punchLock = body;
+					s.hipYawDeg = -26.0f * leadSign * body;
+					s.spineTwistDeg = -14.0f * leadSign * body;
+					s.spineLeanDeg = 5.0f * body;
+					s.punchChestTurnDeg = s.hipYawDeg + s.spineTwistDeg;
+				}
 				// The one-two jab is fast and weak: it does not drive the body as far as a plain jab
 				float weak = clamp(Weapons().fighter.unarmedOneTwoJabForce, 0.05f, 1.0f);
 				s.jabWeight *= Lerp(0.72f, 1.0f, weak);
@@ -15651,7 +15719,8 @@ namespace
 				float approachSec = hasSwingFrom ? max(0.0f, jabSwing->approach) : 0.0f;
 				if (poseSeconds <= approachSec + dur)
 				{
-					float throughAt = min(dur, strikeAt / 0.80f);
+					// The one-two jab is fully out at its strike key, so it can start back at once
+					float throughAt = IsQuickOneTwoJab() ? approachSec + strikeAt : min(dur, strikeAt / 0.80f);
 					w = min(w, StrikeThroughTiming(poseSeconds / max(0.01f, throughAt)));
 				}
 			}
